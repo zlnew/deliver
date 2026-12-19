@@ -53,6 +53,8 @@ pub(crate) enum IdTable {
     SpecRevisions,
     Requirements,
     Criteria,
+    Webhooks,
+    Outbox,
 }
 
 impl IdTable {
@@ -65,6 +67,8 @@ impl IdTable {
             Self::SpecRevisions => "SELECT max(id) FROM spec_revisions",
             Self::Requirements => "SELECT max(id) FROM requirements",
             Self::Criteria => "SELECT max(id) FROM criteria",
+            Self::Webhooks => "SELECT max(id) FROM webhooks",
+            Self::Outbox => "SELECT max(id) FROM webhook_outbox",
         }
     }
 }
@@ -143,6 +147,18 @@ impl Store {
         create: bool,
         f: impl FnOnce(&Write<'_>) -> Result<Value, Error>,
     ) -> Result<Response, Error> {
+        self.perform_scoped(r, create, false, f)
+    }
+
+    // Delivery bookkeeping must still drain project.archived. Only the
+    // internal worker may opt in; public workflow writes stay read-only.
+    pub(crate) fn perform_scoped(
+        &self,
+        r: Request<'_>,
+        create: bool,
+        delivery: bool,
+        f: impl FnOnce(&Write<'_>) -> Result<Value, Error>,
+    ) -> Result<Response, Error> {
         if r.audit.actor.trim().is_empty()
             || !matches!(r.method, "POST" | "PUT" | "DELETE")
             || !r.route.starts_with('/')
@@ -179,7 +195,7 @@ impl Store {
             if let Some(hit) = entry.lookup(&w)? {
                 return Ok(hit);
             }
-            if archived {
+            if archived && !delivery {
                 return Err(Error::Archived);
             }
             let data = f(&w)?;
