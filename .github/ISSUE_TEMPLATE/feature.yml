@@ -1,0 +1,16 @@
+name: Feature request
+description: Suggest a change to Deliver.
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+      description: Use a synthetic example without secrets or personal details.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: How would you know the change worked?
+    validations:
+      required: true
