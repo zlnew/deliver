@@ -49,6 +49,10 @@ pub(crate) enum IdTable {
     Events,
     Projects,
     Refs,
+    Specs,
+    SpecRevisions,
+    Requirements,
+    Criteria,
 }
 
 impl IdTable {
@@ -57,6 +61,10 @@ impl IdTable {
             Self::Events => "SELECT max(id) FROM events",
             Self::Projects => "SELECT max(id) FROM projects",
             Self::Refs => "SELECT max(id) FROM refs",
+            Self::Specs => "SELECT max(id) FROM specs",
+            Self::SpecRevisions => "SELECT max(id) FROM spec_revisions",
+            Self::Requirements => "SELECT max(id) FROM requirements",
+            Self::Criteria => "SELECT max(id) FROM criteria",
         }
     }
 }

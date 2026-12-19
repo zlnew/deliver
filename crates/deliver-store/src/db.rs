@@ -28,6 +28,8 @@ pub enum StoreError {
     ConfirmRequired,
     #[error("NOT_FOUND")]
     NotFound,
+    #[error("INVALID_TRANSITION")]
+    InvalidTransition,
     #[error("CONFLICT")]
     Conflict,
     #[error("project archived")]
