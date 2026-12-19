@@ -1,0 +1,114 @@
+# Not yet wired: rmcp integration, EDD evals, perf/a11y and release builds.
+# These BLOCK release. TASK-037 pins actions to full commit SHAs.
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  format:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.100.1 --profile minimal -c rustfmt -c clippy
+      - run: cargo fmt --all --check
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.100.1 --profile minimal -c rustfmt -c clippy
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+  build-test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        rust: ['1.88.0', '1.100.1']
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.88.0 1.100.1 --profile minimal -c rustfmt -c clippy
+      - run: |
+          rustup run ${{ matrix.rust }} cargo build --locked --workspace
+          rustup run ${{ matrix.rust }} cargo test --locked --workspace
+
+  boundaries:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: rustup toolchain install 1.100.1 --profile minimal -c rustfmt -c clippy
+      - shell: bash
+        run: cargo metadata --locked --format-version 1 | node ci/workspace-check.mjs
+      - run: node --test ci/workspace-check.test.mjs
+
+  trace:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test ci/trace.test.mjs
+      - run: node ci/trace.mjs
+
+  advisory:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.100.1 --profile minimal -c rustfmt -c clippy
+      - run: cargo install --locked cargo-audit
+      - run: cargo audit
+
+  history-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - shell: bash
+        run: |
+          # Suppress commit metadata. Read every addition, including merge resolutions.
+          # Never echo matches into build logs.
+          git log -p --all -m --format= --no-color --no-ext-diff --text |
+            node --input-type=module -e '
+              import { createInterface } from "node:readline";
+              const sensitive = /\/(home|Users)\/[^/\s]+|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|gh[pousr]_[A-Za-z0-9]{30,}|(?:AKIA|ASIA)[A-Z0-9]{16}/;
+              let inHunk = false;
+              for await (const line of createInterface({ input: process.stdin })) {
+                if (line.startsWith("diff --git ")) inHunk = false;
+                if (line.startsWith("@@ ")) inHunk = true;
+                if (inHunk && line.startsWith("+") && sensitive.test(line)) process.exitCode = 1;
+              }
+              if (process.exitCode) console.error("Sensitive content in history");
+            '
+
+  ui:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+        working-directory: ui
+
+  release-readiness:
+    needs: [format, lint, build-test, boundaries, trace, advisory, history-scan, ui]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node ci/trace.mjs
