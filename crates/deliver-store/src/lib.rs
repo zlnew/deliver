@@ -1,0 +1,1 @@
+//! Transactional delivery storage.
