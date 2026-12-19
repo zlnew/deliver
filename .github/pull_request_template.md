@@ -7,6 +7,8 @@
 
 ## Evidence
 
+Use synthetic data only. Remove secrets, personal details and local paths.
+
 - [ ] RED/GREEN tests (commands and results):
 - [ ] Eval fingerprint and results:
 - [ ] Human checks:
