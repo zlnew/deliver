@@ -120,7 +120,7 @@
         { "req": "REQ-DLV-019", "ac": "AC-DLV-019" }
       ],
       "proofs": [
-        { "kind": "DETERMINISTIC", "name": "canonical::ac_dlv_018_vectors", "status": "planned" }
+        { "kind": "DETERMINISTIC", "name": "canonical::ac_dlv_018_vectors", "status": "available" }
       ]
     },
     {
