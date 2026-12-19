@@ -1034,3 +1034,254 @@ fn ac_dlv_002_ref_ids_monotonic() {
         .collect();
     assert_eq!(listed_ids, insertion_ids);
 }
+
+// TASK-011: REQ-DLV-003/004.
+#[test]
+fn ac_dlv_004_remove() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("draft.db");
+    assert!(path.starts_with(dir.path()) && !path.exists());
+    let store = Store::open(&path)
+        .unwrap()
+        .with_clock(|| time::OffsetDateTime::UNIX_EPOCH);
+    let a = REF_AUDIT;
+    store.create_project(a, "one", "One", None).unwrap();
+    let created = store.create_spec(a, "one", "Intent", "first");
+    assert!(created.is_ok(), "expected first draft: {created:?}");
+    assert_eq!(
+        created.unwrap().body["data"],
+        json!({"spec_key":"SPEC-001","rev":1,"status":"DRAFT"})
+    );
+
+    let db = Connection::open(&path).unwrap();
+    exec_ok(&db, "PRAGMA foreign_keys=ON");
+    let show = |rev| store.show_spec("one", "SPEC-001", rev).unwrap();
+    let upsert =
+        |rev, key, refs| store.upsert_requirement(a, "one", "SPEC-001", rev, key, "R", "B", refs);
+    upsert(1, None, None).unwrap();
+    // Python hashlib.sha256 of compact ASCII JSON ["R","B",[],[]].
+    assert_eq!(
+        show(None)["reqs"][0]["content_hash"],
+        "d3cf6eb9e1817dee7409bba5454a28fe7ecaf28bd03728d493ceab0a73dd9740"
+    );
+    store.create_project(a, "two", "Two", None).unwrap();
+    store
+        .add_ref(a, "two", "Foreign", "1", None, H1, None)
+        .unwrap();
+    assert!(matches!(
+        upsert(1, Some("REQ-001"), Some(&["REF-001"])),
+        Err(StoreError::NotFound)
+    ));
+    store
+        .add_ref(a, "one", "Local", "1", None, H1, None)
+        .unwrap();
+    upsert(1, Some("REQ-001"), Some(&["REF-001"])).unwrap();
+    upsert(1, Some("REQ-001"), None).unwrap();
+    let kinds = [
+        json!({"kind":"SPEC","description":"spec"}),
+        json!({"kind":"DETERMINISTIC","description":"test"}),
+        json!({"kind":"EVAL","description":"eval","threshold":0.8,"borderline_min":0.6,"rule_json":{"z":1,"a":true}}),
+        json!({"kind":"HUMAN","description":"review"}),
+    ];
+    let set = |key, mode, items: &[Value]| store.set_criteria(a, "one", key, mode, items);
+    set("REQ-001", "append", &kinds).unwrap();
+    let first = show(None);
+    let req = &first["reqs"][0];
+    assert_eq!(req["id"], req["lineage_id"]);
+    assert_eq!(req["req_key"], "REQ-001");
+    assert_eq!(req["refs"][0]["title"], "Local");
+    assert!(req["refs"][0].get("text_excerpt").is_none());
+    assert_eq!(req["criteria"].as_array().unwrap().len(), 4);
+    assert!(matches!(
+        store.draft_spec(a, "one", "SPEC-001", "next"),
+        Err(StoreError::Conflict)
+    ));
+    let events = || scalar_int(&db, "SELECT count(*) FROM events");
+    for status in ["APPROVED", "SUPERSEDED"] {
+        exec_ok(
+            &db,
+            &format!("UPDATE spec_revisions SET status='{status}' WHERE rev=1"),
+        );
+        let before = show(Some(1));
+        let count = events();
+        for result in [
+            upsert(1, None, None),
+            upsert(1, Some("REQ-001"), None),
+            upsert(1, Some("REQ-001"), Some(&["REF-001"])),
+            set("REQ-001", "append", &kinds),
+            set("REQ-001", "replace", &kinds),
+            store.remove_requirement(a, "one", "SPEC-001", 1, "REQ-001", true),
+        ] {
+            assert!(
+                matches!(result, Err(StoreError::InvalidTransition)),
+                "{status}: {result:?}"
+            );
+        }
+        assert_eq!(events(), count);
+        assert_eq!(show(Some(1)), before);
+        if status == "APPROVED" {
+            // A live historical pin makes the no-drift assertion non-vacuous.
+            exec_ok(&db,"INSERT INTO tasks(id,project_id,task_key,spec_id,spec_rev_id,title,risk,state,created_at,updated_at)
+                SELECT '00000000000000000000000003',project_id,'TASK-001',spec_id,id,'Pinned','low','READY',created_at,created_at
+                FROM spec_revisions WHERE rev=1;
+                INSERT INTO task_criteria(task_id,criterion_id)
+                SELECT '00000000000000000000000003',id FROM criteria WHERE ac_key='AC-001'");
+            store.draft_spec(a, "one", "SPEC-001", "next").unwrap();
+        }
+    }
+    let copied = show(None);
+    assert_eq!(copied["rev"], 2);
+    assert_eq!(copied["content"], "next");
+    let copy = &copied["reqs"][0];
+    assert_eq!(copy["req_key"], "REQ-002");
+    assert_ne!(copy["id"], req["id"]);
+    for field in ["lineage_id", "content_hash", "refs", "title", "body"] {
+        assert_eq!(copy[field], req[field]);
+    }
+    assert_eq!(copy["criteria"].as_array().unwrap().len(), 4);
+    for (i, (old, new)) in [
+        ("AC-001", "AC-005"),
+        ("AC-002", "AC-006"),
+        ("AC-003", "AC-007"),
+        ("AC-004", "AC-008"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let original = &req["criteria"][i];
+        let cloned = &copy["criteria"][i];
+        assert_eq!(original["ac_key"], old);
+        assert_eq!(cloned["ac_key"], new);
+        assert_eq!(original["id"], original["lineage_id"]);
+        assert_eq!(cloned["lineage_id"], original["id"]);
+        assert_ne!(cloned["id"], original["id"]);
+        for (field, value) in kinds[i].as_object().unwrap() {
+            assert_eq!(&original[field], value);
+            assert_eq!(&cloned[field], value);
+        }
+    }
+    assert!(matches!(
+        upsert(2, Some("REQ-001"), None),
+        Err(StoreError::NotFound)
+    ));
+    let remove = |confirm| {
+        store.remove_requirement(
+            Audit {
+                key: Some("remove"),
+                ..a
+            },
+            "one",
+            "SPEC-001",
+            2,
+            "REQ-002",
+            confirm,
+        )
+    };
+    let count = events();
+    assert!(matches!(remove(false), Err(StoreError::ConfirmRequired)));
+    assert_eq!(show(None), copied);
+    exec_ok(
+        &db,
+        "CREATE TRIGGER interrupt BEFORE DELETE ON requirements
+       WHEN NOT EXISTS(SELECT 1 FROM criteria WHERE requirement_id=OLD.id)
+        AND NOT EXISTS(SELECT 1 FROM requirement_refs WHERE requirement_id=OLD.id)
+       BEGIN SELECT RAISE(ABORT,'children deleted'); END",
+    );
+    assert!(
+        remove(true)
+            .unwrap_err()
+            .to_string()
+            .contains("children deleted")
+    );
+    assert_eq!(show(None), copied);
+    assert_eq!(events(), count);
+    exec_ok(&db, "DROP TRIGGER interrupt");
+    let removed = remove(true).unwrap();
+    assert_eq!(
+        removed.body["data"],
+        json!({"spec_key":"SPEC-001","rev":2,"removed_req_key":"REQ-002"})
+    );
+    assert!(remove(true).unwrap().replayed);
+    assert_eq!(events(), count + 1);
+    assert_eq!(
+        scalar_text(
+            &db,
+            "SELECT type||':'||json_extract(payload,'$.removed_req_key') FROM events ORDER BY id DESC LIMIT 1"
+        ),
+        "spec.updated:REQ-002"
+    );
+    assert_eq!(show(None)["reqs"], json!([]));
+    // Python hashlib.sha256 of ["next",[]].
+    assert_eq!(
+        show(None)["content_hash"],
+        "da1654634f2f999e09af15f469e1a58dc6a036c938a8a7d80c902eefe8351cf4"
+    );
+    assert_eq!(show(Some(1))["reqs"], first["reqs"]);
+    assert_eq!(
+        scalar_text(&db, "SELECT state FROM tasks WHERE task_key='TASK-001'"),
+        "READY"
+    );
+    assert_eq!(scalar_int(&db, "SELECT count(*) FROM criteria"), 4);
+    assert_eq!(scalar_int(&db, "SELECT count(*) FROM requirement_refs"), 1);
+    assert_eq!(scalar_int(&db, "SELECT count(*) FROM attention_items"), 0);
+    assert_eq!(
+        scalar_int(
+            &db,
+            "SELECT count(*) FROM tasks WHERE spec_drift_flag=1 OR spec_drift_rev IS NOT NULL"
+        ),
+        0
+    );
+    assert_eq!(
+        scalar_int(
+            &db,
+            "SELECT count(*) FROM events WHERE type='spec.drift_detected'"
+        ),
+        0
+    );
+}
+
+#[test]
+fn draft_replace_preserves_lineage_and_hashes_parsed_rules() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("replace.db");
+    assert!(path.starts_with(dir.path()) && !path.exists());
+    let store = Store::open(&path).unwrap();
+    let a = REF_AUDIT;
+    store.create_project(a, "one", "One", None).unwrap();
+    store.create_spec(a, "one", "Spec", "content").unwrap();
+    let db = Connection::open(&path).unwrap();
+    exec_ok(&db,"PRAGMA foreign_keys=ON;
+        INSERT INTO refs(id,project_id,ref_key,title,version,sha256,created_by,created_at)
+        SELECT '00000000000000000000000001',id,'REF-001','Local','1',
+        'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','alice',created_at FROM projects");
+    store
+        .upsert_requirement(a, "one", "SPEC-001", 1, None, "R", "B", Some(&["REF-001"]))
+        .unwrap();
+    let set = |mode, items: &[Value]| store.set_criteria(a, "one", "REQ-001", mode, items);
+    let item = json!({"kind":"SPEC","description":"first"});
+    set(
+        "append",
+        &[item, json!({"kind":"HUMAN","description":"other"})],
+    )
+    .unwrap();
+    exec_ok(
+        &db,
+        "UPDATE criteria SET lineage_id='00000000000000000000000002' WHERE ac_key='AC-001'",
+    );
+    let edit = json!({"ac_key":"AC-001","kind":"EVAL","description":"eval","threshold":0.8,"borderline_min":0.6,"rule_json":{"z":1,"a":true}});
+    assert!(matches!(
+        set("append", std::slice::from_ref(&edit)),
+        Err(StoreError::Validation)
+    ));
+    set("replace", &[edit]).unwrap();
+    let tree = store.show_spec("one", "SPEC-001", None).unwrap();
+    let r = &tree["reqs"][0];
+    assert_eq!(r["criteria"].as_array().unwrap().len(), 1);
+    assert_eq!(r["criteria"][0]["lineage_id"], "00000000000000000000000002");
+    // Python json.dumps(sort_keys=True,separators=(',',':')) + hashlib.sha256;
+    // ["R","B",[ref id],[[lineage,"EVAL","eval",0.8,0.6,{"a":true,"z":1}]]].
+    assert_eq!(
+        r["content_hash"],
+        "def56b3ff86c16ef6ae693038c4aaea5beec8d0dc5b1c498a1aea825e85d5303"
+    );
+}
