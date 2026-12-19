@@ -180,7 +180,7 @@
         { "req": "REQ-DLV-020", "ac": "AC-DLV-020" }
       ],
       "proofs": [
-        { "kind": "DETERMINISTIC", "name": "invariants::ac_dlv_009_schema", "status": "planned" }
+        { "kind": "DETERMINISTIC", "name": "invariants::ac_dlv_009_schema", "status": "available" }
       ]
     },
     {
