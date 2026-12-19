@@ -1,8 +1,11 @@
 //! REQ-DLV-001/009/010/014/020, AC-DLV-009 (TASK-008): SQLite bootstrap schema.
 //! Expected values below are hand-written literals from 05-data-schema.md.
 
+use deliver_core::types::ActorSource;
 use deliver_store::db::{Connection, Store};
 use deliver_store::migrate;
+use deliver_store::{Audit, StoreError};
+use serde_json::{Value, json};
 
 const H1: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const H2: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -622,4 +625,341 @@ fn ac_dlv_009_schema() {
         err.to_string().contains("newer") && err.to_string().contains("999"),
         "expected newer-version refusal naming 999, got: {err}"
     );
+}
+
+// REQ-DLV-002 / AC-DLV-002 (TASK-010). SHA-256 literals below were computed
+// with an independent tool (sha256sum) over the named file-content strings:
+//   "alpha-file-content"  "alpha-second-file"  "boundary-file"
+//   "oversize-file"       "alpha-tail-file"    "beta-second-file"
+const SHA_ALPHA: &str = "80aa172dbcbf6f5a0cced728dae17196f9cbf9c3fc988d4ad12433df42534b5c";
+const SHA_ALPHA2: &str = "b39cac00f5bdc7fd5da4f7e2361f17c874131488a8c3fcec662508cbf3a2cf26";
+const SHA_BOUNDARY: &str = "9f35ff1d5d3e8bee627aa50be7433dcbe3e2d17d8c540dbe3d626fc8a009f1a3";
+const SHA_OVERSIZE: &str = "859f0f19cf85edd7e0f996e5e681297901b50eba3c47cd9167b65c507f93e2d6";
+const SHA_TAIL: &str = "5d3d656f4599f6e036fec9a2031b3c6083372850d6efb85c8eaef941c3b45f14";
+const SHA_BETA2: &str = "5d40afd2c6dc5e39044c608833e1684bea34ea8fa90c5ee0e7694ba7fe84e9b9";
+const REF_AUDIT: Audit<'static> = Audit {
+    actor: "alice",
+    source: ActorSource::Cli,
+    key: None,
+};
+
+fn ref_keys(page: &Value) -> Vec<String> {
+    page["data"]["refs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["ref_key"].as_str().unwrap().to_owned())
+        .collect()
+}
+fn hits(store: &Store, slug: &str, q: &str) -> Vec<String> {
+    let page = store
+        .list_refs(slug, Some(q), 200, None)
+        .unwrap_or_else(|e| panic!("search {q:?} in {slug} must not error: {e}"));
+    ref_keys(&page)
+}
+
+#[test]
+fn ac_dlv_002_fts_scope() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("refs.db");
+    let store = Store::open(&path).expect("open fresh db");
+    for slug in ["alpha", "beta"] {
+        store.create_project(REF_AUDIT, slug, slug, None).unwrap();
+    }
+    const A1_EXCERPT: &str = "alpha body about quixotic gardening foo plus bar ledger details";
+
+    // --- insert: counter key, literal digest, full metadata ---
+    let a1 = store
+        .add_ref(
+            REF_AUDIT,
+            "alpha",
+            "Sharedterm Alpha Handbook",
+            "v1",
+            Some("alpha-handbook.pdf"),
+            SHA_ALPHA,
+            Some(A1_EXCERPT),
+        )
+        .expect("alpha REF-001 insert");
+    let d = &a1.body["data"];
+    assert_eq!(d["ref_key"], json!("REF-001"));
+    assert_eq!(d["created"], json!(true));
+    assert_eq!(d["title"], json!("Sharedterm Alpha Handbook"));
+    assert_eq!(d["version"], json!("v1"));
+    assert_eq!(d["uri"], json!("alpha-handbook.pdf"));
+    assert_eq!(d["sha256"], json!(SHA_ALPHA));
+    assert_eq!(d["text_excerpt"], json!(A1_EXCERPT));
+    assert_eq!(d["created_by"], json!("alice"));
+    assert_eq!(d["project"], json!("alpha"));
+    let a1_id = d["id"].as_str().unwrap().to_owned();
+    assert_eq!(a1_id.len(), 26, "ref id is a ULID");
+
+    // --- same project + same digest: existing reference, nothing changes ---
+    let dup = store
+        .add_ref(
+            REF_AUDIT,
+            "alpha",
+            "Changed Title Must Not Stick",
+            "v9",
+            None,
+            SHA_ALPHA,
+            Some("completely different excerpt"),
+        )
+        .expect("dedup returns existing");
+    let d = &dup.body["data"];
+    assert_eq!(d["ref_key"], json!("REF-001"));
+    assert_eq!(d["id"], json!(a1_id));
+    assert_eq!(d["created"], json!(false));
+    assert_eq!(d["title"], json!("Sharedterm Alpha Handbook"));
+    assert_eq!(d["version"], json!("v1"));
+    assert_eq!(
+        store.show_ref("alpha", "REF-001").unwrap()["text_excerpt"],
+        json!(A1_EXCERPT),
+        "dedup attempt must not overwrite the stored excerpt"
+    );
+
+    // --- dedup burned no counter value: the next new key is REF-002 ---
+    let a2 = store
+        .add_ref(
+            REF_AUDIT,
+            "alpha",
+            "Plain Notes",
+            "v1",
+            None,
+            SHA_ALPHA2,
+            Some("salt and pepper tracking ledger list"),
+        )
+        .expect("alpha REF-002 insert");
+    assert_eq!(a2.body["data"]["ref_key"], json!("REF-002"));
+
+    // --- 256 KiB boundary in BYTES (multibyte) : exactly 262144 accepted ---
+    // "ledger " (7 bytes) + 131068 * 'é' (2 bytes each) + "x" (1 byte).
+    let boundary_excerpt = format!("ledger {}x", "\u{e9}".repeat(131_068));
+    assert_eq!(boundary_excerpt.len(), 262_144);
+    assert_eq!(boundary_excerpt.chars().count(), 131_076);
+    let a3 = store
+        .add_ref(
+            REF_AUDIT,
+            "alpha",
+            "Boundary Note",
+            "v1",
+            None,
+            SHA_BOUNDARY,
+            Some(&boundary_excerpt),
+        )
+        .expect("exactly 262144 bytes accepted");
+    assert_eq!(a3.body["data"]["ref_key"], json!("REF-003"));
+    let shown = store.show_ref("alpha", "REF-003").unwrap();
+    assert_eq!(shown["text_excerpt"].as_str().unwrap().len(), 262_144);
+
+    // --- 262145 bytes rejected with a typed Validation error ---
+    // 131072 * 'é' (262144 bytes) + "x" (1 byte) = 262145 bytes.
+    let oversize_excerpt = format!("{}x", "\u{e9}".repeat(131_072));
+    assert_eq!(oversize_excerpt.len(), 262_145);
+    let err = store
+        .add_ref(
+            REF_AUDIT,
+            "alpha",
+            "Oversize Note",
+            "v1",
+            None,
+            SHA_OVERSIZE,
+            Some(&oversize_excerpt),
+        )
+        .expect_err("262145 bytes must be rejected");
+    assert!(
+        matches!(err, StoreError::Validation),
+        "oversize excerpt must be typed Validation, got: {err}"
+    );
+
+    // --- the rejection burned no counter value: next alpha key is REF-004 ---
+    let a4 = store
+        .add_ref(
+            REF_AUDIT,
+            "alpha",
+            "After Limit",
+            "v1",
+            None,
+            SHA_TAIL,
+            Some("tail ledger marker"),
+        )
+        .expect("alpha REF-004 insert");
+    assert_eq!(a4.body["data"]["ref_key"], json!("REF-004"));
+
+    // --- same digest in a DIFFERENT project is a distinct reference ---
+    let b1 = store
+        .add_ref(
+            REF_AUDIT,
+            "beta",
+            "Sharedterm Beta Manual",
+            "v1",
+            None,
+            SHA_ALPHA,
+            Some("beta body about quixotic cooking foo notes"),
+        )
+        .expect("beta REF-001 insert with alpha's digest");
+    let d = &b1.body["data"];
+    assert_eq!(d["ref_key"], json!("REF-001"));
+    assert_eq!(d["created"], json!(true));
+    assert_eq!(d["sha256"], json!(SHA_ALPHA));
+    let b1_id = d["id"].as_str().unwrap().to_owned();
+    assert_ne!(b1_id, a1_id, "cross-project digest is a distinct row");
+    let b2 = store
+        .add_ref(
+            REF_AUDIT,
+            "beta",
+            "Beta Plain Page",
+            "v1",
+            None,
+            SHA_BETA2,
+            Some("beta separate page notes"),
+        )
+        .expect("beta REF-002 insert");
+    assert_eq!(b2.body["data"]["ref_key"], json!("REF-002"));
+
+    // --- project-scoped FTS: term in BOTH projects hits only the asked one ---
+    assert_eq!(hits(&store, "alpha", "sharedterm"), ["REF-001"]);
+    assert_eq!(hits(&store, "beta", "sharedterm"), ["REF-001"]);
+    // ... and the REF-001s are the two different documents (titles prove it).
+    assert_eq!(
+        store.show_ref("alpha", "REF-001").unwrap()["title"],
+        json!("Sharedterm Alpha Handbook")
+    );
+    assert_eq!(
+        store.show_ref("beta", "REF-001").unwrap()["title"],
+        json!("Sharedterm Beta Manual")
+    );
+    // Title-only term and excerpt-only term, each scoped.
+    assert_eq!(hits(&store, "alpha", "manual"), Vec::<String>::new());
+    assert_eq!(hits(&store, "beta", "manual"), ["REF-001"]);
+    assert_eq!(hits(&store, "alpha", "quixotic"), ["REF-001"]);
+    assert_eq!(hits(&store, "beta", "quixotic"), ["REF-001"]);
+    assert_eq!(hits(&store, "beta", "gardening"), Vec::<String>::new());
+    assert_eq!(hits(&store, "alpha", "boundary"), ["REF-003"]);
+    assert_eq!(hits(&store, "beta", "boundary"), Vec::<String>::new());
+
+    // --- hostile queries: no panic, no operator/SQL leakage ---
+    // Unbalanced quote: tokens are AND-ed as literal strings (foo AND bar).
+    assert_eq!(hits(&store, "alpha", "foo\"bar"), ["REF-001"]);
+    assert_eq!(hits(&store, "beta", "foo\"bar"), Vec::<String>::new());
+    // Bare operator word searches the literal term "and".
+    assert_eq!(hits(&store, "alpha", "AND"), ["REF-002"]);
+    assert_eq!(hits(&store, "beta", "AND"), Vec::<String>::new());
+    // Injection-shaped input is inert and the table survives.
+    assert_eq!(
+        hits(&store, "alpha", "x\"; DROP TABLE refs; --"),
+        Vec::<String>::new()
+    );
+    assert_eq!(hits(&store, "alpha", "sharedterm"), ["REF-001"]);
+    // A query with no searchable token is a typed Validation.
+    let err = store
+        .list_refs("alpha", Some("\""), 200, None)
+        .expect_err("tokenless query must be rejected");
+    assert!(matches!(err, StoreError::Validation), "got: {err}");
+
+    // --- listing: stable order, excerpts omitted, cursor paging ---
+    let all = store.list_refs("alpha", None, 200, None).unwrap();
+    assert_eq!(ref_keys(&all), ["REF-001", "REF-002", "REF-003", "REF-004"]);
+    assert!(
+        all["data"]["refs"][0].get("text_excerpt").is_none(),
+        "list rows omit excerpts (REST §2)"
+    );
+    assert_eq!(all["meta"]["next_cursor"], json!(null));
+    let page1 = store.list_refs("alpha", Some("ledger"), 2, None).unwrap();
+    assert_eq!(ref_keys(&page1), ["REF-001", "REF-002"]);
+    let cursor = page1["meta"]["next_cursor"].as_str().unwrap().to_owned();
+    let page2 = store
+        .list_refs("alpha", Some("ledger"), 2, Some(&cursor))
+        .unwrap();
+    assert_eq!(ref_keys(&page2), ["REF-003", "REF-004"]);
+    assert_eq!(page2["meta"]["next_cursor"], json!(null));
+    // The cursor is bound to its query: reuse under another q is rejected.
+    let err = store
+        .list_refs("alpha", Some("sharedterm"), 2, Some(&cursor))
+        .expect_err("cursor from another query must be rejected");
+    assert!(matches!(err, StoreError::Validation), "got: {err}");
+    // Beta never sees alpha's paged hits.
+    assert_eq!(hits(&store, "beta", "ledger"), Vec::<String>::new());
+
+    // --- error shapes ---
+    assert!(matches!(
+        store.list_refs("alpha", None, 0, None),
+        Err(StoreError::Validation)
+    ));
+    assert!(matches!(
+        store.list_refs("nosuchproject", None, 200, None),
+        Err(StoreError::NotFound)
+    ));
+    assert!(matches!(
+        store.show_ref("alpha", "REF-000"),
+        Err(StoreError::Validation)
+    ));
+    assert!(matches!(
+        store.show_ref("alpha", "REF-099"),
+        Err(StoreError::NotFound)
+    ));
+    assert!(matches!(
+        store.add_ref(REF_AUDIT, "alpha", "Badect", "v1", None, "XYZ", None),
+        Err(StoreError::Validation)
+    ));
+
+    // --- immutability: triggers reject UPDATE/DELETE; FTS stays consistent ---
+    let raw = Connection::open(&path).unwrap();
+    for sql in [
+        format!("UPDATE refs SET title='x' WHERE id='{a1_id}'"),
+        format!("DELETE FROM refs WHERE id='{a1_id}'"),
+    ] {
+        match raw.execute_batch(&sql) {
+            Ok(()) => panic!("reference mutation must be rejected: {sql}"),
+            Err(e) => assert!(
+                e.to_string().contains("immutable"),
+                "mutation error must say immutable, got: {e}"
+            ),
+        }
+    }
+    assert_eq!(hits(&store, "alpha", "sharedterm"), ["REF-001"]);
+    assert_eq!(
+        store.show_ref("alpha", "REF-001").unwrap()["title"],
+        json!("Sharedterm Alpha Handbook")
+    );
+
+    // --- zero binary storage: every stored column is TEXT, never BLOB ---
+    assert_eq!(
+        scalar_int(
+            &raw,
+            "SELECT count(*) FROM refs WHERE typeof(title)<>'text' \
+             OR typeof(version)<>'text' OR typeof(sha256)<>'text' \
+             OR typeof(created_by)<>'text' \
+             OR (text_excerpt IS NOT NULL AND typeof(text_excerpt)<>'text') \
+             OR (uri IS NOT NULL AND typeof(uri)<>'text')"
+        ),
+        0,
+        "refs store metadata + text excerpt only, never blobs"
+    );
+    assert_eq!(
+        scalar_int(
+            &raw,
+            "SELECT count(*) FROM refs_fts WHERE typeof(title)<>'text' \
+             OR (text_excerpt IS NOT NULL AND typeof(text_excerpt)<>'text')"
+        ),
+        0,
+        "the FTS index holds text only"
+    );
+    // Events: exactly one ref.added per created row (dedup/oversize added none).
+    assert_eq!(
+        scalar_int(
+            &raw,
+            "SELECT count(*) FROM events e JOIN projects p ON p.id=e.project_id \
+             WHERE e.type='ref.added' AND p.slug='alpha'"
+        ),
+        4
+    );
+    assert_eq!(
+        scalar_int(
+            &raw,
+            "SELECT count(*) FROM events e JOIN projects p ON p.id=e.project_id \
+             WHERE e.type='ref.added' AND p.slug='beta'"
+        ),
+        2
+    );
+    assert_eq!(scalar_text(&raw, "PRAGMA quick_check"), "ok");
 }
