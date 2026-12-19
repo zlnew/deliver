@@ -96,7 +96,7 @@ fn ac_dlv_009_schema() {
     // --- open, per-connection PRAGMAs, capabilities, quick_check ---
     let store = Store::open(&path).expect("open fresh db");
     {
-        let writer = store.writer().expect("writer lock");
+        let writer = Store::open(&path).unwrap().into_connection().unwrap();
         assert_pragmas(&writer, "writer");
         let ver = scalar_text(&writer, "SELECT sqlite_version()");
         assert!(
@@ -203,7 +203,7 @@ fn ac_dlv_009_schema() {
     ];
 
     // --- seed a minimal valid chain (FKs + receipt binding satisfied) ---
-    let writer = store.writer().unwrap();
+    let writer = Store::open(&path).unwrap().into_connection().unwrap();
     for name in expected_tables {
         assert!(
             names(
@@ -545,7 +545,7 @@ fn ac_dlv_009_schema() {
     // --- interrupted migration: no partial schema, no bookkeeping row ---
     drop(writer);
     {
-        let mut w = store.writer().unwrap();
+        let mut w = Store::open(&path).unwrap().into_connection().unwrap();
         let err = migrate::apply_migration(
             &mut w,
             2,
@@ -573,7 +573,7 @@ fn ac_dlv_009_schema() {
     // --- repeat / reopen ---
     let store = Store::open(&path).expect("repeat open is idempotent");
     {
-        let w = store.writer().unwrap();
+        let w = Store::open(&path).unwrap().into_connection().unwrap();
         assert_eq!(
             scalar_int(&w, "SELECT count(*) FROM schema_migrations WHERE version=1"),
             1
@@ -589,8 +589,7 @@ fn ac_dlv_009_schema() {
     let dir2 = tempfile::tempdir().unwrap();
     let path2 = dir2.path().join("checksum.db");
     {
-        let s = Store::open(&path2).unwrap();
-        let w = s.writer().unwrap();
+        let w = Store::open(&path2).unwrap().into_connection().unwrap();
         exec_ok(
             &w,
             "UPDATE schema_migrations SET checksum='0000000000000000000000000000000000000000000000000000000000000000' WHERE version=1",
@@ -609,8 +608,7 @@ fn ac_dlv_009_schema() {
     let dir3 = tempfile::tempdir().unwrap();
     let path3 = dir3.path().join("newer.db");
     {
-        let s = Store::open(&path3).unwrap();
-        let w = s.writer().unwrap();
+        let w = Store::open(&path3).unwrap().into_connection().unwrap();
         exec_ok(
             &w,
             "INSERT INTO schema_migrations(version,applied_at,checksum) VALUES(999,'2026-01-01T00:00:00.000Z','abc')",

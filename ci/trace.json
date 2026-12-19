@@ -199,7 +199,7 @@
         { "req": "REQ-DLV-021", "ac": "AC-DLV-021" }
       ],
       "proofs": [
-        { "kind": "DETERMINISTIC", "name": "concurrency::ac_dlv_019_atomic_replay", "status": "planned" }
+        { "kind": "DETERMINISTIC", "name": "concurrency::ac_dlv_019_atomic_replay", "status": "available" }
       ]
     },
     {
