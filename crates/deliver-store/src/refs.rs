@@ -10,7 +10,7 @@
 //! Any future VACUUM must be part of a transactional rebuild (`INSERT INTO
 //! refs_fts(refs_fts) VALUES('rebuild')` inside the same transaction) before
 //! reads are served again (05-data-schema §6.7).
-use crate::{Audit, Request, Response, Store, StoreError as Error};
+use crate::{Audit, Request, Response, Store, StoreError as Error, write::IdTable};
 use deliver_core::{
     canonical::Sha256Hex,
     cursor::{self, Binding, Cursor},
@@ -19,7 +19,6 @@ use deliver_core::{
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 use std::str::FromStr;
-use ulid::Ulid;
 
 const REFS: &str = "/api/v1/projects/{slug}/refs";
 /// 256 KiB of UTF-8 bytes; mirrors the DDL CHECK on `refs.text_excerpt`.
@@ -146,7 +145,7 @@ impl Store {
                     return Ok(data);
                 }
                 let key = w.allocate("REF")?;
-                let id = Ulid::from_parts(w.millis, Ulid::generate().0).to_string();
+                let id = w.next_id(IdTable::Refs)?;
                 w.db.execute(
                     "INSERT INTO refs(id,project_id,ref_key,title,version,uri,sha256,\
                      text_excerpt,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",

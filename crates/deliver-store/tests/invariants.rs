@@ -963,3 +963,74 @@ fn ac_dlv_002_fts_scope() {
     );
     assert_eq!(scalar_text(&raw, "PRAGMA quick_check"), "ok");
 }
+
+#[test]
+fn ac_dlv_002_ref_ids_monotonic() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicI64, Ordering},
+    };
+    use time::OffsetDateTime;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("refs-monotonic.db");
+    const FROZEN_MS: i64 = 1_700_000_000_000;
+    let clock_ms = Arc::new(AtomicI64::new(FROZEN_MS));
+    let frozen = Arc::clone(&clock_ms);
+    let store = Store::open(&path)
+        .expect("open fresh db")
+        .with_clock(move || {
+            OffsetDateTime::UNIX_EPOCH + time::Duration::milliseconds(frozen.load(Ordering::SeqCst))
+        });
+    store
+        .create_project(REF_AUDIT, "alpha", "alpha", None)
+        .unwrap();
+
+    let mut insertion_ids: Vec<String> = Vec::new();
+    let mut expected_keys: Vec<String> = Vec::new();
+    let mut add_one = |i: usize, store: &Store| {
+        let sha = format!("{i:064x}", i = i + 1);
+        let inserted = store
+            .add_ref(
+                REF_AUDIT,
+                "alpha",
+                &format!("Mono {i}"),
+                "v1",
+                None,
+                &sha,
+                Some("monotonic marker term"),
+            )
+            .unwrap_or_else(|e| panic!("ref {i} insert must succeed: {e}"));
+        let data = &inserted.body["data"];
+        assert_eq!(data["created"], json!(true));
+        insertion_ids.push(data["id"].as_str().unwrap().to_owned());
+        expected_keys.push(data["ref_key"].as_str().unwrap().to_owned());
+    };
+    // 30 inserts inside one frozen millisecond.
+    for i in 0..30 {
+        add_one(i, &store);
+    }
+    // One more insert with the clock moved backwards.
+    clock_ms.store(FROZEN_MS - 60_000, Ordering::SeqCst);
+    add_one(30, &store);
+
+    for pair in insertion_ids.windows(2) {
+        assert!(
+            pair[0] < pair[1],
+            "ref ids must be strictly increasing in insertion order, got {insertion_ids:?}"
+        );
+    }
+    let all = store.list_refs("alpha", None, 200, None).unwrap();
+    assert_eq!(
+        ref_keys(&all),
+        expected_keys,
+        "listed order must equal insertion (ref_key) order"
+    );
+    let listed_ids: Vec<String> = all["data"]["refs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["id"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(listed_ids, insertion_ids);
+}
