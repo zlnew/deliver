@@ -5,6 +5,7 @@ pub mod db;
 mod events;
 pub mod migrate;
 mod projects;
+mod refs;
 mod replay;
 mod write;
 

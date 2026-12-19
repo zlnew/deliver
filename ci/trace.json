@@ -215,7 +215,7 @@
         { "req": "REQ-DLV-002", "ac": "AC-DLV-002" }
       ],
       "proofs": [
-        { "kind": "DETERMINISTIC", "name": "invariants::ac_dlv_002_fts_scope", "status": "planned" }
+        { "kind": "DETERMINISTIC", "name": "invariants::ac_dlv_002_fts_scope", "status": "available" }
       ]
     },
     {
