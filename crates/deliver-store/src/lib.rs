@@ -2,6 +2,12 @@
 #![forbid(unsafe_code)]
 
 pub mod db;
+mod events;
 pub mod migrate;
+mod projects;
+mod replay;
+mod write;
+
+pub use write::{Audit, Request, Response, Write};
 
 pub use db::{Store, StoreError};

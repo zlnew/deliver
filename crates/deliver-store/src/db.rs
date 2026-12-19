@@ -2,7 +2,7 @@
 //! checks, one dedicated writer connection, separate read connections.
 //!
 //! All mutations must go through the single writer inside
-//! `BEGIN IMMEDIATE` (see [`Store::transact_immediate`]); no network or
+//! `BEGIN IMMEDIATE` (see [`Store::write`]); no network or
 //! long work may happen while a write lock is held. Readers open their
 //! own blocking read-only connections via [`Store::read_connection`].
 
@@ -10,16 +10,32 @@ use crate::migrate;
 use rusqlite::{OpenFlags, TransactionBehavior};
 
 /// Re-exported so callers/tests can name the connection type returned by
-/// [`Store::writer`] / [`Store::read_connection`] without a direct
+/// [`Store::into_connection`] / [`Store::read_connection`] without a direct
 /// rusqlite dependency edge of their own.
 pub use rusqlite::Connection;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard, TryLockError};
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
     #[error("sqlite: {0}")]
-    Sqlite(#[from] rusqlite::Error),
+    Sqlite(#[source] rusqlite::Error),
+    #[error("writer busy")]
+    Busy,
+    #[error("VALIDATION_ERROR")]
+    Validation,
+    #[error("CONFIRM_REQUIRED")]
+    ConfirmRequired,
+    #[error("NOT_FOUND")]
+    NotFound,
+    #[error("CONFLICT")]
+    Conflict,
+    #[error("project archived")]
+    Archived,
+    #[error("IDEMPOTENCY_CONFLICT")]
+    IdempotencyConflict,
+    #[error("invalid stored value")]
+    InvalidData,
     #[error("writer lock poisoned")]
     LockPoisoned,
     #[error("read connections require a file-backed store")]
@@ -34,6 +50,16 @@ pub enum StoreError {
     NewerVersion { found: i64, known: i64 },
     #[error("unsupported SQLite: {0}")]
     UnsupportedSqlite(String),
+}
+
+impl From<rusqlite::Error> for StoreError {
+    fn from(err: rusqlite::Error) -> Self {
+        use rusqlite::ErrorCode::{DatabaseBusy, DatabaseLocked};
+        match err.sqlite_error_code() {
+            Some(DatabaseBusy | DatabaseLocked) => Self::Busy,
+            _ => Self::Sqlite(err),
+        }
+    }
 }
 
 const WRITER_PRAGMAS: &str = "PRAGMA journal_mode=WAL; \
@@ -57,8 +83,12 @@ fn configure_reader(conn: &Connection) -> Result<(), StoreError> {
     // A read-only connection cannot set journal_mode; the mode is already
     // persisted in the database header (WAL) by the writer. Apply every
     // other per-connection pragma, and assert the journal mode reads wal.
-    if conn.execute_batch(WRITER_PRAGMAS).is_err() {
-        conn.execute_batch(READER_PRAGMAS_NO_JOURNAL)?;
+    conn.execute_batch(READER_PRAGMAS_NO_JOURNAL)?;
+    let mode: String = conn.query_row("PRAGMA journal_mode", [], |r| r.get(0))?;
+    if mode != "wal" {
+        return Err(StoreError::UnsupportedSqlite(format!(
+            "expected WAL, got {mode}"
+        )));
     }
     Ok(())
 }
@@ -112,6 +142,7 @@ fn check_capabilities(conn: &Connection) -> Result<(), StoreError> {
 }
 
 pub struct Store {
+    pub(crate) clock: Box<dyn Fn() -> time::OffsetDateTime + Send + Sync>,
     writer: Mutex<Connection>,
     path: Option<PathBuf>,
 }
@@ -127,6 +158,7 @@ impl Store {
         migrate::apply_migrations(&mut conn)?;
         Ok(Self {
             writer: Mutex::new(conn),
+            clock: Box::new(time::OffsetDateTime::now_utc),
             path: Some(path.as_ref().to_path_buf()),
         })
     }
@@ -139,19 +171,30 @@ impl Store {
         migrate::apply_migrations(&mut conn)?;
         Ok(Self {
             writer: Mutex::new(conn),
+            clock: Box::new(time::OffsetDateTime::now_utc),
             path: None,
         })
     }
 
-    /// Lock the single writer connection. Mutations through it must run
-    /// inside `BEGIN IMMEDIATE`; prefer [`Store::transact_immediate`].
-    pub fn writer(&self) -> Result<MutexGuard<'_, Connection>, StoreError> {
-        self.writer.lock().map_err(|_| StoreError::LockPoisoned)
+    /// Consumes the store for offline schema diagnostics. Never lends a
+    /// live writer to callers that could re-enter it.
+    pub fn into_connection(self) -> Result<Connection, StoreError> {
+        self.writer
+            .into_inner()
+            .map_err(|_| StoreError::LockPoisoned)
+    }
+
+    // No unbounded queue: recursive entry or a concurrent caller fails fast.
+    fn writer(&self) -> Result<MutexGuard<'_, Connection>, StoreError> {
+        self.writer.try_lock().map_err(|err| match err {
+            TryLockError::WouldBlock => StoreError::Busy,
+            TryLockError::Poisoned(_) => StoreError::LockPoisoned,
+        })
     }
 
     /// Run `f` inside one `BEGIN IMMEDIATE` transaction on the writer
     /// connection; commit on success, roll back on error.
-    pub fn transact_immediate<T>(
+    pub(crate) fn transact_immediate<T>(
         &self,
         f: impl FnOnce(&Connection) -> Result<T, StoreError>,
     ) -> Result<T, StoreError> {
@@ -170,6 +213,15 @@ impl Store {
         configure_reader(&conn)?;
         check_capabilities(&conn)?;
         Ok(conn)
+    }
+
+    /// Supply the UTC clock used inside write transactions.
+    pub fn with_clock(
+        mut self,
+        clock: impl Fn() -> time::OffsetDateTime + Send + Sync + 'static,
+    ) -> Self {
+        self.clock = Box::new(clock);
+        self
     }
 
     pub fn path(&self) -> Option<&Path> {
