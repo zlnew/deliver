@@ -1,0 +1,16 @@
+name: Bug report
+description: Report unexpected behavior. For vulnerabilities, follow SECURITY.md instead.
+body:
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Revision and steps to reproduce
+      description: Use synthetic data only. Omit secrets and personal details.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Expected and actual behavior
+    validations:
+      required: true
