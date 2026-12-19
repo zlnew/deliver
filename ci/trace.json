@@ -142,7 +142,7 @@
         { "req": "REQ-DLV-013", "ac": "AC-DLV-013" }
       ],
       "proofs": [
-        { "kind": "DETERMINISTIC", "name": "policy::ac_dlv_011_guard_matrix", "status": "planned" }
+        { "kind": "DETERMINISTIC", "name": "policy::ac_dlv_011_guard_matrix", "status": "available" }
       ]
     },
     {
