@@ -41,7 +41,57 @@ pub struct Write<'a> {
     pub(crate) millis: u64,
 }
 
+/// Closed allowlist of tables whose ULID primary keys are allocated by
+/// [`next_id_for`]. The SQL for each variant is a fixed literal here;
+/// callers can never supply a table name.
+#[derive(Clone, Copy)]
+pub(crate) enum IdTable {
+    Events,
+    Projects,
+    Refs,
+}
+
+impl IdTable {
+    fn max_id_sql(self) -> &'static str {
+        match self {
+            Self::Events => "SELECT max(id) FROM events",
+            Self::Projects => "SELECT max(id) FROM projects",
+            Self::Refs => "SELECT max(id) FROM refs",
+        }
+    }
+}
+
+/// The one monotonic ULID rule, shared by every id-ordered listing:
+/// the candidate `(millis, random)` wins unless the table already holds
+/// a greater-or-equal id, in which case its successor wins. This keeps
+/// ids strictly increasing in insertion order even when several rows
+/// share a millisecond or the clock moves backwards. A successor that
+/// overflows the 128-bit ULID space, or a stored id that is not in
+/// canonical ULID form, is [`Error::InvalidData`].
+fn next_id_for(db: &Connection, millis: u64, table: IdTable) -> Result<String, Error> {
+    let last: Option<String> = db.query_row(table.max_id_sql(), [], |r| r.get(0))?;
+    let candidate = Ulid::from_parts(millis, Ulid::generate().0);
+    let Some(last) = last else {
+        return Ok(candidate.to_string());
+    };
+    let high = Ulid::from_string(&last).map_err(|_| Error::InvalidData)?;
+    if high.to_string() != last {
+        return Err(Error::InvalidData);
+    }
+    // Carry into the timestamp if the 80-bit random part overflows.
+    let successor = high.0.checked_add(1).ok_or(Error::InvalidData)?;
+    Ok(candidate.max(Ulid(successor)).to_string())
+}
+
 impl Write<'_> {
+    /// Allocate the next time-sortable ULID for `table`: never below the
+    /// successor of the table's current maximum id, and never below a
+    /// fresh `(millis, random)` candidate. Callers pass only the closed
+    /// [`IdTable`] allowlist, so no caller-controlled string reaches SQL.
+    pub(crate) fn next_id(&self, table: IdTable) -> Result<String, Error> {
+        next_id_for(self.db, self.millis, table)
+    }
+
     pub fn allocate(&self, prefix: &str) -> Result<String, Error> {
         let n: i64 = self.db.query_row(
             "INSERT INTO project_counters(project_id,prefix,next_val) VALUES(?1,?2,2)
@@ -98,10 +148,7 @@ impl Store {
             let millis = u64::try_from(time.unix_timestamp_nanos() / 1_000_000)
                 .map_err(|_| Error::Validation)?;
             let (project_id, archived) = if create {
-                (
-                    Ulid::from_parts(millis, Ulid::generate().0).to_string(),
-                    false,
-                )
+                (next_id_for(db, millis, IdTable::Projects)?, false)
             } else {
                 db.query_row(
                     "SELECT id, archived_at IS NOT NULL FROM projects WHERE slug=?",

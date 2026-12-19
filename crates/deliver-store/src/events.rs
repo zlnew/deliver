@@ -1,5 +1,5 @@
 //! Append an event and fan out only to matching, enabled project hooks.
-use crate::{StoreError as Error, Write};
+use crate::{StoreError as Error, Write, write::IdTable};
 use rusqlite::params;
 use serde_json::Value;
 use ulid::Ulid;
@@ -36,20 +36,7 @@ const TYPES: &[&str] = &[
 
 impl Write<'_> {
     fn next_event(&self) -> Result<String, Error> {
-        let last: Option<String> = self
-            .db
-            .query_row("SELECT max(id) FROM events", [], |r| r.get(0))?;
-        let candidate = Ulid::from_parts(self.millis, Ulid::generate().0);
-        let Some(last) = last else {
-            return Ok(candidate.to_string());
-        };
-        let high = Ulid::from_string(&last).map_err(|_| Error::InvalidData)?;
-        if high.to_string() != last {
-            return Err(Error::InvalidData);
-        }
-        // Carry into the timestamp if the 80-bit random part overflows.
-        let successor = high.0.checked_add(1).ok_or(Error::InvalidData)?;
-        Ok(candidate.max(Ulid(successor)).to_string())
+        self.next_id(IdTable::Events)
     }
 
     pub fn event(&self, kind: &str, entity: &str, payload: &Value) -> Result<String, Error> {
