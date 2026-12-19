@@ -22,6 +22,9 @@ where
         let v = s.parse::<T>().unwrap();
         assert_eq!(v.to_string(), s);
         assert_eq!(serde_json::to_value(&v).unwrap(), json!(s));
+        let wire = serde_json::to_string(s).unwrap();
+        let decoded: T = serde_json::from_str(&wire).unwrap();
+        assert_eq!(serde_json::to_string(&decoded).unwrap(), wire);
         round_trip(v);
     }
     invalid::<T>("unknown");
@@ -45,7 +48,9 @@ fn ac_dlv_003_valid_shapes() {
     }
     strings::<RefKey>("REF-001");
     strings::<SpecKey>("SPEC-001");
-    strings::<ReqKey>("REQ-001 REQ-0001");
+    strings::<ReqKey>("REQ-001 REQ-999 REQ-1000 REQ-12345");
+    invalid::<ReqKey>("REQ-1");
+    invalid::<ReqKey>("REQ-0001");
     strings::<AcKey>("AC-001");
     strings::<TaskKey>("TASK-001");
     strings::<AttKey>("ATT-001");
@@ -170,6 +175,56 @@ fn ac_dlv_003_valid_shapes() {
         bad[field] = value;
         assert!(serde_json::from_value::<CriterionRule>(bad).is_err());
     }
+}
+
+#[test]
+fn ac_keys_reject_excess_padding() {
+    invalid::<AcKey>("AC-0001");
+}
+
+#[test]
+fn oversized_counters_keep_numeric_order() {
+    let huge = format!("REQ-1{}", "0".repeat(4096));
+    strings::<ReqKey>(&huge);
+    assert!("REQ-9999".parse::<ReqKey>().unwrap() < huge.parse().unwrap());
+}
+
+#[test]
+fn timestamps_reject_leap_seconds() {
+    for date in ["2016-12-31", "2024-02-29", "2024-06-30"] {
+        strings::<Timestamp>(&format!("{date}T23:59:59.000Z"));
+        invalid::<Timestamp>(&format!("{date}T23:59:60.000Z"));
+    }
+}
+
+#[test]
+fn bands_reject_unknown_fields() {
+    assert!(serde_json::from_value::<Band>(json!({"threshold":0.5,"extra":1})).is_err());
+}
+
+#[test]
+fn rules_reject_unknown_fields() {
+    let wire = json!({"kind":"SPEC","rule_json":{},"extra":1});
+    assert!(serde_json::from_value::<CriterionRule>(wire).is_err());
+}
+
+#[test]
+fn rules_default_omitted_objects() {
+    for wire in [
+        json!({"kind":"SPEC"}),
+        json!({"kind":"EVAL","threshold":0.5}),
+    ] {
+        let rule = serde_json::from_value::<CriterionRule>(wire);
+        assert!(rule.as_ref().is_ok_and(|r| r.rule_json().is_empty()));
+        round_trip(rule.unwrap());
+    }
+}
+
+#[test]
+fn threshold_serializes_canonical_zero() {
+    let direct = Threshold::new(-0.0).unwrap();
+    let decoded: Threshold = serde_json::from_str("-0.0").unwrap();
+    assert_eq!([direct.to_string(), decoded.to_string()], ["0.0", "0.0"]);
 }
 
 proptest! {

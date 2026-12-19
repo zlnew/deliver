@@ -10,7 +10,9 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 pub enum TypeError {
     #[error("expected an uppercase 26-character ULID")]
     InvalidId,
-    #[error("expected {0}- followed by at least three digits representing a positive number")]
+    #[error(
+        "expected {0}- followed by a positive decimal padded to width three only when necessary"
+    )]
     InvalidKey(&'static str),
     #[error("expected UTC timestamp with millisecond precision")]
     InvalidTimestamp,
@@ -61,6 +63,8 @@ fn valid_time(s: &str) -> bool {
     let b = s.as_bytes();
     b.len() == 24
         && b[10] == b'T'
+        // Rfc3339 can normalize leap seconds instead of rejecting them.
+        && &b[17..19] != b"60"
         && b[19] == b'.'
         && b[23] == b'Z'
         && OffsetDateTime::parse(s, &Rfc3339).is_ok()
@@ -117,14 +121,10 @@ validated_text!(
     "UTC instant with exactly three fractional digits (schema §2)."
 );
 
-// Preserve input padding for display, not identity. Compare significant
-// digits by length first so counters never overflow a machine integer.
-#[derive(Debug, Clone)]
+// Canonical width makes length-first comparison numeric without integer conversion.
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Counter(String);
 impl Counter {
-    fn significant(&self) -> &str {
-        self.0.trim_start_matches('0')
-    }
     fn parse(s: &str, prefix: &'static str) -> Result<Self, TypeError> {
         let digits = s
             .strip_prefix(prefix)
@@ -132,22 +132,17 @@ impl Counter {
             .ok_or(TypeError::InvalidKey(prefix))?;
         if digits.len() < 3
             || !digits.bytes().all(|b| b.is_ascii_digit())
-            || digits.trim_start_matches('0').is_empty()
+            || digits == "000"
+            || (digits.len() > 3 && digits.starts_with('0'))
         {
             return Err(TypeError::InvalidKey(prefix));
         }
         Ok(Self(digits.into()))
     }
 }
-impl PartialEq for Counter {
-    fn eq(&self, other: &Self) -> bool {
-        self.significant() == other.significant()
-    }
-}
-impl Eq for Counter {}
 impl Ord for Counter {
     fn cmp(&self, other: &Self) -> Ordering {
-        let (a, b) = (self.significant(), other.significant());
+        let (a, b) = (&self.0, &other.0);
         a.len().cmp(&b.len()).then_with(|| a.cmp(b))
     }
 }
@@ -159,7 +154,7 @@ impl PartialOrd for Counter {
 
 macro_rules! key {
     ($name:ident, $prefix:literal) => {
-        #[doc = concat!($prefix, " key ordered by numeric value, ignoring padding (schema §2).")]
+        #[doc = concat!($prefix, " key ordered by numeric value (schema §2).")]
         #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
         pub struct $name(Counter);
 
@@ -309,7 +304,7 @@ impl Threshold {
         if !(0.0..=1.0).contains(&value) {
             return Err(TypeError::InvalidThreshold);
         }
-        Ok(Self(value))
+        Ok(Self(if value == 0.0 { 0.0 } else { value }))
     }
     /// Validated numeric value.
     pub fn value(self) -> f64 {
@@ -351,6 +346,7 @@ impl Band {
     }
 }
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct BandFields {
     threshold: Threshold,
     borderline_min: Option<Threshold>,
@@ -405,10 +401,12 @@ impl CriterionRule {
     }
 }
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RuleFields {
     kind: CriterionKind,
     threshold: Option<Threshold>,
     borderline_min: Option<Threshold>,
+    #[serde(default)]
     rule_json: Map<String, Value>,
 }
 impl TryFrom<RuleFields> for CriterionRule {
