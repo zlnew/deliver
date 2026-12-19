@@ -232,7 +232,7 @@
         { "req": "REQ-DLV-004", "ac": "AC-DLV-004" }
       ],
       "proofs": [
-        { "kind": "DETERMINISTIC", "name": "invariants::ac_dlv_004_remove", "status": "planned" }
+        { "kind": "DETERMINISTIC", "name": "invariants::ac_dlv_004_remove", "status": "available" }
       ]
     },
     {

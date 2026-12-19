@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 pub mod db;
+mod drafts;
 mod events;
 pub mod migrate;
 mod projects;
