@@ -96,6 +96,19 @@ fn ac_dlv_011_guard_matrix() {
     let flag = Action::FlagAmbiguity;
     let evaluate_action = Action::Evaluate { explicit: true };
     let cancel = Action::Cancel { confirmed: true };
+    let submit_receipt = Action::SubmitReceipt {
+        proof: pass(ac(1)),
+        bound_to_current: true,
+    };
+    let resolve_approve = Action::ResolveAttention(ResolveInput {
+        decision: AttentionDecision::Approve,
+        override_flag: None,
+        comment_nonblank: false,
+        confirmed: true,
+        repin_fields_present: false,
+        repin_to_latest_approved: false,
+        repin_ac_keys_valid: false,
+    });
     let ambiguity_effects = vec![
         Effect::SetAmbiguityFlag,
         Effect::OpenOrUpdateAttention {
@@ -122,6 +135,16 @@ fn ac_dlv_011_guard_matrix() {
             invalid(S::Draft, K::Evaluate),
         ),
         (S::Draft, cancel.clone(), accepted(S::Canceled, vec![])),
+        (
+            S::Draft,
+            submit_receipt.clone(),
+            invalid(S::Draft, K::SubmitReceipt),
+        ),
+        (
+            S::Draft,
+            resolve_approve.clone(),
+            invalid(S::Draft, K::ResolveAttention),
+        ),
         // READY
         (S::Ready, ready.clone(), invalid(S::Ready, K::Ready)),
         (S::Ready, dispatch.clone(), accepted(S::Dispatched, vec![])),
@@ -138,6 +161,16 @@ fn ac_dlv_011_guard_matrix() {
             invalid(S::Ready, K::Evaluate),
         ),
         (S::Ready, cancel.clone(), accepted(S::Canceled, vec![])),
+        (
+            S::Ready,
+            submit_receipt.clone(),
+            invalid(S::Ready, K::SubmitReceipt),
+        ),
+        (
+            S::Ready,
+            resolve_approve.clone(),
+            invalid(S::Ready, K::ResolveAttention),
+        ),
         // DISPATCHED (not yet claimed: no artifact / ambiguity endpoint)
         (
             S::Dispatched,
@@ -170,6 +203,16 @@ fn ac_dlv_011_guard_matrix() {
             invalid(S::Dispatched, K::Evaluate),
         ),
         (S::Dispatched, cancel.clone(), accepted(S::Canceled, vec![])),
+        (
+            S::Dispatched,
+            submit_receipt.clone(),
+            invalid(S::Dispatched, K::SubmitReceipt),
+        ),
+        (
+            S::Dispatched,
+            resolve_approve.clone(),
+            invalid(S::Dispatched, K::ResolveAttention),
+        ),
         // IN_PROGRESS
         (
             S::InProgress,
@@ -202,6 +245,16 @@ fn ac_dlv_011_guard_matrix() {
             invalid(S::InProgress, K::Evaluate),
         ),
         (S::InProgress, cancel.clone(), accepted(S::Canceled, vec![])),
+        (
+            S::InProgress,
+            submit_receipt.clone(),
+            invalid(S::InProgress, K::SubmitReceipt),
+        ),
+        (
+            S::InProgress,
+            resolve_approve.clone(),
+            invalid(S::InProgress, K::ResolveAttention),
+        ),
         // SUBMITTED (complete fresh PASS, low risk: explicit evaluate AUTO)
         (S::Submitted, ready.clone(), invalid(S::Submitted, K::Ready)),
         (
@@ -227,6 +280,24 @@ fn ac_dlv_011_guard_matrix() {
             ),
         ),
         (S::Submitted, cancel.clone(), accepted(S::Canceled, vec![])),
+        (
+            S::Submitted,
+            submit_receipt.clone(),
+            accepted(
+                S::Delivered,
+                vec![
+                    Effect::SupersedePreviousReceipt { ac_key: ac(1) },
+                    Effect::IssueGrant {
+                        mode: GrantMode::Auto,
+                    },
+                ],
+            ),
+        ),
+        (
+            S::Submitted,
+            resolve_approve.clone(),
+            invalid(S::Submitted, K::ResolveAttention),
+        ),
         // EVALUATING
         (
             S::Evaluating,
@@ -264,6 +335,24 @@ fn ac_dlv_011_guard_matrix() {
             ),
         ),
         (S::Evaluating, cancel.clone(), accepted(S::Canceled, vec![])),
+        (
+            S::Evaluating,
+            submit_receipt.clone(),
+            accepted(
+                S::Delivered,
+                vec![
+                    Effect::SupersedePreviousReceipt { ac_key: ac(1) },
+                    Effect::IssueGrant {
+                        mode: GrantMode::Auto,
+                    },
+                ],
+            ),
+        ),
+        (
+            S::Evaluating,
+            resolve_approve.clone(),
+            invalid(S::Evaluating, K::ResolveAttention),
+        ),
         // NEEDS_ATTENTION: only cancel (or a resolve) leaves; cancel resolves it.
         (
             S::NeedsAttention,
@@ -305,6 +394,26 @@ fn ac_dlv_011_guard_matrix() {
                 }],
             ),
         ),
+        (
+            S::NeedsAttention,
+            submit_receipt.clone(),
+            invalid(S::NeedsAttention, K::SubmitReceipt),
+        ),
+        (
+            S::NeedsAttention,
+            resolve_approve.clone(),
+            accepted(
+                S::Delivered,
+                vec![
+                    Effect::ResolveOpenAttention {
+                        decision: AttentionDecision::Approve,
+                    },
+                    Effect::IssueGrant {
+                        mode: GrantMode::HumanApproved,
+                    },
+                ],
+            ),
+        ),
     ];
     // Terminal immutability: every action rejected, input unchanged.
     for state in [S::Delivered, S::Rejected, S::Canceled] {
@@ -316,6 +425,8 @@ fn ac_dlv_011_guard_matrix() {
             flag.clone(),
             evaluate_action.clone(),
             cancel.clone(),
+            submit_receipt.clone(),
+            resolve_approve.clone(),
         ] {
             table.push((state, action, terminal(state)));
         }
@@ -324,14 +435,42 @@ fn ac_dlv_011_guard_matrix() {
     for (state, action, expected) in &table {
         let task = snap(*state);
         let before = task.clone();
+        let first = transition(&task, action.clone());
+        assert_eq!(&first, expected, "{state} + {action:?}");
         assert_eq!(
-            &transition(&task, action.clone()),
-            expected,
-            "{state} + {action:?}"
+            first,
+            transition(&task, action.clone()),
+            "deterministic: {state} + {action:?}"
         );
+        if matches!(expected, Decision::Rejected { .. }) {
+            assert!(
+                matches!(first, Decision::Rejected { .. }),
+                "rejected carries no effects: {state} + {action:?}"
+            );
+        }
         assert_eq!(
             task, before,
             "rejected/accepted transition must not mutate input: {state} + {action:?}"
+        );
+    }
+
+    // evaluate is deterministic: same input twice gives the same result.
+    for explicit in [false, true] {
+        let input = eval_input(&snap(S::Submitted));
+        assert_eq!(
+            evaluate(&input, explicit),
+            evaluate(&input, explicit),
+            "evaluate deterministic (auto) explicit={explicit}"
+        );
+        let mut waiting_task = snap(S::Submitted);
+        waiting_task
+            .criteria
+            .push(crit(ac(2), CriterionKind::Deterministic));
+        let waiting_input = eval_input(&waiting_task);
+        assert_eq!(
+            evaluate(&waiting_input, explicit),
+            evaluate(&waiting_input, explicit),
+            "evaluate deterministic (waiting/attention) explicit={explicit}"
         );
     }
 
@@ -799,7 +938,10 @@ fn contradictory_receipts_rejected() {
         validate_receipt(&det, &proof(ac(2), St::Borderline, None, true)),
         Err(contra(&det))
     );
-    assert_eq!(validate_receipt(&human, &pass(ac(4))), Err(contra(&human)));
+    assert_eq!(
+        validate_receipt(&human, &pass(ac(4))),
+        Err(PolicyError::ReceiptForHuman { ac_key: ac(4) })
+    );
 
     // The same contradictions are errors at evaluation time, as are
     // duplicate fresh proofs, unlinked proofs and empty criteria.
@@ -826,4 +968,16 @@ fn contradictory_receipts_rejected() {
         evaluate(&eval_input(&task), true),
         Err(PolicyError::EmptyCriteria)
     );
+
+    // A proof linked to a HUMAN criterion is rejected, never ignored,
+    // deterministically on every evaluation.
+    let mut task = snap(TaskState::Submitted);
+    task.criteria = vec![spec.clone(), human.clone()];
+    task.proofs = vec![pass(ac(1)), pass(ac(4))];
+    for _ in 0..2 {
+        assert_eq!(
+            evaluate(&eval_input(&task), true),
+            Err(PolicyError::ReceiptForHuman { ac_key: ac(4) })
+        );
+    }
 }

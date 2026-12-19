@@ -288,13 +288,22 @@ fn ac_dlv_006_repin_and_drift_guards() {
         transition(&task, Action::ResolveAttention(repin(true, false))),
         rejected(vec![RejectReason::RepinRequiresValidAcKeys])
     );
-    // A repin submitted without its fields fails both repin guards.
+    // A repin submitted without its fields fails all three repin guards.
     assert_eq!(
         transition(&task, Action::ResolveAttention(resolve(D::RepinSpec))),
         rejected(vec![
+            RejectReason::RepinFieldsRequired,
             RejectReason::RepinRequiresLatestApproved,
             RejectReason::RepinRequiresValidAcKeys
         ])
+    );
+    // Repin with latest/valid guards satisfied but fields absent rejects.
+    let mut no_fields = resolve(D::RepinSpec);
+    no_fields.repin_to_latest_approved = true;
+    no_fields.repin_ac_keys_valid = true;
+    assert_eq!(
+        transition(&task, Action::ResolveAttention(no_fields)),
+        rejected(vec![RejectReason::RepinFieldsRequired])
     );
 
     // During drift every other decision except CANCEL is forbidden.

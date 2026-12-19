@@ -71,6 +71,8 @@ pub enum PolicyError {
     DuplicateFreshProof { ac_key: AcKey },
     #[error("proof for unlinked criterion {ac_key}")]
     UnlinkedProof { ac_key: AcKey },
+    #[error("proof for human criterion {ac_key}")]
+    ReceiptForHuman { ac_key: AcKey },
     #[error("receipt status contradicts its score for {ac_key}")]
     ContradictoryReceipt { ac_key: AcKey },
     #[error("receipt score is missing, non-finite or out of range for {ac_key}")]
@@ -105,7 +107,7 @@ pub fn validate_receipt(
 ) -> Result<AttestationStatus, PolicyError> {
     let ac_key = proof.ac_key.clone();
     match criterion.rule.kind() {
-        CriterionKind::Human => Err(PolicyError::ContradictoryReceipt { ac_key }),
+        CriterionKind::Human => Err(PolicyError::ReceiptForHuman { ac_key }),
         CriterionKind::Spec | CriterionKind::Deterministic => {
             if proof.score.is_some() || proof.status == AttestationStatus::Borderline {
                 Err(PolicyError::ContradictoryReceipt { ac_key })
@@ -156,6 +158,19 @@ pub fn evaluate(input: &EvaluationInput, explicit: bool) -> Result<Triage, Polic
     for proof in &input.proofs {
         if !linked.contains(&proof.ac_key) {
             return Err(PolicyError::UnlinkedProof {
+                ac_key: proof.ac_key.clone(),
+            });
+        }
+    }
+    // HUMAN criteria never accept receipts/proofs; reject deterministically
+    // (first such proof in input order) instead of silently ignoring it.
+    for proof in &input.proofs {
+        let is_human = input
+            .criteria
+            .iter()
+            .any(|c| c.ac_key == proof.ac_key && c.rule.kind() == CriterionKind::Human);
+        if is_human {
+            return Err(PolicyError::ReceiptForHuman {
                 ac_key: proof.ac_key.clone(),
             });
         }

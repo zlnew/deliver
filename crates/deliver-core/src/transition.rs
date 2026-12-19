@@ -92,6 +92,7 @@ pub enum RejectReason {
     OverrideCommentRequired,
     OverrideNothingToSeal,
     RepinFieldsOnNonRepin,
+    RepinFieldsRequired,
     RepinRequiresDrift,
     RepinRequiresLatestApproved,
     RepinRequiresValidAcKeys,
@@ -188,6 +189,7 @@ fn map_policy_error(error: PolicyError) -> RejectReason {
         PolicyError::InvalidScore { ac_key } => RejectReason::ReceiptInvalidScore { ac_key },
         PolicyError::DuplicateFreshProof { ac_key } => RejectReason::DuplicateFreshProof { ac_key },
         PolicyError::UnlinkedProof { ac_key } => RejectReason::ReceiptUnlinked { ac_key },
+        PolicyError::ReceiptForHuman { ac_key } => RejectReason::ReceiptForHuman { ac_key },
         PolicyError::EmptyCriteria => RejectReason::EmptyCriteria,
     }
 }
@@ -324,6 +326,9 @@ fn resolve_attention(task: &TaskSnapshot, input: &ResolveInput, action: &Action)
             }
         }
         AttentionDecision::RepinSpec => {
+            if !input.repin_fields_present {
+                reasons.push(RejectReason::RepinFieldsRequired);
+            }
             if !task.drift_flag {
                 reasons.push(RejectReason::RepinRequiresDrift);
             }
