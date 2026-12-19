@@ -3,15 +3,14 @@
 *.db-wal
 *.db-shm
 .env*
-token
+# Credential files only; source files such as token.rs or tokens.css stay trackable.
+token.json
+tokens.json
 .token
 .token.*
-token.*
-tokens.*
 *.token
-*-token.*
-*_token.*
-tokens/
+*-token.json
+*_token.json
 .deliver/
 *.local
 *.local.*
