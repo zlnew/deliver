@@ -196,3 +196,337 @@ proptest! {
         prop_assert_eq!(decode(&encode(&cursor), binding).unwrap(), cursor);
     }
 }
+
+// AC-DLV-014 (REQ-DLV-014): independent grant-chain vectors. The canonical
+// JSON literals below are hand-written in RFC 8785 key order and their
+// SHA-256 digests were produced independently of the code under test, e.g.
+//   printf %s '<literal>' | sha256sum
+// Never recompute these expectations with grant_hash.
+#[test]
+fn ac_dlv_014_chain_vectors() {
+    use deliver_core::{
+        canonical::Sha256Hex,
+        grant::{
+            AttestationBinding, BrokenReason, Grant, grant_canonical_value, grant_hash,
+            verify_through, verify_tip, verify_to_tip,
+        },
+        types::{AttestationId, GrantMode, GrtKey},
+    };
+    use std::str::FromStr;
+
+    fn p<T>(s: &str) -> T
+    where
+        T: FromStr,
+        <T as FromStr>::Err: std::fmt::Debug,
+    {
+        s.parse().unwrap()
+    }
+    fn hash(s: &str) -> Sha256Hex {
+        s.parse().unwrap()
+    }
+    fn binding(att: &str, task: &str, spec: &str, artifact_hash: &str) -> AttestationBinding {
+        AttestationBinding {
+            attestation_id: p(att),
+            task_id: p(task),
+            spec_rev_id: p(spec),
+            artifact_hash: hash(artifact_hash),
+        }
+    }
+    const PROJECT: &str = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    const A64: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const B64: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    const C64: &str = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+    const H1: &str = "b02bc4ad3c4e673a8c2dff4fddb887dcabb30faddffe5c4e7543265c2327eed8";
+    const H2: &str = "79b9509f2f61db497d1e2977df6803fd95c2315f46a0fb31493a4c947956897b";
+    const H3: &str = "5529131054710a2077194982f7f58e6ce2703a7ef985f4b69e363df5ba8b15eb";
+
+    // Hand-written canonical bytes (RFC 8785 sorted keys, nulls included).
+    // Grant 1 input deliberately lists attestation ids unsorted and
+    // duplicated; the canonical array is sorted and unique.
+    const G1_JSON: &str = concat!(
+        "{\"approved_by\":null,\"artifact_hash\":\"",
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "\",\"artifact_uri\":\"artifact.tar.gz\",\"attestation_ids\":[",
+        "\"01ARZ3NDEKTSV4RRFFQ69G5FDV\",\"01ARZ3NDEKTSV4RRFFQ69G5FDW\"],",
+        "\"grant_key\":\"GRT-001\",\"id\":\"01ARZ3NDEKTSV4RRFFQ69G5FAW\",",
+        "\"issued_at\":\"2026-12-19T14:00:00.000Z\",\"mode\":\"AUTO\",",
+        "\"override_reasons_json\":null,\"prev_hash\":\"GENESIS\",",
+        "\"project_id\":\"01ARZ3NDEKTSV4RRFFQ69G5FAV\",",
+        "\"spec_rev_id\":\"01ARZ3NDEKTSV4RRFFQ69G5FCV\",",
+        "\"task_id\":\"01ARZ3NDEKTSV4RRFFQ69G5FBV\"}"
+    );
+    const G2_JSON: &str = concat!(
+        "{\"approved_by\":\"maul\",\"artifact_hash\":\"",
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "\",\"artifact_uri\":\"artifact.tar.gz\",\"attestation_ids\":[",
+        "\"01ARZ3NDEKTSV4RRFFQ69G5FDX\"],\"grant_key\":\"GRT-002\",",
+        "\"id\":\"01ARZ3NDEKTSV4RRFFQ69G5FAX\",",
+        "\"issued_at\":\"2026-12-19T14:00:01.000Z\",\"mode\":\"HUMAN_APPROVED\",",
+        "\"override_reasons_json\":null,",
+        "\"prev_hash\":\"b02bc4ad3c4e673a8c2dff4fddb887dcabb30faddffe5c4e7543265c2327eed8\",",
+        "\"project_id\":\"01ARZ3NDEKTSV4RRFFQ69G5FAV\",",
+        "\"spec_rev_id\":\"01ARZ3NDEKTSV4RRFFQ69G5FCW\",",
+        "\"task_id\":\"01ARZ3NDEKTSV4RRFFQ69G5FBW\"}"
+    );
+    const G3_JSON: &str = concat!(
+        "{\"approved_by\":\"maul\",\"artifact_hash\":\"",
+        "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "\",\"artifact_uri\":\"artifact.tar.gz\",\"attestation_ids\":[",
+        "\"01ARZ3NDEKTSV4RRFFQ69G5FDY\"],\"grant_key\":\"GRT-003\",",
+        "\"id\":\"01ARZ3NDEKTSV4RRFFQ69G5FAY\",",
+        "\"issued_at\":\"2026-12-19T14:00:02.000Z\",\"mode\":\"HUMAN_OVERRIDE\",",
+        "\"override_reasons_json\":[{\"ac_key\":\"AC-001\",\"code\":\"GATE_FAILED\",",
+        "\"detail\":\"gate failed\"}],",
+        "\"prev_hash\":\"79b9509f2f61db497d1e2977df6803fd95c2315f46a0fb31493a4c947956897b\",",
+        "\"project_id\":\"01ARZ3NDEKTSV4RRFFQ69G5FAV\",",
+        "\"spec_rev_id\":\"01ARZ3NDEKTSV4RRFFQ69G5FCX\",",
+        "\"task_id\":\"01ARZ3NDEKTSV4RRFFQ69G5FBX\"}"
+    );
+
+    let g1 = Grant {
+        id: p("01ARZ3NDEKTSV4RRFFQ69G5FAW"),
+        project_id: p(PROJECT),
+        grant_key: p("GRT-001"),
+        task_id: p("01ARZ3NDEKTSV4RRFFQ69G5FBV"),
+        spec_rev_id: p("01ARZ3NDEKTSV4RRFFQ69G5FCV"),
+        artifact_uri: "artifact.tar.gz".into(),
+        artifact_hash: hash(A64),
+        // Unsorted with a duplicate on purpose.
+        attestation_ids: vec![
+            p("01ARZ3NDEKTSV4RRFFQ69G5FDW"),
+            p("01ARZ3NDEKTSV4RRFFQ69G5FDV"),
+            p("01ARZ3NDEKTSV4RRFFQ69G5FDW"),
+        ],
+        mode: GrantMode::Auto,
+        override_reasons: None,
+        approved_by: None,
+        prev_hash: "GENESIS".into(),
+        grant_hash: hash(H1),
+        issued_at: p("2026-12-19T14:00:00.000Z"),
+    };
+    let g2 = Grant {
+        id: p("01ARZ3NDEKTSV4RRFFQ69G5FAX"),
+        project_id: p(PROJECT),
+        grant_key: p("GRT-002"),
+        task_id: p("01ARZ3NDEKTSV4RRFFQ69G5FBW"),
+        spec_rev_id: p("01ARZ3NDEKTSV4RRFFQ69G5FCW"),
+        artifact_uri: "artifact.tar.gz".into(),
+        artifact_hash: hash(B64),
+        attestation_ids: vec![p("01ARZ3NDEKTSV4RRFFQ69G5FDX")],
+        mode: GrantMode::HumanApproved,
+        override_reasons: None,
+        approved_by: Some("maul".into()),
+        prev_hash: H1.into(),
+        grant_hash: hash(H2),
+        issued_at: p("2026-12-19T14:00:01.000Z"),
+    };
+    let g3 = Grant {
+        id: p("01ARZ3NDEKTSV4RRFFQ69G5FAY"),
+        project_id: p(PROJECT),
+        grant_key: p("GRT-003"),
+        task_id: p("01ARZ3NDEKTSV4RRFFQ69G5FBX"),
+        spec_rev_id: p("01ARZ3NDEKTSV4RRFFQ69G5FCX"),
+        artifact_uri: "artifact.tar.gz".into(),
+        artifact_hash: hash(C64),
+        attestation_ids: vec![p("01ARZ3NDEKTSV4RRFFQ69G5FDY")],
+        mode: GrantMode::HumanOverride,
+        override_reasons: Some(serde_json::json!([
+            {"code": "GATE_FAILED", "detail": "gate failed", "ac_key": "AC-001"}
+        ])),
+        approved_by: Some("maul".into()),
+        prev_hash: H2.into(),
+        grant_hash: hash(H3),
+        issued_at: p("2026-12-19T14:00:02.000Z"),
+    };
+
+    // Independent bytes and digests for every mode.
+    for (grant, literal, digest) in [(&g1, G1_JSON, H1), (&g2, G2_JSON, H2), (&g3, G3_JSON, H3)] {
+        assert_eq!(
+            canonicalize(&grant_canonical_value(grant)).unwrap(),
+            literal.as_bytes()
+        );
+        assert_eq!(grant_hash(grant).unwrap().as_str(), digest);
+        assert_eq!(grant.grant_hash.as_str(), digest);
+    }
+
+    let bindings = vec![
+        binding(
+            "01ARZ3NDEKTSV4RRFFQ69G5FDV",
+            "01ARZ3NDEKTSV4RRFFQ69G5FBV",
+            "01ARZ3NDEKTSV4RRFFQ69G5FCV",
+            A64,
+        ),
+        binding(
+            "01ARZ3NDEKTSV4RRFFQ69G5FDW",
+            "01ARZ3NDEKTSV4RRFFQ69G5FBV",
+            "01ARZ3NDEKTSV4RRFFQ69G5FCV",
+            A64,
+        ),
+        binding(
+            "01ARZ3NDEKTSV4RRFFQ69G5FDX",
+            "01ARZ3NDEKTSV4RRFFQ69G5FBW",
+            "01ARZ3NDEKTSV4RRFFQ69G5FCW",
+            B64,
+        ),
+        binding(
+            "01ARZ3NDEKTSV4RRFFQ69G5FDY",
+            "01ARZ3NDEKTSV4RRFFQ69G5FBX",
+            "01ARZ3NDEKTSV4RRFFQ69G5FCX",
+            C64,
+        ),
+    ];
+    let chain = vec![g1.clone(), g2.clone(), g3.clone()];
+
+    // Happy paths: through a requested key, through an explicit counter
+    // tip, and through the tip derived from the chain itself.
+    assert_eq!(
+        verify_through(&chain, &bindings, &p::<GrtKey>("GRT-002"))
+            .unwrap()
+            .verified_count,
+        2
+    );
+    assert_eq!(
+        verify_tip(&chain, &bindings, &p::<GrtKey>("GRT-003"))
+            .unwrap()
+            .verified_count,
+        3
+    );
+    let derived = verify_to_tip(&chain, &bindings).unwrap();
+    assert_eq!(derived.verified_count, 3);
+    assert_eq!(derived.tip, p::<GrtKey>("GRT-003"));
+
+    // Altered proof set: first broken key is the altered grant.
+    let mut altered = chain.clone();
+    altered[1].attestation_ids = vec![p("01ARZ3NDEKTSV4RRFFQ69G5FDV")];
+    let broken = verify_to_tip(&altered, &bindings).unwrap_err();
+    assert_eq!(broken.grant_key, Some(p::<GrtKey>("GRT-002")));
+    assert_eq!(broken.reason, BrokenReason::DigestMismatch);
+
+    // Altered mode.
+    let mut altered = chain.clone();
+    altered[0].mode = GrantMode::HumanApproved;
+    let broken = verify_to_tip(&altered, &bindings).unwrap_err();
+    assert_eq!(broken.grant_key, Some(p::<GrtKey>("GRT-001")));
+    assert_eq!(broken.reason, BrokenReason::DigestMismatch);
+
+    // Altered override reasons.
+    let mut altered = chain.clone();
+    altered[2].override_reasons =
+        Some(serde_json::json!([{"code": "SPEC_DRIFT", "detail": "drift"}]));
+    let broken = verify_to_tip(&altered, &bindings).unwrap_err();
+    assert_eq!(broken.grant_key, Some(p::<GrtKey>("GRT-003")));
+    assert_eq!(broken.reason, BrokenReason::DigestMismatch);
+
+    // Broken previous link.
+    let mut altered = chain.clone();
+    altered[1].prev_hash = "0".repeat(64);
+    let broken = verify_to_tip(&altered, &bindings).unwrap_err();
+    assert_eq!(broken.grant_key, Some(p::<GrtKey>("GRT-002")));
+    assert_eq!(broken.reason, BrokenReason::BrokenPreviousLink);
+
+    // Bad genesis.
+    let mut altered = chain.clone();
+    altered[0].prev_hash = "NOT-GENESIS".into();
+    let broken = verify_to_tip(&altered, &bindings).unwrap_err();
+    assert_eq!(broken.grant_key, Some(p::<GrtKey>("GRT-001")));
+    assert_eq!(broken.reason, BrokenReason::BadGenesis);
+
+    // Missing link (gap): GRT-002 removed.
+    let gapped = vec![g1.clone(), g3.clone()];
+    let broken = verify_tip(&gapped, &bindings, &p::<GrtKey>("GRT-003")).unwrap_err();
+    assert_eq!(broken.grant_key, Some(p::<GrtKey>("GRT-002")));
+    assert_eq!(
+        broken.reason,
+        BrokenReason::MissingLink {
+            expected: p::<GrtKey>("GRT-002")
+        }
+    );
+
+    // Missing tip / requested key absent.
+    let broken = verify_tip(&chain, &bindings, &p::<GrtKey>("GRT-004")).unwrap_err();
+    assert_eq!(broken.grant_key, Some(p::<GrtKey>("GRT-004")));
+    assert_eq!(
+        broken.reason,
+        BrokenReason::MissingTip {
+            tip: Some(p::<GrtKey>("GRT-004"))
+        }
+    );
+    let broken = verify_through(&chain, &bindings, &p::<GrtKey>("GRT-009")).unwrap_err();
+    assert_eq!(broken.grant_key, Some(p::<GrtKey>("GRT-009")));
+    assert_eq!(
+        broken.reason,
+        BrokenReason::RequestedKeyAbsent {
+            key: p::<GrtKey>("GRT-009")
+        }
+    );
+    let broken = verify_to_tip(&[], &bindings).unwrap_err();
+    assert_eq!(broken.grant_key, None);
+    assert_eq!(broken.reason, BrokenReason::MissingTip { tip: None });
+
+    // Proof bindings: wrong task on a bound attestation, then missing.
+    let mut wrong = bindings.clone();
+    wrong[0].task_id = p("01ARZ3NDEKTSV4RRFFQ69G5FBX");
+    let broken = verify_to_tip(&chain, &wrong).unwrap_err();
+    assert_eq!(broken.grant_key, Some(p::<GrtKey>("GRT-001")));
+    assert_eq!(
+        broken.reason,
+        BrokenReason::ProofBindingMismatch {
+            attestation_id: p::<AttestationId>("01ARZ3NDEKTSV4RRFFQ69G5FDV")
+        }
+    );
+    let short: Vec<AttestationBinding> = bindings
+        .iter()
+        .filter(|b| b.attestation_id.to_string() != "01ARZ3NDEKTSV4RRFFQ69G5FDV")
+        .cloned()
+        .collect();
+    let broken = verify_to_tip(&chain, &short).unwrap_err();
+    assert_eq!(broken.grant_key, Some(p::<GrtKey>("GRT-001")));
+    assert_eq!(
+        broken.reason,
+        BrokenReason::ProofBindingMissing {
+            attestation_id: p::<AttestationId>("01ARZ3NDEKTSV4RRFFQ69G5FDV")
+        }
+    );
+
+    // Numeric (never lexical) ordering: GRT-999 -> GRT-1000. Fixtures for
+    // the long chain are sealed with grant_hash; independence of the digest
+    // itself is pinned by the literals above, and a lexical sort would put
+    // GRT-1000 before GRT-999 and break the link.
+    fn numbered(n: usize) -> String {
+        format!("01ARZ3NDEK{:016}", n)
+    }
+    let mut long_chain: Vec<Grant> = Vec::new();
+    let mut long_bindings: Vec<AttestationBinding> = Vec::new();
+    let mut prev = "GENESIS".to_string();
+    for i in 1..=1000usize {
+        let artifact = format!("{:064x}", i);
+        let mut grant = Grant {
+            id: p(&numbered(100_000 + i)),
+            project_id: p(PROJECT),
+            grant_key: p(&format!("GRT-{i:03}")),
+            task_id: p(&numbered(200_000 + i)),
+            spec_rev_id: p(&numbered(300_000 + i)),
+            artifact_uri: "artifact.tar.gz".into(),
+            artifact_hash: hash(&artifact),
+            attestation_ids: vec![p(&numbered(400_000 + i))],
+            mode: GrantMode::Auto,
+            override_reasons: None,
+            approved_by: None,
+            prev_hash: prev.clone(),
+            grant_hash: hash(&"0".repeat(64)),
+            issued_at: p("2026-12-19T14:00:00.000Z"),
+        };
+        grant.grant_hash = grant_hash(&grant).unwrap();
+        prev = grant.grant_hash.to_string();
+        long_bindings.push(AttestationBinding {
+            attestation_id: grant.attestation_ids[0].clone(),
+            task_id: grant.task_id.clone(),
+            spec_rev_id: grant.spec_rev_id.clone(),
+            artifact_hash: grant.artifact_hash.clone(),
+        });
+        long_chain.push(grant);
+    }
+    let verified = verify_tip(&long_chain, &long_bindings, &p::<GrtKey>("GRT-1000")).unwrap();
+    assert_eq!(verified.verified_count, 1000);
+    assert_eq!(verified.tip, p::<GrtKey>("GRT-1000"));
+}

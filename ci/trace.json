@@ -158,7 +158,7 @@
         { "req": "REQ-DLV-014", "ac": "AC-DLV-014" }
       ],
       "proofs": [
-        { "kind": "DETERMINISTIC", "name": "canonical::ac_dlv_014_chain_vectors", "status": "planned" }
+        { "kind": "DETERMINISTIC", "name": "canonical::ac_dlv_014_chain_vectors", "status": "available" }
       ]
     },
     {
