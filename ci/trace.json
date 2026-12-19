@@ -101,7 +101,7 @@
         { "req": "REQ-DLV-007", "ac": "AC-DLV-007" }
       ],
       "proofs": [
-        { "kind": "DETERMINISTIC", "name": "types::ac_dlv_003_valid_shapes", "status": "planned" }
+        { "kind": "DETERMINISTIC", "name": "types::ac_dlv_003_valid_shapes", "status": "available" }
       ]
     },
     {
