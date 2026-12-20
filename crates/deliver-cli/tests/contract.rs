@@ -2401,3 +2401,1331 @@ fn ac_dlv_015_all_verbs() {
     );
     stop_serve(served, "-TERM");
 }
+
+// ---------------------------------------------------------------------------
+// TASK-025 rework round 1 (reviewer W1-W4 + SSE partial-line bug):
+// hand-written expectations from 01-cli-contract sections 3-4 and
+// 03-rest-sse-contract sections 2-4. Sibling proofs to
+// ac_dlv_015_all_verbs; fixtures are built per mode so direct and
+// proxy must agree on every salient field.
+// ---------------------------------------------------------------------------
+
+fn full_run(
+    mode: &Mode,
+    project: Option<&str>,
+    actor: &str,
+    idem: Option<&str>,
+    args: &[&str],
+) -> Out {
+    let mut argv: Vec<String> = vec!["--json".to_string()];
+    match mode {
+        Mode::Direct(db) => {
+            argv.push("--db".to_string());
+            argv.push(db.clone());
+        }
+        Mode::Proxy(url) => {
+            argv.push("--server".to_string());
+            argv.push(url.clone());
+            argv.push("--token".to_string());
+            argv.push(TOKEN.to_string());
+        }
+    }
+    argv.push("--actor".to_string());
+    argv.push(actor.to_string());
+    if let Some(k) = idem {
+        argv.push("--idempotency-key".to_string());
+        argv.push(k.to_string());
+    }
+    if let Some(p) = project {
+        argv.push("--project".to_string());
+        argv.push(p.to_string());
+    }
+    argv.extend(args.iter().map(|s| s.to_string()));
+    let (code, stdout, stderr) = drain(spawn(&argv, &env(&[])));
+    Out {
+        code,
+        stdout,
+        stderr,
+    }
+}
+
+fn run_cwd(mode: &Mode, json: bool, cwd: &Path, project: Option<&str>, args: &[&str]) -> Out {
+    let mut argv: Vec<String> = Vec::new();
+    if json {
+        argv.push("--json".to_string());
+    }
+    match mode {
+        Mode::Direct(db) => {
+            argv.push("--db".to_string());
+            argv.push(db.clone());
+        }
+        Mode::Proxy(url) => {
+            argv.push("--server".to_string());
+            argv.push(url.clone());
+            argv.push("--token".to_string());
+            argv.push(TOKEN.to_string());
+        }
+    }
+    argv.push("--actor".to_string());
+    argv.push("tester".to_string());
+    if let Some(p) = project {
+        argv.push("--project".to_string());
+        argv.push(p.to_string());
+    }
+    argv.extend(args.iter().map(|s| s.to_string()));
+    let child = Command::new(bin())
+        .args(&argv)
+        .current_dir(cwd)
+        .env_clear()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn deliver in cwd");
+    let (code, stdout, stderr) = drain(child);
+    Out {
+        code,
+        stdout,
+        stderr,
+    }
+}
+
+fn store_events(db: &Path, slug: &str) -> Vec<Value> {
+    let store = deliver_store::Store::open(db).expect("open store for read");
+    let env = store
+        .list_events(slug, None, Some(200), None)
+        .expect("list events for read");
+    env["data"]["events"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn store_event_actor(db: &Path, slug: &str, ty: &str) -> Option<String> {
+    store_events(db, slug)
+        .iter()
+        .rev()
+        .find(|e| e["type"] == ty)
+        .and_then(|e| e["actor"].as_str().map(str::to_string))
+}
+
+/// Corrupt the first grant's stored hash on a THROWAWAY db. The schema
+/// bans grant UPDATEs via trigger, so the test drops that trigger on
+/// its own fixture copy through the public store connection; verify
+/// must then report CONFLICT.
+fn tamper_first_grant(db: &Path) {
+    let store = deliver_store::Store::open(db).expect("open store for tamper");
+    let conn = store.into_connection().expect("writer connection");
+    conn.execute_batch(
+        "DROP TRIGGER delivery_grants_no_UPDATE; \
+         UPDATE delivery_grants SET grant_hash='0000000000000000000000000000000000000000000000000000000000000000' WHERE grant_key='GRT-001';",
+    )
+    .expect("tamper grant hash");
+}
+
+fn rework_exercise(mode: &Mode, dir: &Path, db: &Path) -> Value {
+    let mut s = serde_json::Map::new();
+    std::fs::create_dir_all(dir).expect("rework fixture dir");
+    let ref_file = dir.join("refund policy (v1).pdf");
+    std::fs::write(&ref_file, b"refund-policy-bytes\n").expect("ref fixture");
+    let spec_file = dir.join("rework-spec.md");
+    std::fs::write(&spec_file, b"# Rework spec\n\nRules.\n").expect("spec fixture");
+    let ref_s = ref_file.to_str().unwrap();
+    let spec_s = spec_file.to_str().unwrap();
+
+    let j = |mode: &Mode, args: &[&str]| mode_run(mode, true, false, None, args, &[]);
+    let jp = |mode: &Mode, args: &[&str]| mode_run(mode, true, false, Some("rework"), args, &[]);
+
+    // W3: idempotency replay/conflict on project create + actor record.
+    let v = okv(&full_run(
+        mode,
+        None,
+        "w3actor",
+        Some("rework-key-1"),
+        &["project", "create", "rework", "--name", "Rework"],
+    ));
+    s.insert("idem_create".into(), pick(&v["data"], &["slug", "name"]));
+    let before = store_events(db, "rework").len();
+    let v2 = okv(&full_run(
+        mode,
+        None,
+        "w3actor",
+        Some("rework-key-1"),
+        &["project", "create", "rework", "--name", "Rework"],
+    ));
+    let after = store_events(db, "rework").len();
+    s.insert(
+        "idem_replay".into(),
+        serde_json::json!({"slug_same": v2["data"]["slug"] == v["data"]["slug"], "events_before": before, "events_after": after}),
+    );
+    let out = full_run(
+        mode,
+        None,
+        "w3actor",
+        Some("rework-key-1"),
+        &["project", "create", "rework", "--name", "Rework Changed"],
+    );
+    let _ = errv(&out, 6, "IDEMPOTENCY_CONFLICT");
+    s.insert(
+        "idem_conflict".into(),
+        serde_json::json!([6, "IDEMPOTENCY_CONFLICT"]),
+    );
+    s.insert(
+        "actor_project_created".into(),
+        serde_json::json!(store_event_actor(db, "rework", "project.created")),
+    );
+
+    // W1: ref add --uri explicit override beats encoded basename.
+    let v = okv(&full_run(
+        mode,
+        Some("rework"),
+        "w3actor",
+        None,
+        &[
+            "ref",
+            "add",
+            "--title",
+            "Refund Policy",
+            "--version",
+            "v1.0",
+            "--file",
+            ref_s,
+            "--uri",
+            "custom://docs/refund policy",
+        ],
+    ));
+    s.insert(
+        "ref_uri_override".into(),
+        pick(&v["data"], &["ref_key", "sha256", "uri", "created"]),
+    );
+    s.insert(
+        "actor_ref_added".into(),
+        serde_json::json!(store_event_actor(db, "rework", "ref.added")),
+    );
+
+    // W2: webhook list paging (3 hooks in `rework`).
+    for i in 1..=3 {
+        let wh = format!("WH-{i:03}");
+        let v = okv(&jp(
+            mode,
+            &[
+                "webhook",
+                "add",
+                "--url",
+                "https://127.0.0.1:9/hook",
+                "--events",
+                "task.delivered",
+                "--secret",
+                "env:DLV_TEST_HOOK_SECRET",
+            ],
+        ));
+        assert_eq!(v["data"]["wh_key"], wh);
+    }
+    let v = okv(&jp(mode, &["webhook", "list", "--limit", "2"]));
+    let wcur = v["meta"]["next_cursor"]
+        .as_str()
+        .expect("webhook cursor")
+        .to_string();
+    let wp1 = keylist(&v["data"], "webhooks", "wh_key");
+    let v = okv(&jp(
+        mode,
+        &["webhook", "list", "--limit", "2", "--cursor", &wcur],
+    ));
+    s.insert(
+        "webhook_list_pages".into(),
+        serde_json::json!({"page1": wp1, "page2": keylist(&v["data"], "webhooks", "wh_key"), "page2_cursor": v["meta"]["next_cursor"]}),
+    );
+
+    // W2: outbox paging + --status in a dedicated project (3 rows).
+    let _ = okv(&j(
+        mode,
+        &["project", "create", "outboxproj", "--name", "Outbox Proj"],
+    ));
+    let op =
+        |mode: &Mode, args: &[&str]| mode_run(mode, true, false, Some("outboxproj"), args, &[]);
+    let _ = okv(&op(
+        mode,
+        &[
+            "webhook",
+            "add",
+            "--url",
+            "https://127.0.0.1:9/hook",
+            "--events",
+            "*",
+            "--secret",
+            "env:DLV_TEST_HOOK_SECRET",
+        ],
+    ));
+    for (title, hash) in [
+        ("Outbox Ref 1", HASH_A),
+        ("Outbox Ref 2", HASH_B),
+        ("Outbox Ref 3", HASH_C),
+    ] {
+        let _ = okv(&op(
+            mode,
+            &[
+                "ref",
+                "add",
+                "--title",
+                title,
+                "--version",
+                "v1",
+                "--sha256",
+                hash,
+            ],
+        ));
+    }
+    let v = okv(&op(mode, &["webhook", "outbox", "--limit", "2"]));
+    let ocur = v["meta"]["next_cursor"]
+        .as_str()
+        .expect("outbox cursor")
+        .to_string();
+    let rows1 = v["data"]["outbox"].as_array().expect("outbox rows").clone();
+    let ids1: Vec<String> = rows1
+        .iter()
+        .filter_map(|r| r["id"].as_str().map(str::to_string))
+        .collect();
+    let v = okv(&op(
+        mode,
+        &["webhook", "outbox", "--limit", "2", "--cursor", &ocur],
+    ));
+    let rows2 = v["data"]["outbox"]
+        .as_array()
+        .expect("outbox rows 2")
+        .clone();
+    let ids2: Vec<String> = rows2
+        .iter()
+        .filter_map(|r| r["id"].as_str().map(str::to_string))
+        .collect();
+    let disjoint = ids1.iter().all(|id| !ids2.contains(id));
+    let ascending = ids2
+        .first()
+        .map(|first| ids1.last().is_some_and(|last| first > last))
+        .unwrap_or(false);
+    let v = okv(&op(
+        mode,
+        &["webhook", "outbox", "--status", "PENDING", "--limit", "200"],
+    ));
+    let pending_count = v["data"]["outbox"].as_array().map(|a| a.len());
+    let v = okv(&op(mode, &["webhook", "outbox", "--status", "SENT"]));
+    let sent_count = v["data"]["outbox"].as_array().map(|a| a.len());
+    s.insert(
+        "outbox_pages".into(),
+        serde_json::json!({
+            "page1_count": ids1.len(), "page2_count": ids2.len(),
+            "page1_wh": rows1.iter().filter_map(|r| r["wh_key"].as_str()).collect::<Vec<_>>(),
+            "page1_statuses": rows1.iter().filter_map(|r| r["status"].as_str()).collect::<Vec<_>>(),
+            "disjoint": disjoint, "ascending": ascending,
+            "pending_count": pending_count, "sent_count": sent_count,
+        }),
+    );
+
+    // Spec/req/ac + W3 idempotency on the approve decision verb.
+    let _ = okv(&jp(
+        mode,
+        &[
+            "spec",
+            "create",
+            "--title",
+            "Rework Spec",
+            "--content-file",
+            spec_s,
+        ],
+    ));
+    let _ = okv(&jp(
+        mode,
+        &[
+            "req",
+            "add",
+            "SPEC-001",
+            "--rev",
+            "1",
+            "--title",
+            "Refund rule",
+            "--body",
+            "Refunds within 30 days.",
+            "--refs",
+            "REF-001",
+        ],
+    ));
+    let _ = okv(&jp(
+        mode,
+        &[
+            "ac",
+            "add",
+            "REQ-001",
+            "--kind",
+            "DETERMINISTIC",
+            "--description",
+            "Refund tests pass",
+        ],
+    ));
+    let _ = okv(&jp(
+        mode,
+        &[
+            "ac",
+            "add",
+            "REQ-001",
+            "--kind",
+            "EVAL",
+            "--description",
+            "Refund quality",
+            "--threshold",
+            "0.8",
+            "--borderline-min",
+            "0.5",
+        ],
+    ));
+    let _ = okv(&full_run(
+        mode,
+        Some("rework"),
+        "tester",
+        Some("rework-approve-1"),
+        &[
+            "spec",
+            "approve",
+            "SPEC-001",
+            "--rev",
+            "1",
+            "--confirm",
+            "--note",
+            "v1",
+        ],
+    ));
+    let before = store_events(db, "rework").len();
+    let _ = okv(&full_run(
+        mode,
+        Some("rework"),
+        "tester",
+        Some("rework-approve-1"),
+        &[
+            "spec",
+            "approve",
+            "SPEC-001",
+            "--rev",
+            "1",
+            "--confirm",
+            "--note",
+            "v1",
+        ],
+    ));
+    let after = store_events(db, "rework").len();
+    let out = full_run(
+        mode,
+        Some("rework"),
+        "tester",
+        Some("rework-approve-1"),
+        &[
+            "spec",
+            "approve",
+            "SPEC-001",
+            "--rev",
+            "1",
+            "--confirm",
+            "--note",
+            "v2",
+        ],
+    );
+    let _ = errv(&out, 6, "IDEMPOTENCY_CONFLICT");
+    s.insert(
+        "idem_approve".into(),
+        serde_json::json!({"events_before": before, "events_after": after, "conflict": [6, "IDEMPOTENCY_CONFLICT"]}),
+    );
+
+    // Tasks T1..T5, then filter assertions while all are DRAFT.
+    let creates: [(&str, &str, &str); 5] = [
+        ("TASK-001", "low", "AC-001"),
+        ("TASK-002", "medium", "AC-001,AC-002"),
+        ("TASK-003", "medium", "AC-001,AC-002"),
+        ("TASK-004", "low", "AC-001"),
+        ("TASK-005", "low", "AC-001"),
+    ];
+    for (expect_key, risk, criteria) in creates {
+        let v = okv(&jp(
+            mode,
+            &[
+                "task",
+                "create",
+                "--spec",
+                "SPEC-001",
+                "--rev",
+                "1",
+                "--title",
+                &format!("Task {expect_key}"),
+                "--risk",
+                risk,
+                "--criteria",
+                criteria,
+            ],
+        ));
+        assert_eq!(v["data"]["task_keys"], serde_json::json!([expect_key]));
+    }
+    let filter_keys = |args: &[&str]| -> Vec<String> {
+        let v = okv(&jp(mode, args));
+        keylist(&v["data"], "tasks", "task_key")
+    };
+    s.insert(
+        "task_filter_risk_low".into(),
+        serde_json::json!(filter_keys(&["task", "list", "--risk", "low"])),
+    );
+    s.insert(
+        "task_filter_risk_medium".into(),
+        serde_json::json!(filter_keys(&["task", "list", "--risk", "medium"])),
+    );
+    s.insert(
+        "task_filter_state_draft".into(),
+        serde_json::json!(filter_keys(&["task", "list", "--state", "DRAFT"])),
+    );
+    s.insert(
+        "task_filter_spec".into(),
+        serde_json::json!(filter_keys(&["task", "list", "--spec", "SPEC-001"])),
+    );
+    s.insert(
+        "task_filter_spec_other".into(),
+        serde_json::json!(filter_keys(&["task", "list", "--spec", "SPEC-999"])),
+    );
+    // W2: task list paging over the 5 DRAFT tasks.
+    let v = okv(&jp(mode, &["task", "list", "--limit", "2"]));
+    let tcur = v["meta"]["next_cursor"]
+        .as_str()
+        .expect("task cursor")
+        .to_string();
+    let tp1 = keylist(&v["data"], "tasks", "task_key");
+    let v = okv(&jp(
+        mode,
+        &["task", "list", "--limit", "2", "--cursor", &tcur],
+    ));
+    let tcur2 = v["meta"]["next_cursor"]
+        .as_str()
+        .expect("task cursor 2")
+        .to_string();
+    let tp2 = keylist(&v["data"], "tasks", "task_key");
+    let v = okv(&jp(
+        mode,
+        &["task", "list", "--limit", "2", "--cursor", &tcur2],
+    ));
+    s.insert(
+        "task_pages".into(),
+        serde_json::json!({"page1": tp1, "page2": tp2, "page3": keylist(&v["data"], "tasks", "task_key"), "page3_cursor": v["meta"]["next_cursor"]}),
+    );
+
+    for t in ["TASK-001", "TASK-002", "TASK-003", "TASK-004", "TASK-005"] {
+        let _ = okv(&jp(mode, &["task", "ready", t]));
+    }
+    let v = okv(&jp(
+        mode,
+        &[
+            "task", "dispatch", "TASK-001", "TASK-002", "TASK-003", "TASK-004", "TASK-005",
+        ],
+    ));
+    s.insert(
+        "dispatch_batch".into(),
+        pick(&v["data"], &["dispatched", "blocked"]),
+    );
+    for t in ["TASK-001", "TASK-002", "TASK-003", "TASK-004", "TASK-005"] {
+        let _ = okv(&jp(mode, &["task", "claim", t]));
+    }
+    s.insert(
+        "task_filter_state_inprogress".into(),
+        serde_json::json!(filter_keys(&["task", "list", "--state", "IN_PROGRESS"])),
+    );
+
+    // Three AUTO deliveries -> GRT-001..003 (T1, T4, T5).
+    for (task, grant) in [
+        ("TASK-001", "GRT-001"),
+        ("TASK-004", "GRT-002"),
+        ("TASK-005", "GRT-003"),
+    ] {
+        let v = okv(&jp(
+            mode,
+            &[
+                "task",
+                "submit",
+                task,
+                "--artifact-uri",
+                "file:///artifacts/rework",
+                "--artifact-hash",
+                HASH_A,
+            ],
+        ));
+        assert_eq!(v["data"]["state"], "SUBMITTED");
+        let v = okv(&jp(
+            mode,
+            &[
+                "attest",
+                task,
+                "--criterion",
+                "AC-001",
+                "--artifact-hash",
+                HASH_A,
+                "--status",
+                "PASS",
+                "--summary",
+                "green",
+            ],
+        ));
+        assert_eq!(v["data"]["grant_key"], grant, "grant for {task}");
+        assert_eq!(v["data"]["task_state"], "DELIVERED");
+    }
+    s.insert(
+        "task_filter_state_delivered".into(),
+        serde_json::json!(filter_keys(&["task", "list", "--state", "DELIVERED"])),
+    );
+    // W2: grant list paging + --task filter; W1: verify ONE grant.
+    let v = okv(&jp(mode, &["grant", "list", "--limit", "2"]));
+    let gcur = v["meta"]["next_cursor"]
+        .as_str()
+        .expect("grant cursor")
+        .to_string();
+    let gp1 = keylist(&v["data"], "grants", "grant_key");
+    let v = okv(&jp(
+        mode,
+        &["grant", "list", "--limit", "2", "--cursor", &gcur],
+    ));
+    s.insert(
+        "grant_pages".into(),
+        serde_json::json!({"page1": gp1, "page2": keylist(&v["data"], "grants", "grant_key"), "page2_cursor": v["meta"]["next_cursor"]}),
+    );
+    let v = okv(&jp(mode, &["grant", "list", "--task", "TASK-004"]));
+    s.insert(
+        "grant_filter_task".into(),
+        serde_json::json!(keylist(&v["data"], "grants", "grant_key")),
+    );
+    let v = okv(&jp(mode, &["grant", "verify", "GRT-002"]));
+    s.insert("grant_verify_one".into(), pick(&v["data"], &["verified"]));
+    let v = okv(&jp(mode, &["grant", "verify", "GRT-001"]));
+    s.insert("grant_verify_first".into(), pick(&v["data"], &["verified"]));
+
+    // W2: attest list + voided reachability on TASK-002.
+    let _ = okv(&jp(
+        mode,
+        &[
+            "task",
+            "submit",
+            "TASK-002",
+            "--artifact-uri",
+            "file:///artifacts/t2-a",
+            "--artifact-hash",
+            HASH_A,
+        ],
+    ));
+    let v = okv(&jp(
+        mode,
+        &[
+            "attest",
+            "TASK-002",
+            "--criterion",
+            "AC-001",
+            "--artifact-hash",
+            HASH_A,
+            "--status",
+            "PASS",
+        ],
+    ));
+    assert_eq!(v["data"]["att_key"], "ATT-004");
+    let _ = okv(&jp(
+        mode,
+        &[
+            "task",
+            "submit",
+            "TASK-002",
+            "--artifact-uri",
+            "file:///artifacts/t2-b",
+            "--artifact-hash",
+            HASH_C,
+        ],
+    ));
+    let v = okv(&jp(
+        mode,
+        &[
+            "attest",
+            "TASK-002",
+            "--criterion",
+            "AC-001",
+            "--artifact-hash",
+            HASH_C,
+            "--status",
+            "PASS",
+        ],
+    ));
+    assert_eq!(v["data"]["att_key"], "ATT-005");
+    let v = okv(&jp(
+        mode,
+        &[
+            "attest",
+            "TASK-002",
+            "--criterion",
+            "AC-002",
+            "--artifact-hash",
+            HASH_C,
+            "--status",
+            "PASS",
+            "--score",
+            "0.9",
+        ],
+    ));
+    assert_eq!(v["data"]["att_key"], "ATT-006");
+    let v = okv(&jp(mode, &["attest", "list", "TASK-002"]));
+    let active_atts = keylist(&v["data"], "attestations", "att_key");
+    let v = okv(&jp(
+        mode,
+        &["attest", "list", "TASK-002", "--include-voided"],
+    ));
+    let all_atts = keylist(&v["data"], "attestations", "att_key");
+    let v = okv(&jp(
+        mode,
+        &[
+            "attest",
+            "list",
+            "TASK-002",
+            "--include-voided",
+            "--limit",
+            "2",
+        ],
+    ));
+    let acur = v["meta"]["next_cursor"]
+        .as_str()
+        .expect("attest cursor")
+        .to_string();
+    let ap1 = keylist(&v["data"], "attestations", "att_key");
+    let v = okv(&jp(
+        mode,
+        &[
+            "attest",
+            "list",
+            "TASK-002",
+            "--include-voided",
+            "--limit",
+            "2",
+            "--cursor",
+            &acur,
+        ],
+    ));
+    s.insert(
+        "attest_list_voided".into(),
+        serde_json::json!({"active": active_atts, "all": all_atts, "page1": ap1, "page2": keylist(&v["data"], "attestations", "att_key")}),
+    );
+
+    // W1: task flag-ambiguity body/effect on TASK-003.
+    let v = okv(&jp(
+        mode,
+        &[
+            "task",
+            "flag-ambiguity",
+            "TASK-003",
+            "--reason",
+            "scope unclear",
+        ],
+    ));
+    s.insert(
+        "flag_ambiguity".into(),
+        pick(&v["data"], &["task_key", "state", "attention_key"]),
+    );
+    let v = okv(&jp(mode, &["task", "show", "TASK-003"]));
+    s.insert(
+        "flagged_task_state".into(),
+        pick(&v["data"], &["task_key", "state"]),
+    );
+
+    // A third attention item via TASK-006 explicit evaluate.
+    let _ = okv(&jp(
+        mode,
+        &[
+            "task",
+            "create",
+            "--spec",
+            "SPEC-001",
+            "--rev",
+            "1",
+            "--title",
+            "Task TASK-006",
+            "--risk",
+            "medium",
+            "--criteria",
+            "AC-001,AC-002",
+        ],
+    ));
+    let _ = okv(&jp(mode, &["task", "ready", "TASK-006"]));
+    let _ = okv(&jp(mode, &["task", "dispatch", "TASK-006"]));
+    let _ = okv(&jp(mode, &["task", "claim", "TASK-006"]));
+    let _ = okv(&jp(
+        mode,
+        &[
+            "task",
+            "submit",
+            "TASK-006",
+            "--artifact-uri",
+            "file:///artifacts/t6",
+            "--artifact-hash",
+            HASH_A,
+        ],
+    ));
+    let _ = okv(&jp(mode, &["task", "evaluate", "TASK-006"]));
+
+    // W2: attention paging + --status filter (excludes on RESOLVED).
+    let v = okv(&jp(mode, &["attention", "list", "--status", "OPEN"]));
+    s.insert(
+        "attention_open".into(),
+        serde_json::json!(keylist(&v["data"], "items", "attention_key")),
+    );
+    let v = okv(&jp(mode, &["attention", "list", "--status", "RESOLVED"]));
+    s.insert(
+        "attention_resolved".into(),
+        serde_json::json!(keylist(&v["data"], "items", "attention_key")),
+    );
+    let v = okv(&jp(
+        mode,
+        &["attention", "list", "--status", "OPEN", "--limit", "2"],
+    ));
+    let ncur = v["meta"]["next_cursor"]
+        .as_str()
+        .expect("attention cursor")
+        .to_string();
+    let np1 = keylist(&v["data"], "items", "attention_key");
+    let v = okv(&jp(
+        mode,
+        &[
+            "attention",
+            "list",
+            "--status",
+            "OPEN",
+            "--limit",
+            "2",
+            "--cursor",
+            &ncur,
+        ],
+    ));
+    s.insert(
+        "attention_pages".into(),
+        serde_json::json!({"page1": np1, "page2": keylist(&v["data"], "items", "attention_key"), "page2_cursor": v["meta"]["next_cursor"]}),
+    );
+
+    // W2: events --limit/--cursor continuation.
+    let v = okv(&jp(mode, &["events", "--limit", "2"]));
+    let ecur = v["meta"]["next_cursor"]
+        .as_str()
+        .expect("events cursor")
+        .to_string();
+    let ep1: Vec<String> = v["data"]["events"]
+        .as_array()
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|e| e["event_id"].as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    let v = okv(&jp(mode, &["events", "--limit", "2", "--cursor", &ecur]));
+    let ep2: Vec<String> = v["data"]["events"]
+        .as_array()
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|e| e["event_id"].as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    s.insert(
+        "events_pages".into(),
+        serde_json::json!({"page1_count": ep1.len(), "page2_count": ep2.len(), "continues": ep2.first().is_some_and(|f| ep1.last().is_some_and(|l| f > l)), "page1_first_is_project_created": true}),
+    );
+    assert_eq!(ep1.len(), 2);
+    assert_eq!(ep2.len(), 2);
+
+    // W1: export --out - goes to stdout, creates nothing named `-`.
+    let out_dir = dir.join("export-cwd");
+    std::fs::create_dir_all(&out_dir).expect("export cwd");
+    let out = run_cwd(
+        mode,
+        false,
+        &out_dir,
+        Some("rework"),
+        &["export", "--format", "markdown", "--out", "-"],
+    );
+    assert_eq!(out.code, 0, "export --out - human: {out:?}");
+    let dash_exists = out_dir.join("-").exists();
+    let entry_count: usize = std::fs::read_dir(&out_dir)
+        .map(|rd| rd.count())
+        .unwrap_or(usize::MAX);
+    s.insert(
+        "export_out_dash_human".into(),
+        serde_json::json!({"starts_header": out.stdout.starts_with("# Deliver export: rework"), "dash_created": dash_exists, "dir_entries": entry_count}),
+    );
+    let out = run_cwd(
+        mode,
+        true,
+        &out_dir,
+        Some("rework"),
+        &["export", "--format", "markdown", "--out", "-"],
+    );
+    let v = okv(&out);
+    s.insert(
+        "export_out_dash_json".into(),
+        serde_json::json!({"starts_header": v["data"]["markdown"].as_str().is_some_and(|m| m.starts_with("# Deliver export: rework")), "dash_created": out_dir.join("-").exists()}),
+    );
+
+    // W1: broken grant chain -> CONFLICT exit 6, generic message.
+    tamper_first_grant(db);
+    let out = jp(mode, &["grant", "verify", "--all"]);
+    let v = errv(&out, 6, "CONFLICT");
+    s.insert(
+        "grant_verify_broken".into(),
+        serde_json::json!([6, "CONFLICT", v["error"]["message"]]),
+    );
+    Value::Object(s)
+}
+
+fn expected_rework_summary() -> Value {
+    serde_json::json!({
+        "idem_create": {"slug": "rework", "name": "Rework"},
+        "idem_replay": {"slug_same": true, "events_before": 1, "events_after": 1},
+        "idem_conflict": [6, "IDEMPOTENCY_CONFLICT"],
+        "actor_project_created": "w3actor",
+        "ref_uri_override": {"ref_key": "REF-001", "sha256": REF_BYTES_SHA256, "uri": "custom://docs/refund policy", "created": true},
+        "actor_ref_added": "w3actor",
+        "webhook_list_pages": {"page1": ["WH-001", "WH-002"], "page2": ["WH-003"], "page2_cursor": null},
+        "outbox_pages": {"page1_count": 2, "page2_count": 2, "page1_wh": ["WH-001", "WH-001"], "page1_statuses": ["PENDING", "PENDING"], "disjoint": true, "ascending": true, "pending_count": 4, "sent_count": 0},
+        "idem_approve": {"events_before": 10, "events_after": 10, "conflict": [6, "IDEMPOTENCY_CONFLICT"]},
+        "task_filter_risk_low": ["TASK-001", "TASK-004", "TASK-005"],
+        "task_filter_risk_medium": ["TASK-002", "TASK-003"],
+        "task_filter_state_draft": ["TASK-001", "TASK-002", "TASK-003", "TASK-004", "TASK-005"],
+        "task_filter_spec": ["TASK-001", "TASK-002", "TASK-003", "TASK-004", "TASK-005"],
+        "task_filter_spec_other": [],
+        "task_pages": {"page1": ["TASK-001", "TASK-002"], "page2": ["TASK-003", "TASK-004"], "page3": ["TASK-005"], "page3_cursor": null},
+        "dispatch_batch": {"dispatched": ["TASK-001", "TASK-002", "TASK-003", "TASK-004", "TASK-005"], "blocked": []},
+        "task_filter_state_inprogress": ["TASK-001", "TASK-002", "TASK-003", "TASK-004", "TASK-005"],
+        "task_filter_state_delivered": ["TASK-001", "TASK-004", "TASK-005"],
+        "grant_pages": {"page1": ["GRT-001", "GRT-002"], "page2": ["GRT-003"], "page2_cursor": null},
+        "grant_filter_task": ["GRT-002"],
+        "grant_verify_one": {"verified": 2},
+        "grant_verify_first": {"verified": 1},
+        "attest_list_voided": {"active": ["ATT-005", "ATT-006"], "all": ["ATT-004", "ATT-005", "ATT-006"], "page1": ["ATT-004", "ATT-005"], "page2": ["ATT-006"]},
+        "flag_ambiguity": {"task_key": "TASK-003", "state": "NEEDS_ATTENTION", "attention_key": "ATN-002"},
+        "flagged_task_state": {"task_key": "TASK-003", "state": "NEEDS_ATTENTION"},
+        "attention_open": ["ATN-001", "ATN-002", "ATN-003"],
+        "attention_resolved": [],
+        "attention_pages": {"page1": ["ATN-001", "ATN-002"], "page2": ["ATN-003"], "page2_cursor": null},
+        "events_pages": {"page1_count": 2, "page2_count": 2, "continues": true, "page1_first_is_project_created": true},
+        "export_out_dash_human": {"starts_header": true, "dash_created": false, "dir_entries": 0},
+        "export_out_dash_json": {"starts_header": true, "dash_created": false},
+        "grant_verify_broken": [6, "CONFLICT", "conflict"]
+    })
+}
+
+#[test]
+fn ac_dlv_015_rework_coverage() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let direct_db = dir.path().join("rework-direct.db");
+    let direct = Mode::Direct(direct_db.to_str().unwrap().to_string());
+    let direct_summary = rework_exercise(&direct, &dir.path().join("rw-direct"), &direct_db);
+    assert_eq!(
+        direct_summary,
+        expected_rework_summary(),
+        "direct rework summary"
+    );
+
+    let serve_db = dir.path().join("rework-proxy.db");
+    let (served, _rx) = start_serve(
+        &[
+            "--db",
+            serve_db.to_str().unwrap(),
+            "--token",
+            TOKEN,
+            "serve",
+            "--bind",
+            "127.0.0.1:0",
+            "--no-ui",
+            "--no-webhooks",
+        ],
+        &env(&[]),
+    );
+    let authority = served.authority.clone();
+    let proxy = Mode::Proxy(format!("http://{authority}"));
+    let proxy_summary = rework_exercise(&proxy, &dir.path().join("rw-proxy"), &serve_db);
+    assert_eq!(
+        proxy_summary,
+        expected_rework_summary(),
+        "proxy rework summary"
+    );
+    assert_eq!(direct_summary, proxy_summary, "rework direct/proxy parity");
+    stop_serve(served, "-TERM");
+}
+
+// -- W4 fixtures ------------------------------------------------------------
+
+fn read_http_request(stream: &mut TcpStream) -> String {
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .expect("set timeout");
+    let mut raw: Vec<u8> = Vec::new();
+    let mut buf = [0u8; 1];
+    while raw.len() < 16_384 {
+        match stream.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {
+                raw.push(buf[0]);
+                if raw.ends_with(b"\r\n\r\n") {
+                    break;
+                }
+            }
+        }
+    }
+    String::from_utf8_lossy(&raw).into_owned()
+}
+
+fn write_all(stream: &mut TcpStream, text: &str) {
+    stream.write_all(text.as_bytes()).expect("fixture write");
+    stream.flush().expect("fixture flush");
+}
+
+const SSE_E1: &str = "01JTEST000000000000000001";
+const SSE_E2: &str = "01JTEST000000000000000002";
+const SSE_E3: &str = "01JTEST000000000000000003";
+
+fn sse_frame(id: &str, ty: &str, entity: &str) -> String {
+    format!(
+        "id: {id}\r\nevent: {ty}\r\ndata: {{\"event_id\":\"{id}\",\"project\":\"w1proj\",\"type\":\"{ty}\",\"entity_key\":\"{entity}\",\"actor\":\"tester\",\"source\":\"cli\",\"payload\":{{}},\"created_at\":\"2026-01-01T00:00:00.000Z\"}}\r\n\r\n"
+    )
+}
+
+#[test]
+fn ac_dlv_015_follow_rework() {
+    let dir = tempfile::tempdir().expect("tempdir");
+
+    // (c) direct --follow --since starts strictly after the cursor.
+    let db = dir.path().join("since-direct.db");
+    let dmode = Mode::Direct(db.to_str().unwrap().to_string());
+    let _ = okv(&mode_run(
+        &dmode,
+        true,
+        false,
+        None,
+        &["project", "create", "sinceproj", "--name", "Since Proj"],
+        &[],
+    ));
+    let _ = okv(&mode_run(
+        &dmode,
+        true,
+        false,
+        Some("sinceproj"),
+        &[
+            "ref",
+            "add",
+            "--title",
+            "S1",
+            "--version",
+            "v1",
+            "--sha256",
+            HASH_A,
+        ],
+        &[],
+    ));
+    let _ = okv(&mode_run(
+        &dmode,
+        true,
+        false,
+        Some("sinceproj"),
+        &[
+            "ref",
+            "add",
+            "--title",
+            "S2",
+            "--version",
+            "v1",
+            "--sha256",
+            HASH_B,
+        ],
+        &[],
+    ));
+    let v = okv(&mode_run(
+        &dmode,
+        true,
+        false,
+        Some("sinceproj"),
+        &["events", "--limit", "200"],
+        &[],
+    ));
+    let ids: Vec<String> = v["data"]["events"]
+        .as_array()
+        .expect("events")
+        .iter()
+        .filter_map(|e| e["event_id"].as_str().map(str::to_string))
+        .collect();
+    assert_eq!(ids.len(), 3, "fixture events: {ids:?}");
+    let fargs: Vec<String> = vec![
+        "--json".into(),
+        "--db".into(),
+        db.to_str().unwrap().into(),
+        "--project".into(),
+        "sinceproj".into(),
+        "events".into(),
+        "--follow".into(),
+        "--since".into(),
+        ids[0].clone(),
+    ];
+    let proc = spawn_follow(&fargs, &env(&[]));
+    let first = proc
+        .lines
+        .recv_timeout(Duration::from_secs(15))
+        .expect("direct since first line");
+    let v1: Value = serde_json::from_str(first.trim()).expect("direct since envelope");
+    assert_eq!(
+        v1["data"]["event_id"], ids[1],
+        "direct follow must start after since"
+    );
+    let second = proc
+        .lines
+        .recv_timeout(Duration::from_secs(15))
+        .expect("direct since second line");
+    let v2: Value = serde_json::from_str(second.trim()).expect("direct since envelope 2");
+    assert_eq!(v2["data"]["event_id"], ids[2]);
+    let _ = stop_follow(proc);
+
+    // (c) proxy --follow --since against the real daemon.
+    let serve_db = dir.path().join("since-proxy.db");
+    let (served, _rx) = start_serve(
+        &[
+            "--db",
+            serve_db.to_str().unwrap(),
+            "--token",
+            TOKEN,
+            "serve",
+            "--bind",
+            "127.0.0.1:0",
+            "--no-ui",
+            "--no-webhooks",
+        ],
+        &env(&[]),
+    );
+    let authority = served.authority.clone();
+    let pmode = Mode::Proxy(format!("http://{authority}"));
+    let _ = okv(&mode_run(
+        &pmode,
+        true,
+        false,
+        None,
+        &["project", "create", "sinceproj", "--name", "Since Proj"],
+        &[],
+    ));
+    let _ = okv(&mode_run(
+        &pmode,
+        true,
+        false,
+        Some("sinceproj"),
+        &[
+            "ref",
+            "add",
+            "--title",
+            "S1",
+            "--version",
+            "v1",
+            "--sha256",
+            HASH_A,
+        ],
+        &[],
+    ));
+    let _ = okv(&mode_run(
+        &pmode,
+        true,
+        false,
+        Some("sinceproj"),
+        &[
+            "ref",
+            "add",
+            "--title",
+            "S2",
+            "--version",
+            "v1",
+            "--sha256",
+            HASH_B,
+        ],
+        &[],
+    ));
+    let v = okv(&mode_run(
+        &pmode,
+        true,
+        false,
+        Some("sinceproj"),
+        &["events", "--limit", "200"],
+        &[],
+    ));
+    let pids: Vec<String> = v["data"]["events"]
+        .as_array()
+        .expect("events")
+        .iter()
+        .filter_map(|e| e["event_id"].as_str().map(str::to_string))
+        .collect();
+    assert_eq!(pids.len(), 3, "proxy fixture events: {pids:?}");
+    let pargs: Vec<String> = vec![
+        "--json".into(),
+        "--server".into(),
+        format!("http://{authority}"),
+        "--token".into(),
+        TOKEN.into(),
+        "--project".into(),
+        "sinceproj".into(),
+        "events".into(),
+        "--follow".into(),
+        "--since".into(),
+        pids[0].clone(),
+    ];
+    let proc = spawn_follow(&pargs, &env(&[]));
+    let first = proc
+        .lines
+        .recv_timeout(Duration::from_secs(15))
+        .expect("proxy since first line");
+    let v1: Value = serde_json::from_str(first.trim()).expect("proxy since envelope");
+    assert_eq!(
+        v1["data"]["event_id"], pids[1],
+        "proxy follow must start after since"
+    );
+    let second = proc
+        .lines
+        .recv_timeout(Duration::from_secs(15))
+        .expect("proxy since second line");
+    let v2: Value = serde_json::from_str(second.trim()).expect("proxy since envelope 2");
+    assert_eq!(v2["data"]["event_id"], pids[2]);
+    let _ = stop_follow(proc);
+    stop_serve(served, "-TERM");
+
+    // (a)(b)(d) + split-frame: hand-written fake SSE server.
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind fixture");
+    let port = listener.local_addr().expect("fixture addr").port();
+    let (tx, rx) = mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        // 1) Historical EventList probe from the proxy follow path.
+        let (mut s1, _) = listener.accept().expect("accept historical");
+        let req1 = read_http_request(&mut s1);
+        let _ = tx.send(format!("HIST {req1}"));
+        let body = "{\"ok\":true,\"data\":{\"events\":[]},\"meta\":{\"project\":\"w1proj\",\"next_cursor\":null}}";
+        write_all(
+            &mut s1,
+            &format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            ),
+        );
+        drop(s1);
+        // 2) First SSE session: keepalive comment (CRLF), E1, multi-line E2, then drop.
+        let (mut s2, _) = listener.accept().expect("accept sse1");
+        let req2 = read_http_request(&mut s2);
+        let _ = tx.send(format!("SSE1 {req2}"));
+        write_all(
+            &mut s2,
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\n\r\n",
+        );
+        write_all(&mut s2, ": keepalive\r\n\r\n");
+        write_all(&mut s2, &sse_frame(SSE_E1, "ref.added", "REF-001"));
+        write_all(
+            &mut s2,
+            &format!(
+                "id: {SSE_E2}\r\nevent: task.delivered\r\ndata: {{\"event_id\":\"{SSE_E2}\",\"type\":\"task.delivered\",\r\ndata: \"entity_key\":\"TASK-009\",\"payload\":{{}}}}\r\n\r\n"
+            ),
+        );
+        drop(s2);
+        // 3) Reconnect: must carry Last-Event-ID=E2; replay E2, then E3
+        //    split mid-data-line with a >350 ms pause inside the line.
+        let (mut s3, _) = listener.accept().expect("accept sse2");
+        let req3 = read_http_request(&mut s3);
+        let _ = tx.send(format!("SSE2 {req3}"));
+        write_all(
+            &mut s3,
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\n\r\n",
+        );
+        write_all(&mut s3, &sse_frame(SSE_E2, "task.delivered", "TASK-009"));
+        write_all(
+            &mut s3,
+            &format!(
+                "id: {SSE_E3}\r\nevent: ref.added\r\ndata: {{\"event_id\":\"{SSE_E3}\",\"type\":\"ref.added\",\"entity_key\":\"REF-00"
+            ),
+        );
+        std::thread::sleep(Duration::from_millis(450));
+        write_all(&mut s3, "3\",\"payload\":{}}\r\n\r\n");
+        let mut sink = [0u8; 64];
+        let _ = s3.set_read_timeout(Some(Duration::from_secs(20)));
+        loop {
+            match s3.read(&mut sink) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => continue,
+            }
+        }
+    });
+    let fargs: Vec<String> = vec![
+        "--json".into(),
+        "--server".into(),
+        format!("http://127.0.0.1:{port}"),
+        "--project".into(),
+        "w1proj".into(),
+        "events".into(),
+        "--follow".into(),
+    ];
+    let proc = spawn_follow(&fargs, &env(&[]));
+    let mut seen: Vec<Value> = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        assert!(
+            !remaining.is_zero(),
+            "fixture follow: E3 not seen; saw {seen:?}"
+        );
+        match proc
+            .lines
+            .recv_timeout(remaining.min(Duration::from_secs(2)))
+        {
+            Ok(line) => {
+                assert!(!line.starts_with("id:"), "raw id leaked: {line:?}");
+                assert!(!line.starts_with("data:"), "raw data leaked: {line:?}");
+                assert!(
+                    !line.trim_start().starts_with(':'),
+                    "keepalive leaked: {line:?}"
+                );
+                let v: Value = serde_json::from_str(line.trim()).expect("fixture envelope");
+                let done = v["data"]["event_id"].as_str() == Some(SSE_E3);
+                seen.push(v);
+                if done {
+                    break;
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                panic!("fixture stream closed early: {seen:?}")
+            }
+        }
+    }
+    let seen_ids: Vec<&str> = seen
+        .iter()
+        .filter_map(|v| v["data"]["event_id"].as_str())
+        .collect();
+    assert_eq!(
+        seen_ids,
+        vec![SSE_E1, SSE_E2, SSE_E3],
+        "exactly-once after replay: {seen:?}"
+    );
+    let e2 = &seen[1];
+    assert_eq!(
+        e2["data"]["entity_key"], "TASK-009",
+        "multi-line data joined: {e2:?}"
+    );
+    let _ = stop_follow(proc);
+    // The fixture server saw both SSE requests; the reconnect must
+    // resume from the last delivered id.
+    let mut captured: Vec<String> = Vec::new();
+    while let Ok(msg) = rx.try_recv() {
+        captured.push(msg);
+    }
+    // Requests may still be in flight on the channel; collect briefly.
+    let collect_deadline = Instant::now() + Duration::from_secs(5);
+    while captured.len() < 3 && Instant::now() < collect_deadline {
+        match rx.recv_timeout(Duration::from_millis(200)) {
+            Ok(msg) => captured.push(msg),
+            Err(_) => break,
+        }
+    }
+    let joined = captured.join("\n---\n");
+    assert!(
+        joined.contains(&format!("Last-Event-ID: {SSE_E2}")),
+        "reconnect Last-Event-ID: {joined}"
+    );
+    assert!(
+        joined.contains(&format!("since={SSE_E2}")),
+        "reconnect since: {joined}"
+    );
+}

@@ -414,6 +414,51 @@ fn header_safe(value: &str) -> bool {
             .all(|b| (0x20..0x7f).contains(&b) && b != b'\r' && b != b'\n')
 }
 
+enum LineRead {
+    Line(String),
+    Eof,
+    Stopped,
+    Failed,
+}
+
+/// Read one line, keeping partial bytes across socket read timeouts:
+/// bytes already consumed for an incomplete line stay in `pending`
+/// until the terminating `\n` arrives, so a line split across TCP
+/// reads with a >200 ms gap is never corrupted.
+fn next_line(
+    reader: &mut BufReader<TcpStream>,
+    pending: &mut String,
+    stop: &AtomicBool,
+) -> LineRead {
+    loop {
+        if let Some(pos) = pending.find('\n') {
+            return LineRead::Line(pending.drain(..=pos).collect());
+        }
+        let mut chunk = String::new();
+        match reader.read_line(&mut chunk) {
+            Ok(0) => {
+                if pending.is_empty() {
+                    return LineRead::Eof;
+                }
+                return LineRead::Line(std::mem::take(pending));
+            }
+            Ok(_) => pending.push_str(&chunk),
+            Err(ref e)
+                if e.kind() == std::io::ErrorKind::WouldBlock
+                    || e.kind() == std::io::ErrorKind::TimedOut =>
+            {
+                // Preserve any partial-line bytes consumed before the
+                // timeout; only the stop check may abandon the line.
+                pending.push_str(&chunk);
+                if stop.load(Ordering::SeqCst) {
+                    return LineRead::Stopped;
+                }
+            }
+            Err(_) => return LineRead::Failed,
+        }
+    }
+}
+
 /// One SSE session on a blocking thread. Emits follow envelopes
 /// directly, skips `: keepalive` comments, deduplicates by event id,
 /// and returns the last applied id for Last-Event-ID resume.
@@ -461,48 +506,34 @@ fn sse_session(
         .write_all(req.as_bytes())
         .map_err(|_| SseFail::Retryable)?;
     let mut reader = BufReader::new(stream);
+    let mut pending = String::new();
     // Status line + headers (bounded).
-    let mut status_line = String::new();
     let mut total = 0usize;
-    loop {
-        status_line.clear();
-        match reader.read_line(&mut status_line) {
-            Ok(0) => return Err(SseFail::Retryable),
-            Ok(n) => {
-                total += n;
+    let status_line = loop {
+        match next_line(&mut reader, &mut pending, stop) {
+            LineRead::Line(line) => {
+                total += line.len();
                 if total > 16_384 {
                     return Err(SseFail::Retryable);
                 }
-            }
-            Err(ref e)
-                if e.kind() == std::io::ErrorKind::WouldBlock
-                    || e.kind() == std::io::ErrorKind::TimedOut =>
-            {
-                if stop.load(Ordering::SeqCst) {
-                    return Ok(last);
+                if line.trim().is_empty() {
+                    continue;
                 }
-                continue;
+                break line;
             }
-            Err(_) => return Err(SseFail::Retryable),
+            LineRead::Stopped => return Ok(last),
+            LineRead::Eof | LineRead::Failed => return Err(SseFail::Retryable),
         }
-        if status_line.trim().is_empty() {
-            continue;
-        }
-        break;
-    }
+    };
     let status: u16 = status_line
         .split_whitespace()
         .nth(1)
         .and_then(|s| s.parse().ok())
-        .ok_or(SseFail::Retryable)
-        .map_err(|_| SseFail::Retryable)?;
-    // Header block ends at the first empty line. (status_line above is
-    // the first non-empty line read; drain remaining headers.)
+        .ok_or(SseFail::Retryable)?;
+    // Header block ends at the first empty line.
     loop {
-        let mut line = String::new();
-        match reader.read_line(&mut line) {
-            Ok(0) => return Err(SseFail::Retryable),
-            Ok(_) => {
+        match next_line(&mut reader, &mut pending, stop) {
+            LineRead::Line(line) => {
                 total += line.len();
                 if total > 16_384 {
                     return Err(SseFail::Retryable);
@@ -511,16 +542,8 @@ fn sse_session(
                     break;
                 }
             }
-            Err(ref e)
-                if e.kind() == std::io::ErrorKind::WouldBlock
-                    || e.kind() == std::io::ErrorKind::TimedOut =>
-            {
-                if stop.load(Ordering::SeqCst) {
-                    return Ok(last);
-                }
-                continue;
-            }
-            Err(_) => return Err(SseFail::Retryable),
+            LineRead::Stopped => return Ok(last),
+            LineRead::Eof | LineRead::Failed => return Err(SseFail::Retryable),
         }
     }
     if status != 200 {
@@ -538,23 +561,12 @@ fn sse_session(
     }
     let mut frame_id: Option<String> = None;
     let mut frame_data = String::new();
-    let mut line = String::new();
     'read: loop {
-        line.clear();
-        match reader.read_line(&mut line) {
-            Ok(0) => break 'read,
-            Ok(_) => {}
-            Err(ref e)
-                if e.kind() == std::io::ErrorKind::WouldBlock
-                    || e.kind() == std::io::ErrorKind::TimedOut =>
-            {
-                if stop.load(Ordering::SeqCst) {
-                    return Ok(last);
-                }
-                continue 'read;
-            }
-            Err(_) => break 'read,
-        }
+        let line = match next_line(&mut reader, &mut pending, stop) {
+            LineRead::Line(line) => line,
+            LineRead::Stopped => return Ok(last),
+            LineRead::Eof | LineRead::Failed => break 'read,
+        };
         let text = line.trim_end_matches(['\r', '\n']);
         if text.is_empty() {
             if !frame_data.is_empty() {
