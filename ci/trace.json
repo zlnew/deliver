@@ -691,7 +691,7 @@
         { "req": "REQ-DLV-028", "ac": "AC-DLV-028" }
       ],
       "proofs": [
-        { "kind": "DETERMINISTIC", "name": "node --test evals/tests/grading.test.mjs", "status": "planned" },
+        { "kind": "DETERMINISTIC", "name": "node --test evals/tests/grading.test.mjs", "status": "available" },
         { "kind": "EVAL", "name": "External EDD qualification", "status": "planned" }
       ]
     },
