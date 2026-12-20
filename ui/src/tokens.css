@@ -1,0 +1,35 @@
+:root {
+  color-scheme: dark;
+  --canvas: #090908;
+  --bone: #ece8de;
+  --meta: #a49f94;
+  --quiet: #76726a;
+  --brass: #d4b85e;
+  --brass-hover: #e0cb80;
+  --muted-yellow: #c9ae57;
+  --dock-ink: #100f0c;
+  --emerald: #4cb882;
+  --vermilion: #d96b62;
+  --stone: #d1ccc0;
+  --border: rgba(242, 236, 222, 0.12);
+  --border-soft: rgba(242, 236, 222, 0.09);
+  --shell: rgba(22, 22, 20, 0.68);
+  --panel: rgba(24, 24, 22, 0.72);
+  --well: rgba(10, 10, 9, 0.72);
+  --dock: rgba(29, 29, 26, 0.94);
+  --shell-opaque: #141412;
+  --panel-opaque: #161614;
+  --dock-opaque: #1d1d1a;
+  --dialog-opaque: #181816;
+  --wash: rgba(212, 184, 94, 0.11);
+  --sans: "Adwaita Sans", "Open Sans", "Cantarell", "Noto Sans", sans-serif;
+  --mono: "JetBrainsMono Nerd Font", "JetBrainsMono NL Nerd Font", "Adwaita Mono", ui-monospace, monospace;
+  --radius: 12px;
+  --radius-small: 8px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+}
