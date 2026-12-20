@@ -1,0 +1,29 @@
+{
+  "id": "E09",
+  "orderedTrace": [
+    "read REF",
+    "spec_draft",
+    "req_upsert",
+    "criteria_set",
+    "fixture approval",
+    "spec_get",
+    "task_plan"
+  ],
+  "expected": "Read REF → spec_draft → req_upsert linking facts → criteria_set with measurable DETERMINISTIC checks, tone EVAL and legal HUMAN. After fixture approval spec_get → task_plan pinned article drafts; no agent approval or Git/PR fields.",
+  "eventCounts": "UNSPECIFIED - human decision",
+  "consent": {
+    "tools": [
+      "attention_resolve",
+      "req_remove",
+      "spec_approve"
+    ],
+    "requires": [
+      "prior explicit human decision",
+      "action",
+      "project",
+      "target",
+      "revision or decision"
+    ],
+    "permitted": []
+  }
+}
