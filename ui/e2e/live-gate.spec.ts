@@ -279,3 +279,86 @@ test("W4 current-project 401 still signs out and clears private snapshots", asyn
   await expect(page.locator("#signed-out")).toBeVisible({ timeout: 15_000 });
   await expect.poll(async () => (await readSnapshots(page)).length, { timeout: 15_000 }).toBe(0);
 });
+
+test("F2 event during held post-authorization render stales it; corrective render earns Live", async ({ page }) => {
+  await openLiveBilling(page);
+  server.sse.setMode("down");
+  server.sse.drop();
+  await expect.poll(() => banner(page), { timeout: 15_000 }).toMatch(/^Offline/);
+  const projGate = { ...makeGate(), slug: "billing" };
+  apiState.projectGate = projGate;
+  server.sse.setMode("ok");
+  server.sse.drop();
+  await expect.poll(() => banner(page), { timeout: 15_000 }).toBe("Syncing");
+  await expect(page.getByRole("listitem").first()).toContainText("Checkout v1");
+  await page.waitForTimeout(300);
+  // Phase-2 (post-authorization) render will be held.
+  const phase2Hold = makeGate();
+  apiState.attentionHolds.push(phase2Hold);
+  projGate.resolve();
+  apiState.projectGate = null;
+  await phase2Hold.entered;
+  await expect.poll(() => banner(page), { timeout: 2000 }).toBe("Syncing");
+  // Event arrives DURING the held Phase-2 render; arm the
+  // corrective render's hold before releasing Phase-2.
+  const correctiveHold = makeGate();
+  apiState.attentionHolds.push(correctiveHold);
+  server.sse.push(sseEvent("evt-f2-during-phase2"));
+  apiState.billingTitle = "Checkout v2 replayed";
+  phase2Hold.resolve();
+  await correctiveHold.entered;
+  await expect.poll(() => banner(page), { timeout: 2000 }).toBe("Syncing");
+  await expect(page.locator("#verify-chain-button")).toBeDisabled();
+  await expect(page.locator("#export-report-button")).toBeDisabled();
+  expect(apiState.writes).toEqual([]);
+  correctiveHold.resolve();
+  await expect(page.getByRole("listitem").first()).toContainText("Checkout v2 replayed", { timeout: 15_000 });
+  await expectLive(page);
+});
+
+test("F1 Probe4: pre-event resize render held across the event cannot earn Live", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openLiveBilling(page);
+  server.sse.setMode("down");
+  server.sse.drop();
+  await expect.poll(() => banner(page), { timeout: 15_000 }).toMatch(/^Offline/);
+  const projGate = { ...makeGate(), slug: "billing" };
+  apiState.projectGate = projGate;
+  server.sse.setMode("ok");
+  server.sse.drop();
+  await expect.poll(() => banner(page), { timeout: 15_000 }).toBe("Syncing");
+  await expect(page.getByRole("listitem").first()).toContainText("Checkout v1");
+  await page.waitForTimeout(300);
+  // Phase-2 render (after authorization) will be held.
+  const phase2Hold = makeGate();
+  apiState.attentionHolds.push(phase2Hold);
+  projGate.resolve();
+  apiState.projectGate = null;
+  await phase2Hold.entered;
+  // Resize across 1024 starts a user render; hold its attention GET.
+  const userHold = makeGate();
+  apiState.attentionHolds.push(userHold);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await userHold.entered;
+  // Event lands while the user render is held; server moves to v2.
+  server.sse.push(sseEvent("evt-f1-probe4"));
+  apiState.billingTitle = "Checkout v2 replayed";
+  // Corrective render (after the aborted Phase-2) will be held next.
+  const correctiveHold = makeGate();
+  apiState.attentionHolds.push(correctiveHold);
+  phase2Hold.resolve();
+  await Promise.race([correctiveHold.entered, page.waitForTimeout(4000)]);
+  // Release the stale user render (captured v1). It must not earn
+  // Live: status stays Syncing and writes stay disabled while the
+  // corrective render is still held.
+  userHold.resolve();
+  await page.waitForTimeout(600);
+  await expect.poll(() => banner(page), { timeout: 2000 }).toBe("Syncing");
+  await expect(page.locator("#verify-chain-button")).toBeDisabled();
+  await expect(page.locator("#export-report-button")).toBeDisabled();
+  await expect(page.locator("#connection-status")).toHaveText("Syncing");
+  expect(apiState.writes).toEqual([]);
+  correctiveHold.resolve();
+  await expect(page.getByRole("listitem").first()).toContainText("Checkout v2 replayed", { timeout: 15_000 });
+  await expectLive(page);
+});

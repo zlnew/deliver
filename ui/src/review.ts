@@ -275,6 +275,48 @@ export function guardUnauthorized(ctx: HostContext, error: unknown): boolean {
   return false;
 }
 
+// Per-render Live gate (TASK-034 rework F1): a render may satisfy
+// replayDone/detailRefreshed only if IT began after authorization
+// (same sync generation) and no event was buffered since ITS own
+// start. A render with no captured start (null) never satisfies
+// the gate. Pure decision extracted for unit tests.
+export interface GateRenderSnapshot {
+  readonly seqStart: number | null;
+  readonly afterAuthorization: boolean;
+  readonly generation: number | null;
+}
+export interface GateCurrentState {
+  readonly status: string;
+  readonly authorized: boolean;
+  readonly generation: number;
+}
+export function gateAllowsNote(
+  gate: GateRenderSnapshot,
+  current: GateCurrentState,
+  bufferedSeq: number,
+): boolean {
+  if (current.status !== "Syncing" && current.status !== "Live") return false;
+  if (gate.seqStart === null) return false;
+  if (gate.generation === null || gate.generation !== current.generation) return false;
+  if (!gate.afterAuthorization) return false;
+  if (bufferedSeq !== gate.seqStart) return false;
+  return true;
+}
+
+// Refresh revalidation error decision (W4/F3): a superseded
+// refresh (project switch / generation change) must never act on
+// its error; aborts are ignored; only a current 401 signs out.
+export type RefreshErrorAction = "ignore" | "sign-out" | "report";
+export function refreshErrorAction(
+  current: boolean,
+  aborted: boolean,
+  unauthorized: boolean,
+): RefreshErrorAction {
+  if (!current || aborted) return "ignore";
+  if (unauthorized) return "sign-out";
+  return "report";
+}
+
 // Place a keyed row at its desired index without corrupting order
 // on removals/reorders (TASK-034 rework W2): insertBefore at the
 // target index, never append-if-moved (appending out-of-place rows
