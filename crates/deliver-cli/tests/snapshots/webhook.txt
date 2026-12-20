@@ -1,0 +1,22 @@
+Manage webhooks and the outbox
+
+Usage: deliver webhook [OPTIONS] <COMMAND>
+
+Commands:
+  add     Register a webhook
+  list    List webhooks
+  remove  Disable a webhook
+  outbox  Inspect the webhook outbox
+  flush   Flush pending webhook deliveries
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --db <PATH>              SQLite database file path [env: DELIVER_DB]
+      --server <URL>           Route commands via daemon REST API [env: DELIVER_SERVER]
+      --token <SECRET>         Bearer token for --server [env: DELIVER_TOKEN]
+      --project <SLUG>         Active project slug [env: DELIVER_PROJECT]
+      --json                   Emit machine-readable JSON envelope on stdout [env: DELIVER_JSON]
+      --idempotency-key <KEY>  Idempotency key for mutating commands
+      --actor <NAME>           Recorded actor name [env: DELIVER_ACTOR; default: $USER/local]
+  -q, --quiet                  Suppress non-essential human output
+  -h, --help                   Print help

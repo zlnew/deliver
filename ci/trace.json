@@ -491,7 +491,7 @@
         { "req": "REQ-DLV-021", "ac": "AC-DLV-021" }
       ],
       "proofs": [
-        { "kind": "DETERMINISTIC", "name": "contract::ac_dlv_015_all_verbs", "status": "planned" }
+        { "kind": "DETERMINISTIC", "name": "contract::ac_dlv_015_all_verbs", "status": "available" }
       ]
     },
     {
@@ -547,8 +547,8 @@
         { "req": "REQ-DLV-024", "ac": "AC-DLV-024" }
       ],
       "proofs": [
-        { "kind": "DETERMINISTIC", "name": "npm --prefix ui test", "status": "planned" },
-        { "kind": "DETERMINISTIC", "name": "offline.spec.ts", "status": "planned" }
+        { "kind": "DETERMINISTIC", "name": "npm --prefix ui test", "status": "available" },
+        { "kind": "DETERMINISTIC", "name": "offline.spec.ts", "status": "available" }
       ]
     },
     {
