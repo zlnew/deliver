@@ -27,7 +27,8 @@ use sha2::Sha256;
 
 const SECRET: &str = "isolation-hook-canary";
 
-/// Test-local env mutation (unique keys; parallel tests never read them).
+/// Env mutation is confined to the re-exec'd ac_dlv_027 child process
+/// (see ISO027_CHILD); never call from the parallel parent tests.
 fn set_env(k: &str, v: &str) {
     unsafe { std::env::set_var(k, v) }
 }
@@ -167,8 +168,47 @@ fn clean_headers(headers: &axum::http::HeaderMap) {
     clean(&format!("{headers:?}"));
 }
 
+const ISO027_CHILD: &str = "DELIVER_TEST_ISO027_CHILD";
+
+/// The inert-data case mutates process env (PATH shim dir, live webhook
+/// secret). Rust 2024 process-wide env writes are unsafe alongside the
+/// parallel harness, so — like `webhook_leaks.rs` — the parent test
+/// re-execs this binary with only this case selected; the child owns
+/// its private environment and no parallel test thread ever sees a
+/// `set_var`. A panic/timeout in the child cannot strand shimmed env
+/// in the parent.
 #[tokio::test]
 async fn ac_dlv_027_inert_data() {
+    if std::env::var_os(ISO027_CHILD).is_some() {
+        ac_dlv_027_body().await;
+        return;
+    }
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .env(ISO027_CHILD, "1")
+        .arg("ac_dlv_027_inert_data")
+        .arg("--exact")
+        .arg("--nocapture")
+        .spawn()
+        .unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(90);
+    let status = loop {
+        if let Some(s) = child.try_wait().unwrap() {
+            break Some(s);
+        }
+        if std::time::Instant::now() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert!(
+        status.is_some_and(|s| s.success()),
+        "isolated inert-data child failed or timed out"
+    );
+}
+
+async fn ac_dlv_027_body() {
     bounded(async {
         let (dir, _, db) = temp_db();
         let root = dir.path().to_path_buf();
@@ -193,13 +233,22 @@ async fn ac_dlv_027_inert_data() {
         let client = http_client();
         db.create_project(audit(), "one", "One", None).unwrap();
         let base = format!("{}/api/v1/projects/one", app.base);
-        let (status, body) = serve::post_json(
-            &client,
-            &format!("{base}/refs"),
-            json!({"title":"Hostile","version":"1","sha256":"b".repeat(64),"uri":uri,"text_excerpt":text_ref}),
-        )
-        .await;
-        assert_eq!(status, 200, "{body}");
+        let res = client
+            .post(format!("{base}/refs"))
+            .bearer_auth(TOKEN)
+            .header("content-type", "application/json")
+            .body(
+                json!({"title":"Hostile","version":"1","sha256":"b".repeat(64),"uri":uri,"text_excerpt":text_ref})
+                    .to_string(),
+            )
+            .send()
+            .await
+            .unwrap();
+        clean_headers(res.headers());
+        assert_eq!(res.status(), 200, "ref create");
+        let body = res.text().await.unwrap();
+        clean(&body);
+        assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["ok"], true);
         let api = Mapping::new(db.clone(), Some("one"), "audit");
         let markdown = format!("{text_md}# Audit\n{}", "x".repeat(32768));
         let rule = json!({"command":command,"pattern":"(a+)+$","prompt":text_rule,"url":uri});
@@ -370,6 +419,7 @@ async fn bounded(f: impl Future<Output = ()>) {
 
 async fn call(api: &Mapping, name: &str, args: Value) -> Value {
     let out = api.call(name, args).await.unwrap();
+    clean(&out.to_string());
     assert_eq!(out["isError"], false, "{name}: {out}");
     out["structuredContent"]["data"].clone()
 }
@@ -460,21 +510,20 @@ async fn ac_dlv_018_public_shell_private_transports() {
             clean_headers(public.headers());
             assert_eq!(public.status(), 200, "{path}");
             assert!(!public.headers().contains_key("access-control-allow-origin"));
+            clean(&public.text().await.unwrap());
             for (key, value) in [
                 ("host", "foreign.invalid"),
                 ("origin", "https://foreign.invalid"),
             ] {
-                assert_eq!(
-                    client
-                        .get(&url)
-                        .header(key, value)
-                        .send()
-                        .await
-                        .unwrap()
-                        .status(),
-                    403,
-                    "{path}"
-                );
+                let denied = client
+                    .get(&url)
+                    .header(key, value)
+                    .send()
+                    .await
+                    .unwrap();
+                clean_headers(denied.headers());
+                assert_eq!(denied.status(), 403, "{path}");
+                clean(&denied.text().await.unwrap());
             }
         }
         let router = mcp_http_router(
@@ -492,23 +541,24 @@ async fn ac_dlv_018_public_shell_private_transports() {
                     .header("origin", origin)
                     .body(Body::empty())
                     .unwrap();
-                assert_eq!(
-                    router.clone().oneshot(req).await.unwrap().status(),
-                    status,
-                    "{path}"
-                );
+                let resp = router.clone().oneshot(req).await.unwrap();
+                clean_headers(resp.headers());
+                assert_eq!(resp.status(), status, "{path}");
+                let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20)
+                    .await
+                    .unwrap();
+                clean(&String::from_utf8_lossy(&bytes));
             }
         }
         for path in ["/api/v1/health?extra=1", "/api/v1/events", "/api/v1/doctor"] {
-            assert_eq!(
-                client
-                    .get(format!("{}{path}", app.base))
-                    .send()
-                    .await
-                    .unwrap()
-                    .status(),
-                401
-            );
+            let denied = client
+                .get(format!("{}{path}", app.base))
+                .send()
+                .await
+                .unwrap();
+            clean_headers(denied.headers());
+            assert_eq!(denied.status(), 401, "{path}");
+            clean(&denied.text().await.unwrap());
         }
         let url = format!("{}/api/v1/projects", app.base);
         let create = |slug: &str| {
@@ -519,15 +569,87 @@ async fn ac_dlv_018_public_shell_private_transports() {
                 .body(json!({"slug":slug,"name":"Test"}).to_string())
         };
         for slug in ["one", "two"] {
-            assert_eq!(
-                create(slug)
-                    .bearer_auth(TOKEN)
-                    .send()
-                    .await
-                    .unwrap()
-                    .status(),
-                200
-            );
+            let created = create(slug).bearer_auth(TOKEN).send().await.unwrap();
+            clean_headers(created.headers());
+            assert_eq!(created.status(), 200, "{slug}");
+            clean(&created.text().await.unwrap());
+        }
+        // Authenticated MCP-over-HTTP errors: real bearer, initialize
+        // handshake, then tools/call consent failures. Bodies and
+        // headers are canary-searched (in-process Mapping errors in
+        // ac_dlv_017 carry no HTTP headers/bearer by construction).
+        {
+            let mcp_call = |body: Value, session: Option<&str>| {
+                let mut req = Request::post("/mcp")
+                    .header("host", app.authority.as_str())
+                    .header("origin", app.base.as_str())
+                    .header("authorization", format!("Bearer {TOKEN}"))
+                    .header("content-type", "application/json")
+                    .header("accept", "application/json, text/event-stream");
+                if let Some(s) = session {
+                    req = req
+                        .header("mcp-session-id", s)
+                        .header("mcp-protocol-version", "2025-11-25");
+                }
+                req.body(Body::from(body.to_string())).unwrap()
+            };
+            let exchange = |req: Request<Body>| {
+                let router = router.clone();
+                async move {
+                    let resp = router.oneshot(req).await.unwrap();
+                    clean_headers(resp.headers());
+                    let session = resp
+                        .headers()
+                        .get("mcp-session-id")
+                        .and_then(|v| v.to_str().ok())
+                        .map(str::to_owned);
+                    assert!(
+                        matches!(resp.status().as_u16(), 200 | 202),
+                        "mcp http exchange: {}",
+                        resp.status()
+                    );
+                    let bytes =
+                        axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap();
+                    let text = String::from_utf8_lossy(&bytes).into_owned();
+                    clean(&text);
+                    let frame = text
+                        .lines()
+                        .filter_map(|l| l.strip_prefix("data:"))
+                        .find(|l| !l.trim().is_empty())
+                        .unwrap_or(&text)
+                        .trim()
+                        .to_owned();
+                    (session, serde_json::from_str::<Value>(&frame).unwrap_or(Value::Null))
+                }
+            };
+            let init = json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"iso018","version":"1"}}});
+            let (session, _) = exchange(mcp_call(init, None)).await;
+            let session = session.expect("mcp session id");
+            let _ = exchange(mcp_call(
+                json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+                Some(&session),
+            ))
+            .await;
+            for (args, code) in [
+                (
+                    json!({"project":"one","spec_key":"SPEC-001","rev":1}),
+                    "CONFIRM_REQUIRED",
+                ),
+                (
+                    json!({"project":"one","spec_key":"SPEC-001","rev":1,"confirm":"true"}),
+                    "VALIDATION_ERROR",
+                ),
+            ] {
+                let (_, v) = exchange(mcp_call(
+                    json!({"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"spec_approve","arguments":args}}),
+                    Some(&session),
+                ))
+                .await;
+                assert_eq!(
+                    v["result"]["structuredContent"]["error"]["code"], code,
+                    "mcp http consent error"
+                );
+            }
         }
         let denied = create("one")
             .bearer_auth("test-token-0001")
@@ -538,39 +660,45 @@ async fn ac_dlv_018_public_shell_private_transports() {
         assert_eq!(denied.status(), 401);
         assert!(!denied.headers().contains_key("x-idempotent-replay"));
         clean(&denied.text().await.unwrap());
-        assert_eq!(
-            client
+        {
+            let bad = client
                 .post(&url)
                 .bearer_auth(TOKEN)
                 .body("{}")
                 .send()
                 .await
-                .unwrap()
-                .status(),
-            400
-        );
+                .unwrap();
+            clean_headers(bad.headers());
+            assert_eq!(bad.status(), 400);
+            clean(&bad.text().await.unwrap());
+        }
         let page = |query: &str| {
             client
                 .get(format!("{url}?limit=1&cursor={query}"))
                 .bearer_auth(TOKEN)
         };
-        let first: Value = serde_json::from_str(
-            &client
+        let first_text = {
+            let r = client
                 .get(format!("{url}?limit=1"))
                 .bearer_auth(TOKEN)
                 .send()
                 .await
-                .unwrap()
-                .text()
-                .await
-                .unwrap(),
-        )
-        .unwrap();
+                .unwrap();
+            clean_headers(r.headers());
+            let text = r.text().await.unwrap();
+            clean(&text);
+            text
+        };
+        let first: Value = serde_json::from_str(&first_text).unwrap();
         assert_eq!(first["ok"], true);
         let cursor = first["meta"]["next_cursor"].as_str().unwrap();
-        let last: Value =
-            serde_json::from_str(&page(cursor).send().await.unwrap().text().await.unwrap())
-                .unwrap();
+        let last: Value = {
+            let r = page(cursor).send().await.unwrap();
+            clean_headers(r.headers());
+            let text = r.text().await.unwrap();
+            clean(&text);
+            serde_json::from_str(&text).unwrap()
+        };
         let id = |p: &Value| p["data"]["projects"][0]["id"].as_str().unwrap().to_owned();
         assert!(id(&first) < id(&last));
         assert_eq!(last["meta"]["next_cursor"], Value::Null);
