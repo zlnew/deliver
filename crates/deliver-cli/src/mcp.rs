@@ -18,6 +18,7 @@ pub async fn stdio(g: &Globals) -> Result<u8, CliError> {
         }
         Backend::Proxy(client) => {
             // Fail before accepting a handshake if the daemon is down.
+            // Health intentionally skips auth: bad tokens surface as UNAUTHORIZED tool errors.
             // After initialization, outages are MCP errors, not process exits.
             client
                 .call(Operation::Health, Args::default())

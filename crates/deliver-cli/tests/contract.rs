@@ -3746,7 +3746,13 @@ fn ac_dlv_015_follow_rework() {
 // TASK-026 / AC-DLV-015,016,017: independent wire client, real executable.
 const INIT: &str = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"process","version":"1"}}}"#;
 
-fn stdio_session(envs: &HashMap<String, String>) {
+const WRONG_TOKEN: &str = "invalid-proxy-token-0000";
+const INITIALIZED: &str = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
+
+fn stdio_session(
+    envs: &HashMap<String, String>,
+    exercise: impl FnOnce(&mut dyn FnMut(i32, &str, Value) -> Value),
+) {
     use std::io::{BufRead, BufReader};
     let mut child = Reap(
         Command::new(bin())
@@ -3775,7 +3781,8 @@ fn stdio_session(envs: &HashMap<String, String>) {
         let bytes = rx.recv_timeout(WATCHDOG).expect("missing stdout frame");
         assert!(bytes.starts_with(b"{") && bytes.ends_with(b"}\n"));
         assert!(!bytes.contains(&b'\r'));
-        assert!(!String::from_utf8_lossy(&bytes).contains(TOKEN));
+        let text = std::str::from_utf8(&bytes).unwrap();
+        assert!(!text.contains(TOKEN) && !text.contains(WRONG_TOKEN));
         let v: Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(v["jsonrpc"], "2.0");
         assert_eq!(v["id"], id);
@@ -3784,11 +3791,7 @@ fn stdio_session(envs: &HashMap<String, String>) {
     };
     writeln!(input, "{INIT}").unwrap();
     assert_eq!(frame(1)["result"]["protocolVersion"], "2025-11-25");
-    writeln!(
-        input,
-        r#"{{"jsonrpc":"2.0","method":"notifications/initialized"}}"#
-    )
-    .unwrap();
+    writeln!(input, "{INITIALIZED}").unwrap();
     writeln!(input, "not-json").unwrap();
     assert_eq!(rx.recv_timeout(WATCHDOG).unwrap(),b"{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"Parse error\"}}\n");
     let mut call = |id, method: &str, params: Value| {
@@ -3796,14 +3799,39 @@ fn stdio_session(envs: &HashMap<String, String>) {
         writeln!(input, "{request}").unwrap();
         frame(id)
     };
-    let list = call(
-        2,
-        "tools/call",
-        serde_json::json!({"name":"project_list","arguments":{}}),
-    );
+    exercise(&mut call);
+    drop(input);
+    let deadline = Instant::now() + WATCHDOG;
+    while child.0.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "EOF did not stop stdio");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(child.0.wait().unwrap().success());
+    reader.join().unwrap();
+    assert!(rx.try_recv().is_err(), "extra stdout bytes");
+    let mut stderr = String::new();
+    child
+        .0
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut stderr)
+        .unwrap();
+    assert!(!stderr.contains(TOKEN) && !stderr.contains(WRONG_TOKEN));
+}
+
+fn project_list_args() -> Value {
+    serde_json::json!({"name":"project_list","arguments":{}})
+}
+
+fn assert_demo_only(list: &Value) {
     let projects = &list["result"]["structuredContent"]["data"]["projects"];
     assert_eq!(projects.as_array().unwrap().len(), 1);
     assert_eq!(projects[0]["slug"], "demo");
+}
+
+fn exercise_stdio(call: &mut dyn FnMut(i32, &str, Value) -> Value) {
+    assert_demo_only(&call(2, "tools/call", project_list_args()));
     let read = call(
         3,
         "resources/read",
@@ -3823,37 +3851,31 @@ fn stdio_session(envs: &HashMap<String, String>) {
         "tools/call",
         serde_json::json!({"name":"spec_approve","arguments":{"project":"demo","spec_key":"SPEC-001","rev":1}}),
     );
-    let result = &approve["result"];
-    assert_eq!(result["isError"], true);
-    assert_eq!(
-        result["structuredContent"]["error"]["code"],
-        "CONFIRM_REQUIRED"
+    assert_tool_error(&approve, "CONFIRM_REQUIRED");
+}
+
+fn assert_tool_error(response: &Value, code: &str) {
+    assert!(
+        response.get("error").is_none(),
+        "unexpected RPC error: {response}"
     );
+    let result = &response["result"];
+    assert_eq!(result["isError"], true);
+    assert_eq!(result["structuredContent"]["error"]["code"], code);
     assert_eq!(
         serde_json::from_str::<Value>(result["content"][0]["text"].as_str().unwrap()).unwrap(),
         result["structuredContent"]
     );
-    drop(input);
-    let deadline = Instant::now() + WATCHDOG;
-    while child.0.try_wait().unwrap().is_none() {
-        assert!(Instant::now() < deadline, "EOF did not stop stdio");
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    assert!(child.0.wait().unwrap().success());
-    reader.join().unwrap();
-    assert!(rx.try_recv().is_err(), "extra stdout bytes");
-    let mut stderr = String::new();
-    child
-        .0
-        .stderr
-        .take()
-        .unwrap()
-        .read_to_string(&mut stderr)
-        .unwrap();
-    assert!(!stderr.contains(TOKEN));
 }
 
-fn http_init(authority: &str, host: &str, token: Option<&str>, expected: u16) {
+fn http_post(
+    authority: &str,
+    host: &str,
+    token: Option<&str>,
+    session: &mut Option<String>,
+    body: &str,
+    expected: u16,
+) -> Value {
     use std::io::{BufRead, BufReader};
     let mut s = TcpStream::connect_timeout(&authority.parse().unwrap(), WATCHDOG).unwrap();
     s.set_read_timeout(Some(WATCHDOG)).unwrap();
@@ -3861,7 +3883,19 @@ fn http_init(authority: &str, host: &str, token: Option<&str>, expected: u16) {
     let auth = token
         .map(|t| format!("Authorization: Bearer {t}\r\n"))
         .unwrap_or_default();
-    write!(s,"POST /mcp HTTP/1.1\r\nHost: {host}\r\n{auth}Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{INIT}",INIT.len()).unwrap();
+
+    let headers = session
+        .as_ref()
+        .map(|id| format!("Mcp-Session-Id: {id}\r\nMCP-Protocol-Version: 2025-11-25\r\n"))
+        .unwrap_or_default();
+    write!(
+        s,
+        "POST /mcp HTTP/1.1\r\nHost: {host}\r\n{auth}{headers}Content-Type: application/json\r\n\
+         Accept: application/json, text/event-stream\r\nConnection: close\r\n\
+         Content-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
     let mut lines = BufReader::new(s).lines();
     assert!(
         lines
@@ -3870,26 +3904,31 @@ fn http_init(authority: &str, host: &str, token: Option<&str>, expected: u16) {
             .unwrap()
             .starts_with(&format!("HTTP/1.1 {expected} "))
     );
-    if expected == 200 {
-        let mut session = false;
-        for line in lines {
-            let line = line.unwrap();
-            assert!(!line.contains(TOKEN));
-            session |= line.to_ascii_lowercase().starts_with("mcp-session-id: ");
-            if let Some(data) = line.strip_prefix("data:") {
-                if data.trim().is_empty() {
-                    continue;
-                }
-                let v: Value = serde_json::from_str(data).unwrap();
-                assert!(session);
-                assert_eq!(v["id"], 1);
-                assert_eq!(v["jsonrpc"], "2.0");
-                assert_eq!(v["result"]["protocolVersion"], "2025-11-25");
-                return;
-            }
-        }
-        panic!("missing initialize result");
+
+    if expected != 200 {
+        return Value::Null;
     }
+    for line in lines {
+        let line = line.unwrap();
+        assert!(!line.contains(TOKEN));
+        if let Some((key, id)) = line.split_once(':')
+            && key.eq_ignore_ascii_case("mcp-session-id")
+        {
+            assert!(!id.trim().is_empty());
+            *session = Some(id.trim().to_owned());
+        }
+        if let Some(data) = line.strip_prefix("data:") {
+            if data.trim().is_empty() {
+                continue;
+            }
+            let v: Value = serde_json::from_str(data).unwrap();
+            assert!(session.is_some());
+            assert_eq!(v["jsonrpc"], "2.0");
+            assert_eq!(v["id"], serde_json::from_str::<Value>(body).unwrap()["id"]);
+            return v;
+        }
+    }
+    panic!("missing MCP response");
 }
 
 #[test]
@@ -3915,12 +3954,17 @@ fn ac_dlv_016_mcp_process() {
     for args in [
         &["mcp", "stdio", "--db", fallback.to_str().unwrap()][..],
         &["mcp", "stdio", "--bad", "--token", TOKEN],
-        &["mcp", "--json", "stdio", "--help", "--bad"],
     ] {
         let out = run(args, &proxy);
         assert_no_token(&out);
+        assert_eq!(out.code, 2);
         assert!(out.stdout.is_empty() && !out.stderr.is_empty());
     }
+    // clap handles --help before inspecting the trailing invalid flag.
+    let help = run(&["mcp", "--json", "stdio", "--help", "--bad"], &proxy);
+    assert_no_token(&help);
+    assert_eq!(help.code, 0);
+    assert!(help.stdout.is_empty() && help.stderr.contains("Usage: deliver mcp stdio"));
     assert_eq!(run(&["mcp", "http"], &proxy).code, 2);
     assert!(!fallback.exists());
     let refused = run(
@@ -3985,22 +4029,56 @@ fn ac_dlv_016_mcp_process() {
     };
     let before = draft();
     assert_eq!(before["data"]["status"], "DRAFT");
-    stdio_session(&local);
+    stdio_session(&local, exercise_stdio);
     assert_eq!(draft(), before);
     let (daemon, _) = start_serve(&["serve", "--bind", "127.0.0.1:0", "--no-webhooks"], &local);
     proxy.insert(
         "DELIVER_SERVER".into(),
         format!("http://{}", daemon.authority),
     );
-    stdio_session(&proxy);
-    stop_serve(daemon, "-TERM");
+    let mut unauthorized = proxy.clone();
+    unauthorized.insert("DELIVER_TOKEN".into(), WRONG_TOKEN.into());
+    stdio_session(&unauthorized, |call| {
+        assert_tool_error(&call(2, "tools/call", project_list_args()), "UNAUTHORIZED");
+    });
+    stdio_session(&proxy, |call| {
+        exercise_stdio(call);
+        stop_serve(daemon, "-TERM");
+        assert_tool_error(
+            &call(6, "tools/call", project_list_args()),
+            "DAEMON_UNREACHABLE",
+        );
+        // A second request proves the session survived the first failure.
+        assert_tool_error(
+            &call(7, "tools/call", project_list_args()),
+            "DAEMON_UNREACHABLE",
+        );
+    });
     assert_eq!(draft(), before);
     assert!(!fallback.exists());
-    let (http, _) = start_serve(&["mcp", "http", "--bind", "127.0.0.1:0"], &local);
+    let (http, _) = start_serve(
+        &["mcp", "http", "--bind", "127.0.0.1:0", "--project", "demo"],
+        &local,
+    );
     let addr = &http.authority;
-    http_init(addr, "wrong.invalid", Some(TOKEN), 403);
-    http_init(addr, addr, None, 401);
-    http_init(addr, addr, Some("wrong"), 401);
-    http_init(addr, addr, Some(TOKEN), 200);
+    let mut session = None;
+    http_post(addr, "wrong.invalid", Some(TOKEN), &mut session, INIT, 403);
+    http_post(addr, addr, None, &mut session, INIT, 401);
+    http_post(addr, addr, Some("wrong"), &mut session, INIT, 401);
+    let mut post =
+        |body: &str, status| http_post(addr, addr, Some(TOKEN), &mut session, body, status);
+    assert_eq!(post(INIT, 200)["result"]["protocolVersion"], "2025-11-25");
+    post(INITIALIZED, 202);
+    let mut call = |id, method: &str, params: Value| {
+        let request = serde_json::json!({"jsonrpc":"2.0","id":id,"method":method,"params":params});
+        post(&request.to_string(), 200)
+    };
+    assert_demo_only(&call(2, "tools/call", project_list_args()));
+    let denied = call(
+        3,
+        "resources/read",
+        serde_json::json!({"uri":"deliver://other/overview"}),
+    );
+    assert_eq!(denied["error"]["code"], -32002);
     stop_serve(http, "-TERM");
 }
