@@ -14,6 +14,7 @@ import {
   h,
   isRecord,
   openReviewDialog,
+  placeKeyedRow,
   projectBase,
   retainedBlockedSelection,
   type HostContext,
@@ -53,6 +54,9 @@ export function resetTasks(): void {
   detailSuppressed = false;
   selectedTaskKey = null;
   detailSeq += 1;
+  keyedTaskList = null;
+  keyedTaskRows.clear();
+  activeSyncStart = undefined;
 }
 
 // Desktop master/detail (TASK-030): at >=1024px the task list stays
@@ -62,6 +66,16 @@ export function resetTasks(): void {
 let detailSuppressed = false;
 let selectedTaskKey: string | null = null;
 let detailSeq = 0;
+
+// Keyed row reuse across list refreshes (TASK-034, AC-DLV-025):
+// rebuilding every row DOM node on each SSE refresh put the
+// receipt-to-paint budget at risk under the 4x CPU profile and
+// dropped focus when a focused row was re-appended. Rows are now
+// keyed by task key, updated in place, and placed by insertBefore
+// at their index (placeKeyedRow, the attention list's pattern).
+let keyedTaskList: HTMLElement | null = null;
+const keyedTaskRows = new Map<string, HTMLLIElement>();
+let activeSyncStart: (() => void) | undefined = undefined;
 
 function isDesktopWidth(): boolean {
   return typeof window !== "undefined" &&
@@ -136,6 +150,19 @@ export async function renderTasks(ctx: HostContext, taskKey: string | null, stat
     return renderTaskDetail(ctx, taskKey);
   }
   const view = container();
+  // Focus preservation across the rebuild below (W2): replacing
+  // the view subtree detaches the focused row control, so record
+  // it now and restore it after the fresh list renders.
+  const activeEl = document.activeElement as HTMLElement | null;
+  let focusTaskKey: string | null = activeEl?.dataset?.["taskKey"] ?? null;
+  let focusWasCheckbox = false;
+  if (focusTaskKey === null && activeEl?.tagName === "INPUT") {
+    const m = /Select (\S+)/.exec(activeEl.getAttribute("aria-label") ?? "");
+    if (m) { focusTaskKey = m[1] ?? null; focusWasCheckbox = true; }
+  }
+  if (focusTaskKey !== null && !(activeEl !== null && view.contains(activeEl))) {
+    focusTaskKey = null;
+  }
   view.replaceChildren();
   ctx.clearLoadError();
   const rerender = (): void => { void renderTasks(ctx, null, null); };
@@ -252,17 +279,37 @@ export async function renderTasks(ctx: HostContext, taskKey: string | null, stat
   void refreshListAndChrome;
   masterHost.append(filtersHost, startBtn, reportHost, listHost);
   const initialRows = await refreshList(ctx, listHost, syncStart);
+  if (initialRows === null) {
+    // Failed/aborted list load: error text is already visible and
+    // this render must not note detail (C1: only successful
+    // renders earn Live).
+    renderReport(reportHost);
+    ctx.setStatus("");
+    return false;
+  }
+  let detailOk = true;
   if (desktop && detailHost !== null) {
     if (taskKey !== null) detailSuppressed = false;
     const wanted = taskKey ?? (detailSuppressed ? null : (initialRows[0]?.taskKey ?? null));
     if (wanted !== null) {
-      await showDetail(wanted, taskKey === null);
+      detailOk = await showDetail(wanted, taskKey === null);
     } else {
       hideDetail();
     }
   }
+  if (focusTaskKey !== null && document.activeElement === document.body) {
+    const selector = focusWasCheckbox
+      ? `input[aria-label="Select ${focusTaskKey}"]`
+      : `button[data-task-key="${focusTaskKey}"]`;
+    const target = view.querySelector(selector) as HTMLElement | null;
+    target?.focus();
+  }
   renderReport(reportHost);
   ctx.setStatus("");
+  // F-R4-2: a failed/aborted visible desktop detail must not earn
+  // Live (the pane did not refresh). No-detail-wanted paths keep
+  // detailOk=true and succeed.
+  if (!detailOk) return false;
   ctx.noteDetailRefreshed();
   return true;
 }
@@ -282,7 +329,7 @@ async function refreshList(
   host: HTMLElement,
   syncStart?: () => void,
   onRows?: (rows: TaskRow[]) => void,
-): Promise<TaskRow[]> {
+): Promise<TaskRow[] | null> {
   // A list reload is a new selection intent: invalidate any
   // in-flight detail call now (not when its replacement starts).
   // Every fetch aborts the previous one, so a superseded detail
@@ -290,49 +337,80 @@ async function refreshList(
   // starts and the showDetail generation guard could never engage
   // (round-2 stale-guard test).
   detailSeq += 1;
-  host.replaceChildren();
+  if (syncStart !== undefined) activeSyncStart = syncStart;
   let rows: TaskRow[];
   try {
     rows = await loadTasks(ctx);
   } catch (error) {
-    if (guardUnauthorized(ctx, error)) return [];
+    if (guardUnauthorized(ctx, error)) return null;
+    host.replaceChildren();
     host.append(h("p", "form-error", "Could not load tasks."));
-    return [];
+    return null;
   }
-  const list = h("ul", "view-list", "");
-  list.setAttribute("aria-label", "Tasks");
-  for (const row of rows) {
-    const li = document.createElement("li");
-    const wrap = h("div", "view-row-wrap", "");
-    if (row.state === "READY") {
-      const label = h("label", "select-cell", "");
-      const box = h("input", "", "");
-      box.type = "checkbox";
-      box.setAttribute("aria-label", `Select ${row.taskKey}`);
-      box.checked = state.selected.has(row.taskKey);
-      box.addEventListener("change", () => {
-        if (box.checked) state.selected.add(row.taskKey);
-        else state.selected.delete(row.taskKey);
-        if (syncStart !== undefined) syncStart();
-      });
-      label.append(box);
-      wrap.append(label);
+  if (keyedTaskList === null) {
+    keyedTaskList = h("ul", "view-list", "");
+    keyedTaskList.setAttribute("aria-label", "Tasks");
+  }
+  const list = keyedTaskList;
+  const seen = new Set<string>();
+  rows.forEach((row, index) => {
+    seen.add(row.taskKey);
+    let li = keyedTaskRows.get(row.taskKey);
+    if (li === undefined) {
+      li = document.createElement("li");
+      const wrap = h("div", "view-row-wrap", "");
+      const btn = h("button", "view-row", "");
+      btn.type = "button";
+      btn.dataset["taskKey"] = row.taskKey;
+      const captured = row.taskKey;
+      btn.addEventListener("click", () => ctx.navigate(`#/tasks/${encodeURIComponent(captured)}`));
+      btn.append(h("span", "row-title", ""), h("span", "row-keys mono", ""));
+      wrap.append(btn);
+      li.append(wrap);
+      keyedTaskRows.set(row.taskKey, li);
     }
-    const btn = h("button", "view-row", "");
-    btn.type = "button";
-    btn.dataset["taskKey"] = row.taskKey;
-    if (row.taskKey === selectedTaskKey) btn.classList.add("is-selected");
-    btn.append(
-      h("span", "row-title", row.title ?? row.taskKey),
-      h("span", "row-keys mono", `${row.taskKey} · ${row.state ?? ""} · ${row.risk ?? ""}`),
-    );
-    btn.addEventListener("click", () => ctx.navigate(`#/tasks/${encodeURIComponent(row.taskKey)}`));
-    wrap.append(btn);
-    li.append(wrap);
-    list.append(li);
+    const wrap = li.firstElementChild as HTMLElement;
+    let cell = wrap.querySelector(".select-cell");
+    const btn = wrap.querySelector("button.view-row") as HTMLButtonElement;
+    if (row.state === "READY") {
+      if (cell === null) {
+        const label = h("label", "select-cell", "");
+        const box = h("input", "", "");
+        box.type = "checkbox";
+        box.setAttribute("aria-label", `Select ${row.taskKey}`);
+        box.addEventListener("change", () => {
+          if (box.checked) state.selected.add(row.taskKey);
+          else state.selected.delete(row.taskKey);
+          if (activeSyncStart !== undefined) activeSyncStart();
+        });
+        label.append(box);
+        wrap.prepend(label);
+        cell = label;
+      }
+      const box = cell.querySelector("input") as HTMLInputElement;
+      box.checked = state.selected.has(row.taskKey);
+    } else if (cell !== null) {
+      cell.remove();
+    }
+    btn.classList.toggle("is-selected", row.taskKey === selectedTaskKey);
+    const titleEl = btn.querySelector(".row-title");
+    if (titleEl !== null) titleEl.textContent = row.title ?? row.taskKey;
+    const keysEl = btn.querySelector(".row-keys");
+    if (keysEl !== null) keysEl.textContent = `${row.taskKey} · ${row.state ?? ""} · ${row.risk ?? ""}`;
+    placeKeyedRow(list, li, index);
+  });
+  for (const [key, li] of keyedTaskRows) {
+    if (!seen.has(key)) {
+      li.remove();
+      keyedTaskRows.delete(key);
+    }
   }
-  host.append(list);
-  if (rows.length === 0) host.append(h("p", "empty-copy", "No tasks match."));
+  if (rows.length === 0) {
+    const empty = h("p", "empty-copy", "No tasks match.");
+    host.replaceChildren(list, empty);
+  } else {
+    host.replaceChildren(list);
+  }
   if (onRows !== undefined) onRows(rows);
   if (syncStart !== undefined) syncStart();
   return rows;

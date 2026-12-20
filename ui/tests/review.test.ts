@@ -8,7 +8,9 @@ import {
   approveEligibility,
   canSendWrite,
   fetchAllPages,
+  gateAllowsNote,
   isRelevantToDialog,
+  refreshErrorAction,
   newIdempotencyKey,
   overrideEligibility,
   repinSelectionValid,
@@ -162,4 +164,33 @@ test("isRelevantToDialog: related keys stale a dialog, unrelated keys do not (RE
   // Direct entity match and null-dialog behaviour are unchanged.
   assert.equal(isRelevantToDialog("TASK-103", "TASK-103", ["SPEC-001"]), true);
   assert.equal(isRelevantToDialog(null, "SPEC-001", ["SPEC-001"]), true);
+});
+
+// TASK-034 rework F1/F3: per-render Live-gate decision and the
+// guarded refresh-error decision, as extracted pure functions.
+test("gateAllowsNote: only a post-authorization render with no arrivals since its own start may satisfy replay/detail", () => {
+  const syncingAuth = { status: "Syncing", authorized: true, generation: 3 };
+  const good = { seqStart: 5, afterAuthorization: true, generation: 3 };
+  assert.equal(gateAllowsNote(good, syncingAuth, 5), true);
+  // Arrival during this render stales it.
+  assert.equal(gateAllowsNote(good, syncingAuth, 6), false);
+  // Began before authorization.
+  assert.equal(gateAllowsNote({ seqStart: 5, afterAuthorization: false, generation: 3 }, syncingAuth, 5), false);
+  // Null start never satisfies (render captured no gate).
+  assert.equal(gateAllowsNote({ seqStart: null, afterAuthorization: true, generation: 3 }, syncingAuth, 5), false);
+  assert.equal(gateAllowsNote({ seqStart: null, afterAuthorization: false, generation: null }, syncingAuth, 5), false);
+  // Wrong generation (superseded by reconnect/switch).
+  assert.equal(gateAllowsNote({ seqStart: 5, afterAuthorization: true, generation: 2 }, syncingAuth, 5), false);
+  // Offline states never note.
+  assert.equal(gateAllowsNote(good, { status: "OfflineSnapshot", authorized: false, generation: 3 }, 5), false);
+  // Steady-state Live render (began authorized, no buffered arrivals).
+  assert.equal(gateAllowsNote(good, { status: "Live", authorized: true, generation: 3 }, 5), true);
+});
+
+test("refreshErrorAction: stale or aborted refresh errors are ignored; only a current 401 signs out (F3)", () => {
+  assert.equal(refreshErrorAction(true, false, true), "sign-out");
+  assert.equal(refreshErrorAction(true, false, false), "report");
+  assert.equal(refreshErrorAction(false, false, true), "ignore");
+  assert.equal(refreshErrorAction(false, true, true), "ignore");
+  assert.equal(refreshErrorAction(true, true, true), "ignore");
 });

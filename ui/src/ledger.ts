@@ -101,9 +101,9 @@ function segmentBar(rerender: () => void): HTMLElement {
   return bar;
 }
 
-async function renderGrants(ctx: HostContext, view: HTMLElement): Promise<void> {
+async function renderGrants(ctx: HostContext, view: HTMLElement): Promise<boolean> {
   const base = projectBase(ctx);
-  if (base === null) return;
+  if (base === null) return false;
   const controls = h("div", "view-toolbar", "");
   const filterLabel = h("label", "field-label", "Filter by task");
   const filter = h("input", "field-input", "");
@@ -204,14 +204,16 @@ async function renderGrants(ctx: HostContext, view: HTMLElement): Promise<void> 
     listHost.append(list);
     if (raw.length === 0) listHost.append(h("p", "empty-copy", "No grants match."));
   } catch (error) {
-    if (guardUnauthorized(ctx, error)) return;
+    if (guardUnauthorized(ctx, error)) return false;
     listHost.append(h("p", "form-error", "Could not load grants."));
+    return false;
   }
+  return true;
 }
 
-async function renderEvents(ctx: HostContext, view: HTMLElement): Promise<void> {
+async function renderEvents(ctx: HostContext, view: HTMLElement): Promise<boolean> {
   const base = projectBase(ctx);
-  if (base === null) return;
+  if (base === null) return false;
   const controls = h("div", "view-toolbar", "");
   const searchLabel = h("label", "field-label", "Search events");
   const search = h("input", "field-input", "");
@@ -232,9 +234,9 @@ async function renderEvents(ctx: HostContext, view: HTMLElement): Promise<void> 
     const raw = await fetchAll(ctx, `${base}/events`);
     events = raw.filter(isRecord);
   } catch (error) {
-    if (guardUnauthorized(ctx, error)) return;
+    if (guardUnauthorized(ctx, error)) return false;
     listHost.append(h("p", "form-error", "Could not load events."));
-    return;
+    return false;
   }
   const types = [...new Set(events.map((e) => asString(e["type"]) ?? "").filter((t) => t !== ""))];
   for (const type of types) {
@@ -282,6 +284,7 @@ async function renderEvents(ctx: HostContext, view: HTMLElement): Promise<void> 
   search.addEventListener("input", () => { state.eventSearch = search.value; render(); });
   typeSel.addEventListener("change", () => { state.eventType = typeSel.value; render(); });
   render();
+  return true;
 }
 
 function localTime(event: Record<string, unknown>): string {
@@ -291,9 +294,9 @@ function localTime(event: Record<string, unknown>): string {
   return Number.isNaN(date.getTime()) ? raw : date.toLocaleString();
 }
 
-async function renderWebhooks(ctx: HostContext, view: HTMLElement): Promise<void> {
+async function renderWebhooks(ctx: HostContext, view: HTMLElement): Promise<boolean> {
   const base = projectBase(ctx);
-  if (base === null) return;
+  if (base === null) return false;
   let webhooks: Record<string, unknown>[] = [];
   let outbox: Record<string, unknown>[] = [];
   try {
@@ -302,9 +305,9 @@ async function renderWebhooks(ctx: HostContext, view: HTMLElement): Promise<void
     const obBody = dataOf(await apiGetBody(ctx, `${base}/webhooks/outbox`));
     outbox = obBody !== null ? firstArray(obBody).filter(isRecord) : [];
   } catch (error) {
-    if (guardUnauthorized(ctx, error)) return;
+    if (guardUnauthorized(ctx, error)) return false;
     view.append(h("p", "form-error", "Could not load webhooks."));
-    return;
+    return false;
   }
   const counts: Record<string, number> = { PENDING: 0, DELIVERING: 0, SENT: 0, DEAD: 0 };
   for (const row of outbox) {
@@ -442,6 +445,7 @@ async function renderWebhooks(ctx: HostContext, view: HTMLElement): Promise<void
     view.append(panel);
   }
   if (webhooks.length === 0) view.append(h("p", "empty-copy", "No webhooks registered."));
+  return true;
 }
 
 export async function renderLedger(ctx: HostContext, segmentPreset: string | null, taskPreset: string | null): Promise<boolean> {
@@ -454,10 +458,12 @@ export async function renderLedger(ctx: HostContext, segmentPreset: string | nul
   ctx.clearLoadError();
   const rerender = (): void => { void renderLedger(ctx, null, null); };
   view.append(segmentBar(rerender));
-  if (state.segment === "grants") await renderGrants(ctx, view);
-  else if (state.segment === "events") await renderEvents(ctx, view);
-  else await renderWebhooks(ctx, view);
+  let ok = false;
+  if (state.segment === "grants") ok = await renderGrants(ctx, view);
+  else if (state.segment === "events") ok = await renderEvents(ctx, view);
+  else ok = await renderWebhooks(ctx, view);
   ctx.setStatus("");
+  if (!ok) return false;
   ctx.noteDetailRefreshed();
   return true;
 }
