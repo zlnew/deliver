@@ -7,6 +7,7 @@ HEAD with the intended candidate independently.
 ```sh
 node --test ci/public-audit.test.mjs
 node ci/public-audit.mjs --history --json
+node ci/public-audit.mjs --history --suggest-exceptions
 node ci/public-audit.mjs --freeze --settings ../settings.json --binary ../candidate
 ```
 
@@ -14,8 +15,11 @@ Without history this is only a working-copy check. It reads tracked and
 nonignored untracked files, including hidden workflow files, manifests,
 README, changelog, examples and docs. Symlink text is data. History adds
 all locally reachable commits (including HEAD), every snapshot's paths and
-blobs, author, committer, body and subject, refs, annotated tags including
-tagger, and direct tree/blob targets. Freeze includes history and rejects
+blobs, complete raw commit text (including every header and continuation
+line, signatures, embedded tags, identities and messages), refs, annotated
+tags including tagger, and direct tree/blob targets. Working and historical
+blobs are also decoded as UTF-16LE on a BOM or four consecutive printable
+ASCII characters with zero high bytes. Freeze includes history and rejects
 staged, unstaged and nonignored untracked changes. Repeat `--binary` for
 each actual executable: check UTF-8 and both UTF-16LE alignments, including
 canary markers. Binaries are read, never executed.
@@ -23,18 +27,40 @@ canary markers. Binaries are read, never executed.
 Exit 0 requires zero findings in requested scope and every setting PASS;
 1 means NOT READY; 2 means invalid input or incomplete scan. Missing export
 or field is UNKNOWN, not a pass. JSON has `head`, `ready`, `settings`,
-`findings` and `byRef`. Findings count once per class per line per scanned
-location, **not** distinct incidents. Repeated snapshots count again.
-Ref totals include shared ancestors once per ref; do not add them. Inspect
-commit/path/line locally; excerpts and suspicious names are redacted.
+`findings` and `byRef`. `totalMatches` includes waived occurrences and repeated
+snapshots. Identical class/location hits from filename and blob are counted
+once. Ref totals include shared ancestors once per ref; do not add them.
+Unwaived findings group by class, path and SHA-256 of the exact trimmed line.
+Metadata uses the header/field or ref instead of a file path. Identity lines
+include timestamps: these are not counts of people. `firstSeen` is the first
+commit in parent-first topological traversal, `commits` counts distinct
+commits, `atHead` marks the HEAD snapshot and `workingLocations` lists current
+locations. Inspect locally; matching text and suspicious names are redacted.
+
+## Human review of exceptions
+
+No exceptions are approved here. The committed default
+`ci/public-audit.exceptions.json` is an empty array. Override with
+`--exceptions FILE`. `--suggest-exceptions` returns a JSON report with a
+`suggestions` array, never writes or approves entries, and still fails on
+findings. Review each location privately. Only a human reviewer should
+copy the exact `class`, repository-relative `path` and lowercase
+64-hex `lineSha256` into the array and add a nonempty `reason`. Do not
+copy redacted path placeholders or sensitive values. Invalid entries fail
+with exit 2. Changing the trimmed line, path or class invalidates coverage.
+`waived` counts waived matches; `waivedHashes` identifies applied entries.
+Unused entries are `stale` and block readiness even with no findings.
+Only blob and pathname lines qualify, never commit or tag metadata,
+ref names, standalone binaries or private-key headers. Review the exception
+file itself and the separate email allow-list before trusting any run.
 
 ## Policy
 
 | Class | Blocking rule |
 | --- | --- |
-| secret | The approved scanner here is the built-in pattern scanner, not an external service. Private-key headers, cloud, GitHub, API and Slack token shapes, bearer credentials, JWT shapes, or key/secret/token/password assignments with at least 16 token characters and Shannon entropy ≥3.5 bits per character. |
+| secret | Built-in pattern scanner (heuristic), not an external service. Private-key headers, cloud, GitHub, API and Slack token shapes, bearer credentials, JWT shapes, or key/secret/token/password assignments with at least 16 token characters and Shannon entropy ≥3.5 bits per character. Excludes product task identifiers in task keys, numeric spec query pairs and unquoted member expressions in product key fields from entropy scoring, not from credential-shape checks. |
 | host-path | Unix home and root directories, macOS user homes, Windows user and drive-letter runner roots, and recognizable temporary agent/scratch directories. |
-| email | Dotted-domain addresses except numeric ID plus login at GitHub's users no-reply domain, noreply@github.com and noreply@anthropic.com. Repeat `--allow-email ADDRESS` for individually reviewed exact exceptions only. |
+| email | Dotted-domain addresses except numeric ID plus login at GitHub's users no-reply domain, noreply@github.com and noreply@anthropic.com. Repeat `--allow-email ADDRESS` for individually reviewed case-insensitive exact exceptions only. ASCII-oriented; Unicode domains need human review. |
 | workspace | Private memory, delivery-card and worktree paths, workspace dev command, agent instruction filename, private owner alias and TASK-0NN explicitly qualified by workspace, task-card or private-card wording. Bare task IDs are product trace keys used in code, commits, docs and `ci/trace.json`; they alone do not identify a private workspace. |
 | version | Workspace package and local crate versions and Deliver lock entries must agree on `0.1.0-beta.1`; the changelog needs that exact bracketed second-level heading. The UI version must agree if present. Uses this project's single-line Cargo conventions; still run locked Cargo checks. |
 
@@ -71,7 +97,8 @@ operator-only immutable version tags, required human reviewers on the
 `release` environment, Dependabot alerts and security/version updates,
 read-only Actions defaults and no secrets exposed to PR workflows.
 
-**Human gate:** inspect CI logs and artifacts with live Actions access,
+**Human gate:** obtain owner approval of a secret scanner and run an
+approved external scanner. Inspect CI logs and artifacts with live Actions access,
 prove enforcement with a blocked test PR, verify release access and confirm
 secret scanning and push protection. Recheck protections after any approved
 visibility change, before tagging. History cleanup, credential rotation,
@@ -80,21 +107,22 @@ publish based on this document.
 
 ## Local snapshot, not clearance
 
-Before the audit commit, base `f63752c`, 250 commits, 155 refs and the
-candidate working changes: **NOT READY**, all 14 settings UNKNOWN. Counts
-including working files: email 420, host-path 561, workspace 1,059, secret
-pattern 1,241. Working files alone: 0, 7, 8, 14 respectively. No binary
-supplied. Ref counts below are anonymized, in Git refname order, 20 per
-line except the last. Local checkpoint refs are included; this is not a
-claim about what is hosted. Rerun for current named totals.
+Rework scan before commit, base `8677a94`, 251 commits, 155 refs, no binary:
+**NOT READY**, all 14 settings UNKNOWN, zero waivers. The previous scanner
+reported 3,310 matches. Comparing distinct class/path/trimmed-line groups
+on the same history: email 370 → 370, host-path 7 → 4, workspace 6 → 6,
+secret pattern 14 → 4. New total: 1,794 matches in 384 groups. Working
+files alone: 16 locations in 14 groups. These counts include local
+checkpoint refs and do not describe the hosted repository. Ref totals
+in Git refname order, 20 per line except the last; rerun for named totals.
 
 ```text
-397 397 397 184 36 4 4 210 135 276 280 24 422 191 346 28 303 8 82 26
-141 6 196 6 144 451 97 70 6 6 76 115 16 394 370 135 12 81 488 56
-30 397 97 105 36 42 276 297 66 72 72 80 80 89 89 97 97 105 105 113
-113 131 144 144 157 157 176 176 192 192 208 208 234 234 255 255 276 276 297 297
-320 320 346 346 370 370 394 394 428 4 4 4 4 4 4 4 4 4 4 4
-4 4 12 12 16 16 20 20 24 24 28 28 36 42 42 48 48 54 54 60
-60 66 144 176 144 157 276 297 113 131 144 105 113 80 89 276 320 97 113 176
-192 192 208 24 28 192 208 97 105 192 208 28 36 80 89
+211 195 195 102 32 4 4 110 90 138 142 24 207 102 170 28 155 8 64 26
+86 6 106 6 84 223 68 56 6 6 60 86 16 196 184 94 12 60 247 46
+28 195 68 72 32 36 138 147 52 56 56 60 60 64 64 68 68 72 72 76
+76 80 84 84 88 88 96 96 102 102 108 108 120 120 129 129 138 138 147 147
+158 158 170 170 181 181 192 192 213 4 4 4 4 4 4 4 4 4 4 4
+4 4 12 12 16 16 20 20 24 24 28 28 32 36 36 40 40 44 44 48
+48 52 84 96 84 88 138 147 76 80 84 72 76 60 64 138 158 68 76 96
+102 102 108 24 28 102 108 68 72 102 108 28 32 60 64
 ```

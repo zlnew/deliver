@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -37,6 +38,7 @@ function fixture(t) {
     const result = run('--history', '--settings', '../settings.json', ...args);
     assert.equal(result.status, status, result.stderr + result.stdout);
     assert.ok(!result.stdout.includes(email));
+    assert.ok(!result.stderr.includes(email));
     return JSON.parse(result.stdout);
   }
   const exportSettings = value => put('../settings.json', JSON.stringify(value));
@@ -161,9 +163,158 @@ test(`${proof} independent settings; missing is UNKNOWN, false FAIL`, t => {
     assert.ok(Object.values(JSON.parse(result.stdout).settings).every(s => s === 'UNKNOWN'));
   }
   for (const key of Object.keys(settings)) {
-    for (const bad of [undefined, false]) {
+    for (const bad of [undefined, false, null, 'true', [], '1', 0, 1.5]) {
       exportSettings({ ...settings, [key]: bad });
-      assert.equal(audit(1).settings[key], bad === false ? 'FAIL' : 'UNKNOWN', key);
+      assert.equal(audit(1).settings[key], bad == null ? 'UNKNOWN' : 'FAIL', key);
     }
   }
+});
+
+const sha = line => createHash('sha256').update(line.trim()).digest('hex');
+const apiToken = 'sk-' + 's'.repeat(24);
+const keyHeader = '-----BEGIN ' + 'PRIVATE KEY-----';
+
+test(privacy + ' full commit headers including folded mergetag and signature', t => {
+  const { git, audit, cwd, env, run } = fixture(t);
+  const parent = git('rev-parse', 'HEAD');
+  const old = git('cat-file', 'commit', parent);
+  const raw = old.split('\n\n')[0].replace('\nauthor ', '\nparent ' + parent + '\nauthor ') +
+    '\nmergetag object ' + parent + '\n type commit\n tag old\n tagger Test <' + email + '> 0 +0000\n \n note' +
+    '\nx-extra ' + apiToken + '\ngpgsig signature\n ' + email + '\nencoding ' + email + '\n\nbody\n';
+  const oid = execFileSync('git', ['hash-object', '-t', 'commit', '-w', '--stdin'],
+    { input: raw, encoding: 'utf8', cwd, env }).trim();
+  git('update-ref', 'refs/heads/main', oid);
+  const { findings } = audit(1);
+  for (const name of ['mergetag', 'x-extra', 'gpgsig', 'encoding']) {
+    assert.ok(findings.some(f => f.location.startsWith(oid.slice(0, 12) + ':header:' + name + ':')
+      && f.class === (name === 'x-extra' ? 'secret' : 'email')), name);
+  }
+  const result = run('--history', '--suggest-exceptions');
+  for (const value of [email, apiToken]) assert.ok(!(result.stderr + result.stdout).includes(value));
+  assert.deepEqual(JSON.parse(result.stdout).suggestions, []);
+});
+
+test(privacy + ' case-sensitive credential start boundary', t => {
+  const { put, audit } = fixture(t);
+  put('notes', ['TASK-', 'task-', 'SK-'].map(p => p + 'x'.repeat(24)).join('\n'));
+  audit(0);
+  put('notes', apiToken);
+  assert.equal(audit(1).findings[0].class, 'secret');
+});
+
+test(privacy + ' path boundaries and root punctuation', t => {
+  const { put, audit } = fixture(t);
+  const drive = 'D:' + '\\a\\project';
+  put('notes', ['https:' + '//a\\', '"/' + 'home/"', ...['a', '1', '/', ':'].map(p => p + drive)].join('\n'));
+  audit(0);
+  const paths = [drive, '/' + 'home/tester', ...['', '.', ':', ',', ')', ';', '|'].map(p => '/' + 'root' + p)];
+  put('notes', paths.join('\n'));
+  assert.equal(audit(1).findings.filter(f => f.class === 'host-path').length, paths.length);
+});
+
+test(privacy + ' no-reply domain must end exactly; explicit email ignores case', t => {
+  const { put, audit } = fixture(t);
+  const addresses = ['123+a@users.noreply.github.com' + '.evil.com', 'noreply@github.com' + '.x',
+    'noreply@github.com' + '-x.com', 'user' + '@users.noreply.github.com'];
+  put('notes', addresses.join('\n'));
+  assert.equal(audit(1).findings.filter(f => f.class === 'email').length, 4);
+  put('notes', email);
+  audit(0, '--allow-email', email.toUpperCase());
+});
+
+test(privacy + ' distinct lines collapse across snapshots; path and blob do not double count', t => {
+  const { put, audit, commit } = fixture(t);
+  put('notes', '  ' + email);
+  const first = commit();
+  put('notes', '\n' + email);
+  commit();
+  const result = audit(1);
+  assert.equal(result.totalMatches, 3);
+  assert.equal(result.findings.length, 1);
+  const [finding] = result.findings;
+  assert.equal(finding.firstSeen, first);
+  assert.equal(finding.commits, 2);
+  assert.equal(finding.atHead, true);
+  put('notes', 'fixed');
+  commit();
+  assert.equal(audit(1).findings[0].atHead, false);
+  put('notes-' + email, email);
+  assert.equal(audit(1).findings.length, 2);
+});
+
+test(privacy + ' exact reviewed line only; stale, malformed and changed exceptions', t => {
+  const { put, audit, run } = fixture(t);
+  const file = 'ci/public-audit.exceptions.json';
+  const entry = { class: 'secret', path: 'notes', lineSha256: sha(apiToken), reason: 'synthetic' };
+  put('notes', '  ' + apiToken);
+  const result = audit(1, '--suggest-exceptions');
+  assert.deepEqual(result.suggestions, [{ class: 'secret', path: 'notes', lineSha256: sha(apiToken), location: 'working:notes:1' }]);
+  assert.ok(!JSON.stringify(result).includes(apiToken));
+  put(file, JSON.stringify([entry]));
+  const waived = audit(0);
+  assert.equal(waived.waived, 1);
+  assert.deepEqual(waived.waivedHashes, [entry.lineSha256]);
+  put('notes', apiToken + 'b');
+  const changed = audit(1);
+  assert.equal(changed.findings.length, 1);
+  assert.deepEqual(changed.stale, [entry.lineSha256]);
+  put('notes', 'safe');
+  assert.deepEqual(audit(1).findings, []);
+  put('../empty', '[]');
+  audit(0, '--exceptions', '../empty');
+  for (const bad of [{ reason: ' ' }, { lineSha256: 'a'.repeat(63) }]) {
+    put(file, JSON.stringify([{ ...entry, ...bad }]));
+    assert.equal(run().status, 2);
+  }
+});
+
+test(privacy + ' commit metadata and private keys never waivable', t => {
+  const { env, commit, put, audit, git } = fixture(t);
+  env.GIT_AUTHOR_EMAIL = email;
+  put('notes', keyHeader);
+  commit(email);
+  const author = git('cat-file', 'commit', 'HEAD').split('\n').find(h => h.startsWith('author '));
+  put('../deny', JSON.stringify([['email', 'author', author], ['email', 'message', email], ['secret', 'notes', keyHeader]]
+    .map(([kind, path, line]) => ({ class: kind, path, lineSha256: sha(line), reason: 'synthetic' }))));
+  const result = audit(1, '--exceptions', '../deny', '--suggest-exceptions');
+  assert.equal(result.waived, 0);
+  assert.equal(result.stale.length, 3);
+  assert.equal(result.findings.length, 3);
+  assert.deepEqual(result.suggestions, []);
+});
+
+test(privacy + ' UTF-16LE blobs in history and working tree', t => {
+  const { put, audit, commit } = fixture(t);
+  put('encoded', Buffer.from(email + '\n' + keyHeader, 'utf16le'));
+  const old = commit();
+  put('encoded', Buffer.from('\ufeff' + email + '\n' + keyHeader, 'utf16le'));
+  const result = audit(1);
+  assert.equal(result.totalMatches, 4);
+  assert.deepEqual(result.findings.map(f => f.class).sort(), ['email', 'secret']);
+  assert.ok(result.findings.every(f => f.firstSeen === old && f.working));
+});
+
+test(proof + ' changelog fences and workspace member names', t => {
+  const { put, cwd, audit } = fixture(t);
+  for (const fence of ['~~~', '`'.repeat(4)]) {
+    put('CHANGELOG.md', fence + 'md\n## [' + beta + ']\n' + fence);
+    assert.equal(audit(1).findings[0].location, 'CHANGELOG.md');
+  }
+  put('CHANGELOG.md', '~~~\n~~~\n## [' + beta + ']');
+  mkdirSync(join(cwd, 'crates', 'other'), { recursive: true });
+  put('crates/other/Cargo.toml', '[package]\nname = "other"\nversion.workspace = true');
+  put('Cargo.lock', '[[package]]\nname = "other"\nversion = "' + beta + '"');
+  audit(0);
+});
+
+test(privacy + ' product keys and member expressions are not credential literals', t => {
+  const { put, audit } = fixture(t);
+  const id = 'TASK-' + 'sample-description-123456';
+  put('notes', ['task_key: "' + id + '"', 'spec_key=SPEC-123&limit=100',
+    'summaryKeys: info.attached.values', 'summaryKeys: info.attachedValues', 'specKey: process.env.EXAMPLE_SPEC_KEY',
+    'examples/root.txt'].join('\n'));
+  audit(0);
+  put('notes', ['task_key: "' + 'aBcD012345EFGH!zyx' + '"',
+    'api_key: "' + id + '"', 'password=' + 'abcde.012345.fghij', 'api_key=' + 'abcde.FGhij.klmnop'].join('\n'));
+  assert.equal(audit(1).findings.filter(f => f.class === 'secret').length, 4);
 });
