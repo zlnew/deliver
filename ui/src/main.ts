@@ -1319,11 +1319,15 @@ function wireEvents(): void {
 
   el("back-button").addEventListener("click", () => {
     // Desktop master/detail: Back is an explicit list-only return.
+    // On the auto-selected first match the hash is already the list
+    // hash, so assigning it again would fire no hashchange; render
+    // the suppressed list-only state explicitly (TASK-030 rework).
     suppressAttentionAutoDetail();
-    if (window.location.hash !== state.slipReturnHash) {
-      window.location.hash = state.slipReturnHash;
+    const target = state.slipReturnHash;
+    if (window.location.hash !== target) {
+      window.location.hash = target;
     } else {
-      window.location.hash = "#/attention";
+      void renderRoute();
     }
   });
 
@@ -1335,16 +1339,17 @@ function wireEvents(): void {
     void renderRoute();
   });
 
-  // Crossing a layout breakpoint re-renders the current route so
-  // the DOM mode (mobile/tablet full-page vs desktop master/detail)
-  // matches the CSS band after a resize or rotation (TASK-030).
-  for (const query of ["(min-width: 768px)", "(min-width: 1024px)"]) {
-    const mql = window.matchMedia(query);
-    if (typeof mql.addEventListener === "function") {
-      mql.addEventListener("change", () => {
-        if (!state.signedOut || state.offlineCold) void renderRoute();
-      });
-    }
+  // Crossing the desktop breakpoint re-renders the current route
+  // so the DOM mode (mobile/tablet full-page vs desktop
+  // master/detail) matches the CSS band after a resize or rotation
+  // (TASK-030). The TS mode depends only on the 1024 boundary;
+  // the 768 band is CSS-only, and listening to both made a single
+  // 700->1100 resize fire two concurrent renders (rework item 5).
+  const desktopQuery = window.matchMedia("(min-width: 1024px)");
+  if (typeof desktopQuery.addEventListener === "function") {
+    desktopQuery.addEventListener("change", () => {
+      if (!state.signedOut || state.offlineCold) void renderRoute();
+    });
   }
 
   document.addEventListener("keydown", (event) => {

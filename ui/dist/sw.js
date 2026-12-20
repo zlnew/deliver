@@ -9,7 +9,7 @@
 // carrying Authorization, or any non-GET, and it does no
 // background sync.
 const CACHE = "deliver-shell-v3";
-const PRECACHE = ["/", "/manifest.webmanifest", "/assets/711e7a2feeed3b9e76af3483829a4782335973295fd1e640bec7174a5b3e5742.js", "/assets/79faf6263dc5a4589ffc3c5ae3faf5be3717b0b7ded9c6bcb997b341466f75f3.css", "/icons/192.v2.png", "/icons/512.v2.png"];
+const PRECACHE = ["/", "/manifest.webmanifest", "/assets/4efe8a73e9778bb17d167640db340b5f4235772ddb3b9b4f8f39a53567974af6.js", "/assets/79faf6263dc5a4589ffc3c5ae3faf5be3717b0b7ded9c6bcb997b341466f75f3.css", "/icons/192.v2.png", "/icons/512.v2.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(PRECACHE)));

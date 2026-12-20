@@ -51,12 +51,15 @@ test.beforeEach(() => {
   server.sse.drop();
 });
 
+const apiLog: string[] = [];
+
 async function installFixtures(page: Page): Promise<void> {
   await page.route(/\/api\/v1\/(?!events(?:\?|$))/, async (route) => {
     const request = route.request();
     const url = new URL(request.url());
     const path = url.pathname;
     const method = request.method();
+    if (method === "GET") apiLog.push(path);
     const json = (body: string, status = 200, ct = "application/json") =>
       route.fulfill({ status, contentType: ct, body });
     if (request.headers()["authorization"] !== `Bearer ${TOKEN}` &&
@@ -340,11 +343,18 @@ test("AC-DLV-023 tablet 820x1180 gutters, two-column lists, full-page slip, no r
   expect(Math.abs((r0 as { y: number }).y - (r1 as { y: number }).y)).toBeLessThanOrEqual(2);
   expect((r1 as { x: number }).x).toBeGreaterThan((r0 as { x: number }).x + 100);
   expect(Math.abs((r0 as { width: number }).width - (r1 as { width: number }).width)).toBeLessThanOrEqual(30);
-  // Cards align to start, not equal height: a taller first card does
-  // not stretch its neighbour beyond its own content height line.
+  // Cards align to start, not equal height: measured geometry, not
+  // a computed-style echo. Row 3 carries the long unbroken title and
+  // must be taller than its short neighbour in the same grid line
+  // without stretching it.
   const alignItems = await page.evaluate(() =>
     getComputedStyle(document.querySelector("#rows") as Element).alignItems);
   expect(alignItems).toBe("start");
+  const longRow = await page.getByRole("listitem").nth(2).boundingBox();
+  const shortRow = await page.getByRole("listitem").nth(3).boundingBox();
+  expect(longRow && shortRow).toBeTruthy();
+  expect(Math.abs((longRow as { y: number }).y - (shortRow as { y: number }).y)).toBeLessThanOrEqual(2);
+  expect((longRow as { height: number }).height - (shortRow as { height: number }).height).toBeGreaterThan(4);
 
   // Filter, then select: full-page slip (no side panel), Back returns
   // to the filtered list.
@@ -533,4 +543,146 @@ test("AC-DLV-023 mobile regression 390x844 bottom bar, no rail, single column (R
   await page.getByRole("button", { name: /^back$/i }).click();
   await expect(page.getByRole("listitem")).toHaveCount(4);
   await noHOverflow(page);
+});
+
+test("AC-DLV-023 desktop Back on the auto-selected first match hides the slip (REQ-DLV-023)", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openApp(page); // lands on #/attention: first match auto-selected, URL unchanged
+  await expect(page.getByTestId("decision-slip")).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId("decision-slip")).toContainText("Checkout approval");
+  expect(page.url()).toContain("#/attention");
+  expect(page.url()).not.toContain("ATN-001");
+  await page.locator("#back-button").click();
+  await expect(page.getByTestId("decision-slip")).toBeHidden({ timeout: 10_000 });
+  await expect(page.getByRole("listitem")).toHaveCount(4);
+  // Picking a row afterwards shows that row's slip again.
+  await page.locator('#rows button[data-attention-key="ATN-002"]').click();
+  await expect(page.getByTestId("decision-slip")).toContainText("Beta export review", { timeout: 10_000 });
+
+  // Tasks equivalent: auto-selected first task, Back hides the pane.
+  await page.goto(`${server.base}/#/tasks`);
+  await expect(page.locator(".tasks-detail")).toContainText("TASK-201", { timeout: 10_000 });
+  await page.locator(".tasks-detail").getByRole("button", { name: /back to tasks/i }).click();
+  await expect(page.locator(".tasks-detail")).toBeHidden({ timeout: 10_000 });
+  await expect(page.locator(".master-detail")).toHaveClass(/is-single/);
+  await page.locator('#tasks-view button[data-task-key="TASK-202"]').click();
+  await expect(page.locator(".tasks-detail")).toContainText("TASK-202", { timeout: 10_000 });
+});
+
+test("AC-DLV-023 desktop zero-match filters hide the detail pane; clearing restores first match (REQ-DLV-023)", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openApp(page);
+  await expect(page.getByTestId("decision-slip")).toBeVisible({ timeout: 10_000 });
+
+  // Attention audit: zero matches -> no slip, no split; clear -> back.
+  await page.getByRole("button", { name: /search and filter/i }).click();
+  await page.getByLabel(/search attention/i).fill("zzz-no-match");
+  await expect(page.getByTestId("decision-slip")).toBeHidden({ timeout: 10_000 });
+  await expect(page.locator("main")).not.toHaveClass(/layout-split/);
+  await expect(page.locator("#empty-state")).toContainText(/No matches/);
+  await page.getByLabel(/search attention/i).fill("");
+  await expect(page.getByTestId("decision-slip")).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId("decision-slip")).toContainText("Checkout approval");
+
+  // Tasks: zero matches hides the stale detail and collapses split.
+  await page.goto(`${server.base}/#/tasks`);
+  await expect(page.locator(".tasks-detail")).toContainText("TASK-201", { timeout: 10_000 });
+  await page.getByLabel(/search tasks/i).fill("zzz-no-match");
+  await expect(page.locator("#tasks-view")).toContainText("No tasks match.", { timeout: 10_000 });
+  await expect(page.locator(".tasks-detail")).toBeHidden({ timeout: 10_000 });
+  await expect(page.locator(".master-detail")).toHaveClass(/is-single/);
+  await expect(page.locator("#tasks-view .view-row.is-selected")).toHaveCount(0);
+  // A filtered-out previously shown task switches to the new first match.
+  await page.getByLabel(/search tasks/i).fill("Beta");
+  await expect(page.locator(".tasks-detail")).toContainText("TASK-202", { timeout: 10_000 });
+  await expect(page.locator(".tasks-detail")).not.toContainText("Alpha ready task");
+  // Clearing the filter restores the first match's detail.
+  await page.getByLabel(/search tasks/i).fill("");
+  await expect(page.locator(".tasks-detail")).toContainText("TASK-201", { timeout: 10_000 });
+  await expect(page.locator(".master-detail")).not.toHaveClass(/is-single/);
+});
+
+test("AC-DLV-023 sticky suppression clears on row pick, filter change and project switch (REQ-DLV-023)", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openApp(page);
+  await expect(page.getByTestId("decision-slip")).toBeVisible({ timeout: 10_000 });
+  await page.locator("#back-button").click();
+  await expect(page.getByTestId("decision-slip")).toBeHidden({ timeout: 10_000 });
+  // Row pick clears suppression: explicit slip shows...
+  await page.locator('#rows button[data-attention-key="ATN-002"]').click();
+  await expect(page.getByTestId("decision-slip")).toContainText("Beta export review", { timeout: 10_000 });
+  // ...and returning to the bare list auto-selects the first match again.
+  await page.goto(`${server.base}/#/attention`);
+  await expect(page.getByTestId("decision-slip")).toContainText("Checkout approval", { timeout: 10_000 });
+  // Filter change after the pick auto-selects the first match again.
+  await page.getByRole("button", { name: /search and filter/i }).click();
+  await page.getByLabel(/search attention/i).fill("Beta");
+  await expect(page.getByTestId("decision-slip")).toContainText("Beta export review", { timeout: 10_000 });
+  await page.getByLabel(/search attention/i).fill("");
+  await expect(page.getByTestId("decision-slip")).toContainText("Checkout approval", { timeout: 10_000 });
+
+  // Project switch after Back (reset clears suppression): the new
+  // project's first match auto-selects.
+  await page.locator("#back-button").click();
+  await expect(page.getByTestId("decision-slip")).toBeHidden({ timeout: 10_000 });
+  await page.getByRole("button", { name: /billing/i }).first().click();
+  await page.getByTestId("project-switcher-panel").getByRole("button", { name: /editorial/i }).click();
+  await expect(page.getByText(/signed out/i).first()).toBeVisible({ timeout: 10_000 });
+  await signIn(page);
+  await expect(page.getByTestId("decision-slip")).toContainText("Editorial legal review", { timeout: 10_000 });
+
+  // Tasks equivalent: Back, pick a row, filter to another first match.
+  await page.getByRole("button", { name: /editorial/i }).first().click();
+  await page.getByTestId("project-switcher-panel").getByRole("button", { name: /billing/i }).click();
+  await expect(page.getByText(/signed out/i).first()).toBeVisible({ timeout: 10_000 });
+  await signIn(page);
+  await page.goto(`${server.base}/#/tasks`);
+  await expect(page.locator(".tasks-detail")).toContainText("TASK-201", { timeout: 10_000 });
+  await page.locator(".tasks-detail").getByRole("button", { name: /back to tasks/i }).click();
+  await expect(page.locator(".tasks-detail")).toBeHidden({ timeout: 10_000 });
+  await page.locator('#tasks-view button[data-task-key="TASK-202"]').click();
+  await expect(page.locator(".tasks-detail")).toContainText("TASK-202", { timeout: 10_000 });
+  await page.goto(`${server.base}/#/tasks`);
+  await expect(page.locator(".tasks-detail")).toContainText("TASK-201", { timeout: 10_000 });
+  await page.getByLabel(/search tasks/i).fill("Beta");
+  await expect(page.locator(".tasks-detail")).toContainText("TASK-202", { timeout: 10_000 });
+});
+
+test("AC-DLV-023 resize across 1024 re-renders master/detail mode (REQ-DLV-023)", async ({ page }) => {
+  await page.setViewportSize({ width: 1023, height: 900 });
+  await openApp(page);
+  await expect(page.getByRole("listitem")).toHaveCount(4, { timeout: 10_000 });
+  await expect(page.getByTestId("decision-slip")).toBeHidden();
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await expect(page.getByTestId("decision-slip")).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId("decision-slip")).toContainText("Checkout approval");
+  await expect(page.locator("main")).toHaveClass(/layout-split/);
+  await page.setViewportSize({ width: 1023, height: 900 });
+  await expect(page.getByTestId("decision-slip")).toBeHidden({ timeout: 10_000 });
+  await expect(page.locator("main")).not.toHaveClass(/layout-split/);
+  await expect(page.getByRole("listitem")).toHaveCount(4);
+
+  // Tasks: detail pane appears/disappears with the same crossing.
+  await page.goto(`${server.base}/#/tasks`);
+  await expect(page.locator(".tasks-detail")).toHaveCount(0, { timeout: 10_000 });
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await expect(page.locator(".tasks-detail")).toContainText("TASK-201", { timeout: 10_000 });
+  await page.setViewportSize({ width: 1023, height: 900 });
+  await expect(page.locator(".tasks-detail")).toHaveCount(0, { timeout: 10_000 });
+});
+
+test("AC-DLV-023 resize 700->1100 issues exactly one list and one slip fetch (REQ-DLV-023)", async ({ page }) => {
+  await page.setViewportSize({ width: 700, height: 900 });
+  await openApp(page);
+  await expect(page.getByRole("listitem")).toHaveCount(4, { timeout: 10_000 });
+  await page.waitForTimeout(400);
+  apiLog.length = 0;
+  await page.setViewportSize({ width: 1100, height: 900 });
+  await expect(page.getByTestId("decision-slip")).toBeVisible({ timeout: 10_000 });
+  await page.waitForTimeout(600);
+  const listFetches = apiLog.filter((p) => p.endsWith("/attention")).length;
+  const slipFetches = apiLog.filter((p) => p.endsWith("/attention/ATN-001")).length;
+  expect(slipFetches, `slip fetches in ${JSON.stringify(apiLog)}`).toBe(1);
+  expect(listFetches, `list fetches in ${JSON.stringify(apiLog)}`).toBe(1);
+  await expect(page.locator("main")).toHaveClass(/layout-split/);
 });

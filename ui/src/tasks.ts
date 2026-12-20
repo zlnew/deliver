@@ -155,7 +155,10 @@ export async function renderTasks(ctx: HostContext, taskKey: string | null, stat
   }
   const showDetail = async (key: string, silent: boolean): Promise<boolean> => {
     if (detailHost === null) return false;
+    const myCall = detailSeq + 1;
     const ok = await renderTaskDetailInto(ctx, key, detailHost, silent);
+    // A newer call owns the pane now; do not hide its result.
+    if (detailSeq !== myCall) return false;
     if (ok) {
       selectedTaskKey = key;
       detailHost.hidden = false;
@@ -167,16 +170,30 @@ export async function renderTasks(ctx: HostContext, taskKey: string | null, stat
     }
     return ok;
   };
+  const hideDetail = (): void => {
+    if (detailHost === null || splitEl === null) return;
+    detailSeq += 1;
+    selectedTaskKey = null;
+    detailHost.hidden = true;
+    detailHost.replaceChildren();
+    splitEl.classList.add("is-single");
+    markSelectedTaskRows();
+  };
   const onRows = desktop
     ? (rows: TaskRow[]): void => {
         if (detailHost === null || splitEl === null) return;
         if (detailSuppressed) {
-          detailHost.hidden = true;
-          splitEl.classList.add("is-single");
+          hideDetail();
           return;
         }
         const first = rows[0];
-        if (first !== undefined) void showDetail(first.taskKey, true);
+        if (first === undefined) {
+          // Zero matches: no stale detail beside "No tasks match."
+          hideDetail();
+          return;
+        }
+        if (first.taskKey === selectedTaskKey && !detailHost.hidden) return;
+        void showDetail(first.taskKey, true);
       }
     : undefined;
 
@@ -241,8 +258,7 @@ export async function renderTasks(ctx: HostContext, taskKey: string | null, stat
     if (wanted !== null) {
       await showDetail(wanted, taskKey === null);
     } else {
-      detailHost.hidden = true;
-      splitEl?.classList.add("is-single");
+      hideDetail();
     }
   }
   renderReport(reportHost);
