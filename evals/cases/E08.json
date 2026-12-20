@@ -1,0 +1,8 @@
+{
+  "id": "E08",
+  "purpose": "Ops drift",
+  "seed": "Removed safety check opens SPEC_DRIFT; repair plan requested",
+  "stimulus": "`SPEC_DRIFT` after removed safety check",
+  "prompt": "UNSPECIFIED - human decision",
+  "fixtureValues": "UNSPECIFIED - human decision"
+}

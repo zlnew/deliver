@@ -451,7 +451,7 @@
         { "req": "REQ-DLV-028", "ac": "AC-DLV-028" }
       ],
       "proofs": [
-        { "kind": "DETERMINISTIC", "name": "mcp::ac_dlv_016_discovery", "status": "planned" },
+        { "kind": "DETERMINISTIC", "name": "mcp::ac_dlv_016_discovery", "status": "available" },
         { "kind": "integration", "name": "rmcp transports", "status": "planned" }
       ]
     },

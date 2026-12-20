@@ -244,3 +244,6 @@ pub async fn exercise() {
         }
     }
 }
+
+#[path = "discovery.rs"]
+pub(super) mod discovery;

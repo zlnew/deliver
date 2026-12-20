@@ -137,7 +137,10 @@ pub(crate) async fn guard(
     let path = req.uri().path();
     let live = req.method() == Method::GET && path == HEALTH && req.uri().query().is_none();
     if let Some(token) = &config.token
-        && (path == "/api/v1" || path.starts_with("/api/v1/"))
+        && (path == "/api/v1"
+            || path.starts_with("/api/v1/")
+            || path == "/mcp"
+            || path.starts_with("/mcp/"))
         && !live
     {
         let supplied = single(headers, "authorization")

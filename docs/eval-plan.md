@@ -199,3 +199,9 @@ CI recomputation needs full history in the test checkout.
 
 No trial result, human sign-off, spend authorization, production compatibility
 or release qualification is claimed.
+
+## Frozen interface — 2026-12-20
+
+TASK-023: discovery SHA-256 `79e4893ae5d50b67eb8d528b05033e1e40a9ab3ed95e663a04a54926fb9d0525`
+(see `evals/rubric.md` for serialization). Both transports use the pinned
+SDK at runtime. Fixtures are pending review; no trials or approvals recorded.

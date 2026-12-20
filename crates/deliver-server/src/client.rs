@@ -122,11 +122,11 @@ impl ClientError {
     }
 }
 
-struct Route {
-    method: Method,
+pub(crate) struct Route {
+    pub(crate) method: Method,
     // Braced segments are the ordered path parameters.
-    template: &'static str,
-    query: &'static [&'static str],
+    pub(crate) template: &'static str,
+    pub(crate) query: &'static [&'static str],
     accepts: fn(Option<&Value>) -> bool,
 }
 
@@ -145,7 +145,7 @@ macro_rules! operations {
         pub enum Operation { $($name),* }
 
         impl Operation {
-            const fn route(self) -> Route {
+            pub(crate) const fn route(self) -> Route {
                 match self {
                     $(Self::$name => Route {
                         method: Method::$method,
@@ -205,6 +205,7 @@ operations! {
     WebhookFlush POST "projects/{slug}/webhooks/flush" [], optional FlushBody;
 }
 
+#[derive(Clone)]
 pub struct Client {
     http: reqwest::Client,
     base: Url,
@@ -213,6 +214,12 @@ pub struct Client {
 }
 
 impl Client {
+    pub(crate) fn with_actor(&self, actor: HeaderValue) -> Self {
+        let mut client = self.clone();
+        client.headers.insert("x-deliver-actor", actor);
+        client
+    }
+
     pub fn new(config: ClientConfig) -> Result<Self, ClientError> {
         const INVALID: ClientError = Usage("invalid server URL");
         let base = Url::parse(&config.base_url).map_err(|_| INVALID)?;
