@@ -9,6 +9,7 @@ pub mod outbox;
 mod projects;
 mod refs;
 mod replay;
+mod revisions;
 mod write;
 
 pub use write::{Audit, Request, Response, Write};
