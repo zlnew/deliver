@@ -1,9 +1,9 @@
 //! Approval and explicit drift resolution (REQ-DLV-005/006).
-use crate::{Audit, Request, Response, Store, StoreError as Error, Write, write::IdTable};
+use crate::{Audit, Request, Response, Store, StoreError as Error, Write};
 use deliver_core::{
     canonical::canonical_digest,
     transition::{Action, Decision, RejectReason, ResolveInput, TaskSnapshot, transition},
-    types::{AcKey, AtnKey, AttentionDecision, AttentionReason, SpecKey, TaskState},
+    types::{AcKey, AtnKey, AttentionDecision, SpecKey, TaskState},
 };
 use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
@@ -295,59 +295,10 @@ impl Write<'_> {
             key,
             &json!({"task_key":key,"spec_key":spec,"rev":rev}),
         )?;
-        let open: Option<(String, String, String)> = self
-            .db
-            .query_row(
-                "SELECT project_id,atn_key,reasons_json FROM attention_items WHERE task_id=? AND
-                status='OPEN'",
-                [task],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .optional()?;
-        let mut reasons =
-            vec![json!({"code":"SPEC_DRIFT","detail":format!("{spec} revision {rev}")})];
-        let (kind, atn) = if let Some((project, atn, raw)) = open {
-            if project != self.project_id {
-                return Err(Error::InvalidData);
-            }
-            for reason in
-                serde_json::from_str::<Vec<Value>>(&raw).map_err(|_| Error::InvalidData)?
-            {
-                let code = reason["code"]
-                    .as_str()
-                    .ok_or(Error::InvalidData)?
-                    .parse::<AttentionReason>()
-                    .map_err(|_| Error::InvalidData)?;
-                if code != AttentionReason::SpecDrift {
-                    reasons.push(reason)
-                }
-            }
-            self.db.execute(
-                "UPDATE attention_items SET reasons_json=? WHERE project_id=? AND atn_key=? AND
-                status='OPEN'",
-                params![json!(reasons).to_string(), self.project_id, atn],
-            )?;
-            ("attention.updated", atn)
-        } else {
-            let atn = self.allocate("ATN")?;
-            self.db.execute(
-                "INSERT INTO attention_items(id,project_id,atn_key,task_id,reasons_json,status,
-                created_at) VALUES(?,?,?,?,?,'OPEN',?)",
-                params![
-                    self.next_id(IdTable::AttentionItems)?,
-                    self.project_id,
-                    atn,
-                    task,
-                    json!(reasons).to_string(),
-                    self.now
-                ],
-            )?;
-            ("attention.opened", atn)
-        };
-        self.event(
-            kind,
-            &atn,
-            &json!({"task_key":key,"attention_key":atn,"reasons":reasons}),
+        self.open_attention(
+            task,
+            key,
+            vec![json!({"code":"SPEC_DRIFT","detail":format!("{spec} revision {rev}")})],
         )?;
         Ok(())
     }
@@ -434,23 +385,8 @@ impl Write<'_> {
         ids: HashSet<String>,
         comment: Option<&str>,
     ) -> Result<Value, Error> {
-        let resolved = self.db.execute(
-            "UPDATE attention_items SET
-                status='RESOLVED',decision=?,comment=?,resolved_by=?,resolved_src=?,resolved_at=?
-                WHERE project_id=? AND atn_key=? AND status='OPEN'",
-            params![
-                decision.to_string(),
-                comment,
-                self.audit.actor,
-                self.audit.source.to_string(),
-                self.now,
-                self.project_id,
-                attention
-            ],
-        )?;
-        if resolved != 1 {
-            return Err(Error::Conflict);
-        }
+        self.resolve_open(&task.id, Some(attention), decision, comment)?
+            .ok_or(Error::Conflict)?;
         match to {
             TaskState::Draft => {
                 let mut q = self.db.prepare(

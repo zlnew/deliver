@@ -239,22 +239,12 @@ impl Store {
                 key,
                 &json!({"task_key":key,"reason":reason}),
             )?;
-            let attention: Option<String> =
-                w.db.query_row(
-                    "UPDATE attention_items SET status='RESOLVED',decision='CANCEL',comment=?,
-                 resolved_by=?,resolved_src=?,resolved_at=?
-                 WHERE project_id=? AND task_id=? AND status='OPEN' RETURNING atn_key",
-                    params![
-                        reason,
-                        audit.actor,
-                        audit.source.to_string(),
-                        w.now,
-                        w.project_id,
-                        task.id
-                    ],
-                    |r| r.get(0),
-                )
-                .optional()?;
+            let attention = w.resolve_open(
+                &task.id,
+                None,
+                deliver_core::types::AttentionDecision::Cancel,
+                Some(reason),
+            )?;
             if let Some(atn) = attention {
                 w.event(
                     "attention.resolved",
