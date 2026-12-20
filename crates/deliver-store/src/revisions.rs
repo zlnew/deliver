@@ -2,8 +2,8 @@
 use crate::{Audit, Request, Response, Store, StoreError as Error, Write};
 use deliver_core::{
     canonical::canonical_digest,
-    transition::{Action, Decision, RejectReason, ResolveInput, TaskSnapshot, transition},
-    types::{AcKey, AtnKey, AttentionDecision, SpecKey, TaskState},
+    transition::{Decision, RejectReason, TaskSnapshot, transition},
+    types::{AcKey, AttentionDecision, SpecKey, TaskState},
 };
 use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
@@ -52,47 +52,30 @@ impl Store {
         comment: Option<&str>,
         override_flag: Option<bool>,
     ) -> Result<Response, Error> {
-        if !confirm {
-            return Err(Error::ConfirmRequired);
-        }
-        attention.parse::<AtnKey>().map_err(|_| Error::Validation)?;
-        self.write(
-            Request {
-                audit,
-                slug,
-                method: "POST",
-                route: "/api/v1/projects/{slug}/attention/{attention_key}/resolve",
-                path: json!({"slug":slug,"attention_key":attention}),
-                body: json!({
-                    "decision":decision,"confirm":confirm,"to_rev":to_rev,
-                    "ac_keys":ac_keys,"comment":comment,"override":override_flag
-                }),
-            },
-            |w| {
-                let task = w.open_drift(attention)?;
-                let ids = w.replacements(&task.latest_id, ac_keys.unwrap_or_default())?;
-                // ac_keys is a complete replacement set, not a partial patch.
-                let valid = ids.len() >= task.pin_count;
-                let action = Action::ResolveAttention(ResolveInput {
-                    decision,
-                    confirmed: confirm,
-                    override_flag,
-                    comment_nonblank: comment.is_some_and(|s| !s.trim().is_empty()),
-                    repin_fields_present: to_rev.is_some() || ac_keys.is_some(),
-                    repin_to_latest_approved: to_rev == Some(task.latest_rev),
-                    repin_ac_keys_valid: valid,
-                });
-                let to = match transition(&task.snapshot, action) {
-                    Decision::Accepted { to, .. } => to,
-                    Decision::Rejected { reasons } => return Err(rejection(reasons.first())),
-                };
-                w.resolve(&task, attention, decision, to, ids, comment)
-            },
-        )
+        let req = crate::ResolveRequest {
+            decision,
+            confirm,
+            override_flag,
+            comment,
+            to_rev,
+            ac_keys,
+        };
+        self.write(req.request(audit, slug, attention)?, |w| {
+            let task = w.open_drift(attention)?;
+            let ids = w.replacements(&task.latest_id, ac_keys.unwrap_or_default())?;
+            // ac_keys is a complete replacement set, not a partial patch.
+            let valid = ids.len() >= task.pin_count;
+            let action = req.action(Some(task.latest_rev), valid);
+            let to = match transition(&task.snapshot, action) {
+                Decision::Accepted { to, .. } => to,
+                Decision::Rejected { reasons } => return Err(rejection(reasons.first())),
+            };
+            w.resolve(&task, attention, decision, to, ids, comment)
+        })
     }
 }
 
-fn rejection(reason: Option<&RejectReason>) -> Error {
+pub(crate) fn rejection(reason: Option<&RejectReason>) -> Error {
     use RejectReason::*;
     match reason {
         Some(ConfirmationRequired) => Error::ConfirmRequired,
@@ -101,7 +84,8 @@ fn rejection(reason: Option<&RejectReason>) -> Error {
             | RepinFieldsOnNonRepin
             | RepinRequiresLatestApproved
             | RepinRequiresValidAcKeys
-            | OverridePresentOnNonApprove,
+            | OverridePresentOnNonApprove
+            | OverrideCommentRequired,
         ) => Error::Validation,
         _ => Error::InvalidTransition,
     }
@@ -436,7 +420,7 @@ impl Write<'_> {
         self.event(
             "attention.resolved",
             attention,
-            &json!({"task_key":task.key,"decision":decision,"override":false}),
+            &json!({"task_key":task.key,"attention_key":attention,"decision":decision,"override":false}),
         )?;
         Ok(json!({"attention_key":attention,"task_key":task.key,"task_state":to}))
     }

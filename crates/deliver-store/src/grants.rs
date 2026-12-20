@@ -6,7 +6,7 @@ use deliver_core::{
     types::{GrantMode, GrtKey},
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::str::FromStr;
 
 fn parse<T: FromStr>(value: &str) -> Result<T, Error> {
@@ -42,20 +42,45 @@ fn bindings(db: &Connection, project: &str, task: &str) -> Result<Vec<Attestatio
 
 impl Write<'_> {
     pub(crate) fn issue_auto(&self, task: &str, key: &str) -> Result<String, Error> {
+        self.issue(task, key, GrantMode::Auto, None)
+    }
+
+    pub(crate) fn issue_human(
+        &self,
+        task: &str,
+        key: &str,
+        mode: GrantMode,
+        reasons: Option<Value>,
+    ) -> Result<String, Error> {
+        if mode == GrantMode::Auto {
+            return Err(Error::InvalidData);
+        }
+        self.issue(task, key, mode, reasons)
+    }
+
+    fn issue(
+        &self,
+        task: &str,
+        key: &str,
+        mode: GrantMode,
+        override_reasons: Option<Value>,
+    ) -> Result<String, Error> {
         let (pin, uri, hash, count): (String, String, String, i64) = self
             .db
             .query_row(
                 "SELECT spec_rev_id,artifact_uri,artifact_hash,(SELECT count(*) FROM task_criteria
              WHERE task_id=tasks.id)
              FROM tasks WHERE id=? AND project_id=? AND state='DELIVERED' AND spec_drift_flag=0
-             AND artifact_hash IS NOT NULL AND artifact_uri IS NOT NULL",
+             AND artifact_hash IS NOT NULL AND artifact_uri IS NOT NULL
+             AND EXISTS (SELECT 1 FROM spec_revisions v WHERE v.id=tasks.spec_rev_id
+             AND v.project_id=tasks.project_id AND v.spec_id=tasks.spec_id AND v.status<>'DRAFT')",
                 params![task, self.project_id],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .optional()?
             .ok_or(Error::InvalidTransition)?;
         let proofs = bindings(self.db, &self.project_id, task)?;
-        if count == 0 || proofs.len() as i64 != count {
+        if count == 0 || (mode == GrantMode::Auto && proofs.len() as i64 != count) {
             return Err(Error::InvalidData);
         }
         let grant_key = self.allocate("GRT")?;
@@ -82,9 +107,9 @@ impl Write<'_> {
             artifact_uri: uri,
             artifact_hash: parse(&hash)?,
             attestation_ids: proofs.into_iter().map(|p| p.attestation_id).collect(),
-            mode: GrantMode::Auto,
-            override_reasons: None,
-            approved_by: None,
+            mode,
+            override_reasons,
+            approved_by: (mode != GrantMode::Auto).then(|| self.audit.actor.to_owned()),
             prev_hash,
             // Excluded by grant_hash; only the computed digest is persisted.
             grant_hash: parse(&hash)?,
@@ -95,7 +120,7 @@ impl Write<'_> {
             "INSERT INTO delivery_grants(id,project_id,grant_key,task_id,spec_rev_id,
              artifact_uri,artifact_hash,attestation_ids,mode,override_reasons_json,approved_by,
              prev_hash,grant_hash,issued_at)
-             VALUES(?,?,?,?,?,?,?,?,'AUTO',NULL,NULL,?,?,?)",
+             VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             params![
                 id,
                 self.project_id,
@@ -105,6 +130,9 @@ impl Write<'_> {
                 grant.artifact_uri,
                 hash,
                 json!(grant.attestation_ids).to_string(),
+                grant.mode.to_string(),
+                grant.override_reasons.as_ref().map(Value::to_string),
+                grant.approved_by,
                 grant.prev_hash,
                 digest.to_string(),
                 self.now
@@ -177,10 +205,11 @@ impl Store {
             "SELECT g.grant_key,g.id,g.task_id,g.spec_rev_id,g.artifact_uri,g.artifact_hash,
              g.attestation_ids,g.mode,
              g.override_reasons_json,g.approved_by,g.prev_hash,g.grant_hash,
-             t.state='DELIVERED' AND t.spec_drift_flag=0 AND t.spec_rev_id=g.spec_rev_id AND
+             v.status<>'DRAFT' AND t.state='DELIVERED' AND t.spec_drift_flag=0 AND t.spec_rev_id=g.spec_rev_id AND
              t.artifact_uri=g.artifact_uri AND t.artifact_hash=g.artifact_hash,
              g.issued_at FROM delivery_grants g LEFT JOIN tasks t ON t.id=g.task_id AND
-             t.project_id=g.project_id
+             t.project_id=g.project_id LEFT JOIN spec_revisions v ON v.id=t.spec_rev_id
+             AND v.spec_id=t.spec_id AND v.project_id=t.project_id
              WHERE g.project_id=? ORDER BY length(g.grant_key),g.grant_key",
         )?;
         let mut rows = stmt.query([&project])?;
@@ -195,7 +224,10 @@ impl Store {
                 broken = Some(expected);
                 break;
             }
-            let loaded = decode(row, &project, &key).and_then(|g| {
+            let loaded = decode(row, &project, &key).and_then(|mut g| {
+                // The digest binds the set, not the JSON array's order or multiplicity.
+                g.attestation_ids.sort();
+                g.attestation_ids.dedup();
                 let active = bindings(&tx, &project, &g.task_id.to_string())?;
                 if !active
                     .iter()

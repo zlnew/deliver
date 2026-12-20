@@ -2082,3 +2082,34 @@ fn ambiguity_and_atomic_delivery() {
         1
     );
 }
+
+#[test]
+fn grant_pin_and_canonical_proof_set() {
+    let (dir, store, c) = proof_fixture();
+    let key = claimed(&store, "low", &["AC-002", "AC-003"]);
+    bind(&store, &key, H1);
+    for ac in ["AC-002", "AC-003"] {
+        receipt(&store, &key, ac, H1, "PASS", None).unwrap();
+    }
+    drop(c);
+    drop(store);
+    let verify_copy = |name: &str, sql: &str| {
+        let path = dir.path().join(name);
+        std::fs::copy(dir.path().join("proof.db"), &path).unwrap();
+        let db = Store::open(&path).unwrap();
+        exec_ok(&Connection::open(path).unwrap(), sql);
+        db.verify_grants("one", None).unwrap()
+    };
+    let draft = verify_copy("draft.db", "UPDATE spec_revisions SET status='DRAFT'");
+    let superseded = verify_copy("old.db", "UPDATE spec_revisions SET status='SUPERSEDED'");
+    let reordered = verify_copy(
+        "reverse.db",
+        "DROP TRIGGER delivery_grants_no_UPDATE;
+        UPDATE delivery_grants SET attestation_ids=json_array(attestation_ids->>1,
+        attestation_ids->>0,attestation_ids->>1)",
+    );
+    assert_eq!(
+        (draft, superseded, reordered),
+        (Err("GRT-001".into()), Ok(1), Ok(1))
+    );
+}

@@ -12,6 +12,30 @@ use deliver_core::{
 use rusqlite::params;
 use serde_json::{Value, json};
 
+pub(crate) fn reason_items(reasons: Vec<deliver_core::policy::GateReason>) -> Vec<Value> {
+    let mut items = Vec::new();
+    for reason in reasons {
+        use deliver_core::types::AttentionReason::*;
+        let detail = match reason.reason {
+            LowRiskRequired => "Automatic delivery requires low risk",
+            HumanCriterion => "A criterion requires human review",
+            GateFailed => "The active receipt reports failure",
+            EvalBorderline => "The score is in the borderline band",
+            MissingEvidence => "No receipt submitted",
+            StaleEvidence => "Only voided receipts remain",
+            AmbiguityFlagged => "An ambiguity is unresolved",
+            SpecDrift => "The pinned specification has drifted",
+        };
+        let mut item = json!({"code":reason.reason,"detail":detail});
+        if let Some(ac) = reason.ac_key {
+            item["ac_key"] = json!(ac);
+        }
+        items.push(item);
+    }
+
+    items
+}
+
 impl Write<'_> {
     pub(crate) fn evidence(&self, key: &str) -> Result<ProofTask, Error> {
         let mut task = self.proof_task(key)?;
@@ -98,25 +122,7 @@ impl Write<'_> {
                 data["missing_gates"] = json!(awaiting);
             }
             (TaskState::NeedsAttention, Triage::NeedsAttention { reasons }) => {
-                let mut items = Vec::new();
-                for reason in reasons {
-                    use deliver_core::types::AttentionReason::*;
-                    let detail = match reason.reason {
-                        LowRiskRequired => "Automatic delivery requires low risk",
-                        HumanCriterion => "A criterion requires human review",
-                        GateFailed => "The active receipt reports failure",
-                        EvalBorderline => "The score is in the borderline band",
-                        MissingEvidence => "No receipt submitted",
-                        StaleEvidence => "Only voided receipts remain",
-                        AmbiguityFlagged => "An ambiguity is unresolved",
-                        SpecDrift => "The pinned specification has drifted",
-                    };
-                    let mut item = json!({"code":reason.reason,"detail":detail});
-                    if let Some(ac) = reason.ac_key {
-                        item["ac_key"] = json!(ac);
-                    }
-                    items.push(item);
-                }
+                let items = reason_items(reasons);
                 data["decision"] = json!("NEEDS_ATTENTION");
                 data["missing_gates"] = json!(
                     items

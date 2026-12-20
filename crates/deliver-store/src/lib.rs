@@ -19,4 +19,5 @@ mod write;
 
 pub use write::{Audit, Request, Response, Write};
 
+pub use attention::ResolveRequest;
 pub use db::{Store, StoreError};
