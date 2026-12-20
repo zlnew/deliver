@@ -243,6 +243,29 @@ absent" explicitly so the parity is contractual, not incidental.
   privileged trigger. The mutable-tag pinning is the one hardening item,
   tracked by TASK-037. No workflow file was edited by this audit.
 
+## Release workflow (TASK-038, staged only)
+
+No settings or approvals are implied. Before enabling, owners must protect
+main (including required CI), require CODEOWNERS review of
+`.github/workflows/**` and `ci/**`, restrict immutable release tags to
+the operator, and configure the `release` environment for protected tags
+with required independent reviewers. The event supplies workflow YAML;
+a trusted main checkout alone cannot enforce those controls.
+
+Owner-controlled repository variables: pin Noble `MUSL_VERSION` and supply
+`RELEASE_APPROVAL` JSON separately from candidate files. Fields: `kind`
+(stage or promote), reviewed `sha`, `tag`, all five `targets`, successful
+main CI `gateRun` (decimal string), and `runId`, `manifestSha256`,
+`notesSha256` (null for stage; for promotion the approved dispatch ID
+as a string and lowercase SHA-256 of exact manifest bytes and reviewed
+full generated draft body including warning, respectively). Never put
+secrets in variables. Independently review private artifacts and logs
+before changing visibility. Missing evidence or reports older than seven
+days block. Only validation reads across runs; the protected writer
+rehashes an immutable handoff of just the approved assets before writing
+and before publishing. A mismatch leaves any draft for human recovery;
+never replace an existing version.
+
 ## Still needs a human
 
 Nothing in this document is, or claims to be, human approval. The card's

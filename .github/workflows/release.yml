@@ -1,0 +1,295 @@
+name: Stage and promote
+on:
+  workflow_dispatch:
+    inputs:
+      reviewed_sha:
+        required: true
+        type: string
+      candidate_version:
+        required: true
+        type: string
+      dry_run:
+        type: boolean
+        default: true
+  push:
+    tags: ['v*-beta.*', 'v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  SHA: ${{ github.event_name == 'push' && github.sha || inputs.reviewed_sha }}
+  TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.candidate_version }}
+
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      facts: ${{ steps.check.outputs.facts }}
+      base: ${{ steps.check.outputs.base }}
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          ref: refs/heads/main
+          fetch-depth: 0
+          path: trusted
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24.21.0
+      - id: check
+        shell: bash
+        env:
+          READ_TOKEN: ${{ github.token }}
+          RELEASE_APPROVAL: ${{ vars.RELEASE_APPROVAL }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          gate=$(jq -er '.gateRun | strings | select(test("^[1-9][0-9]*$"))' <<< "$RELEASE_APPROVAL")
+          api="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY"
+          curl -fsS -H "Authorization: Bearer $READ_TOKEN" "$api/branches/main" > main.json
+          curl -fsS -H "Authorization: Bearer $READ_TOKEN" "$api/actions/runs/$gate" > gate.json
+          curl -fsS -H "Authorization: Bearer $READ_TOKEN" "$api/releases?per_page=100" > releases.json
+          node trusted/ci/release.mjs preflight
+
+  ui:
+    if: github.event_name == 'workflow_dispatch' && inputs.dry_run
+    needs: [preflight]
+    runs-on: ubuntu-24.04
+    outputs:
+      digest: ${{ steps.dist.outputs.digest }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.reviewed_sha }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24.21.0
+      - run: npm ci --ignore-scripts
+        working-directory: ui
+      - run: npm --prefix ui run typecheck
+      - run: npm --prefix ui run build
+      - id: dist
+        shell: bash
+        run: |
+          git diff --exit-code ui/dist
+          test -z "$(git status --porcelain ui/dist)"
+          echo "digest=$(sha256sum ui/dist/manifest.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+  build:
+    if: github.event_name == 'workflow_dispatch' && inputs.dry_run
+    needs: [preflight, ui]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-24.04
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-24.04-arm
+          - target: aarch64-apple-darwin
+            os: macos-14
+          - target: x86_64-apple-darwin
+            os: macos-15-intel
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+    runs-on: ${{ matrix.os }}
+    env:
+      TARGET: ${{ matrix.target }}
+      UI_DIGEST: ${{ needs.ui.outputs.digest }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.reviewed_sha }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24.21.0
+      # Native musl-gcc for both SQLite and the Rust linker. The owner
+      # pins the Noble package version before dispatch; no floating fallback.
+      - if: runner.os == 'Linux'
+        shell: bash
+        env:
+          MUSL_VERSION: ${{ vars.MUSL_VERSION }}
+        run: |
+          test -n "$MUSL_VERSION"
+          sudo apt-get update
+          sudo apt-get install -y "musl-tools=$MUSL_VERSION" "musl-dev=$MUSL_VERSION" "musl=$MUSL_VERSION"
+          echo "CC=musl-gcc" >> "$GITHUB_ENV"
+      - shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$SHA"
+          test "$(node -p "require('crypto').hash('sha256',require('fs').readFileSync('ui/dist/manifest.json'))")" = "$UI_DIGEST"
+          rustup toolchain install 1.100.1 --profile minimal --target "$TARGET"
+          test "$(rustc --version | cut -d' ' -f2)" = 1.100.1
+          home=$(node -p "require('os').homedir()")
+          export RUSTFLAGS="--remap-path-prefix=$GITHUB_WORKSPACE=/src/deliver --remap-path-prefix=$home=/src/cargo"
+          if [[ "$TARGET" == *musl ]]; then export RUSTFLAGS="$RUSTFLAGS -C linker=musl-gcc"; fi
+          if [[ "$TARGET" == *msvc ]]; then export RUSTFLAGS="$RUSTFLAGS -C target-feature=+crt-static"; fi
+          export DELIVER_RELEASE_CANARY=DELIVER_RELEASE_CANARY
+          cargo build --release --locked -p deliver-cli --target "$TARGET"
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $dump = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          $lines = & $dump.FullName /dependents "target\$env:TARGET\release\deliver.exe"
+          if ($LASTEXITCODE -ne 0) { throw 'dumpbin failed' }
+          $lines | Where-Object { $_ -match '\.dll\s*$' } | ForEach-Object { $_.Trim() } | Set-Content linkage.txt -Encoding utf8NoBOM
+      - shell: bash
+        run: |
+          exe="target/$TARGET/release/deliver"
+          if [[ "$TARGET" == *msvc ]]; then exe="$exe.exe"; fi
+          if [[ "$TARGET" == *darwin ]]; then otool -L "$exe" > linkage.txt; fi
+          node ci/smoke.mjs "$exe" "$TAG" | tee smoke.log
+          node ci/package.mjs "$exe" linkage.txt smoke.log
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: native-${{ matrix.target }}
+          path: stage/
+          if-no-files-found: error
+          retention-days: 7
+
+  release-ready:
+    needs: [preflight, build]
+    if: github.event_name == 'workflow_dispatch' && inputs.dry_run
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          ref: ${{ needs.preflight.outputs.base }}
+          path: trusted
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24.21.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          run-id: ${{ needs.preflight.outputs.run }}
+          github-token: ${{ github.token }}
+          pattern: native-*
+          merge-multiple: true
+          path: bundle
+      - id: seal
+        env:
+          RELEASE_APPROVAL: ${{ vars.RELEASE_APPROVAL }}
+          FACTS: ${{ needs.preflight.outputs.facts }}
+        run: node trusted/ci/release.mjs seal
+      - id: staged
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sealed-${{ needs.preflight.outputs.run }}
+          path: bundle/
+          if-no-files-found: error
+          retention-days: 7
+      - env:
+          MANIFEST: ${{ steps.seal.outputs.manifest }}
+          ARTIFACT: ${{ steps.staged.outputs.artifact-id }}
+        run: echo "Private artifact $ARTIFACT manifest SHA-256 $MANIFEST" >> "$GITHUB_STEP_SUMMARY"
+
+  validate:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [preflight]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      relay: ${{ steps.relay.outputs.artifact-id }}
+      manifest: ${{ steps.verify.outputs.manifest }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          ref: ${{ needs.preflight.outputs.base }}
+          path: trusted
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24.21.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          run-id: ${{ needs.preflight.outputs.run }}
+          github-token: ${{ github.token }}
+          name: sealed-${{ needs.preflight.outputs.run }}
+          path: bundle
+      - shell: bash
+        env:
+          READ_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ needs.preflight.outputs.run }}
+        run: |
+          curl -fsS -H "Authorization: Bearer $READ_TOKEN" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" > run.json
+      - env:
+          RELEASE_APPROVAL: ${{ vars.RELEASE_APPROVAL }}
+          FACTS: ${{ needs.preflight.outputs.facts }}
+        id: verify
+        run: node trusted/ci/release.mjs validate
+      # Cross-run downloads require actions:read. Hand off by immutable
+      # artifact ID so the protected writer needs only content writes.
+      - id: relay
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: approved-${{ needs.preflight.outputs.run }}
+          path: |
+            bundle/deliver-*
+            bundle/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [preflight, validate]
+    permissions:
+      contents: write
+    environment: release
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          ref: ${{ needs.preflight.outputs.base }}
+          path: trusted
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24.21.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.validate.outputs.relay }}
+          path: bundle
+          merge-multiple: true
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MANIFEST: ${{ needs.validate.outputs.manifest }}
+          FACTS: ${{ needs.preflight.outputs.facts }}
+          RELEASE_APPROVAL: ${{ vars.RELEASE_APPROVAL }}
+        run: |
+          api="repos/$GITHUB_REPOSITORY"
+          verify_tag() {
+            gh api "$api/git/ref/tags/$TAG" --silent
+            test "$(gh api "$api/commits/refs/tags/$TAG" --jq .sha)" = "$SHA"
+          }
+          verify_tag
+          gh api --paginate --slurp "$api/releases?per_page=100" > inventory.json
+          node trusted/ci/release.mjs plan
+          id=$(gh api "$api/releases" --input draft.json --jq .id)
+          [[ "$id" =~ ^[1-9][0-9]*$ ]]
+          while read -r name; do
+            gh api "https://uploads.github.com/$api/releases/$id/assets?name=$name" \
+              -H 'Content-Type: application/octet-stream' --input "bundle/$name" --silent
+          done < names.txt
+          gh api "$api/releases/$id" > remote.json
+          node trusted/ci/release.mjs assets
+          verify_tag
+          gh api --method PATCH "$api/releases/$id" --input publish.json --silent
