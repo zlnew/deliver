@@ -93,8 +93,10 @@ export function evaluateRuns(runsByMetric = {}) {
   const rows = [];
   for (const metric of METRICS) {
     const values = runsByMetric[metric.id];
+    // Exactly the design's 20 measured runs (S6): any other count
+    // is a failed measurement, never silently accepted.
     const valid =
-      Array.isArray(values) && values.length > 0 &&
+      Array.isArray(values) && values.length === PROFILE.runs &&
       values.every((v) => typeof v === "number" && Number.isFinite(v) && v >= 0);
     if (!valid) {
       rows.push({ ...metric, ceiling: metric.max, p75: null, margin: null, pass: false, n: Array.isArray(values) ? values.length : 0, min: null, max: null });
@@ -264,16 +266,29 @@ const COLLECTOR_INIT = () => {
   } catch { /* collector unavailable: measurements fail loudly below */ }
 };
 
+// The exact CDP call list for the design §4 profile, built only
+// from PROFILE so unit tests can pin the throttle values.
+export function buildCdpCalls({ offline = false } = {}) {
+  return [
+    { method: "Network.enable", params: undefined },
+    {
+      method: "Network.emulateNetworkConditions",
+      params: {
+        offline,
+        latency: PROFILE.rttMs,
+        downloadThroughput: (PROFILE.downloadThroughputMbps * 1024 * 1024) / 8,
+        uploadThroughput: (PROFILE.uploadThroughputMbps * 1024 * 1024) / 8,
+      },
+    },
+    { method: "Emulation.setCPUThrottlingRate", params: { rate: PROFILE.cpuThrottlingRate } },
+  ];
+}
+
 async function throttledSession(ctx, page, { offline = false } = {}) {
   const session = await ctx.newCDPSession(page);
-  await session.send("Network.enable");
-  await session.send("Network.emulateNetworkConditions", {
-    offline,
-    latency: PROFILE.rttMs,
-    downloadThroughput: (PROFILE.downloadThroughputMbps * 1024 * 1024) / 8,
-    uploadThroughput: (PROFILE.uploadThroughputMbps * 1024 * 1024) / 8,
-  });
-  await session.send("Emulation.setCPUThrottlingRate", { rate: PROFILE.cpuThrottlingRate });
+  for (const call of buildCdpCalls({ offline })) {
+    await session.send(call.method, call.params);
+  }
   return session;
 }
 
@@ -527,7 +542,7 @@ async function main() {
 
           // INP: toggle the first seeded task's select checkbox;
           // time from click to the dispatch-button label change
-          // plus two animation frames (next paint), in-page clock.
+          // plus the next animation frame (next paint), in-page.
           for (let i = 0; i < PROFILE.runs; i += 1) {
             const value = await page.evaluate(async () => {
               const buttons = [...document.querySelectorAll("#tasks-view button")];

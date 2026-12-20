@@ -275,6 +275,23 @@ export function guardUnauthorized(ctx: HostContext, error: unknown): boolean {
   return false;
 }
 
+// Place a keyed row at its desired index without corrupting order
+// on removals/reorders (TASK-034 rework W2): insertBefore at the
+// target index, never append-if-moved (appending out-of-place rows
+// reverses survivors after a removal). A row already in place is
+// not touched, so focus on it is never disturbed; if a focused row
+// must move, focus is restored to the same descendant afterwards.
+export function placeKeyedRow(list: HTMLElement, node: HTMLElement, index: number): void {
+  const ref = list.children[index] ?? null;
+  if (ref === node) return;
+  const active = document.activeElement;
+  const hadFocus = active instanceof HTMLElement && node.contains(active) ? active : null;
+  list.insertBefore(node, ref);
+  if (hadFocus !== null && document.activeElement !== hadFocus && document.contains(hadFocus)) {
+    hadFocus.focus();
+  }
+}
+
 // --- Write execution with pending-write registry ---
 
 export interface ReviewRequest {

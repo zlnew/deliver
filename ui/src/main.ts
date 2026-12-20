@@ -87,6 +87,14 @@ const state = {
   abort: null as AbortController | null,
 };
 
+// Live-gate sequencing (TASK-034 rework C1/W4): a monotonic count
+// of events buffered while Syncing, the buffered count at which
+// the in-flight gate render started, and the current refresh's
+// AbortController (registered so switchProject can abort it).
+let bufferedEventSeq = 0;
+let gateRenderStartSeq: number | null = null;
+let refreshAbort: AbortController | null = null;
+
 const hostCtx: HostContext = {
   slug: () => state.projectSlug,
   token: () => state.token,
@@ -610,6 +618,12 @@ function ensureSync(): LiveSync {
         setStatus("Record changed — confirmation dismissed. Review the latest details.");
       }
       const current = state.sync?.getState();
+      if (current !== undefined && current.status === "Syncing") {
+        // This event was just buffered (the handler runs only on
+        // state change). The counter lets refreshVisible tell
+        // whether arrivals stale an in-flight gate render.
+        bufferedEventSeq += 1;
+      }
       if (current !== undefined && current.status === "Live") {
         void refreshVisible();
       }
@@ -682,6 +696,14 @@ function noteVisibleDetailRefreshed(): void {
   if (sync === null) return;
   const current = sync.getState();
   if (current.status !== "Syncing" && current.status !== "Live") return;
+  if (current.status === "Syncing") {
+    // C1 gate: a render that began before authorization, or one
+    // during which new events were buffered, must not satisfy
+    // replay+detail. Only a post-authorization render with no
+    // buffered arrivals during it may dispatch these.
+    if (!current.authorized) return;
+    if (gateRenderStartSeq !== null && bufferedEventSeq !== gateRenderStartSeq) return;
+  }
   sync.dispatch({ type: "replayDone", generation: current.generation });
   sync.dispatch({
     type: "detailRefreshed",
@@ -699,46 +721,69 @@ async function refreshVisible(): Promise<void> {
   const slug = state.projectSlug;
   const sync = state.sync;
   if (slug === null || sync === null) return;
+  const generation = sync.getState().generation;
+  const wasLive = sync.getState().status === "Live";
+  const isCurrent = (): boolean =>
+    state.sync === sync &&
+    state.projectSlug === slug &&
+    sync.getState().generation === generation;
   state.refreshInFlight = true;
+  const controller = new AbortController();
+  refreshAbort = controller;
   try {
-    // Revalidation and the visible-route refresh run concurrently
-    // (TASK-034, AC-DLV-025): each request is authorized by the
-    // server on its own, so overlapping them keeps the
-    // SSE-to-row-paint budget instead of serialising two round
-    // trips. Live is still earned only after BOTH succeed: the
-    // authorized dispatch happens below, after both settle, so
-    // writes stay disabled while either is in flight or held.
-    const bufferedBefore = sync.getState().bufferedEventIds.length;
-    // Standalone signal, NOT nextAbort(): the concurrent render
-    // calls nextAbort() for its own fetches, which would abort
-    // this GET. Switch safety is the slug/sync check after settle.
-    const signal = new AbortController().signal;
-    const projectPromise = apiGet(`/api/v1/projects/${encodeURIComponent(slug)}`, signal);
+    // Phase 1 (speculative paint): revalidation GET and route
+    // render overlap so rows paint inside the SSE budget. This
+    // render began before authorization, so by construction it
+    // cannot earn Live: noteVisibleDetailRefreshed suppresses
+    // its replay/detail signals while Syncing && !authorized.
+    gateRenderStartSeq = bufferedEventSeq;
+    const projectPromise = apiGet(`/api/v1/projects/${encodeURIComponent(slug)}`, controller.signal);
     const renderPromise = renderRoute();
     try {
       await projectPromise;
     } catch (error) {
+      // Abort and await the speculative render: never leave an
+      // orphaned render painting into a signed-out/switched shell.
+      nextAbort();
+      await renderPromise.catch(() => undefined);
+      gateRenderStartSeq = null;
+      if (!isCurrent()) return;
       if (error instanceof DOMException && error.name === "AbortError") return;
       if (error instanceof HttpError && error.status === 401) {
         await handleUnauthorized();
       }
-      void renderPromise.catch(() => undefined);
       return;
     }
     await renderPromise;
-    if (state.sync !== sync || state.projectSlug !== slug) return;
-    sync.dispatch({ type: "authorized", generation: sync.getState().generation });
-    // Events buffered at refresh start OR arriving while the
-    // project GET was in flight (the held-revalidation replay
-    // case) need one more render so rows match the replay.
-    const bufferedReplay =
-      bufferedBefore > 0 || sync.getState().bufferedEventIds.length > 0;
-    if (bufferedReplay && state.projectSlug === slug && state.sync === sync) {
-      // Events arrived during the reads and were just replayed:
-      // fetch the visible detail once more so rows match the replay.
+    gateRenderStartSeq = null;
+    if (!isCurrent()) return;
+    sync.dispatch({ type: "authorized", generation });
+    if (wasLive) {
+      // Already Live (legitimately earned earlier): the phase-1
+      // render IS the fresh render. Events arriving during it
+      // were Live-applied and queued a follow-up refresh.
+      return;
+    }
+    // Phase 2: earn Live only from a post-authorization render
+    // that completed with no buffered arrivals during it. Each
+    // arrival during a render stales that render (its
+    // replay/detail signals are suppressed) and loops a fresh
+    // one; a render that fails to note detail with no arrivals
+    // breaks out instead of spinning (next event retries).
+    for (;;) {
+      if (!isCurrent()) return;
+      if (sync.getState().status === "Live") return;
+      const seqStart = bufferedEventSeq;
+      gateRenderStartSeq = seqStart;
       await renderRoute();
+      gateRenderStartSeq = null;
+      if (!isCurrent()) return;
+      if (sync.getState().status === "Live") return;
+      if (bufferedEventSeq === seqStart) return;
     }
   } finally {
+    gateRenderStartSeq = null;
+    if (refreshAbort === controller) refreshAbort = null;
     state.refreshInFlight = false;
     if (state.refreshQueued) {
       state.refreshQueued = false;
@@ -1095,6 +1140,7 @@ async function switchProject(slug: string): Promise<void> {
   state.bootAttempt += 1;
   state.offlineCold = false;
   if (state.abort !== null) state.abort.abort();
+  if (refreshAbort !== null) refreshAbort.abort();
   state.token = "";
   state.projectSlug = slug;
   state.slipKey = null;

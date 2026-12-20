@@ -19,6 +19,7 @@ import {
   SSE_TO_ROW_PAINT_MAX_MS,
   UsageError,
   WARM_OFFLINE_SHELL_MAX_MS,
+  buildCdpCalls,
   buildReport,
   evaluateRuns,
   formatSummary,
@@ -74,8 +75,8 @@ test("evaluateRuns passes at the ceiling and fails above it, with margins", () =
   assert.equal(atCeiling.every((r) => r.margin === 0), true);
 
   const over = evaluateRuns({
-    coldFcpMs: Array(20).fill(1001), coldLcpMs: [1], warmOfflineMs: [1],
-    sseToRowPaintMs: [1], inpMs: [1], cls: [1],
+    coldFcpMs: Array(20).fill(1001), coldLcpMs: Array(20).fill(1), warmOfflineMs: Array(20).fill(1),
+    sseToRowPaintMs: Array(20).fill(1), inpMs: Array(20).fill(1), cls: Array(20).fill(1),
   });
   const fcp = over.find((r) => r.id === "coldFcpMs");
   assert.equal(fcp.pass, false);
@@ -85,7 +86,8 @@ test("evaluateRuns passes at the ceiling and fails above it, with margins", () =
 });
 
 test("evaluateRuns fails closed on missing, empty, or invalid values", () => {
-  for (const bad of [undefined, [], [Number.NaN], [-1], ["12"], [Infinity]]) {
+  for (const bad of [undefined, [], [Number.NaN], [-1], ["12"], [Infinity],
+    Array(19).fill(1), Array(21).fill(1), Array(20).fill(Number.NaN)]) {
     const rows = evaluateRuns({ coldFcpMs: bad });
     assert.equal(rows.find((r) => r.id === "coldFcpMs").pass, false, String(bad));
     assert.equal(rows.find((r) => r.id === "coldLcpMs").pass, false);
@@ -111,8 +113,8 @@ test("formatSummary prints a PASS/FAIL table with p75 and ceilings", () => {
 
 test("buildReport shape carries runs, summary, profile and pass flag", () => {
   const runs = {
-    coldFcpMs: [100.1234], coldLcpMs: [200], warmOfflineMs: [50],
-    sseToRowPaintMs: [80], inpMs: [30], cls: [0],
+    coldFcpMs: Array(20).fill(100.1234), coldLcpMs: Array(20).fill(200), warmOfflineMs: Array(20).fill(50),
+    sseToRowPaintMs: Array(20).fill(80), inpMs: Array(20).fill(30), cls: Array(20).fill(0),
   };
   const rows = evaluateRuns(runs);
   const report = buildReport({
@@ -123,6 +125,7 @@ test("buildReport shape carries runs, summary, profile and pass flag", () => {
   assert.equal(report.pass, true);
   assert.equal(report.contract.includes("REQ-DLV-025"), true);
   assert.equal(report.runs.coldFcpMs[0], 100.123);
+  assert.equal(report.runs.coldFcpMs.length, 20);
   assert.equal(report.summary.length, 6);
   assert.equal(report.profile.runs, 20);
   assert.deepEqual(report.traces, [{ run: 1, kind: "cold" }]);
@@ -183,4 +186,35 @@ test("CLI exits 2 on usage errors (unknown arg, non-loopback BASE_URL)", () => {
     env: { ...process.env, BASE_URL: "http://192.0.2.10:7420" },
   });
   assert.equal(badBase.status, 2, badBase.stdout + badBase.stderr);
+});
+
+test("evaluateRuns requires exactly 20 measured runs per metric", () => {
+  const ok = Object.fromEntries(METRICS.map((m) => [m.id, Array(20).fill(0)]));
+  assert.equal(evaluateRuns(ok).every((r) => r.pass), true);
+  for (const n of [0, 1, 19, 21]) {
+    const runs = { ...ok, coldFcpMs: Array(n).fill(1) };
+    const row = evaluateRuns(runs).find((r) => r.id === "coldFcpMs");
+    assert.equal(row.pass, false, `n=${n} must fail`);
+    assert.equal(row.n, n);
+  }
+});
+
+test("buildCdpCalls issues the exact design profile (4x CPU, 10 Mbps, 50 ms RTT)", () => {
+  const calls = buildCdpCalls();
+  assert.deepEqual(calls.map((c) => c.method), [
+    "Network.enable",
+    "Network.emulateNetworkConditions",
+    "Emulation.setCPUThrottlingRate",
+  ]);
+  assert.deepEqual(calls[1].params, {
+    offline: false,
+    latency: 50,
+    downloadThroughput: (10 * 1024 * 1024) / 8,
+    uploadThroughput: (10 * 1024 * 1024) / 8,
+  });
+  assert.deepEqual(calls[2].params, { rate: 4 });
+  // And they track PROFILE, so a profile mutant breaks both.
+  assert.equal(calls[2].params.rate, PROFILE.cpuThrottlingRate);
+  assert.equal(calls[1].params.latency, PROFILE.rttMs);
+  assert.equal(buildCdpCalls({ offline: true })[1].params.offline, true);
 });

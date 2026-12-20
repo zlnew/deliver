@@ -14,6 +14,7 @@ import {
   h,
   isRecord,
   openReviewDialog,
+  placeKeyedRow,
   projectBase,
   retainedBlockedSelection,
   type HostContext,
@@ -70,8 +71,8 @@ let detailSeq = 0;
 // rebuilding every row DOM node on each SSE refresh put the
 // receipt-to-paint budget at risk under the 4x CPU profile and
 // dropped focus when a focused row was re-appended. Rows are now
-// keyed by task key, updated in place, and appended only when out
-// of place (the attention list's pattern).
+// keyed by task key, updated in place, and placed by insertBefore
+// at their index (placeKeyedRow, the attention list's pattern).
 let keyedTaskList: HTMLElement | null = null;
 const keyedTaskRows = new Map<string, HTMLLIElement>();
 let activeSyncStart: (() => void) | undefined = undefined;
@@ -149,6 +150,19 @@ export async function renderTasks(ctx: HostContext, taskKey: string | null, stat
     return renderTaskDetail(ctx, taskKey);
   }
   const view = container();
+  // Focus preservation across the rebuild below (W2): replacing
+  // the view subtree detaches the focused row control, so record
+  // it now and restore it after the fresh list renders.
+  const activeEl = document.activeElement as HTMLElement | null;
+  let focusTaskKey: string | null = activeEl?.dataset?.["taskKey"] ?? null;
+  let focusWasCheckbox = false;
+  if (focusTaskKey === null && activeEl?.tagName === "INPUT") {
+    const m = /Select (\S+)/.exec(activeEl.getAttribute("aria-label") ?? "");
+    if (m) { focusTaskKey = m[1] ?? null; focusWasCheckbox = true; }
+  }
+  if (focusTaskKey !== null && !(activeEl !== null && view.contains(activeEl))) {
+    focusTaskKey = null;
+  }
   view.replaceChildren();
   ctx.clearLoadError();
   const rerender = (): void => { void renderTasks(ctx, null, null); };
@@ -274,6 +288,13 @@ export async function renderTasks(ctx: HostContext, taskKey: string | null, stat
       hideDetail();
     }
   }
+  if (focusTaskKey !== null && document.activeElement === document.body) {
+    const selector = focusWasCheckbox
+      ? `input[aria-label="Select ${focusTaskKey}"]`
+      : `button[data-task-key="${focusTaskKey}"]`;
+    const target = view.querySelector(selector) as HTMLElement | null;
+    target?.focus();
+  }
   renderReport(reportHost);
   ctx.setStatus("");
   ctx.noteDetailRefreshed();
@@ -363,7 +384,7 @@ async function refreshList(
     if (titleEl !== null) titleEl.textContent = row.title ?? row.taskKey;
     const keysEl = btn.querySelector(".row-keys");
     if (keysEl !== null) keysEl.textContent = `${row.taskKey} · ${row.state ?? ""} · ${row.risk ?? ""}`;
-    if (list.children[index] !== li) list.append(li);
+    placeKeyedRow(list, li, index);
   });
   for (const [key, li] of keyedTaskRows) {
     if (!seen.has(key)) {

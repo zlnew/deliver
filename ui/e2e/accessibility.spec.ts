@@ -396,6 +396,22 @@ test("AC-DLV-026 composited contrast holds while a write is in flight (REQ-DLV-0
   await expect(dialog(page)).toBeVisible();
   await dialog(page).getByRole("button", { name: "Confirm", exact: true }).click();
   await expect(dialog(page).getByRole("button", { name: "Confirm", exact: true })).toBeDisabled();
+  // S5: the disabled state keeps a visible cue that is not an
+  // opacity drop (contrast above is the >=4.5:1 half of this).
+  const cue = await page.evaluate(() => {
+    const confirm = [...document.querySelectorAll(".review-dialog button")]
+      .find((b) => b.textContent.trim() === "Confirm") as HTMLElement | undefined;
+    const cancel = [...document.querySelectorAll(".review-dialog button")]
+      .find((b) => b.textContent.trim() === "Cancel") as HTMLElement | undefined;
+    const border = (el?: HTMLElement) => {
+      if (!el) return "missing";
+      const cs = getComputedStyle(el);
+      return `${cs.borderTopStyle} ${cs.opacity}`;
+    };
+    return { confirm: border(confirm), cancel: border(cancel) };
+  });
+  expect(cue.confirm).toBe("dashed 1");
+  expect(cue.cancel).toBe("dashed 1");
   expect(await textContrastViolations(page, ".review-dialog"), "in-flight contrast").toEqual([]);
   db.releaseResolve?.();
   db.holdResolve = false;
@@ -626,7 +642,7 @@ test("AC-DLV-026 state is conveyed by words plus colour, never colour alone (REQ
   // Slip: status/evidence words stand beside any colour coding.
   await openSlip(page);
   await expect(page.getByTestId("decision-slip")).toContainText(/AC-001|Hash|hash/);
-  await expect(page.getByTestId("decision-slip").locator("body")).toBeTruthy();
+  await expect(page.locator("#slip-reason")).toContainText(/sign-off/i);
   // Tasks: state words on rows.
   await page.goto(`${server.base}/#/tasks`);
   await expect(page.locator("#tasks-view")).toContainText("READY");
@@ -668,6 +684,7 @@ test("AC-DLV-026 no single key press or shortcut approves, dispatches or overrid
 test("AC-DLV-026 async updates use live regions and alerts, not silent changes (REQ-DLV-026)", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await openApp(page);
+  await openSlip(page);
   const regions = await page.evaluate(() => ({
     viewStatus: !!document.querySelector("[role='status'][aria-live='polite']"),
     connection: !!document.querySelector("#connection-status[aria-live='polite']"),
@@ -676,16 +693,51 @@ test("AC-DLV-026 async updates use live regions and alerts, not silent changes (
   expect(regions.viewStatus).toBe(true);
   expect(regions.connection).toBe(true);
   expect(regions.alerts).toBeGreaterThanOrEqual(1);
-  // Push a live SSE event: the polite status region must announce
-  // the sync rather than changing silently.
+  // Non-vacuous announcement check (W3): open a confirmation
+  // dialog, record the status region text, then push an SSE event
+  // for the dialog's task. The dialog is dismissed for staleness
+  // and the polite region must change to that exact announcement;
+  // "Live" in the connection pill (already true before the push)
+  // must not be what satisfies this.
+  await page.getByRole("button", { name: "Approve and finish" }).click();
+  await expect(dialog(page)).toBeVisible();
+  const before = await page.locator("#view-status").innerText();
+  // Record every status-region text (the refresh render clears
+  // the text after announcing, so a final-text poll would race).
+  await page.evaluate(() => {
+    const el = document.getElementById("view-status");
+    const w = window as unknown as { __announcements?: string[] };
+    w.__announcements = [];
+    if (el) {
+      const record = () => { w.__announcements?.push(el.textContent ?? ""); };
+      new MutationObserver(record).observe(el, { childList: true, characterData: true, subtree: true });
+    }
+  });
   server.sse.push({
-    event_id: "evt-a11y-1", type: "task.delivered", entity_key: "TASK-205",
-    actor: "system", source: "system", payload: { task_key: "TASK-205" },
+    event_id: "evt-a11y-dismiss", type: "attention.updated", entity_key: "TASK-101",
+    actor: "system", source: "system", payload: { task_key: "TASK-101" },
     created_at: "2026-12-19T09:20:00.000Z",
   });
-  await expect.poll(async () => {
-    const text = await page.locator("#view-status").innerText().catch(() => "");
-    const conn = await page.locator("#connection-status").innerText().catch(() => "");
-    return `${text} ${conn}`;
-  }, { timeout: 10_000 }).toMatch(/Live|synced|Delivered|TASK-205/i);
+  await expect(dialog(page)).toBeHidden({ timeout: 10_000 });
+  const announcement = "Record changed \u2014 confirmation dismissed. Review the latest details.";
+  await expect.poll(async () => page.evaluate(() => {
+    const w = window as unknown as { __announcements?: string[] };
+    return (w.__announcements ?? []).some((t) => t === "Record changed \u2014 confirmation dismissed. Review the latest details.");
+  }), { timeout: 10_000 }).toBe(true);
+  expect(before).not.toBe(announcement);
+  // Bounded announcements: further events for other tasks must not
+  // append one announcement per event.
+  for (let i = 1; i <= 3; i += 1) {
+    server.sse.push({
+      event_id: `evt-a11y-extra-${i}`, type: "task.delivered", entity_key: `TASK-20${i}`,
+      actor: "system", source: "system", payload: {},
+      created_at: "2026-12-19T09:21:00.000Z",
+    });
+  }
+  await page.waitForTimeout(700);
+  const recorded = await page.evaluate(() => {
+    const w = window as unknown as { __announcements?: string[] };
+    return (w.__announcements ?? []).filter((t) => t.includes("Record changed"));
+  });
+  expect(recorded.length).toBe(1);
 });

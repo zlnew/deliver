@@ -429,3 +429,8 @@ textarea.field-input { padding: var(--space-2) var(--space-3); width: min(100%, 
 .count-label { font-size: 10.5px; color: var(--meta); text-align: center; }
 .grant-card { padding: var(--space-3) 0; overflow-wrap: anywhere; }
 button:disabled { cursor: not-allowed; }
+/* Visible disabled cue without an opacity drop (TASK-034 rework
+   S5): a dashed border keeps text at full contrast (>=4.5:1) and
+   the border itself is >=3:1 against its backdrop. */
+.primary-button:disabled { border: 1px dashed var(--dock-ink); }
+.back-button:disabled, .sync-action-button:disabled, .segment:disabled { border-style: dashed; }

@@ -14,6 +14,7 @@ import {
   h,
   isRecord,
   openReviewDialog,
+  placeKeyedRow,
   overrideEligibility,
   projectBase,
   repinSelectionValid,
@@ -331,11 +332,7 @@ function renderRows(ctx: HostContext): void {
       const status = button.querySelector('[data-role="status"]');
       if (status !== null) status.textContent = item.status === "OPEN" ? "Needs review" : (item.status ?? "");
     }
-    // Append only when out of place: re-appending an in-place keyed
-    // row moves the focused node and drops focus to <body> on
-    // every SSE refresh (TASK-034 exposed this; 04 §2 requires
-    // focus preservation across live patch renders).
-    if (list.children[seen.size - 1] !== li) list.append(li);
+    placeKeyedRow(list, li, seen.size - 1);
   }
   for (const [key, li] of keyedRows) {
     if (!seen.has(key)) {
