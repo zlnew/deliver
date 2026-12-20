@@ -4,6 +4,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, symlinkSync } from 'node:fs';
 import { fingerprint } from './fingerprint.mjs';
 import { decide, fromActions } from './gate.mjs';
 
@@ -138,6 +141,71 @@ check('trusted CLI reads a hostile candidate as data, not code', t => {
   writeFileSync(join(root,'ci/fingerprint.mjs'),"throw Error('candidate executed')");
   run('original');
   run('changed');
+});
+
+check('trusted revision CLI hashes committed blobs without following links or running candidate code', t => {
+  const scratch = mkdtempSync(join(tmpdir(), 'revision-'));
+  t.after(() => rmSync(scratch, {recursive:true, force:true}));
+  const root = join(scratch,'candidate');
+  mkdirSync(root);
+  const git = (...args) => execFileSync('git', args, {cwd:root,
+    env:{PATH:process.env.PATH, HOME:scratch, GIT_CONFIG_NOSYSTEM:'1', GIT_CONFIG_GLOBAL:'/dev/null'}});
+  git('init','-q');
+  git('config','user.name','Fixture');
+  git('config','user.email','fixture');
+  function commit() {
+    git('add','.');
+    git('commit','-qm','fixture');
+    return git('rev-parse','HEAD').toString().trim();
+  }
+  for (const dir of ['ci','evals/cases','crates/core/src']) mkdirSync(join(root,dir), {recursive:true});
+  const script = 'ci/fingerprint.mjs', guide = 'evals/prompt-guide.md', link = 'evals/link';
+  const paths = ['evals/baseline.json','evals/cases/E01.json',guide,'crates/core/src/lib.rs'];
+  const write = (path, bytes) => writeFileSync(join(root,path),bytes);
+  write(script,readFileSync(script));
+  write(paths[0],JSON.stringify({interfaceSha256:frozen}));
+  write(paths[1],'{}');
+  write(guide,'original');
+  write(paths[3],'// shared');
+  const base = commit();
+
+  write(script,"import {writeFileSync} from 'node:fs'; writeFileSync(new URL('../executed',import.meta.url),'x'); console.log('forged')");
+  write(guide,'candidate $Id$\n');
+  write('.gitattributes',guide + ' filter=probe ident\n');
+  write('../outside','not the link text');
+  symlinkSync('../outside',join(root,link));
+  const candidate = commit();
+  git('config','filter.probe.smudge','touch smudged; cat');
+  assert.match(git('check-attr','filter','--',guide).toString(),/filter: probe/);
+  assert.equal(git('cat-file','blob',candidate + ':' + link).toString(),'../outside');
+
+  // Independent manifest and raw Git blobs, never the implementation's selector.
+  function expected(ref, names) {
+    const hash = createHash('sha256').update(frozen);
+    for (const path of [...names].sort()) {
+      const blob = git('cat-file','blob',ref + ':' + path);
+      hash.update(JSON.stringify([path,createHash('sha256').update(blob).digest('hex')]) + '\n');
+    }
+    return hash.digest('hex') + '\n';
+  }
+  const run = (...args) => execFileSync(process.execPath,[script,'--root',root,...args],{encoding:'utf8'});
+  const first = expected(base,paths), second = expected(candidate,[...paths,link]);
+  assert.notEqual(first,second);
+  assert.equal(run(base),first);
+  assert.equal(run(candidate),second);
+
+  // Worktree mode rejects symlinks. Replace the link with a regular file
+  // so the negative control must produce a distinct, valid digest.
+  rmSync(join(root,link));
+  write(link,'different working bytes');
+  write(guide,'dirty');
+  write('../outside','also changed');
+  const dirty = run();
+  assert.match(dirty,/^[a-f0-9]{64}\n$/);
+  assert.notEqual(dirty,second);
+  assert.equal(run(base),first);
+  assert.equal(run(candidate),second);
+  for (const marker of ['executed','smudged']) assert.equal(existsSync(join(root,marker)),false);
 });
 
 // Strict subset used here: block jobs, inline needs arrays, one action per step.
