@@ -234,6 +234,23 @@ async fn boundary() {
             expected
         );
     }
+    assert_eq!(
+        check(
+            authorized().header("host", format!("LOCALHOST:{}", addr.port())),
+            200
+        )
+        .await,
+        expected
+    );
+    error(
+        authorized()
+            .header("origin", format!("http://{addr}"))
+            .header("origin", format!("http://{addr}")),
+        403,
+        "UNAUTHORIZED",
+    )
+    .await;
+    error(authorized().header("origin", ""), 403, "UNAUTHORIZED").await;
     for req in [
         doctor().header("host", "evil.example"),
         doctor().header("origin", "https://evil.example"),
@@ -435,6 +452,38 @@ async fn boundary() {
                 "origin",
                 format!("HTTPS://TRUSTED.example:{}", trusted_addr.port()),
             ),
+            200,
+        )
+        .await["ok"],
+        true
+    );
+    assert_eq!(
+        check(
+            trusted_probe()
+                .header("host", format!("TRUSTED.EXAMPLE:{}", trusted_addr.port()))
+                .header(
+                    "origin",
+                    format!("https://TRUSTED.EXAMPLE:{}", trusted_addr.port()),
+                ),
+            200,
+        )
+        .await["ok"],
+        true
+    );
+    error(
+        trusted_probe()
+            .header("host", format!("TRUSTED.EXAMPLE:{}", trusted_addr.port()))
+            .header(
+                "origin",
+                format!("http://TRUSTED.EXAMPLE:{}", trusted_addr.port()),
+            ),
+        403,
+        "UNAUTHORIZED",
+    )
+    .await;
+    assert_eq!(
+        check(
+            trusted_probe().header("host", format!("Trusted.Example:{}", trusted_addr.port())),
             200,
         )
         .await["ok"],
