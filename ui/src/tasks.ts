@@ -287,11 +287,12 @@ export async function renderTasks(ctx: HostContext, taskKey: string | null, stat
     ctx.setStatus("");
     return false;
   }
+  let detailOk = true;
   if (desktop && detailHost !== null) {
     if (taskKey !== null) detailSuppressed = false;
     const wanted = taskKey ?? (detailSuppressed ? null : (initialRows[0]?.taskKey ?? null));
     if (wanted !== null) {
-      await showDetail(wanted, taskKey === null);
+      detailOk = await showDetail(wanted, taskKey === null);
     } else {
       hideDetail();
     }
@@ -305,6 +306,10 @@ export async function renderTasks(ctx: HostContext, taskKey: string | null, stat
   }
   renderReport(reportHost);
   ctx.setStatus("");
+  // F-R4-2: a failed/aborted visible desktop detail must not earn
+  // Live (the pane did not refresh). No-detail-wanted paths keep
+  // detailOk=true and succeed.
+  if (!detailOk) return false;
   ctx.noteDetailRefreshed();
   return true;
 }

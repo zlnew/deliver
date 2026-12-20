@@ -387,7 +387,7 @@ function renderRows(ctx: HostContext): void {
   maybeAutoDetail(ctx);
 }
 
-async function loadAndRender(ctx: HostContext): Promise<boolean> {
+async function loadAndRender(ctx: HostContext, deferNote = false): Promise<boolean> {
   const base = projectBase(ctx);
   if (base === null) return false;
   ctx.clearLoadError();
@@ -410,7 +410,7 @@ async function loadAndRender(ctx: HostContext): Promise<boolean> {
     ctx.noteAttentionItems(items, filters.status === "OPEN");
     renderRows(ctx);
     ctx.setStatus("");
-    ctx.noteDetailRefreshed();
+    if (!deferNote) ctx.noteDetailRefreshed();
     return true;
   } catch (error) {
     if (guardUnauthorized(ctx, error)) return false;
@@ -574,29 +574,38 @@ export async function renderAttention(ctx: HostContext, slipKey: string | null):
   // pane beside it. Auto-select the first filtered match unless
   // the user explicitly returned to the list (Back / resolved).
   suspendAuto = true;
-  const ok = await loadAndRender(ctx);
+  // F-R4-2: the desktop note is deferred until the visible slip
+  // (explicit or auto-selected) has itself refreshed successfully;
+  // a failed/aborted slip must not earn Live on the list alone.
+  const ok = await loadAndRender(ctx, true);
   suspendAuto = false;
   if (!ok) return false;
   if (slipKey !== null) {
     autoSuppressed = false;
-    return renderSlip(ctx, slipKey, { keepList: true });
+    const slipOk = await renderSlip(ctx, slipKey, { keepList: true });
+    if (slipOk) ctx.noteDetailRefreshed();
+    return slipOk;
   }
   if (autoSuppressed) {
     selectedKey = null;
     el("decision-slip").hidden = true;
     setSplit(false);
     markSelectedRows();
+    ctx.noteDetailRefreshed();
     return true;
   }
   const first = filteredItems()[0];
   if (first !== undefined) {
-    await renderSlip(ctx, first.attentionKey, { keepList: true, silent: true });
+    const slipOk = await renderSlip(ctx, first.attentionKey, { keepList: true, silent: true });
+    if (!slipOk) return false;
+    ctx.noteDetailRefreshed();
   } else {
     // Zero items / zero filter matches after a refresh (e.g. an SSE
     // event emptied the queue while suspendAuto suppressed the
     // in-render auto-detail): never leave a stale slip beside the
     // empty state (round-2 critical). Matches hideSlipPane/hideDetail.
     hideSlipPane();
+    ctx.noteDetailRefreshed();
   }
   return true;
 }

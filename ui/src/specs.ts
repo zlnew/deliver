@@ -11,6 +11,7 @@ import {
   fetchAll,
   guardUnauthorized,
   h,
+  HttpError,
   isRecord,
   openMessageDialog,
   openReviewDialog,
@@ -248,10 +249,18 @@ async function renderSpecDetail(ctx: HostContext, view: HTMLElement, specKey: st
         prev = dataOf(await apiGetBody(ctx, `${base}/specs/${encodeURIComponent(specKey)}?rev=${chosenRev - 1}`));
       } catch (error) {
         // Superseded/aborted prev fetch: this render cannot note.
-        // A missing prev revision (non-abort HTTP error) keeps the
-        // prior behaviour (no lineage diff panel).
         if (guardUnauthorized(ctx, error)) return false;
-        prev = null;
+        if (error instanceof HttpError && error.status === 404) {
+          // Legitimately absent previous revision (documented
+          // no-such-revision answer): success with no lineage diff.
+          prev = null;
+        } else {
+          // Any other prev-fetch failure leaves lineage badges
+          // unverifiable: never badge current rows "Original" and
+          // never note (F-R4-1). Honest degraded load error instead.
+          ctx.showLoadError("Could not load previous revision. Lineage unavailable. Retry.");
+          return false;
+        }
       }
     }
   } catch (error) {

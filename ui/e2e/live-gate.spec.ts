@@ -39,6 +39,12 @@ const apiState = {
   failTasks: false,
   failSpecs: false,
   failDoctor: false,
+  failPrevSpecs: false,
+  failTaskDetail: false,
+  failAttentionDetail: false,
+  failProject: false,
+  attentionListCount: 0,
+  projectGetCount: 0,
   writes: [] as string[],
 };
 
@@ -54,6 +60,12 @@ function resetState(): void {
   apiState.failTasks = false;
   apiState.failSpecs = false;
   apiState.failDoctor = false;
+  apiState.failPrevSpecs = false;
+  apiState.failTaskDetail = false;
+  apiState.failAttentionDetail = false;
+  apiState.failProject = false;
+  apiState.attentionListCount = 0;
+  apiState.projectGetCount = 0;
   apiState.writes = [];
 }
 
@@ -104,6 +116,10 @@ async function install(page: Page): Promise<void> {
     if (path === "/api/v1/projects") return json(JSON.stringify(projectsBody));
     const projMatch = path.match(/^\/api\/v1\/projects\/([^/]+)$/);
     if (projMatch) {
+      apiState.projectGetCount += 1;
+      if (apiState.failProject) {
+        return json(JSON.stringify({ ok: false, error: { code: "INTERNAL_ERROR", message: "fixture 500" } }), 500);
+      }
       const slug = decodeURIComponent(projMatch[1] ?? "");
       const gate = apiState.projectGate;
       if (gate && gate.slug === slug) {
@@ -119,6 +135,7 @@ async function install(page: Page): Promise<void> {
       return json(envelope(found ?? {}, slug));
     }
     const attnList = path.match(/^\/api\/v1\/projects\/([^/]+)\/attention$/);
+    if (attnList && method === "GET") apiState.attentionListCount += 1;
     if (attnList && method === "GET" && apiState.failAttention) {
       return json(JSON.stringify({ ok: false, error: { code: "INTERNAL_ERROR", message: "fixture 500" } }), 500);
     }
@@ -135,6 +152,9 @@ async function install(page: Page): Promise<void> {
       return json(body);
     }
     const attnDetail = path.match(/^\/api\/v1\/projects\/([^/]+)\/attention\/([^/]+)$/);
+    if (attnDetail && method === "GET" && apiState.failAttentionDetail) {
+      return json(JSON.stringify({ ok: false, error: { code: "INTERNAL_ERROR", message: "fixture 500" } }), 500);
+    }
     if (attnDetail && method === "GET") {
       const slug = decodeURIComponent(attnDetail[1] ?? "");
       const key = decodeURIComponent(attnDetail[2] ?? "");
@@ -167,6 +187,9 @@ async function install(page: Page): Promise<void> {
       return json(body);
     }
     const taskDetail = path.match(/^\/api\/v1\/projects\/([^/]+)\/tasks\/([^/]+)$/);
+    if (taskDetail && method === "GET" && apiState.failTaskDetail) {
+      return json(JSON.stringify({ ok: false, error: { code: "INTERNAL_ERROR", message: "fixture 500" } }), 500);
+    }
     if (taskDetail && method === "GET") {
       return json(envelope({ task_key: "TASK-101", title: "Checkout v1 task", state: "READY", risk: "LOW", spec_key: "SPEC-001", rev: 1, depends_on: [], criteria: [], attestations: [], missing_gates: [], attention: null, grant: null }));
     }
@@ -178,7 +201,12 @@ async function install(page: Page): Promise<void> {
     }
     const specDetail = path.match(/^\/api\/v1\/projects\/([^/]+)\/specs\/([^/]+)$/);
     if (specDetail && method === "GET") {
-      return json(envelope({ spec_key: "SPEC-001", title: "Payments intent", rev: 2, state: "APPROVED", status: "APPROVED", revisions: [{ rev: 2, state: "APPROVED" }], reqs: [] }));
+      const revParam = url.searchParams.get("rev");
+      if (revParam === "1") {
+        if (apiState.failPrevSpecs) return json(JSON.stringify({ ok: false, error: { code: "INTERNAL_ERROR", message: "fixture 500" } }), 500);
+        return json(envelope({ spec_key: "SPEC-001", title: "Payments intent", rev: 1, state: "APPROVED", status: "APPROVED", revisions: [{ rev: 1, state: "APPROVED" }, { rev: 2, state: "APPROVED" }], reqs: [{ req_key: "REQ-001", title: "Checkout intent", content_hash: "h-req1", refs: [], criteria: [] }] }));
+      }
+      return json(envelope({ spec_key: "SPEC-001", title: "Payments intent", rev: 2, state: "APPROVED", status: "APPROVED", revisions: [{ rev: 1, state: "APPROVED" }, { rev: 2, state: "APPROVED" }], reqs: [{ req_key: "REQ-001", title: "Checkout intent", content_hash: "h-req1", refs: [], criteria: [] }] }));
     }
     if (path.endsWith("/webhooks/outbox")) return json(envelope({ outbox: [] }));
     if (path.endsWith("/webhooks")) return json(envelope({ webhooks: [] }));
@@ -555,4 +583,79 @@ test("success paths still earn Live on tasks, specs, ledger and pulse", async ({
     await dropAndReconnect(page);
     await expectLive(page);
   }
+});
+
+test("F-R4-1 prev-revision 500 in Phase 2 cannot earn Live or mislabel lineage", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openLiveBilling(page);
+  await page.goto(`${server.base}/#/specs/SPEC-001`);
+  await expect(page.locator("#specs-view")).toContainText("Unchanged", { timeout: 15_000 });
+  apiState.failPrevSpecs = true;
+  await dropAndReconnect(page);
+  await expect(page.locator("#load-error")).toContainText(/previous revision/i, { timeout: 15_000 });
+  await page.waitForTimeout(900);
+  await expectGated(page);
+  await expect(page.locator("#specs-view")).not.toContainText("Original");
+  apiState.failPrevSpecs = false;
+  server.sse.push(sseEvent("evt-r4-prev-recover"));
+  await expectLive(page);
+  await expect(page.locator("#specs-view")).toContainText("Unchanged", { timeout: 15_000 });
+});
+
+test("F-R4-2 desktop tasks auto-detail 500 in Phase 2 cannot earn Live", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openLiveBilling(page);
+  await page.goto(`${server.base}/#/tasks`);
+  await expect(page.locator("#tasks-view")).toContainText("TASK-101", { timeout: 15_000 });
+  await expect(page.locator(".tasks-detail")).toContainText("TASK-101", { timeout: 15_000 });
+  apiState.failTaskDetail = true;
+  await dropAndReconnect(page);
+  await page.waitForTimeout(1200);
+  await expectGated(page);
+  apiState.failTaskDetail = false;
+  server.sse.push(sseEvent("evt-r4-taskdetail-recover"));
+  await expectLive(page);
+});
+
+test("F-R4-2 desktop attention auto-detail 500 in Phase 2 cannot earn Live", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openLiveBilling(page);
+  await expect(page.getByTestId("decision-slip")).toBeVisible({ timeout: 15_000 });
+  apiState.failAttentionDetail = true;
+  await dropAndReconnect(page);
+  await page.waitForTimeout(1200);
+  await expectGated(page);
+  apiState.failAttentionDetail = false;
+  server.sse.push(sseEvent("evt-r4-attndetail-recover"));
+  await expectLive(page);
+});
+
+test("F-R4-3 buffered event while Syncing but not authorized does not schedule a refresh", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openLiveBilling(page);
+  // Reconnect with the project GET failing (500): the refresh
+  // exhausts and parks in Syncing, unauthorized, nothing in flight.
+  apiState.failProject = true;
+  await dropAndReconnect(page);
+  await expect(page.getByRole("listitem").first()).toContainText("Checkout v1");
+  await page.waitForTimeout(700);
+  await expect(page.locator("#connection-status")).toHaveText("Syncing");
+  await expect(page.locator("#verify-chain-button")).toBeDisabled();
+  apiState.attentionListCount = 0;
+  apiState.projectGetCount = 0;
+  // A buffered event now must NOT schedule a refresh (not yet
+  // authorized): no project or attention GET may be issued.
+  server.sse.push(sseEvent("evt-r4-unauth-event"));
+  await page.waitForTimeout(900);
+  expect(apiState.projectGetCount, "no revalidation GET may be scheduled while unauthorized").toBe(0);
+  expect(apiState.attentionListCount, "no list GET may be issued while unauthorized").toBe(0);
+  await expect(page.locator("#connection-status")).toHaveText("Syncing");
+  // Recovery path: reconnect with the failure cleared earns Live.
+  apiState.failProject = false;
+  server.sse.setMode("down");
+  server.sse.drop();
+  await expect.poll(() => banner(page), { timeout: 15_000 }).toMatch(/^Offline/);
+  server.sse.setMode("ok");
+  server.sse.drop();
+  await expectLive(page);
 });
