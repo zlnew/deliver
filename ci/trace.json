@@ -512,7 +512,7 @@
         { "req": "REQ-DLV-028", "ac": "AC-DLV-028" }
       ],
       "proofs": [
-        { "kind": "DETERMINISTIC", "name": "contract::ac_dlv_016_mcp_process", "status": "planned" }
+        { "kind": "DETERMINISTIC", "name": "contract::ac_dlv_016_mcp_process", "status": "available" }
       ]
     },
     {
