@@ -766,6 +766,7 @@
         { "req": "REQ-DLV-027", "ac": "AC-DLV-027" }
       ],
       "proofs": [
+        { "kind": "DETERMINISTIC", "name": "node --test ci/public-audit.test.mjs", "status": "available" },
         { "kind": "DETERMINISTIC", "name": "node ci/public-audit.mjs --history", "status": "planned" }
       ]
     },
