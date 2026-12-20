@@ -237,8 +237,8 @@ fn ac_dlv_014_chain_vectors() {
     const B64: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
     const C64: &str = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
     const H1: &str = "b02bc4ad3c4e673a8c2dff4fddb887dcabb30faddffe5c4e7543265c2327eed8";
-    const H2: &str = "79b9509f2f61db497d1e2977df6803fd95c2315f46a0fb31493a4c947956897b";
-    const H3: &str = "5529131054710a2077194982f7f58e6ce2703a7ef985f4b69e363df5ba8b15eb";
+    const H2: &str = "cfdaffb23d482512e38a3e4bd104f4f2830ee8179fd0744f94a7774454212281";
+    const H3: &str = "02b9c603302c53f368bed3c52c22d73da080f043074dea7db8ce12549edfdbdd";
 
     // Hand-written canonical bytes (RFC 8785 sorted keys, nulls included).
     // Grant 1 input deliberately lists attestation ids unsorted and
@@ -256,7 +256,7 @@ fn ac_dlv_014_chain_vectors() {
         "\"task_id\":\"01ARZ3NDEKTSV4RRFFQ69G5FBV\"}"
     );
     const G2_JSON: &str = concat!(
-        "{\"approved_by\":\"maul\",\"artifact_hash\":\"",
+        "{\"approved_by\":\"owner\",\"artifact_hash\":\"",
         "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
         "\",\"artifact_uri\":\"artifact.tar.gz\",\"attestation_ids\":[",
         "\"01ARZ3NDEKTSV4RRFFQ69G5FDX\"],\"grant_key\":\"GRT-002\",",
@@ -269,7 +269,7 @@ fn ac_dlv_014_chain_vectors() {
         "\"task_id\":\"01ARZ3NDEKTSV4RRFFQ69G5FBW\"}"
     );
     const G3_JSON: &str = concat!(
-        "{\"approved_by\":\"maul\",\"artifact_hash\":\"",
+        "{\"approved_by\":\"owner\",\"artifact_hash\":\"",
         "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
         "\",\"artifact_uri\":\"artifact.tar.gz\",\"attestation_ids\":[",
         "\"01ARZ3NDEKTSV4RRFFQ69G5FDY\"],\"grant_key\":\"GRT-003\",",
@@ -277,7 +277,7 @@ fn ac_dlv_014_chain_vectors() {
         "\"issued_at\":\"2026-12-19T14:00:02.000Z\",\"mode\":\"HUMAN_OVERRIDE\",",
         "\"override_reasons_json\":[{\"ac_key\":\"AC-001\",\"code\":\"GATE_FAILED\",",
         "\"detail\":\"gate failed\"}],",
-        "\"prev_hash\":\"79b9509f2f61db497d1e2977df6803fd95c2315f46a0fb31493a4c947956897b\",",
+        "\"prev_hash\":\"cfdaffb23d482512e38a3e4bd104f4f2830ee8179fd0744f94a7774454212281\",",
         "\"project_id\":\"01ARZ3NDEKTSV4RRFFQ69G5FAV\",",
         "\"spec_rev_id\":\"01ARZ3NDEKTSV4RRFFQ69G5FCX\",",
         "\"task_id\":\"01ARZ3NDEKTSV4RRFFQ69G5FBX\"}"
@@ -315,7 +315,7 @@ fn ac_dlv_014_chain_vectors() {
         attestation_ids: vec![p("01ARZ3NDEKTSV4RRFFQ69G5FDX")],
         mode: GrantMode::HumanApproved,
         override_reasons: None,
-        approved_by: Some("maul".into()),
+        approved_by: Some("owner".into()),
         prev_hash: H1.into(),
         grant_hash: hash(H2),
         issued_at: p("2026-12-19T14:00:01.000Z"),
@@ -333,7 +333,7 @@ fn ac_dlv_014_chain_vectors() {
         override_reasons: Some(serde_json::json!([
             {"code": "GATE_FAILED", "detail": "gate failed", "ac_key": "AC-001"}
         ])),
-        approved_by: Some("maul".into()),
+        approved_by: Some("owner".into()),
         prev_hash: H2.into(),
         grant_hash: hash(H3),
         issued_at: p("2026-12-19T14:00:02.000Z"),
