@@ -1516,6 +1516,141 @@ async fn corpus_phases() {
             .ctype("text/plain")
             .body(json!({"confirm":true}))
             .code("VALIDATION_ERROR"),
+            // Unknown query params on every WRITE route, with a valid
+            // body/confirm: only `ensure_only` stands between these and a
+            // state change (the counters assert after this block pins it).
+            row("POST", "/projects?bogus=1", 400)
+                .body(json!({"slug":"bogus-query-proj","name":"Bogus Query Project"}))
+                .code("VALIDATION_ERROR"),
+            row("POST", "/projects/proj-b/archive?bogus=1", 400)
+                .body(json!({"confirm":true}))
+                .code("VALIDATION_ERROR"),
+            row("POST", "/projects/demo/refs?bogus=1", 400)
+                .body(json!({"title":"Bogus Query Ref","version":"1","sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}))
+                .code("VALIDATION_ERROR"),
+            row("POST", "/projects/demo/specs?bogus=1", 400)
+                .body(json!({"title":"Bogus Query Spec","content":"Bogus query content"}))
+                .code("VALIDATION_ERROR"),
+            row(
+                "POST",
+                "/projects/demo/specs/SPEC-001/revisions?bogus=1",
+                400,
+            )
+            .body(json!({"content":"Bogus query draft"}))
+            .code("VALIDATION_ERROR"),
+            row(
+                "POST",
+                "/projects/demo/specs/SPEC-001/revisions/2/approve?bogus=1",
+                400,
+            )
+            .body(json!({"confirm":true}))
+            .code("VALIDATION_ERROR"),
+            row(
+                "POST",
+                "/projects/demo/specs/SPEC-001/revisions/2/reqs?bogus=1",
+                400,
+            )
+            .body(json!({"title":"Bogus query req","body":"Bogus query body"}))
+            .code("VALIDATION_ERROR"),
+            row(
+                "DELETE",
+                "/projects/demo/specs/SPEC-001/revisions/2/reqs/REQ-004?bogus=1",
+                400,
+            )
+            .body(json!({"confirm":true}))
+            .code("VALIDATION_ERROR"),
+            row("PUT", "/projects/demo/reqs/REQ-004/criteria?bogus=1", 400)
+                .body(json!({"mode":"append","criteria":[{"kind":"SPEC","description":"x"}]}))
+                .code("VALIDATION_ERROR"),
+            // Duplicate confirm keys (raw bodies, both orders) on archive,
+            // requirement DELETE, and approve.
+            row("POST", "/projects/proj-b/archive", 400)
+                .raw(r#"{"confirm":true,"confirm":false}"#)
+                .code("VALIDATION_ERROR"),
+            row("POST", "/projects/proj-b/archive", 400)
+                .raw(r#"{"confirm":false,"confirm":true}"#)
+                .code("VALIDATION_ERROR"),
+            row(
+                "DELETE",
+                "/projects/demo/specs/SPEC-001/revisions/2/reqs/REQ-004",
+                400,
+            )
+            .raw(r#"{"confirm":true,"confirm":false}"#)
+            .code("VALIDATION_ERROR"),
+            row(
+                "DELETE",
+                "/projects/demo/specs/SPEC-001/revisions/2/reqs/REQ-004",
+                400,
+            )
+            .raw(r#"{"confirm":false,"confirm":true}"#)
+            .code("VALIDATION_ERROR"),
+            row(
+                "POST",
+                "/projects/demo/specs/SPEC-001/revisions/2/approve",
+                400,
+            )
+            .raw(r#"{"confirm":true,"confirm":false}"#)
+            .code("VALIDATION_ERROR"),
+            row(
+                "POST",
+                "/projects/demo/specs/SPEC-001/revisions/2/approve",
+                400,
+            )
+            .raw(r#"{"confirm":false,"confirm":true}"#)
+            .code("VALIDATION_ERROR"),
+            // Whitespace-only confirm bodies are not empty bodies: 400,
+            // never the 403 CONFIRM_REQUIRED an empty body gets.
+            row("POST", "/projects/proj-b/archive", 400)
+                .raw(" ")
+                .code("VALIDATION_ERROR"),
+            row("POST", "/projects/proj-b/archive", 400)
+                .raw("\n")
+                .code("VALIDATION_ERROR"),
+            row("POST", "/projects/proj-b/archive", 400)
+                .raw("  \r\n")
+                .code("VALIDATION_ERROR"),
+            row(
+                "DELETE",
+                "/projects/demo/specs/SPEC-001/revisions/2/reqs/REQ-004",
+                400,
+            )
+            .raw(" ")
+            .code("VALIDATION_ERROR"),
+            row(
+                "DELETE",
+                "/projects/demo/specs/SPEC-001/revisions/2/reqs/REQ-004",
+                400,
+            )
+            .raw("\n")
+            .code("VALIDATION_ERROR"),
+            row(
+                "DELETE",
+                "/projects/demo/specs/SPEC-001/revisions/2/reqs/REQ-004",
+                400,
+            )
+            .raw("  \r\n")
+            .code("VALIDATION_ERROR"),
+            row(
+                "POST",
+                "/projects/demo/specs/SPEC-001/revisions/2/approve",
+                400,
+            )
+            .raw(" ")
+            .code("VALIDATION_ERROR"),
+            row(
+                "POST",
+                "/projects/demo/specs/SPEC-001/revisions/2/approve",
+                400,
+            )
+            .raw("\n")
+            .code("VALIDATION_ERROR"),
+            row(
+                "POST",
+                "/projects/demo/specs/SPEC-001/revisions/2/approve",
+                400,
+            )
+            .raw("  \r\n")
+            .code("VALIDATION_ERROR"),
         ],
     )
     .await;
