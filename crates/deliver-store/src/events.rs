@@ -2,10 +2,9 @@
 use crate::{StoreError as Error, Write, write::IdTable};
 use rusqlite::params;
 use serde_json::Value;
-use ulid::Ulid;
 
 // REST §4
-const TYPES: &[&str] = &[
+pub(crate) const TYPES: &[&str] = &[
     "project.created",
     "project.archived",
     "ref.added",
@@ -69,7 +68,7 @@ impl Write<'_> {
              VALUES(?,?,?,'PENDING',?4,?4)",
         )?;
         for hook in hooks.query_map([self.project_id.as_str(), kind], |r| r.get::<_, String>(0))? {
-            insert.execute(params![Ulid::generate().to_string(), hook?, id, self.now])?;
+            insert.execute(params![self.next_id(IdTable::Outbox)?, hook?, id, self.now])?;
         }
         Ok(id)
     }
