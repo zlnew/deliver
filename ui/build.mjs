@@ -83,8 +83,15 @@ const js = bundled.outputFiles[0].contents;
 const cssParts = await Promise.all([
   readFile(join(root, "src/tokens.css")),
   readFile(join(root, "src/mobile.css")),
+  readFile(join(root, "src/tablet.css")),
+  readFile(join(root, "src/desktop.css")),
 ]);
-const css = Buffer.concat([cssParts[0], Buffer.from("\n"), cssParts[1]]);
+const css = Buffer.concat([
+  cssParts[0], Buffer.from("\n"),
+  cssParts[1], Buffer.from("\n"),
+  cssParts[2], Buffer.from("\n"),
+  cssParts[3],
+]);
 const jsName = `${sha256(js)}.js`;
 const cssName = `${sha256(css)}.css`;
 const jsHref = `/assets/${jsName}`;

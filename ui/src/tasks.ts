@@ -50,6 +50,33 @@ export function resetTasks(): void {
   state.selected = new Set();
   state.dispatchReport = null;
   state.voidedFor = null;
+  detailSuppressed = false;
+  selectedTaskKey = null;
+  detailSeq += 1;
+}
+
+// Desktop master/detail (TASK-030): at >=1024px the task list stays
+// beside the detail pane and the first listed task is shown
+// without a click. Back/cancel is an explicit list-only return
+// (suppressed, sticky until a row is picked or state resets).
+let detailSuppressed = false;
+let selectedTaskKey: string | null = null;
+let detailSeq = 0;
+
+function isDesktopWidth(): boolean {
+  return typeof window !== "undefined" &&
+    window.matchMedia("(min-width: 1024px)").matches;
+}
+
+function markSelectedTaskRows(): void {
+  const view = document.getElementById("tasks-view");
+  if (view === null) return;
+  for (const btn of view.querySelectorAll("button[data-task-key]")) {
+    btn.classList.toggle(
+      "is-selected",
+      btn.getAttribute("data-task-key") === selectedTaskKey,
+    );
+  }
 }
 
 const TERMINAL = new Set(["DELIVERED", "REJECTED", "CANCELED"]);
@@ -103,18 +130,62 @@ async function loadTasks(ctx: HostContext): Promise<TaskRow[]> {
 
 export async function renderTasks(ctx: HostContext, taskKey: string | null, statePreset: string | null): Promise<boolean> {
   if (statePreset !== null) state.stateFilter = statePreset;
-  if (taskKey !== null) return renderTaskDetail(ctx, taskKey);
+  const desktop = isDesktopWidth();
+  if (taskKey !== null && !desktop) {
+    selectedTaskKey = taskKey;
+    return renderTaskDetail(ctx, taskKey);
+  }
   const view = container();
   view.replaceChildren();
   ctx.clearLoadError();
   const rerender = (): void => { void renderTasks(ctx, null, null); };
+
+  // Desktop master/detail hosts; on mobile/tablet the master
+  // content goes straight into the view exactly as before.
+  let masterHost: HTMLElement = view;
+  let detailHost: HTMLElement | null = null;
+  let splitEl: HTMLElement | null = null;
+  if (desktop) {
+    splitEl = h("div", "master-detail is-single", "");
+    masterHost = h("div", "tasks-master", "");
+    detailHost = h("div", "tasks-detail", "");
+    detailHost.hidden = true;
+    splitEl.append(masterHost, detailHost);
+    view.append(splitEl);
+  }
+  const showDetail = async (key: string, silent: boolean): Promise<boolean> => {
+    if (detailHost === null) return false;
+    const ok = await renderTaskDetailInto(ctx, key, detailHost, silent);
+    if (ok) {
+      selectedTaskKey = key;
+      detailHost.hidden = false;
+      splitEl?.classList.remove("is-single");
+      markSelectedTaskRows();
+    } else if (silent && detailHost !== null) {
+      detailHost.hidden = true;
+      splitEl?.classList.add("is-single");
+    }
+    return ok;
+  };
+  const onRows = desktop
+    ? (rows: TaskRow[]): void => {
+        if (detailHost === null || splitEl === null) return;
+        if (detailSuppressed) {
+          detailHost.hidden = true;
+          splitEl.classList.add("is-single");
+          return;
+        }
+        const first = rows[0];
+        if (first !== undefined) void showDetail(first.taskKey, true);
+      }
+    : undefined;
 
   const filtersHost = h("div", "view-toolbar", "");
   const searchLabel = h("label", "field-label", "Search tasks");
   const search = h("input", "field-input", "");
   search.type = "search";
   search.value = state.search;
-  search.addEventListener("input", () => { state.search = search.value; void refreshList(ctx, listHost); });
+  search.addEventListener("input", () => { state.search = search.value; void refreshList(ctx, listHost, undefined, onRows); });
   searchLabel.append(search);
 
   const stateLabel = h("label", "field-label", "State");
@@ -125,7 +196,7 @@ export async function renderTasks(ctx: HostContext, taskKey: string | null, stat
     stateSel.append(opt);
   }
   stateSel.value = state.stateFilter.includes(",") ? "" : state.stateFilter;
-  stateSel.addEventListener("change", () => { state.stateFilter = stateSel.value; void refreshList(ctx, listHost); });
+  stateSel.addEventListener("change", () => { state.stateFilter = stateSel.value; void refreshList(ctx, listHost, undefined, onRows); });
   stateLabel.append(stateSel);
 
   const riskLabel = h("label", "field-label", "Risk");
@@ -136,14 +207,14 @@ export async function renderTasks(ctx: HostContext, taskKey: string | null, stat
     riskSel.append(opt);
   }
   riskSel.value = state.risk;
-  riskSel.addEventListener("change", () => { state.risk = riskSel.value; void refreshList(ctx, listHost); });
+  riskSel.addEventListener("change", () => { state.risk = riskSel.value; void refreshList(ctx, listHost, undefined, onRows); });
   riskLabel.append(riskSel);
 
   const specLabel = h("label", "field-label", "Spec key");
   const specInput = h("input", "field-input", "");
   specInput.type = "search";
   specInput.value = state.specKey;
-  specInput.addEventListener("input", () => { state.specKey = specInput.value; void refreshList(ctx, listHost); });
+  specInput.addEventListener("input", () => { state.specKey = specInput.value; void refreshList(ctx, listHost, undefined, onRows); });
   specLabel.append(specInput);
   filtersHost.append(searchLabel, stateLabel, riskLabel, specLabel);
 
@@ -162,8 +233,18 @@ export async function renderTasks(ctx: HostContext, taskKey: string | null, stat
     renderReport(reportHost);
   };
   void refreshListAndChrome;
-  view.append(filtersHost, startBtn, reportHost, listHost);
-  await refreshList(ctx, listHost, syncStart);
+  masterHost.append(filtersHost, startBtn, reportHost, listHost);
+  const initialRows = await refreshList(ctx, listHost, syncStart);
+  if (desktop && detailHost !== null) {
+    if (taskKey !== null) detailSuppressed = false;
+    const wanted = taskKey ?? (detailSuppressed ? null : (initialRows[0]?.taskKey ?? null));
+    if (wanted !== null) {
+      await showDetail(wanted, taskKey === null);
+    } else {
+      detailHost.hidden = true;
+      splitEl?.classList.add("is-single");
+    }
+  }
   renderReport(reportHost);
   ctx.setStatus("");
   ctx.noteDetailRefreshed();
@@ -180,15 +261,20 @@ function renderReport(host: HTMLElement): void {
   }
 }
 
-async function refreshList(ctx: HostContext, host: HTMLElement, syncStart?: () => void): Promise<void> {
+async function refreshList(
+  ctx: HostContext,
+  host: HTMLElement,
+  syncStart?: () => void,
+  onRows?: (rows: TaskRow[]) => void,
+): Promise<TaskRow[]> {
   host.replaceChildren();
   let rows: TaskRow[];
   try {
     rows = await loadTasks(ctx);
   } catch (error) {
-    if (guardUnauthorized(ctx, error)) return;
+    if (guardUnauthorized(ctx, error)) return [];
     host.append(h("p", "form-error", "Could not load tasks."));
-    return;
+    return [];
   }
   const list = h("ul", "view-list", "");
   list.setAttribute("aria-label", "Tasks");
@@ -211,6 +297,8 @@ async function refreshList(ctx: HostContext, host: HTMLElement, syncStart?: () =
     }
     const btn = h("button", "view-row", "");
     btn.type = "button";
+    btn.dataset["taskKey"] = row.taskKey;
+    if (row.taskKey === selectedTaskKey) btn.classList.add("is-selected");
     btn.append(
       h("span", "row-title", row.title ?? row.taskKey),
       h("span", "row-keys mono", `${row.taskKey} · ${row.state ?? ""} · ${row.risk ?? ""}`),
@@ -222,7 +310,9 @@ async function refreshList(ctx: HostContext, host: HTMLElement, syncStart?: () =
   }
   host.append(list);
   if (rows.length === 0) host.append(h("p", "empty-copy", "No tasks match."));
+  if (onRows !== undefined) onRows(rows);
   if (syncStart !== undefined) syncStart();
+  return rows;
 }
 
 async function openDispatch(ctx: HostContext, trigger: HTMLButtonElement, rerender: () => void): Promise<void> {
@@ -273,7 +363,16 @@ const VOID_LABELS: Readonly<Record<string, string>> = {
 };
 
 async function renderTaskDetail(ctx: HostContext, taskKey: string): Promise<boolean> {
-  const view = container();
+  return renderTaskDetailInto(ctx, taskKey, container(), false);
+}
+
+async function renderTaskDetailInto(
+  ctx: HostContext,
+  taskKey: string,
+  view: HTMLElement,
+  silent = false,
+): Promise<boolean> {
+  const mySeq = ++detailSeq;
   view.replaceChildren();
   ctx.clearLoadError();
   const base = projectBase(ctx);
@@ -283,10 +382,13 @@ async function renderTaskDetail(ctx: HostContext, taskKey: string): Promise<bool
     data = dataOf(await apiGetBody(ctx, `${base}/tasks/${encodeURIComponent(taskKey)}`));
   } catch (error) {
     if (guardUnauthorized(ctx, error)) return false;
+    if (silent) return false;
     ctx.showLoadError("Could not load this task. Retry.");
     return false;
   }
+  if (mySeq !== detailSeq) return false;
   if (data === null) {
+    if (silent) return false;
     ctx.showLoadError("Could not load this task. Retry.");
     return false;
   }
@@ -418,7 +520,7 @@ async function renderTaskDetail(ctx: HostContext, taskKey: string): Promise<bool
           method: "POST",
           path: `${base}/tasks/${encodeURIComponent(taskKey)}/cancel`,
           body: { reason: String(values["reason"] ?? ""), confirm: true },
-          onSuccess: () => { ctx.navigate("#/tasks"); },
+          onSuccess: () => { detailSuppressed = true; ctx.navigate("#/tasks"); },
         }),
       });
     });
@@ -426,7 +528,7 @@ async function renderTaskDetail(ctx: HostContext, taskKey: string): Promise<bool
   }
   const back = h("button", "back-button", "Back to tasks");
   back.type = "button";
-  back.addEventListener("click", () => ctx.navigate("#/tasks"));
+  back.addEventListener("click", () => { detailSuppressed = true; ctx.navigate("#/tasks"); });
   view.append(back);
   ctx.setStatus("");
   ctx.noteDetailRefreshed();

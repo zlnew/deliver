@@ -26,6 +26,7 @@ import {
   reasonLabel,
   renderAttention,
   resetAttention,
+  suppressAttentionAutoDetail,
 } from "./attention";
 import { renderLedger, resetLedger } from "./ledger";
 import { renderPulse, resetPulse } from "./pulse";
@@ -1161,6 +1162,7 @@ async function renderRoute(): Promise<boolean> {
     } else {
       el("rows").hidden = true;
       el("decision-slip").hidden = true;
+      el("main").classList.remove("layout-split");
       el("empty-state").hidden = true;
       viewBody.hidden = false;
       if (route.destination === "specs") {
@@ -1316,6 +1318,8 @@ function wireEvents(): void {
   });
 
   el("back-button").addEventListener("click", () => {
+    // Desktop master/detail: Back is an explicit list-only return.
+    suppressAttentionAutoDetail();
     if (window.location.hash !== state.slipReturnHash) {
       window.location.hash = state.slipReturnHash;
     } else {
@@ -1330,6 +1334,18 @@ function wireEvents(): void {
   window.addEventListener("hashchange", () => {
     void renderRoute();
   });
+
+  // Crossing a layout breakpoint re-renders the current route so
+  // the DOM mode (mobile/tablet full-page vs desktop master/detail)
+  // matches the CSS band after a resize or rotation (TASK-030).
+  for (const query of ["(min-width: 768px)", "(min-width: 1024px)"]) {
+    const mql = window.matchMedia(query);
+    if (typeof mql.addEventListener === "function") {
+      mql.addEventListener("change", () => {
+        if (!state.signedOut || state.offlineCold) void renderRoute();
+      });
+    }
+  }
 
   document.addEventListener("keydown", (event) => {
     const target = event.target;

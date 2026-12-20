@@ -46,9 +46,9 @@ struct AssetDef {
     cache: CachePolicy,
 }
 
-const JS_FILE: &str = "assets/450fd40c365bd93d0530e3a25eb158ba46ece4d16e0d21d8c5940f6ce413e218.js";
+const JS_FILE: &str = "assets/711e7a2feeed3b9e76af3483829a4782335973295fd1e640bec7174a5b3e5742.js";
 const CSS_FILE: &str =
-    "assets/82ec67fca031681478242aa67effd5ccac5e70c0e456ba3cae1a87c53f7ee423.css";
+    "assets/79faf6263dc5a4589ffc3c5ae3faf5be3717b0b7ded9c6bcb997b341466f75f3.css";
 
 const MANIFEST: &[AssetDef] = &[
     AssetDef {
@@ -82,13 +82,13 @@ const MANIFEST: &[AssetDef] = &[
         cache: CachePolicy::Immutable,
     },
     AssetDef {
-        route: "/assets/450fd40c365bd93d0530e3a25eb158ba46ece4d16e0d21d8c5940f6ce413e218.js",
+        route: "/assets/711e7a2feeed3b9e76af3483829a4782335973295fd1e640bec7174a5b3e5742.js",
         file: JS_FILE,
         content_type: "text/javascript",
         cache: CachePolicy::Immutable,
     },
     AssetDef {
-        route: "/assets/82ec67fca031681478242aa67effd5ccac5e70c0e456ba3cae1a87c53f7ee423.css",
+        route: "/assets/79faf6263dc5a4589ffc3c5ae3faf5be3717b0b7ded9c6bcb997b341466f75f3.css",
         file: CSS_FILE,
         content_type: "text/css; charset=utf-8",
         cache: CachePolicy::Immutable,
