@@ -475,9 +475,12 @@ fn override_and_outbox_projections() {
         "override export line: {line}"
     );
 
-    // Outbox: TASK-006's `task.created` row is the only PENDING row so far.
-    // Claim it and leave it DELIVERING; deliver a second task's row (SENT);
-    // a third task's row stays PENDING.
+    // Outbox: seed distinct per-status counts so swapping any two in
+    // doctor still fails: PENDING=3, DELIVERING=2, SENT=1, DEAD=0.
+    // TASK-006's `task.created` row is claimed and left DELIVERING; a
+    // second task's row is claimed and completed (SENT); a third task's
+    // row is claimed and left DELIVERING; three further tasks' rows stay
+    // PENDING. Claims take the oldest PENDING row, so order matters.
     let delivering = s.claim_delivery("one").unwrap().unwrap();
     assert_eq!(delivering.event["type"], "task.created");
     assert_eq!(delivering.event["entity_key"], "TASK-006");
@@ -498,13 +501,41 @@ fn override_and_outbox_projections() {
         "one",
         "SPEC-001",
         1,
-        json!({"title": "Alpha outbox pending", "risk": "low", "ac_keys": ["AC-001"]}),
+        json!({"title": "Alpha outbox delivering", "risk": "low", "ac_keys": ["AC-001"]}),
     );
     assert_eq!(t8, "TASK-008");
+    let t9 = claimed(
+        &s,
+        "one",
+        "SPEC-001",
+        1,
+        json!({"title": "Alpha outbox pending one", "risk": "low", "ac_keys": ["AC-001"]}),
+    );
+    assert_eq!(t9, "TASK-009");
+    let t10 = claimed(
+        &s,
+        "one",
+        "SPEC-001",
+        1,
+        json!({"title": "Alpha outbox pending two", "risk": "low", "ac_keys": ["AC-001"]}),
+    );
+    assert_eq!(t10, "TASK-010");
+    // Oldest PENDING is TASK-008's row; leave it DELIVERING (second one).
+    let delivering2 = s.claim_delivery("one").unwrap().unwrap();
+    assert_eq!(delivering2.event["entity_key"], "TASK-008");
+    let t11 = claimed(
+        &s,
+        "one",
+        "SPEC-001",
+        1,
+        json!({"title": "Alpha outbox pending three", "risk": "low", "ac_keys": ["AC-001"]}),
+    );
+    assert_eq!(t11, "TASK-011");
     drop(delivering);
+    drop(delivering2);
 
     // Raw SQL oracle and doctor must agree on the exact literal counts.
-    for (status, expected) in [("PENDING", 1), ("DELIVERING", 1), ("SENT", 1), ("DEAD", 0)] {
+    for (status, expected) in [("PENDING", 3), ("DELIVERING", 2), ("SENT", 1), ("DEAD", 0)] {
         assert_eq!(
             scalar_int(
                 &c,
@@ -518,7 +549,7 @@ fn override_and_outbox_projections() {
     assert_eq!(doctor["grant_chain_ok"], true);
     assert_eq!(
         doctor["outbox"],
-        json!({"PENDING": 1, "DELIVERING": 1, "SENT": 1, "DEAD": 0})
+        json!({"PENDING": 3, "DELIVERING": 2, "SENT": 1, "DEAD": 0})
     );
     let wal_bytes = doctor["wal"]["wal_bytes"].as_u64().unwrap();
     assert!(wal_bytes > 0, "wal_bytes after writes: {wal_bytes}");
