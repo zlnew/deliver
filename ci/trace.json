@@ -731,7 +731,7 @@
         { "req": "REQ-DLV-028", "ac": "AC-DLV-028" }
       ],
       "proofs": [
-        { "kind": "DETERMINISTIC", "name": "node --test ci/gate.test.mjs", "status": "planned" }
+        { "kind": "DETERMINISTIC", "name": "node --test ci/gate.test.mjs", "status": "available" }
       ]
     },
     {
