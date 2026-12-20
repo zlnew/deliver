@@ -491,7 +491,7 @@
         { "req": "REQ-DLV-021", "ac": "AC-DLV-021" }
       ],
       "proofs": [
-        { "kind": "DETERMINISTIC", "name": "contract::ac_dlv_015_all_verbs", "status": "planned" }
+        { "kind": "DETERMINISTIC", "name": "contract::ac_dlv_015_all_verbs", "status": "available" }
       ]
     },
     {

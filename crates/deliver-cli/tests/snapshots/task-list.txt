@@ -1,0 +1,19 @@
+List tasks
+
+Usage: deliver task list [OPTIONS]
+
+Options:
+      --db <PATH>              SQLite database file path [env: DELIVER_DB]
+      --state <STATE>          Task state filter
+      --risk <LEVEL>           low, medium or high
+      --server <URL>           Route commands via daemon REST API [env: DELIVER_SERVER]
+      --spec <SPEC-XXX>        Spec key filter
+      --token <SECRET>         Bearer token for --server [env: DELIVER_TOKEN]
+      --limit <N>              Page size (1-200)
+      --project <SLUG>         Active project slug [env: DELIVER_PROJECT]
+      --cursor <CURSOR>        Opaque paging cursor
+      --json                   Emit machine-readable JSON envelope on stdout [env: DELIVER_JSON]
+      --idempotency-key <KEY>  Idempotency key for mutating commands
+      --actor <NAME>           Recorded actor name [env: DELIVER_ACTOR; default: $USER/local]
+  -q, --quiet                  Suppress non-essential human output
+  -h, --help                   Print help
