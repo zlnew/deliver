@@ -5,7 +5,7 @@ use axum::{
     Json, Router,
     body::to_bytes,
     extract::{DefaultBodyLimit, FromRequest, MatchedPath, Request},
-    http::{HeaderName, StatusCode, header},
+    http::{HeaderName, Method, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::get,
@@ -41,11 +41,15 @@ pub enum ApiCode {
     InternalError,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct ApiError {
     code: ApiCode,
     status: StatusCode,
     message: &'static str,
+    /// Optional machine-readable `error.details` object. Set only where
+    /// the REST contract names one (grants verify: `details.grant_key`);
+    /// all other errors keep the fixed generic message and no details.
+    details: Option<Value>,
 }
 
 impl ApiError {
@@ -53,6 +57,16 @@ impl ApiError {
         Self {
             status: StatusCode::FORBIDDEN,
             ..ApiCode::Unauthorized.into()
+        }
+    }
+
+    /// Attach a `details` object to an error built from an `ApiCode`
+    /// (currently only the grants-verify 409 CONFLICT carrying the
+    /// first broken `grant_key`).
+    pub(crate) fn with_details(code: ApiCode, details: Value) -> Self {
+        Self {
+            details: Some(details),
+            ..code.into()
         }
     }
 }
@@ -77,6 +91,7 @@ impl From<ApiCode> for ApiError {
             code,
             status,
             message,
+            details: None,
         }
     }
 }
@@ -94,6 +109,8 @@ impl From<StoreError> for ApiError {
             InvalidTransition => ApiCode::InvalidTransition,
             ArtifactHashMismatch => ApiCode::ArtifactHashMismatch,
             IdempotencyConflict => ApiCode::IdempotencyConflict,
+            SpecNotApproved => ApiCode::SpecNotApproved,
+            DependencyUnmet => ApiCode::DependencyUnmet,
             Busy
             | LockPoisoned
             | Sqlite(_)
@@ -109,18 +126,18 @@ impl From<StoreError> for ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        (
-            self.status,
-            Json(json!({"ok":false,"error":{"code":self.code,"message":self.message}})),
-        )
-            .into_response()
+        let mut error = json!({"code":self.code,"message":self.message});
+        if let Some(details) = self.details {
+            error["details"] = details;
+        }
+        (self.status, Json(json!({"ok":false,"error":error}))).into_response()
     }
 }
 
 /// Request DTOs (including nested structs) must use serde deny_unknown_fields.
 pub struct StrictJson<T>(pub T);
 
-fn json_type(value: &str) -> bool {
+pub(crate) fn json_type(value: &str) -> bool {
     let mut parts = value.split(';').map(str::trim);
     if !parts
         .next()
@@ -204,6 +221,17 @@ async fn trace(req: Request, next: Next) -> Response {
     response
 }
 
+/// HEAD is not a listed method on any route, but axum's `get` would
+/// implicitly serve it. Reject it with the 404 NOT_FOUND envelope.
+/// Installed inside the auth guard, so an unauthenticated HEAD still
+/// gets the guard's 401/403 and never becomes an oracle.
+async fn reject_head(req: Request, next: Next) -> Response {
+    if req.method() == Method::HEAD {
+        return ApiError::from(ApiCode::NotFound).into_response();
+    }
+    next.run(req).await
+}
+
 /// Supply application routes without fallbacks or a health route.
 /// Sensitive headers and template-only tracing wrap Host → Origin → bearer
 /// → key validation → handler (including any store lookup or replay).
@@ -220,6 +248,7 @@ pub fn boundary_router(config: ServerConfig, inner: Router) -> Router {
         .method_not_allowed_fallback(missing)
         .layer(DefaultBodyLimit::max(LIMIT))
         .layer(middleware::from_fn(auth::validate_key))
+        .layer(middleware::from_fn(reject_head))
         .layer(middleware::from_fn_with_state(
             std::sync::Arc::new(config),
             auth::guard,
