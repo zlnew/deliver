@@ -28,9 +28,10 @@ Exit 0 requires zero findings in requested scope and every setting PASS;
 1 means NOT READY; 2 means invalid input or incomplete scan. Missing export
 or field is UNKNOWN, not a pass. JSON has `head`, `ready`, `settings`,
 `findings` and `byRef`. `totalMatches` includes waived occurrences and repeated
-snapshots. Identical class/location hits from filename and blob are counted
-once. Ref totals include shared ancestors once per ref; do not add them.
-Unwaived findings group by class, path and SHA-256 of the exact trimmed line.
+snapshots. Only identical class, location, source kind and trimmed-line
+hash hits count once. Pathnames and blob contents are distinct sources.
+Ref totals include shared ancestors once per ref; do not add them.
+Unwaived findings group by class, source kind, path and SHA-256 of the exact trimmed line.
 Metadata uses the header/field or ref instead of a file path. Identity lines
 include timestamps: these are not counts of people. `firstSeen` is the first
 commit in parent-first topological traversal, `commits` counts distinct
@@ -43,26 +44,42 @@ No exceptions are approved here. The committed default
 `ci/public-audit.exceptions.json` is an empty array. Override with
 `--exceptions FILE`. `--suggest-exceptions` returns a JSON report with a
 `suggestions` array, never writes or approves entries, and still fails on
-findings. Review each location privately. Only a human reviewer should
+findings. Each suggestion's `locations` lists every matching commit and
+line and every working occurrence, not just the first `location`. A single
+exception waives the exact trimmed line at that path for that class in
+**all commits, snapshots and the working tree**. Review every occurrence
+privately before approval. Only a human reviewer should
 copy the exact `class`, repository-relative `path` and lowercase
 64-hex `lineSha256` into the array and add a nonempty `reason`. Do not
-copy redacted path placeholders or sensitive values. Invalid entries fail
-with exit 2. Changing the trimmed line, path or class invalidates coverage.
+copy redacted path placeholders or sensitive values. Invalid entries,
+including entries with any extra keys, fail with exit 2. Changing the trimmed line, path or class invalidates coverage.
 `waived` counts waived matches; `waivedHashes` identifies applied entries.
 Unused entries are `stale` and block readiness even with no findings.
 Only blob and pathname lines qualify, never commit or tag metadata,
-ref names, standalone binaries or private-key headers. Review the exception
-file itself and the separate email allow-list before trusting any run.
+ref names, standalone binaries or private-key headers. The exceptions
+file itself is scanned. Waiving a line inside it requires explicit review
+and an entry for that file, class and exact line hash. The scanner cannot
+prove that a human reviewed the list.
 
 ## Policy
 
 | Class | Blocking rule |
 | --- | --- |
-| secret | Built-in pattern scanner (heuristic), not an external service. Private-key headers, cloud, GitHub, API and Slack token shapes, bearer credentials, JWT shapes, or key/secret/token/password assignments with at least 16 token characters and Shannon entropy ≥3.5 bits per character. Excludes product task identifiers in task keys, numeric spec query pairs and unquoted member expressions in product key fields from entropy scoring, not from credential-shape checks. |
+| secret | Built-in pattern scanner (heuristic), not an external service. Private-key headers, cloud, GitHub, API and Slack token shapes, bearer credentials, JWT shapes, or key/secret/token/password assignments with at least 16 token characters and Shannon entropy ≥3.5 bits per character. Excludes product task identifiers in task keys, numeric spec query pairs and unquoted member expressions in exactly `machineAcKeys`, `relatedEntityKeys`, `specKey` and `acKey` from entropy scoring, not from credential-shape checks. |
 | host-path | Unix home and root directories, macOS user homes, Windows user and drive-letter runner roots, and recognizable temporary agent/scratch directories. |
 | email | Dotted-domain addresses except numeric ID plus login at GitHub's users no-reply domain, noreply@github.com and noreply@anthropic.com. Repeat `--allow-email ADDRESS` for individually reviewed case-insensitive exact exceptions only. ASCII-oriented; Unicode domains need human review. |
 | workspace | Private memory, delivery-card and worktree paths, workspace dev command, agent instruction filename, private owner alias and TASK-0NN explicitly qualified by workspace, task-card or private-card wording. Bare task IDs are product trace keys used in code, commits, docs and `ci/trace.json`; they alone do not identify a private workspace. |
 | version | Workspace package and local crate versions and Deliver lock entries must agree on `0.1.0-beta.1`; the changelog needs that exact bracketed second-level heading. The UI version must agree if present. Uses this project's single-line Cargo conventions; still run locked Cargo checks. |
+
+For the Unix root user's directory, a slash followed by `root` starts
+an absolute path only if it is not preceded by an ASCII letter, digit,
+underscore, dot or hyphen. Thus `foo/root` and `./root` are relative.
+A following ASCII letter, digit, underscore or hyphen continues a name;
+so does a dot immediately followed by one of those characters. Thus
+`rooted`, `root-dir` and `root.txt` are different names. A trailing period,
+colon or other punctuation does not hide the directory. The API prefix
+`sk-` is case-sensitive and may follow any non-alphanumeric delimiter,
+including an underscore.
 
 These are heuristic matches, including possible test data and identifiers,
 not verified leaks or a guarantee of absence. Review positives privately.
@@ -97,7 +114,10 @@ operator-only immutable version tags, required human reviewers on the
 `release` environment, Dependabot alerts and security/version updates,
 read-only Actions defaults and no secrets exposed to PR workflows.
 
-**Human gate:** obtain owner approval of a secret scanner and run an
+**Human gate:** the owner must review every `--allow-email` decision.
+This separate case-insensitive exact-address allowance suppresses matching
+emails even in commit and tag metadata. It is not a line waiver.
+Obtain owner approval of a secret scanner and run an
 approved external scanner. Inspect CI logs and artifacts with live Actions access,
 prove enforcement with a blocked test PR, verify release access and confirm
 secret scanning and push protection. Recheck protections after any approved
@@ -107,17 +127,17 @@ publish based on this document.
 
 ## Local snapshot, not clearance
 
-Rework scan before commit, base `8677a94`, 251 commits, 155 refs, no binary:
-**NOT READY**, all 14 settings UNKNOWN, zero waivers. The previous scanner
-reported 3,310 matches. Comparing distinct class/path/trimmed-line groups
-on the same history: email 370 → 370, host-path 7 → 4, workspace 6 → 6,
-secret pattern 14 → 4. New total: 1,794 matches in 384 groups. Working
-files alone: 16 locations in 14 groups. These counts include local
-checkpoint refs and do not describe the hosted repository. Ref totals
-in Git refname order, 20 per line except the last; rerun for named totals.
+Second rework scan before commit, base `2cad5c9`, 252 commits, 155 refs,
+no binary: **NOT READY**, all 14 settings UNKNOWN, zero waivers. Compared
+with the prior scanner at that base, distinct groups: email 370 → 370,
+host-path 4 → 6, workspace 6 → 6, secret pattern 4 → 5. Total: 1,813
+matches in 387 groups. Working files alone: 16 locations in 14 groups.
+These counts include local checkpoint refs and do not describe the hosted
+repository. Ref totals in Git refname order, 20 per line except the last;
+rerun for named totals.
 
 ```text
-211 195 195 102 32 4 4 110 90 138 142 24 207 102 170 28 155 8 64 26
+230 195 195 102 32 4 4 110 90 138 142 24 207 102 170 28 155 8 64 26
 86 6 106 6 84 223 68 56 6 6 60 86 16 196 184 94 12 60 247 46
 28 195 68 72 32 36 138 147 52 56 56 60 60 64 64 68 68 72 72 76
 76 80 84 84 88 88 96 96 102 102 108 108 120 120 129 129 138 138 147 147

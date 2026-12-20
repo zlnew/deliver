@@ -9,9 +9,9 @@ const beta = '0.1.0-beta.1';
 const noreply = /^(?:\d+\+[a-z\d-]+@users\.noreply\.github\.com|noreply@(?:github|anthropic)\.com)$/i;
 const address = /[a-z\d._%+-][a-z\d._%+'-]{0,63}@[a-z\d-]+(?:\.[a-z\d-]+)+/gi;
 const privateKey = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/i;
-const apiKey = /\bsk-[A-Za-z0-9_-]{20,}/;
-const credential = /(?:AKIA|ASIA)[A-Z0-9]{16}|gh[pousr]_[\w]{20,}|github_pat_[\w]{20,}|AIza[\w-]{35}|xox[baprs]-[\w-]{12,}|\bbearer\s+[\w.+/=-]{16,}|\beyJ[\w-]+\.[\w-]+\.[\w-]+/i;
-const host = /\/(?:home|Users)\/[^/\s"'`]+|(?<![a-z\d_.-])\/root(?=$|[\s/"'`.:,);|])|(?<![a-z\d/:])[a-z]:[\\/]+(?:Users|a)[\\/]+|\/(?:var\/)?tmp\/(?:claude-|tmp[.-]|scratch)|\/private\/var\/folders\//i;
+const apiKey = /(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}/;
+const credential = /(?:AKIA|ASIA)[A-Z0-9]{16}|gh[pousr]_[\w]{20,}|github_pat_[\w]{20,}|AIza[\w-]{35}|xox[baprscdeo]-[\w-]{12,}|\bbearer\s+[\w.+/=-]{16,}|\beyJ[\w-]+\.[\w-]+\.[\w-]+/i;
+const host = /\/(?:home|Users)\/[^/\s"'`]+|(?<![a-z\d_.-])[/]root(?![a-z\d_-]|\.[a-z\d_-])|(?<![a-z\d/:])[a-z]:[\\/]+(?:Users|a)[\\/]+|\/(?:var\/)?tmp\/(?:claude-|tmp[.-]|scratch)|\/private\/var\/folders\//i;
 const internal = /_memory\/|work\/DELIVER\b|\.worktrees\/|\.\/dev\s|\bAGENTS\.md\b|\bMaul\b|(?:workspace|task[- ]card|private card)\s+(?:card\s+)?TASK-0\d\d\b/i;
 
 function highEntropy(line) {
@@ -20,7 +20,7 @@ function highEntropy(line) {
     // Product IDs, query separators and unquoted property access aren't random key material.
     if (/^task_?key$/i.test(name) && /^TASK-[\w-]+$/.test(value)) continue;
     if (/^spec_?key$/i.test(name) && /^SPEC-\d+&\w+=\d+$/.test(value)) continue;
-    if (!quote && /^(?:\w+Keys|specKey|acKey)$/.test(name) && /^[a-z_]\w*(?:\.[a-z_]\w*)+$/i.test(value)) continue;
+    if (!quote && /^(?:machineAcKeys|relatedEntityKeys|specKey|acKey)$/.test(name) && /^[a-z_]\w*(?:\.[a-z_]\w*)+$/i.test(value)) continue;
     const counts = new Map();
     for (const c of value) counts.set(c, (counts.get(c) ?? 0) + 1);
     let bits = 0;
@@ -149,7 +149,7 @@ function history(record, inspect, label) {
       const [, type, oid] = entry.slice(0, tab).split(' ');
       const path = entry.slice(tab + 1);
       const location = prefix + ':' + label(path);
-      record(inspect(path), location, path, commit);
+      record(inspect(path), location + ':pathname', path, commit, 'pathname');
       if (type === 'blob') {
         const blob = all.get(oid);
         blob.hits ??= scanBlob(blob.body, inspect);
@@ -208,7 +208,9 @@ function loadExceptions(file = 'ci/public-audit.exceptions.json') {
   const entries = JSON.parse(readFileSync(file, 'utf8'));
   if (!Array.isArray(entries)) throw Error();
   const result = new Map();
-  for (const { class: kind, path, lineSha256, reason } of entries) {
+  for (const entry of entries) {
+    const { class: kind, path, lineSha256, reason } = entry;
+    if (Object.keys(entry).some(k => !['class', 'path', 'lineSha256', 'reason'].includes(k))) throw Error();
     const key = signature(kind, path, lineSha256);
     if (!['secret', 'email', 'host-path', 'workspace'].includes(kind) ||
         typeof path !== 'string' || !path.trim() || typeof reason !== 'string' || !reason.trim() ||
@@ -223,33 +225,34 @@ function collector(head, exceptions, label) {
   const suggestions = new Map();
   const used = new Set();
   const locations = new Set();
-  const waivedSites = new Set();
   let waived = 0;
 
   // Only actual file/path scans receive a path. A similarly named header is not a file.
-  function record(hits = [], source, path, commit) {
+  function record(hits = [], source, path, commit, sourceKind = path === undefined ? 'metadata' : 'blob') {
     for (const { class: kind, line, lineSha256, privateKey } of hits) {
       const location = source + ':' + line;
-      const site = JSON.stringify([kind, location]);
+      const site = JSON.stringify([kind, location, sourceKind, lineSha256]);
+      if (locations.has(site)) continue;
+      locations.add(site);
       const eligible = path !== undefined && !privateKey;
       const key = signature(kind, path, lineSha256);
       if (eligible && exceptions.has(key)) {
         used.add(key);
-        if (!waivedSites.has(site)) waived++;
-        waivedSites.add(site);
+        waived++;
         continue;
       }
-      if (eligible && !suggestions.has(key)) {
-        suggestions.set(key, { class: kind, path: label(path), lineSha256, location });
+      if (eligible) {
+        if (!suggestions.has(key)) {
+          suggestions.set(key, { class: kind, path: label(path), lineSha256, location, locations: [] });
+        }
+        suggestions.get(key).locations.push(location);
       }
-      if (locations.has(site)) continue;
-      locations.add(site);
       const identity = path === undefined
         ? ['metadata', commit ? source.slice(commit.length + 1) : source]
-        : ['file', path];
+        : [sourceKind, path];
       const group = signature(kind, identity, lineSha256);
       if (!groups.has(group)) groups.set(group, {
-        class: kind, location, firstSeen: commit ?? null, commits: 0, atHead: false, working: false,
+        class: kind, sourceKind, location, firstSeen: commit ?? null, commits: 0, atHead: false, working: false,
         workingLocations: [],
       });
       const finding = groups.get(group);
@@ -263,7 +266,7 @@ function collector(head, exceptions, label) {
         finding.workingLocations.push(location);
       }
     }
-    return locations.size + waived;
+    return locations.size;
   }
   function summary(suggest) {
     const stale = [...exceptions].filter(([key]) => !used.has(key)).map(([, hash]) => hash).sort();
@@ -295,7 +298,7 @@ function audit(options) {
   const files = new Map();
   for (const path of paths(['ls-files', '-z', '--cached', '--others', '--exclude-standard'])) {
     const location = 'working:' + label(path);
-    record(inspect(path), location, path);
+    record(inspect(path), location + ':pathname', path, undefined, 'pathname');
     const stat = lstatSync(path, { throwIfNoEntry: false });
     if (!stat) continue;
     if (!stat.isFile() && !stat.isSymbolicLink()) throw Error();
@@ -306,7 +309,7 @@ function audit(options) {
   for (const [i, path] of (options.binary ?? []).entries()) {
     const bytes = readFileSync(path);
     for (const [encoding, offset] of [['utf8', 0], ['utf16le', 0], ['utf16le', 1]]) {
-      record(scan(bytes.subarray(offset).toString(encoding), allowed, true), `binary-${i + 1}:${encoding}+${offset}`);
+      record(scan(bytes.subarray(offset).toString(encoding), allowed, true), `binary-${i + 1}:${encoding}+${offset}`, undefined, undefined, 'binary');
     }
   }
   const { findings, ...stats } = summary(options['suggest-exceptions']);

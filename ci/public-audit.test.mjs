@@ -222,7 +222,7 @@ test(privacy + ' no-reply domain must end exactly; explicit email ignores case',
   audit(0, '--allow-email', email.toUpperCase());
 });
 
-test(privacy + ' distinct lines collapse across snapshots; path and blob do not double count', t => {
+test(privacy + ' distinct lines collapse across snapshots; distinct path and blob count separately', t => {
   const { put, audit, commit } = fixture(t);
   put('notes', '  ' + email);
   const first = commit();
@@ -239,7 +239,9 @@ test(privacy + ' distinct lines collapse across snapshots; path and blob do not 
   commit();
   assert.equal(audit(1).findings[0].atHead, false);
   put('notes-' + email, email);
-  assert.equal(audit(1).findings.length, 2);
+  const changed = audit(1);
+  assert.equal(changed.findings.length, 3);
+  assert.equal(changed.totalMatches, 4);
 });
 
 test(privacy + ' exact reviewed line only; stale, malformed and changed exceptions', t => {
@@ -248,7 +250,7 @@ test(privacy + ' exact reviewed line only; stale, malformed and changed exceptio
   const entry = { class: 'secret', path: 'notes', lineSha256: sha(apiToken), reason: 'synthetic' };
   put('notes', '  ' + apiToken);
   const result = audit(1, '--suggest-exceptions');
-  assert.deepEqual(result.suggestions, [{ class: 'secret', path: 'notes', lineSha256: sha(apiToken), location: 'working:notes:1' }]);
+  assert.deepEqual(result.suggestions, [{ class: 'secret', path: 'notes', lineSha256: sha(apiToken), location: 'working:notes:1', locations: ['working:notes:1'] }]);
   assert.ok(!JSON.stringify(result).includes(apiToken));
   put(file, JSON.stringify([entry]));
   const waived = audit(0);
@@ -311,10 +313,93 @@ test(privacy + ' product keys and member expressions are not credential literals
   const { put, audit } = fixture(t);
   const id = 'TASK-' + 'sample-description-123456';
   put('notes', ['task_key: "' + id + '"', 'spec_key=SPEC-123&limit=100',
-    'summaryKeys: info.attached.values', 'summaryKeys: info.attachedValues', 'specKey: process.env.EXAMPLE_SPEC_KEY',
+    'machineAcKeys: info.attached.values', 'relatedEntityKeys: info.attachedValues', 'specKey: process.env.EXAMPLE_SPEC_KEY',
     'examples/root.txt'].join('\n'));
   audit(0);
   put('notes', ['task_key: "' + 'aBcD012345EFGH!zyx' + '"',
     'api_key: "' + id + '"', 'password=' + 'abcde.012345.fghij', 'api_key=' + 'abcde.FGhij.klmnop'].join('\n'));
   assert.equal(audit(1).findings.filter(f => f.class === 'secret').length, 4);
+});
+
+test(privacy + ' underscore credential delimiters in files and messages', t => {
+  const { put, commit, audit } = fixture(t);
+  put('notes', ['TASK-012', ...['TASK-', 'task-', 'SK-'].map(prefix => prefix + 'v'.repeat(28))].join('\n'));
+  audit(0);
+  put('notes', ['_', 'task_', '-'].map(prefix => prefix + apiToken).join('\n'));
+  const oid = commit('task_' + 'sk-proj-' + 'q'.repeat(24));
+  const { findings } = audit(1);
+  assert.equal(findings.filter(f => f.class === 'secret').length, 4);
+  assert.ok(findings.some(f => f.location.startsWith(oid + ':message:')));
+});
+
+test(privacy + ' root punctuation and directory continuation boundaries', t => {
+  const { put, audit } = fixture(t);
+  const root = '/' + 'root';
+  put('notes', [...['ed', '-dir', '_dir', '1', '.txt'].map(s => root + s),
+    ...['foo', '.', 'examples'].map(p => p + root)].join('\n'));
+  audit(0);
+  const endings = [...'] } < > ! ? = & * # + \\ . : , ) ; |'.split(' '), '', '/file'];
+  put('notes', endings.map(s => root + s).join('\n'));
+  assert.equal(audit(1).findings.filter(f => f.class === 'host-path').length, endings.length);
+});
+
+test(privacy + ' filename and first content line preserve different hashes and source kinds', t => {
+  const { put, audit } = fixture(t);
+  const other = ['other', 'example.org'].join('@');
+  put(email, other);
+  const result = audit(1, '--suggest-exceptions');
+  assert.equal(result.totalMatches, 2);
+  assert.deepEqual(result.findings.map(f => f.sourceKind).sort(), ['blob', 'pathname']);
+  assert.deepEqual(result.suggestions.map(s => s.lineSha256).sort(), [sha(email), sha(other)].sort());
+  assert.ok(!JSON.stringify(result).includes(other));
+  put(email, email);
+  assert.equal(audit(1).findings.length, 2);
+});
+
+test(privacy + ' additional Slack credential families', t => {
+  const { put, audit } = fixture(t);
+  const tokens = [...'cdeo'].map(c => 'xox' + c + '-' + 's'.repeat(16));
+  put('notes', tokens.join('\n'));
+  assert.equal(audit(1).findings.filter(f => f.class === 'secret').length, tokens.length);
+});
+
+test(privacy + ' dotted high entropy plural key fields outside product vocabulary', t => {
+  const { put, audit } = fixture(t);
+  const fields = ['apiKeys', 'secretKeys', 'summaryKeys'];
+  put('notes', fields.map(name => name + ': ' + 'abcde.FGhij.klmnop').join('\n'));
+  assert.equal(audit(1).findings.filter(f => f.class === 'secret').length, fields.length);
+});
+
+test(privacy + ' unknown exception keys rejected', t => {
+  const { put, run } = fixture(t);
+  put('ci/public-audit.exceptions.json', JSON.stringify([{
+    class: 'email', path: 'notes', lineSha256: sha(email), reason: 'synthetic', wildcard: true,
+  }]));
+  assert.equal(run().status, 2);
+});
+
+test(privacy + ' suggestion enumerates every snapshot and working occurrence', t => {
+  const { put, commit, audit } = fixture(t);
+  put('notes', apiToken);
+  const a = commit();
+  put('notes', '\n' + apiToken + '\n' + apiToken);
+  const b = commit();
+  const result = audit(1, '--suggest-exceptions');
+  assert.equal(result.suggestions.length, 1);
+  assert.deepEqual(result.suggestions[0].locations, [a + ':notes:1', b + ':notes:2', b + ':notes:3',
+    'working:notes:2', 'working:notes:3']);
+  put('ci/public-audit.exceptions.json', JSON.stringify([{
+    class: 'secret', path: 'notes', lineSha256: sha(apiToken), reason: 'synthetic',
+  }]));
+  assert.equal(audit(0).waived, 5);
+});
+
+test(privacy + ' different decoded line hashes at one blob site remain distinct', t => {
+  const { put, audit } = fixture(t);
+  const other = ['other', 'example.org'].join('@');
+  put('mixed', Buffer.concat([Buffer.from('\ufeff' + email + ' ', 'utf16le'), Buffer.from(other)]));
+  const report = audit(1, '--suggest-exceptions');
+  assert.equal(report.totalMatches, 2);
+  assert.equal(report.findings.length, 2);
+  assert.equal(new Set(report.suggestions.map(s => s.lineSha256)).size, 2);
 });
