@@ -1,14 +1,16 @@
 # Security policy
 
-**Supported versions: latest beta only.** No beta has been published yet.
-Earlier builds and development snapshots have no support commitment.
+**Supported versions: latest beta only.** v0.1.0-beta.1 is the first and only
+supported beta line. Earlier builds and development snapshots have no support
+commitment.
 
 ## Private reports
 
 Use GitHub private vulnerability reporting in this repository:
 **Security → Advisories → Report a vulnerability**. Do not open a public
-issue or pull request. If the button is unavailable, keep details private;
-maintainers will publish a private reporting route before public release.
+issue or pull request with details. If the Report-a-vulnerability button is
+unavailable, open a minimal public issue asking for a private contact,
+without any details of the vulnerability.
 
 Include the affected revision, impact, expected behavior and minimal synthetic
 reproduction. Send no credentials, real databases, personal data or raw logs.
