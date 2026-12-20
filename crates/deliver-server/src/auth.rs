@@ -27,6 +27,8 @@ impl std::error::Error for TokenRequired {}
 
 /// Deliver serves plain HTTP. Remote use requires trusted TLS termination
 /// in front of the server. Tokens are never accepted from URLs or queries.
+/// Origin scheme must be `https` when Host is a configured authority or the
+/// bind is non-loopback, otherwise `http`.
 #[derive(Clone)]
 pub struct ServerConfig {
     bind: SocketAddr,
@@ -72,9 +74,16 @@ impl ServerConfig {
     }
 
     /// Add a trusted public authority, never inferred from forwarding headers.
+    /// For such a Host the required Origin scheme is `https`, not `http`.
     pub fn with_authority(mut self, authority: Authority) -> Self {
         self.authorities.push(authority.to_string());
         self
+    }
+
+    fn is_configured_authority(&self, host: &str) -> bool {
+        self.authorities
+            .iter()
+            .any(|a| a.eq_ignore_ascii_case(host))
     }
 
     fn accepts_host(&self, host: &str) -> bool {
@@ -116,10 +125,10 @@ pub(crate) async fn guard(
         return Err(ApiError::forbidden());
     }
     if let Some(origin) = single(headers, "origin").map_err(|_| ApiError::forbidden())? {
-        let scheme = if config.bind.ip().is_loopback() {
-            "http"
-        } else {
+        let scheme = if !config.bind.ip().is_loopback() || config.is_configured_authority(host) {
             "https"
+        } else {
+            "http"
         };
         if !origin.eq_ignore_ascii_case(&format!("{scheme}://{host}")) {
             return Err(ApiError::forbidden());

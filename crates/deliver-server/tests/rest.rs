@@ -215,6 +215,16 @@ async fn boundary() {
         check(authorized().header("origin", format!("http://{addr}")), 200).await,
         expected
     );
+    assert_eq!(
+        check(authorized().header("origin", format!("HTTP://{addr}")), 200).await,
+        expected
+    );
+    error(
+        authorized().header("origin", format!("https://{addr}")),
+        403,
+        "UNAUTHORIZED",
+    )
+    .await;
     for host in [
         format!("localhost:{}", addr.port()),
         format!("[::1]:{}", addr.port()),
@@ -383,6 +393,73 @@ async fn boundary() {
     );
     error(probe().header("host", "evil.example"), 403, "UNAUTHORIZED").await;
     error(probe().header("origin", "null"), 403, "UNAUTHORIZED").await;
+    server.abort();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let trusted_addr = listener.local_addr().unwrap();
+    let trusted_authority = format!("trusted.example:{}", trusted_addr.port());
+    let config = ServerConfig::new(trusted_addr, Some(TOKEN.into()))
+        .unwrap()
+        .with_authority(trusted_authority.parse().unwrap());
+    let app = Router::new().route(
+        "/api/v1/probe",
+        get(|| async { success(json!({}), None, None) }),
+    );
+    let router = boundary_router(config, app);
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let trusted_probe = || {
+        client
+            .get(format!("http://{trusted_addr}/api/v1/probe"))
+            .bearer_auth(TOKEN)
+    };
+    assert_eq!(
+        check(
+            trusted_probe()
+                .header("host", &trusted_authority)
+                .header("origin", format!("https://{trusted_authority}")),
+            200,
+        )
+        .await["ok"],
+        true
+    );
+    error(
+        trusted_probe()
+            .header("host", &trusted_authority)
+            .header("origin", format!("http://{trusted_authority}")),
+        403,
+        "UNAUTHORIZED",
+    )
+    .await;
+    assert_eq!(
+        check(
+            trusted_probe().header("host", &trusted_authority).header(
+                "origin",
+                format!("HTTPS://TRUSTED.example:{}", trusted_addr.port()),
+            ),
+            200,
+        )
+        .await["ok"],
+        true
+    );
+    assert_eq!(
+        check(
+            trusted_probe().header("origin", format!("http://{trusted_addr}")),
+            200,
+        )
+        .await["ok"],
+        true
+    );
+    error(
+        trusted_probe().header("origin", format!("https://{trusted_addr}")),
+        403,
+        "UNAUTHORIZED",
+    )
+    .await;
+    error(
+        trusted_probe().header("origin", "https://evil.example"),
+        403,
+        "UNAUTHORIZED",
+    )
+    .await;
     server.abort();
     let log = String::from_utf8(output.lock().unwrap().clone()).unwrap();
     for secret in [
