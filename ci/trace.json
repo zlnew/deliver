@@ -416,7 +416,7 @@
         { "req": "REQ-DLV-017", "ac": "AC-DLV-017" }
       ],
       "proofs": [
-        { "kind": "DETERMINISTIC", "name": "mcp::ac_dlv_016_protocol_fixture", "status": "planned" }
+        { "kind": "DETERMINISTIC", "name": "mcp::ac_dlv_016_protocol_fixture", "status": "available" }
       ]
     },
     {
