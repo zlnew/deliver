@@ -1,0 +1,434 @@
+// Tasks view (TASK-029; REQ-DLV-023): filters over every cursor
+// page, READY multi-select retained across filter changes, partial
+// dispatch reporting dispatched[]/blocked[] separately with blocked
+// selections retained, detail with voided-inclusive attestations,
+// and nonterminal cancel with reason + confirm.
+import { gateLines } from "./attention";
+import {
+  apiGetBody,
+  asString,
+  dataOf,
+  el,
+  fetchAll,
+  guardUnauthorized,
+  h,
+  isRecord,
+  openReviewDialog,
+  projectBase,
+  retainedBlockedSelection,
+  type HostContext,
+} from "./review";
+
+interface TaskRow {
+  readonly taskKey: string;
+  readonly title: string | null;
+  readonly state: string | null;
+  readonly risk: string | null;
+  readonly specKey: string | null;
+}
+
+interface TaskState {
+  search: string;
+  stateFilter: string;
+  risk: string;
+  specKey: string;
+  selected: Set<string>;
+  dispatchReport: { dispatched: string[]; blocked: { taskKey: string; reason: string }[] } | null;
+  voidedFor: string | null;
+}
+
+const state: TaskState = {
+  search: "", stateFilter: "", risk: "", specKey: "",
+  selected: new Set(), dispatchReport: null, voidedFor: null,
+};
+
+export function resetTasks(): void {
+  state.search = "";
+  state.stateFilter = "";
+  state.risk = "";
+  state.specKey = "";
+  state.selected = new Set();
+  state.dispatchReport = null;
+  state.voidedFor = null;
+}
+
+const TERMINAL = new Set(["DELIVERED", "REJECTED", "CANCELED"]);
+
+function container(): HTMLElement {
+  const host = el("view-body");
+  let view = document.getElementById("tasks-view");
+  if (view === null) {
+    view = h("section", "view-panel", "");
+    view.id = "tasks-view";
+    host.replaceChildren(view);
+  }
+  return view;
+}
+
+function parseTaskRow(value: unknown): TaskRow | null {
+  if (!isRecord(value)) return null;
+  const taskKey = asString(value["task_key"]);
+  if (taskKey === null) return null;
+  return {
+    taskKey,
+    title: asString(value["title"]),
+    state: asString(value["state"]) ?? asString(value["status"]),
+    risk: asString(value["risk"]),
+    specKey: asString(value["spec_key"]),
+  };
+}
+
+async function loadTasks(ctx: HostContext): Promise<TaskRow[]> {
+  const base = projectBase(ctx);
+  if (base === null) return [];
+  const params: string[] = [];
+  const states = state.stateFilter.split(",").map((s) => s.trim()).filter((s) => s !== "");
+  if (states.length === 1) params.push(`state=${encodeURIComponent(states[0] as string)}`);
+  if (state.risk !== "") params.push(`risk=${encodeURIComponent(state.risk)}`);
+  if (state.specKey.trim() !== "") params.push(`spec_key=${encodeURIComponent(state.specKey.trim())}`);
+  const qs = params.length > 0 ? `?${params.join("&")}` : "";
+  const raw = await fetchAll(ctx, `${base}/tasks${qs}`);
+  const rows: TaskRow[] = [];
+  for (const entry of raw) {
+    const parsed = parseTaskRow(entry);
+    if (parsed !== null) rows.push(parsed);
+  }
+  const q = state.search.trim().toLowerCase();
+  return rows.filter((row) => {
+    if (states.length > 1 && !states.includes(row.state ?? "")) return false;
+    if (q === "") return true;
+    return `${row.taskKey} ${row.title ?? ""}`.toLowerCase().includes(q);
+  });
+}
+
+export async function renderTasks(ctx: HostContext, taskKey: string | null, statePreset: string | null): Promise<boolean> {
+  if (statePreset !== null) state.stateFilter = statePreset;
+  if (taskKey !== null) return renderTaskDetail(ctx, taskKey);
+  const view = container();
+  view.replaceChildren();
+  ctx.clearLoadError();
+  const rerender = (): void => { void renderTasks(ctx, null, null); };
+
+  const filtersHost = h("div", "view-toolbar", "");
+  const searchLabel = h("label", "field-label", "Search tasks");
+  const search = h("input", "field-input", "");
+  search.type = "search";
+  search.value = state.search;
+  search.addEventListener("input", () => { state.search = search.value; void refreshList(ctx, listHost); });
+  searchLabel.append(search);
+
+  const stateLabel = h("label", "field-label", "State");
+  const stateSel = h("select", "field-input", "");
+  for (const value of ["", "READY", "DISPATCHED", "IN_PROGRESS", "SUBMITTED", "EVALUATING", "NEEDS_ATTENTION", "DRAFT", "DELIVERED", "REJECTED", "CANCELED"]) {
+    const opt = h("option", "", value === "" ? "All states" : value);
+    opt.value = value;
+    stateSel.append(opt);
+  }
+  stateSel.value = state.stateFilter.includes(",") ? "" : state.stateFilter;
+  stateSel.addEventListener("change", () => { state.stateFilter = stateSel.value; void refreshList(ctx, listHost); });
+  stateLabel.append(stateSel);
+
+  const riskLabel = h("label", "field-label", "Risk");
+  const riskSel = h("select", "field-input", "");
+  for (const value of ["", "LOW", "MEDIUM", "HIGH"]) {
+    const opt = h("option", "", value === "" ? "All risks" : value);
+    opt.value = value;
+    riskSel.append(opt);
+  }
+  riskSel.value = state.risk;
+  riskSel.addEventListener("change", () => { state.risk = riskSel.value; void refreshList(ctx, listHost); });
+  riskLabel.append(riskSel);
+
+  const specLabel = h("label", "field-label", "Spec key");
+  const specInput = h("input", "field-input", "");
+  specInput.type = "search";
+  specInput.value = state.specKey;
+  specInput.addEventListener("input", () => { state.specKey = specInput.value; void refreshList(ctx, listHost); });
+  specLabel.append(specInput);
+  filtersHost.append(searchLabel, stateLabel, riskLabel, specLabel);
+
+  const startBtn = h("button", "primary-button", "");
+  startBtn.type = "button";
+  const syncStart = (): void => {
+    startBtn.textContent = `Start selected (${state.selected.size})`;
+    startBtn.disabled = state.selected.size === 0;
+  };
+  startBtn.addEventListener("click", () => { void openDispatch(ctx, startBtn, rerender); });
+
+  const reportHost = h("div", "dispatch-report", "");
+  const listHost = h("div", "", "");
+  const refreshListAndChrome = async (): Promise<void> => {
+    await refreshList(ctx, listHost, syncStart);
+    renderReport(reportHost);
+  };
+  void refreshListAndChrome;
+  view.append(filtersHost, startBtn, reportHost, listHost);
+  await refreshList(ctx, listHost, syncStart);
+  renderReport(reportHost);
+  ctx.setStatus("");
+  ctx.noteDetailRefreshed();
+  return true;
+}
+
+function renderReport(host: HTMLElement): void {
+  host.replaceChildren();
+  const report = state.dispatchReport;
+  if (report === null) return;
+  host.append(h("p", "review-line", `Dispatched: ${report.dispatched.join(", ") || "none"}`));
+  for (const blocked of report.blocked) {
+    host.append(h("p", "review-line", `Blocked: ${blocked.taskKey} · ${blocked.reason}`));
+  }
+}
+
+async function refreshList(ctx: HostContext, host: HTMLElement, syncStart?: () => void): Promise<void> {
+  host.replaceChildren();
+  let rows: TaskRow[];
+  try {
+    rows = await loadTasks(ctx);
+  } catch (error) {
+    if (guardUnauthorized(ctx, error)) return;
+    host.append(h("p", "form-error", "Could not load tasks."));
+    return;
+  }
+  const list = h("ul", "view-list", "");
+  list.setAttribute("aria-label", "Tasks");
+  for (const row of rows) {
+    const li = document.createElement("li");
+    const wrap = h("div", "view-row-wrap", "");
+    if (row.state === "READY") {
+      const label = h("label", "select-cell", "");
+      const box = h("input", "", "");
+      box.type = "checkbox";
+      box.setAttribute("aria-label", `Select ${row.taskKey}`);
+      box.checked = state.selected.has(row.taskKey);
+      box.addEventListener("change", () => {
+        if (box.checked) state.selected.add(row.taskKey);
+        else state.selected.delete(row.taskKey);
+        if (syncStart !== undefined) syncStart();
+      });
+      label.append(box);
+      wrap.append(label);
+    }
+    const btn = h("button", "view-row", "");
+    btn.type = "button";
+    btn.append(
+      h("span", "row-title", row.title ?? row.taskKey),
+      h("span", "row-keys mono", `${row.taskKey} · ${row.state ?? ""} · ${row.risk ?? ""}`),
+    );
+    btn.addEventListener("click", () => ctx.navigate(`#/tasks/${encodeURIComponent(row.taskKey)}`));
+    wrap.append(btn);
+    li.append(wrap);
+    list.append(li);
+  }
+  host.append(list);
+  if (rows.length === 0) host.append(h("p", "empty-copy", "No tasks match."));
+  if (syncStart !== undefined) syncStart();
+}
+
+async function openDispatch(ctx: HostContext, trigger: HTMLButtonElement, rerender: () => void): Promise<void> {
+  const base = projectBase(ctx);
+  if (base === null) return;
+  const keys = [...state.selected];
+  openReviewDialog(ctx, {
+    title: "Start selected",
+    entityKey: keys[0] ?? null,
+    trigger,
+    summary: [
+      ...keys.map((k) => `Task ${k}`),
+      "Eligible READY tasks are dispatched; blocked tasks stay selected and are reported separately.",
+    ],
+    request: () => ({
+      intent: "task-dispatch",
+      method: "POST",
+      path: `${base}/tasks/dispatch`,
+      body: { task_keys: keys },
+      onSuccess: (data) => {
+        const dispatched = isRecord(data) && Array.isArray(data["dispatched"])
+          ? data["dispatched"].filter((d): d is string => typeof d === "string")
+          : [];
+        const blockedRaw = isRecord(data) && Array.isArray(data["blocked"]) ? data["blocked"] : [];
+        const blocked = blockedRaw.map((entry) => {
+          if (typeof entry === "string") return { taskKey: entry, reason: "BLOCKED" };
+          if (isRecord(entry)) {
+            return {
+              taskKey: asString(entry["task_key"]) ?? "",
+              reason: asString(entry["reason"]) ?? "BLOCKED",
+            };
+          }
+          return { taskKey: "", reason: "BLOCKED" };
+        }).filter((b) => b.taskKey !== "");
+        state.dispatchReport = { dispatched, blocked };
+        state.selected = new Set(retainedBlockedSelection(keys, dispatched));
+        ctx.setStatus(`Dispatched ${dispatched.length}; blocked ${blocked.length}.`);
+        rerender();
+      },
+    }),
+  });
+}
+
+const VOID_LABELS: Readonly<Record<string, string>> = {
+  ARTIFACT_HASH_CHANGED: "Outdated — file changed (ARTIFACT_HASH_CHANGED)",
+  SUPERSEDED: "Replaced by newer check (SUPERSEDED)",
+  REPIN_SPEC: "Cleared after spec update (REPIN_SPEC)",
+};
+
+async function renderTaskDetail(ctx: HostContext, taskKey: string): Promise<boolean> {
+  const view = container();
+  view.replaceChildren();
+  ctx.clearLoadError();
+  const base = projectBase(ctx);
+  if (base === null) return false;
+  let data: Record<string, unknown> | null = null;
+  try {
+    data = dataOf(await apiGetBody(ctx, `${base}/tasks/${encodeURIComponent(taskKey)}`));
+  } catch (error) {
+    if (guardUnauthorized(ctx, error)) return false;
+    ctx.showLoadError("Could not load this task. Retry.");
+    return false;
+  }
+  if (data === null) {
+    ctx.showLoadError("Could not load this task. Retry.");
+    return false;
+  }
+  const taskState = asString(data["state"]) ?? "";
+  view.append(h("h2", "", `${taskKey} · ${asString(data["title"]) ?? ""}`));
+  const fields = h("dl", "slip-fields", "");
+  const dependsRaw = data["depends_on"];
+  const dependsOn = Array.isArray(dependsRaw)
+    ? dependsRaw.map((d) => (typeof d === "string" ? d : isRecord(d) ? (asString(d["task_key"]) ?? "") : "")).filter((d) => d !== "")
+    : [];
+  const fieldRows: (readonly [string, string])[] = [
+    ["State", taskState || "—"],
+    ["Risk", asString(data["risk"]) ?? "—"],
+    ["Pinned spec", `${asString(data["spec_key"]) ?? "—"} rev ${typeof data["rev"] === "number" ? data["rev"] : "—"}`],
+    ["Artifact URI", asString(data["artifact_uri"]) ?? "—"],
+    ["Artifact hash", asString(data["artifact_hash"]) ?? "—"],
+    ["Depends on", dependsOn.length > 0 ? dependsOn.join(", ") : "—"],
+  ];
+  for (const [label, value] of fieldRows) {
+    const dt = document.createElement("dt");
+    dt.textContent = label;
+    const dd = document.createElement("dd");
+    dd.className = "mono wrap-anywhere";
+    dd.textContent = value;
+    fields.append(dt, dd);
+  }
+  view.append(fields);
+
+  const criteriaRaw = Array.isArray(data["criteria"]) ? data["criteria"] : [];
+  const criteria = criteriaRaw.filter(isRecord).map((c) => ({
+    acKey: asString(c["ac_key"]) ?? "",
+    kind: asString(c["kind"]) ?? "",
+    description: asString(c["description"]),
+  })).filter((c) => c.acKey !== "");
+  const attsRaw = Array.isArray(data["attestations"]) ? data["attestations"] : [];
+  const atts = attsRaw.filter(isRecord).map((a) => ({
+    acKey: asString(a["ac_key"]) ?? "",
+    kind: asString(a["kind"]) ?? "",
+    status: asString(a["status"]) ?? "",
+    voidedAt: asString(a["voided_at"]),
+    voidReason: asString(a["void_reason"]),
+    artifactHash: asString(a["artifact_hash"]),
+    score: typeof a["score"] === "number" ? a["score"] : null,
+  }));
+  const gateHost = h("div", "gate-rows", "");
+  for (const line of gateLines(criteria, atts)) gateHost.append(h("p", "gate-line", line));
+  view.append(gateHost);
+
+  const checkHost = h("div", "attestation-host", "");
+  const renderChecks = (list: typeof atts): void => {
+    checkHost.replaceChildren();
+    for (const att of list) {
+      const text = att.voidedAt !== null
+        ? `${att.acKey} ${att.kind} ${att.status} — ${VOID_LABELS[att.voidReason ?? ""] ?? att.voidReason ?? "voided"}`
+        : `${att.acKey} ${att.kind} ${att.status}`;
+      checkHost.append(h("p", "mono wrap-anywhere", text));
+    }
+    if (list.length === 0) checkHost.append(h("p", "empty-copy", "No checks recorded."));
+  };
+  renderChecks(atts.filter((a) => a.voidedAt === null));
+  const voidedBtn = h("button", "back-button", "Show all checks including voided");
+  voidedBtn.type = "button";
+  voidedBtn.addEventListener("click", () => {
+    void (async () => {
+      try {
+        const body = await apiGetBody(ctx, `${base}/tasks/${encodeURIComponent(taskKey)}/attestations?include_voided=true`);
+        const d = dataOf(body);
+        const list = d !== null && Array.isArray(d["attestations"]) ? d["attestations"] : [];
+        const parsed = list.filter(isRecord).map((a) => ({
+          acKey: asString(a["ac_key"]) ?? "",
+          kind: asString(a["kind"]) ?? "",
+          status: asString(a["status"]) ?? "",
+          voidedAt: asString(a["voided_at"]),
+          voidReason: asString(a["void_reason"]),
+          artifactHash: asString(a["artifact_hash"]),
+          score: typeof a["score"] === "number" ? a["score"] : null,
+        }));
+        state.voidedFor = taskKey;
+        renderChecks(parsed);
+      } catch (error) {
+        if (!guardUnauthorized(ctx, error)) ctx.setStatus("Could not load voided checks.");
+      }
+    })();
+  });
+  view.append(checkHost, voidedBtn);
+
+  const attention = isRecord(data["attention"]) ? data["attention"] : null;
+  const attentionKey = attention !== null ? asString(attention["attention_key"]) : null;
+  if (attentionKey !== null) {
+    const btn = h("button", "back-button", "Open attention");
+    btn.type = "button";
+    btn.addEventListener("click", () => ctx.navigate(`#/attention/${encodeURIComponent(attentionKey)}`));
+    view.append(btn);
+  }
+  const grant = isRecord(data["grant"]) ? data["grant"] : null;
+  const grantKey = grant !== null ? asString(grant["grant_key"]) : null;
+  if (grantKey !== null) {
+    const btn = h("button", "back-button", `Grant ${grantKey}`);
+    btn.type = "button";
+    btn.addEventListener("click", () => ctx.navigate(`#/ledger?task=${encodeURIComponent(taskKey)}`));
+    view.append(btn);
+  }
+  if (!TERMINAL.has(taskState)) {
+    const cancelBtn = h("button", "back-button", "Cancel task");
+    cancelBtn.type = "button";
+    cancelBtn.addEventListener("click", () => {
+      let reason = "";
+      openReviewDialog(ctx, {
+        title: "Cancel task",
+        entityKey: taskKey,
+        trigger: cancelBtn,
+        summary: [
+          `Task ${taskKey} (${taskState})`,
+          `Pinned spec ${asString(data["spec_key"]) ?? "—"} rev ${typeof data["rev"] === "number" ? data["rev"] : "—"}`,
+          `Artifact hash ${asString(data["artifact_hash"]) ?? "none bound"}`,
+          "Cancels this nonterminal task. This cannot be undone.",
+        ],
+        buildFields: (host, changed) => {
+          const label = h("label", "field-label", "Reason");
+          const area = h("textarea", "field-input", "");
+          area.rows = 2;
+          area.addEventListener("input", () => { reason = area.value; changed(); });
+          label.append(area);
+          host.append(label);
+          return { validate: () => reason.trim() !== "", values: () => ({ reason: reason.trim() }) };
+        },
+        request: (values) => ({
+          intent: "task-cancel",
+          method: "POST",
+          path: `${base}/tasks/${encodeURIComponent(taskKey)}/cancel`,
+          body: { reason: String(values["reason"] ?? ""), confirm: true },
+          onSuccess: () => { ctx.navigate("#/tasks"); },
+        }),
+      });
+    });
+    view.append(cancelBtn);
+  }
+  const back = h("button", "back-button", "Back to tasks");
+  back.type = "button";
+  back.addEventListener("click", () => ctx.navigate("#/tasks"));
+  view.append(back);
+  ctx.setStatus("");
+  ctx.noteDetailRefreshed();
+  return true;
+}

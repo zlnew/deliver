@@ -293,6 +293,9 @@ export function reduceSync(state: SyncState, event: SyncEvent): SyncState {
       return { ...state, pendingWrite: { ...pending, phase: "retryable" } };
     }
     case "writeRetry": {
+      // A pending POST may only be resent from a writable (Live)
+      // state; Offline/Syncing retries leave the write untouched.
+      if (!canWrite(state)) return state;
       const pending = state.pendingWrite;
       if (pending === null || pending.key !== event.key) return state;
       if (pending.phase !== "retryable") return state;
@@ -329,7 +332,7 @@ export interface LiveSyncDeps {
   readonly tokenProvider: () => string;
   readonly onState: (state: SyncState) => void;
   readonly onConnected: () => void;
-  readonly onAppliedEvent: (eventId: string) => void;
+  readonly onAppliedEvent: (eventId: string, entityKey: string | null) => void;
   readonly onUnauthorized: () => void;
   readonly onCursorInvalid: () => void;
 }
@@ -375,6 +378,19 @@ function frameEventId(frame: SseFrame): string | null {
     const parsed: unknown = JSON.parse(frame.data);
     if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
       const value = (parsed as Record<string, unknown>)["event_id"];
+      if (typeof value === "string" && value !== "") return value;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function frameEntityKey(frame: SseFrame): string | null {
+  try {
+    const parsed: unknown = JSON.parse(frame.data);
+    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+      const value = (parsed as Record<string, unknown>) ["entity_key"];
       if (typeof value === "string" && value !== "") return value;
     }
   } catch {
@@ -579,7 +595,7 @@ export class LiveSync {
           this.state !== before &&
           (this.state.status === "Live" || this.state.status === "Syncing")
         ) {
-          this.deps.onAppliedEvent(eventId);
+          this.deps.onAppliedEvent(eventId, frameEntityKey(frame));
         }
       }
     }
