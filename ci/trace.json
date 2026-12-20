@@ -306,7 +306,7 @@
         { "req": "REQ-DLV-022", "ac": "AC-DLV-022" }
       ],
       "proofs": [
-        { "kind": "DETERMINISTIC", "name": "concurrency::ac_dlv_021_lease_race", "status": "planned" }
+        { "kind": "DETERMINISTIC", "name": "concurrency::ac_dlv_021_lease_race", "status": "available" }
       ]
     },
     {

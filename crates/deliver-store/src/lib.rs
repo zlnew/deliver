@@ -5,6 +5,7 @@ pub mod db;
 mod drafts;
 mod events;
 pub mod migrate;
+pub mod outbox;
 mod projects;
 mod refs;
 mod replay;
