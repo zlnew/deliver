@@ -619,11 +619,47 @@ function buildDock(ctx: HostContext, slip: SlipData): void {
         return;
       }
       if (base === null) return;
+      // Recompute eligibility from the freshly fetched slip, not
+      // the dock snapshot: a stale Approve/override must refuse
+      // here, before any dialog or request.
+      const freshCodes = new Set(fresh.reasons.map((r) => r.code));
+      const freshMachine = fresh.criteria.length > 0
+        ? fresh.criteria.filter((c) => c.kind !== "HUMAN").map((c) => c.acKey)
+        : [...new Set(fresh.attestations.filter((a) => a.kind !== "HUMAN").map((a) => a.acKey))];
+      if (spec.decision === "APPROVE" && spec.extraFields !== "override-comment") {
+        const elig = approveEligibility({
+          artifactHash: fresh.artifactHash,
+          hasDrift: freshCodes.has("SPEC_DRIFT"),
+          hasAmbiguity: freshCodes.has("AMBIGUITY_FLAGGED"),
+          machineAcKeys: freshMachine,
+          attestations: fresh.attestations.filter((a) => a.voidedAt === null),
+        });
+        if (!elig.eligible) {
+          ctx.setStatus(`Approval unavailable: ${elig.problems.join("; ")}. Nothing was sent.`);
+          return;
+        }
+      }
+      let sealedFresh: readonly string[] = extraSummary;
+      if (spec.extraFields === "override-comment") {
+        const ov = overrideEligibility({
+          artifactHash: fresh.artifactHash,
+          hasDrift: freshCodes.has("SPEC_DRIFT"),
+          comment: "placeholder",
+          reasons: fresh.reasons,
+        });
+        if (!ov.eligible) {
+          ctx.setStatus(`Override unavailable: ${ov.problems.join("; ")}. Nothing was sent.`);
+          return;
+        }
+        sealedFresh = fresh.reasons.map(
+          (r) => `Sealed reason: ${r.code}${r.acKey ? ` ${r.acKey}` : ""} — ${r.detail ?? ""}`,
+        );
+      }
       const summary: string[] = [
         `${fresh.attentionKey} · ${fresh.taskKey}`,
         `Pinned spec ${fresh.specKey ?? "—"} rev ${fresh.rev !== null ? String(fresh.rev) : "—"}`,
         `Artifact hash ${fresh.artifactHash ?? "none bound"}`,
-        ...extraSummary,
+        ...sealedFresh,
         ...spec.consequences,
       ];
       openReviewDialog(ctx, {
@@ -746,7 +782,8 @@ function buildDecisionFields(
     host.append(label);
     return {
       validate: () => overrideEligibility({
-        artifactHash: fresh.artifactHash, hasDrift: false,
+        artifactHash: fresh.artifactHash,
+        hasDrift: fresh.reasons.some((r) => r.code === "SPEC_DRIFT"),
         comment: area.value, reasons: fresh.reasons,
       }).eligible,
       values: () => ({ comment: area.value }),
@@ -800,6 +837,7 @@ async function openRepin(
     openReviewDialog(ctx, {
       title: "Update to latest spec",
       entityKey: slip.taskKey,
+      relatedEntityKeys: specKey !== "" ? [specKey] : [],
       trigger,
       summary: [
         `${slip.attentionKey} · ${slip.taskKey}`,

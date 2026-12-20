@@ -135,7 +135,7 @@ function freshDb() {
       { event_id: "evt-0004", type: "webhook.flushed", entity_key: "billing", actor: "maul", source: "web", payload: { queued: 1 }, created_at: "2026-12-19T09:15:00.000Z" },
     ],
     webhooks: [
-      { wh_key: "WHK-001", url: "https://hooks.example.test/deliver", events: ["task.delivered"], secret_ref: "env:DELIVER_WEBHOOK_SECRET", enabled: true, state: "ON" },
+      { wh_key: "WHK-001", url: "https://hooks.example.test/deliver", events: ["task.delivered"], secret_ref: "env:DELIVER_WEBHOOK_SECRET", secret: WH_SECRET_CANARY, resolved_secret: WH_SECRET_CANARY, enabled: true, state: "ON" },
     ],
     webhookSecret: WH_SECRET_CANARY,
     outbox: [
@@ -151,15 +151,28 @@ function freshDb() {
     chainBroken: false,
     cursors: [] as string[],
     hashChanged101: false,
+    delayProject: false,
   };
 }
 let db = freshDb();
+let projectGatePromise: Promise<void> | null = null;
+let projectGateResolve: (() => void) | null = null;
+function holdProjectGet(): void {
+  projectGatePromise = new Promise<void>((resolve) => { projectGateResolve = resolve; });
+}
+function releaseProjectGet(): void {
+  projectGateResolve?.();
+  projectGatePromise = null;
+  projectGateResolve = null;
+}
 
 let server: Awaited<ReturnType<typeof startDistServer>>;
 test.beforeAll(async () => { server = await startDistServer(); });
 test.afterAll(async () => { await server.close(); });
 test.beforeEach(() => {
   db = freshDb();
+  projectGatePromise = null;
+  projectGateResolve = null;
   server.sse.setMode("ok");
   server.sse.drop();
 });
@@ -210,6 +223,9 @@ async function installFixtures(page: Page): Promise<void> {
       ] }, null));
     }
     const proj = path.match(/^\/api\/v1\/projects\/([^/]+)$/);
+    if (proj && db.delayProject && projectGatePromise !== null) {
+      await projectGatePromise;
+    }
     if (proj) {
       const slug = decodeURIComponent(proj[1] ?? "");
       if (slug === "editorial") return json(envelope({ slug, name: "Publishing", stats: { open_attention: 1, by_state: { READY: 1 } } }, slug));
@@ -429,8 +445,7 @@ test("AC-DLV-012 approve finishes complete evidence with confirm and review of p
   await expect(page.getByTestId("decision-slip")).toBeHidden({ timeout: 10_000 });
   const write = db.writes.find((w) => w.path.endsWith("/attention/ATN-001/resolve"));
   expect(write).toBeTruthy();
-  expect(write?.body["decision"]).toBe("APPROVE");
-  expect(write?.body["confirm"]).toBe(true);
+  expect(write?.body).toEqual({ decision: "APPROVE", confirm: true });
   expect(write?.key.length).toBeGreaterThanOrEqual(8);
   expect(db.attention.find((a) => a["attention_key"] === "ATN-001")?.["status"]).toBe("RESOLVED");
   expect(taskOf("TASK-101")?.["state"]).toBe("DELIVERED");
@@ -461,10 +476,10 @@ test("AC-DLV-013 explicit override needs a comment, shows sealed reasons, never 
   await confirmDialog(page);
   await expect(page.getByTestId("decision-slip")).toBeHidden({ timeout: 10_000 });
   const write = db.writes.find((w) => w.path.endsWith("/attention/ATN-002/resolve"));
-  expect(write?.body["decision"]).toBe("APPROVE");
-  expect(write?.body["override"]).toBe(true);
-  expect(write?.body["comment"]).toBe("Accepted after payout review");
-  expect(write?.body["confirm"]).toBe(true);
+  expect(write?.body).toEqual({
+    decision: "APPROVE", override: true,
+    comment: "Accepted after payout review", confirm: true,
+  });
 
   await openSlip(page, "ATN-004");
   await expect(page.getByRole("button", { name: "Approve with override" })).toBeDisabled();
@@ -481,7 +496,7 @@ test("AC-DLV-012 request revision returns claimed work to IN_PROGRESS (REQ-DLV-0
   await confirmDialog(page);
   await expect(page.getByTestId("decision-slip")).toBeHidden({ timeout: 10_000 });
   const write = db.writes.find((w) => w.path.endsWith("/attention/ATN-004/resolve"));
-  expect(write?.body["decision"]).toBe("REQUEST_REVISION");
+  expect(write?.body).toEqual({ decision: "REQUEST_REVISION", confirm: true });
   expect(taskOf("TASK-104")?.["state"]).toBe("IN_PROGRESS");
 });
 
@@ -491,7 +506,7 @@ test("AC-DLV-012 reject resolves as REJECTED (REQ-DLV-012)", async ({ page }) =>
   await page.getByRole("button", { name: "Reject" }).click();
   await confirmDialog(page);
   await expect(page.getByTestId("decision-slip")).toBeHidden({ timeout: 10_000 });
-  expect(db.writes.find((w) => w.path.endsWith("/attention/ATN-005/resolve"))?.body["decision"]).toBe("REJECT");
+  expect(db.writes.find((w) => w.path.endsWith("/attention/ATN-005/resolve"))?.body).toEqual({ decision: "REJECT", confirm: true });
   expect(taskOf("TASK-105")?.["state"]).toBe("REJECTED");
 });
 
@@ -501,7 +516,7 @@ test("AC-DLV-012 attention cancel resolves as CANCELED (REQ-DLV-012)", async ({ 
   await page.getByRole("button", { name: "Cancel task" }).click();
   await confirmDialog(page);
   await expect(page.getByTestId("decision-slip")).toBeHidden({ timeout: 10_000 });
-  expect(db.writes.find((w) => w.path.endsWith("/attention/ATN-006/resolve"))?.body["decision"]).toBe("CANCEL");
+  expect(db.writes.find((w) => w.path.endsWith("/attention/ATN-006/resolve"))?.body).toEqual({ decision: "CANCEL", confirm: true });
   expect(taskOf("TASK-106")?.["state"]).toBe("CANCELED");
 });
 
@@ -524,10 +539,9 @@ test("AC-DLV-006 drift allows only cancel or repin to latest approved rev with n
   await confirmDialog(page);
   await expect(page.getByTestId("decision-slip")).toBeHidden({ timeout: 10_000 });
   const write = db.writes.find((w) => w.path.endsWith("/attention/ATN-003/resolve"));
-  expect(write?.body["decision"]).toBe("REPIN_SPEC");
-  expect(write?.body["to_rev"]).toBe(3);
-  expect(write?.body["ac_keys"]).toEqual(["AC-001", "AC-005"]);
-  expect(write?.body["confirm"]).toBe(true);
+  expect(write?.body).toEqual({
+    decision: "REPIN_SPEC", to_rev: 3, ac_keys: ["AC-001", "AC-005"], confirm: true,
+  });
   expect(taskOf("TASK-103")?.["state"]).toBe("DRAFT");
   expect(taskOf("TASK-103")?.["repinned_ac_keys"]).toEqual(["AC-001", "AC-005"]);
 });
@@ -550,7 +564,7 @@ test("AC-DLV-023 spec lineage diff and draft approve with impacted pins (REQ-DLV
   await confirmDialog(page);
   await expect(page.locator("#specs-view")).toContainText(/TASK-103/);
   const write = db.writes.find((w) => w.path.endsWith("/specs/SPEC-001/revisions/4/approve"));
-  expect(write?.body["confirm"]).toBe(true);
+  expect(write?.body).toEqual({ confirm: true });
   expect(write?.key.length).toBeGreaterThanOrEqual(8);
 });
 
@@ -590,7 +604,7 @@ test("AC-DLV-023 partial dispatch reports blocked separately and retains blocked
   await expect(page.locator("#tasks-view")).toContainText(/DEPENDENCY_UNMET/);
   await expect(page.getByLabel(/Select TASK-202/)).toBeChecked();
   const write = db.writes.find((w) => w.path.endsWith("/tasks/dispatch"));
-  expect(write?.body["task_keys"]).toEqual(["TASK-201", "TASK-202"]);
+  expect(write?.body).toEqual({ task_keys: ["TASK-201", "TASK-202"] });
   expect(taskOf("TASK-201")?.["state"]).toBe("DISPATCHED");
   expect(taskOf("TASK-202")?.["state"]).toBe("READY");
 });
@@ -609,8 +623,7 @@ test("AC-DLV-023 task detail shows voided history and nonterminal cancel with re
   await confirmDialog(page);
   await expect.poll(() => taskOf("TASK-204")?.["state"]).toBe("CANCELED");
   const write = db.writes.find((w) => w.path.endsWith("/tasks/TASK-204/cancel"));
-  expect(write?.body["confirm"]).toBe(true);
-  expect(write?.body["reason"]).toBe("Superseded by TASK-205");
+  expect(write?.body).toEqual({ reason: "Superseded by TASK-205", confirm: true });
 });
 
 test("AC-DLV-023 ledger chain verify ok and broken-key reporting (REQ-DLV-023)", async ({ page }) => {
@@ -627,6 +640,8 @@ test("AC-DLV-023 ledger chain verify ok and broken-key reporting (REQ-DLV-023)",
   await confirmDialog(page);
   await expect(page.locator("#ledger-view")).toContainText(/GRT-002/);
   await expect(dialog(page)).toBeHidden();
+  const verifies = db.writes.filter((w) => w.path.endsWith("/grants/verify"));
+  expect(verifies.map((w) => w.body)).toEqual([{}, {}]);
 });
 
 test("AC-DLV-023 audit search/filter and expandable JSON (REQ-DLV-023)", async ({ page }) => {
@@ -646,7 +661,7 @@ test("AC-DLV-023 webhook controls: flush, retry_dead, delete confirm, secret nev
   await page.getByRole("button", { name: "Webhooks" }).click();
   await expect(page.locator("#ledger-view")).toContainText("Waiting");
   await expect(page.locator("#ledger-view")).toContainText("env:DELIVER_WEBHOOK_SECRET");
-  await expect(page.locator("#ledger-view")).not.toContainText(WH_SECRET_CANARY);
+  await expect(page.locator("body")).not.toContainText(WH_SECRET_CANARY);
   await page.getByRole("button", { name: "Send pending" }).click();
   await confirmDialog(page);
   await expect(page.locator("#ledger-view")).toContainText(/queued 2/i);
@@ -661,7 +676,7 @@ test("AC-DLV-023 webhook controls: flush, retry_dead, delete confirm, secret nev
   await confirmDialog(page);
   await expect.poll(() => db.webhooks[0]?.["enabled"]).toBe(false);
   const del = db.writes.find((w) => w.method === "DELETE");
-  expect(del?.body["confirm"]).toBe(true);
+  expect(del?.body).toEqual({ confirm: true });
 });
 
 test("AC-DLV-023 pulse stats tiles, pending action, export preview and health (REQ-DLV-023)", async ({ page }) => {
@@ -767,13 +782,111 @@ test("AC-DLV-024 conflicting SSE event dismisses an open confirmation and writes
   expect(db.writes.filter((w) => w.path.includes("/resolve"))).toHaveLength(0);
 });
 
-test("AC-DLV-023 Attention after Specs navigation leaves no stale generic row (REQ-DLV-023)", async ({ page }) => {
+test("AC-DLV-024 retry of a pending decision is refused while Offline, then reuses the original key when Live (REQ-DLV-024)", async ({ page }) => {
+  await openApp(page);
+  await openSlip(page, "ATN-001");
+  db.abortNextResolve = true;
+  await page.getByRole("button", { name: "Approve and finish" }).click();
+  await confirmDialog(page);
+  await expect(page.locator("#pending-status")).toBeVisible({ timeout: 10_000 });
+  await page.locator("#pending-reconcile-button").click();
+  await expect(page.locator("#pending-retry-button")).toBeVisible({ timeout: 10_000 });
+  const resolveWrites = (): WriteRec[] => db.writes.filter((w) => w.path.endsWith("/attention/ATN-001/resolve"));
+  expect(resolveWrites()).toHaveLength(1);
+
+  // Go offline: the retry POST must not be sent from here.
+  server.sse.setMode("down");
+  server.sse.drop();
+  await expect(page.locator("#verify-chain-button")).toBeDisabled({ timeout: 15_000 });
+  await expect(page.locator("#pending-retry-button")).toBeDisabled();
+  await expect(page.locator("#pending-status")).toBeVisible();
+  await page.waitForTimeout(500);
+  expect(resolveWrites()).toHaveLength(1);
+  expect(db.attention.find((a) => a["attention_key"] === "ATN-001")?.["status"]).toBe("OPEN");
+
+  // Back Live: explicit retry reuses the ORIGINAL key and succeeds.
+  server.sse.setMode("ok");
+  server.sse.drop();
+  await expect(page.locator("#verify-chain-button")).toBeEnabled({ timeout: 20_000 });
+  await expect(page.locator("#pending-retry-button")).toBeEnabled();
+  await page.locator("#pending-retry-button").click();
+  await expect.poll(() => db.attention.find((a) => a["attention_key"] === "ATN-001")?.["status"]).toBe("RESOLVED");
+  const all = resolveWrites();
+  expect(all).toHaveLength(2);
+  expect(all[1]?.key).toBe(all[0]?.key);
+  expect(all[1]?.body).toEqual({ decision: "APPROVE", confirm: true });
+  expect(all[0]?.body).toEqual({ decision: "APPROVE", confirm: true });
+});
+
+test("AC-DLV-024 retry of a pending decision is refused while Syncing, then reuses the original key when Live (REQ-DLV-024)", async ({ page }) => {
+  await openApp(page);
+  await openSlip(page, "ATN-001");
+  db.abortNextResolve = true;
+  await page.getByRole("button", { name: "Approve and finish" }).click();
+  await confirmDialog(page);
+  await expect(page.locator("#pending-status")).toBeVisible({ timeout: 10_000 });
+  await page.locator("#pending-reconcile-button").click();
+  await expect(page.locator("#pending-retry-button")).toBeVisible({ timeout: 10_000 });
+  const resolveWrites = (): WriteRec[] => db.writes.filter((w) => w.path.endsWith("/attention/ATN-001/resolve"));
+  expect(resolveWrites()).toHaveLength(1);
+
+  // Drop offline, then reconnect into a held Syncing pass (the
+  // authorized project GET is gated, so Live is never earned).
+  server.sse.setMode("down");
+  server.sse.drop();
+  await expect(page.locator("#verify-chain-button")).toBeDisabled({ timeout: 15_000 });
+  db.delayProject = true;
+  holdProjectGet();
+  server.sse.setMode("ok");
+  server.sse.drop();
+  await expect(page.locator("#offline-banner-text")).toHaveText("Syncing", { timeout: 20_000 });
+  await expect(page.locator("#pending-retry-button")).toBeDisabled();
+  await page.waitForTimeout(400);
+  expect(resolveWrites()).toHaveLength(1);
+  expect(db.attention.find((a) => a["attention_key"] === "ATN-001")?.["status"]).toBe("OPEN");
+
+  releaseProjectGet();
+  db.delayProject = false;
+  await expect(page.locator("#verify-chain-button")).toBeEnabled({ timeout: 20_000 });
+  await expect(page.locator("#pending-retry-button")).toBeEnabled();
+  await page.locator("#pending-retry-button").click();
+  await expect.poll(() => db.attention.find((a) => a["attention_key"] === "ATN-001")?.["status"]).toBe("RESOLVED");
+  const all = resolveWrites();
+  expect(all).toHaveLength(2);
+  expect(all[1]?.key).toBe(all[0]?.key);
+  expect(all[1]?.body).toEqual({ decision: "APPROVE", confirm: true });
+});
+
+test("AC-DLV-023 leftover snapshot generic rows are pruned on the next live attention render (REQ-DLV-023)", async ({ page }) => {
   await openApp(page);
   await expect(page.getByRole("listitem")).toHaveCount(7);
-  await page.getByRole("navigation", { name: /primary/i }).getByRole("link", { name: /specs/i }).click();
-  await expect(page.locator("#specs-view")).toContainText("SPEC-001");
-  await page.getByRole("navigation", { name: /primary/i }).getByRole("link", { name: /attention/i }).click();
+  // Let any queued initial refresh settle so the injected row is
+  // only removed by the event-driven render below.
+  await page.waitForTimeout(1000);
+  // Equivalent of the cold-offline snapshot path: generic rows left
+  // in #rows by showColdOffline (main.ts) before reconnecting Live.
+  await page.evaluate(() => {
+    const list = document.getElementById("rows");
+    if (list === null) throw new Error("rows missing");
+    const li = document.createElement("li");
+    const wrap = document.createElement("div");
+    wrap.className = "generic-row";
+    const title = document.createElement("span");
+    title.className = "row-title";
+    title.textContent = "Snapshot stale row";
+    const meta = document.createElement("span");
+    meta.className = "row-keys mono";
+    meta.textContent = "ATN-SNAP · TASK-SNAP · Spec changed";
+    wrap.append(title, meta);
+    li.append(wrap);
+    list.append(li);
+  });
+  await expect(page.locator("#rows .generic-row")).toHaveCount(1);
+  // Reconnecting Live replays an event and re-renders the queue.
+  server.sse.push({ event_id: "evt-stale-prune-1", project: "billing", type: "attention.updated", entity_key: "TASK-101",
+    actor: "fixture", source: "fixture", payload: { task_key: "TASK-101" }, created_at: "2026-12-19T10:00:00.000Z" });
+  await expect(page.locator("#rows .generic-row")).toHaveCount(0, { timeout: 10_000 });
   await expect(page.getByRole("listitem")).toHaveCount(7);
-  await expect(page.locator("#rows")).not.toContainText("Payments intent");
+  await expect(page.locator("#rows")).not.toContainText("Snapshot stale row");
   await expect(page.locator("#rows")).toContainText("ATN-001");
 });

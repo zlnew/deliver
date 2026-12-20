@@ -46,7 +46,7 @@ struct AssetDef {
     cache: CachePolicy,
 }
 
-const JS_FILE: &str = "assets/b5dfc2496037d443c3cb87ebf7134f3777c0ff235875b00a0cfe5dbb4dea0fce.js";
+const JS_FILE: &str = "assets/f0944ee13bc89c13bbbf005c0443461f20ba5ae12118b14f6bebc494efe02ecc.js";
 const CSS_FILE: &str =
     "assets/82ec67fca031681478242aa67effd5ccac5e70c0e456ba3cae1a87c53f7ee423.css";
 
@@ -82,7 +82,7 @@ const MANIFEST: &[AssetDef] = &[
         cache: CachePolicy::Immutable,
     },
     AssetDef {
-        route: "/assets/b5dfc2496037d443c3cb87ebf7134f3777c0ff235875b00a0cfe5dbb4dea0fce.js",
+        route: "/assets/f0944ee13bc89c13bbbf005c0443461f20ba5ae12118b14f6bebc494efe02ecc.js",
         file: JS_FILE,
         content_type: "text/javascript",
         cache: CachePolicy::Immutable,

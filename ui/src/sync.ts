@@ -293,6 +293,9 @@ export function reduceSync(state: SyncState, event: SyncEvent): SyncState {
       return { ...state, pendingWrite: { ...pending, phase: "retryable" } };
     }
     case "writeRetry": {
+      // A pending POST may only be resent from a writable (Live)
+      // state; Offline/Syncing retries leave the write untouched.
+      if (!canWrite(state)) return state;
       const pending = state.pendingWrite;
       if (pending === null || pending.key !== event.key) return state;
       if (pending.phase !== "retryable") return state;

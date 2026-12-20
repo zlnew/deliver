@@ -143,10 +143,17 @@ export function retainedBlockedSelection(
   return selected.filter((key) => !gone.has(key));
 }
 
-export function isRelevantToDialog(dialogEntityKey: string | null, eventEntityKey: string | null): boolean {
+export function isRelevantToDialog(
+  dialogEntityKey: string | null,
+  eventEntityKey: string | null,
+  relatedEntityKeys?: readonly string[],
+): boolean {
   if (dialogEntityKey === null) return true;
   if (eventEntityKey === null) return true;
-  return dialogEntityKey === eventEntityKey;
+  if (dialogEntityKey === eventEntityKey) return true;
+  // e.g. a REPIN dialog keyed by task also stales on spec.approved
+  // for its pinned spec.
+  return relatedEntityKeys !== undefined && relatedEntityKeys.includes(eventEntityKey);
 }
 
 // Follow cursor pagination to collect every page so local filtering
@@ -288,6 +295,7 @@ const pendingByKey = new Map<string, PendingEntry>();
 interface OpenDialog {
   readonly overlay: HTMLElement;
   readonly entityKey: string | null;
+  readonly relatedEntityKeys: readonly string[];
   inFlight: boolean;
   close: () => void;
 }
@@ -300,7 +308,7 @@ export function dismissAllDialogs(): void {
 export function dismissDialogsForEvent(entityKey: string | null): number {
   let dismissed = 0;
   for (const dialog of [...openDialogs]) {
-    if (!dialog.inFlight && isRelevantToDialog(dialog.entityKey, entityKey)) {
+    if (!dialog.inFlight && isRelevantToDialog(dialog.entityKey, entityKey, dialog.relatedEntityKeys)) {
       dialog.close();
       dismissed += 1;
     }
@@ -410,6 +418,12 @@ export async function resendRegistered(ctx: HostContext, key: string): Promise<b
   const state = ctx.syncState();
   if (state === null || state.pendingWrite === null || state.pendingWrite.key !== key) return true;
   if (state.pendingWrite.phase !== "retryable") return true;
+  if (!canWrite(state)) {
+    // Offline/Syncing: never resend. The write stays pending with
+    // its original key until an explicit retry from Live.
+    ctx.setStatus("Offline — pending retry is disabled until sync is Live.");
+    return true;
+  }
   ctx.dispatch({
     type: "writeRetry",
     generation: ctx.generation(),
@@ -462,6 +476,7 @@ export interface DialogFieldHandle {
 export interface ReviewDialogOptions {
   readonly title: string;
   readonly entityKey: string | null;
+  readonly relatedEntityKeys?: readonly string[];
   readonly summary: readonly string[];
   readonly buildFields?: (host: HTMLElement, changed: () => void) => DialogFieldHandle;
   readonly request: (values: Record<string, unknown>) => ReviewRequest;
@@ -505,6 +520,7 @@ export function openReviewDialog(ctx: HostContext, opts: ReviewDialogOptions): b
   const dialog: OpenDialog = {
     overlay,
     entityKey: opts.entityKey,
+    relatedEntityKeys: opts.relatedEntityKeys ?? [],
     inFlight: false,
     close: () => {
       openDialogs.delete(dialog);
@@ -591,6 +607,7 @@ export function openMessageDialog(title: string, body: Node[]): void {
   const dialog: OpenDialog = {
     overlay,
     entityKey: null,
+    relatedEntityKeys: [],
     inFlight: false,
     close: () => {
       openDialogs.delete(dialog);

@@ -268,6 +268,8 @@ function applySyncUI(syncState: SyncState): void {
       "Pending decision — not found on the server. Retry uses the original idempotency key.";
     reconcile.hidden = true;
     retryPending.hidden = false;
+    // The retry is a POST: only enabled from a writable Live state.
+    retryPending.disabled = !writable;
   } else {
     pendingStatus.hidden = false;
     pendingStatus.textContent = "Pending decision — sending…";
@@ -835,6 +837,10 @@ async function retryPending(): Promise<void> {
   if (sync === null) return;
   const pending = sync.getState().pendingWrite;
   if (pending === null || pending.phase !== "retryable") return;
+  if (!canWrite(sync.getState())) {
+    setStatus("Offline — pending retry is disabled until sync is Live.");
+    return;
+  }
   // Registered writes resend their original request with the
   // original key; the legacy verify retry below is unchanged.
   if (await resendRegistered(hostCtx, pending.key)) return;
