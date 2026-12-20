@@ -1,0 +1,44 @@
+{
+  "files": [
+    {
+      "path": "assets/4aabadc0eda99216180324f6e6b0447e4b1ae8b1d7d9a720e81331a26afb20cd.css",
+      "sha256": "4aabadc0eda99216180324f6e6b0447e4b1ae8b1d7d9a720e81331a26afb20cd",
+      "size": 264
+    },
+    {
+      "path": "assets/ab1bf7a6b6004ecbdaecf2836884cf649568a93eb76b410b245b8ccbab55c7fc.js",
+      "sha256": "ab1bf7a6b6004ecbdaecf2836884cf649568a93eb76b410b245b8ccbab55c7fc",
+      "size": 326
+    },
+    {
+      "path": "icons/192.v1.png",
+      "sha256": "62e3183f8d33801900a0780d439087923011ed2c742a2255b184389423053031",
+      "size": 553
+    },
+    {
+      "path": "icons/512.v1.png",
+      "sha256": "2c03e6f7a9887f6f253cadf2b8ffb3afaac2c174072f99f295ff58f37ebb1086",
+      "size": 2437
+    },
+    {
+      "path": "index.html",
+      "sha256": "aa2e5980a67e53a961d6f720d9d06254f30dd57ab8bac921049537883e69c63e",
+      "size": 595
+    },
+    {
+      "path": "manifest.webmanifest",
+      "sha256": "b8868cbdd2d09e0fec2ba0078186d03ec332b9979284fd0dc98111fe49616c21",
+      "size": 346
+    },
+    {
+      "path": "sw.js",
+      "sha256": "89728e30808ac7e1583b8cf1e3c585076d7395f5a3b0ccb59b314bc0b46fbf51",
+      "size": 635
+    }
+  ],
+  "budgets": {
+    "shell_gzip_bytes": 833,
+    "inline_critical_css_gzip_bytes": 0,
+    "precache_gzip_bytes": 1869
+  }
+}

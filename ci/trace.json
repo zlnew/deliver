@@ -379,7 +379,8 @@
         { "req": "REQ-DLV-025", "ac": "AC-DLV-025" }
       ],
       "proofs": [
-        { "kind": "DETERMINISTIC", "name": "events::ac_dlv_020_restart", "status": "planned" }
+        { "kind": "DETERMINISTIC", "name": "events::ac_dlv_020_restart", "status": "available" },
+        { "kind": "DETERMINISTIC", "name": "assets::ac_dlv_025_allowlist", "status": "available" }
       ]
     },
     {

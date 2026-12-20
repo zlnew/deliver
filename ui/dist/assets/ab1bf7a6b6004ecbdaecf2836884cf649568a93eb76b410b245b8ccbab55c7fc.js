@@ -1,0 +1,1 @@
+var n=document.getElementById("app");async function o(){try{let t=await fetch("/api/v1/health",{headers:{accept:"application/json"}});return t.ok?"online":`unavailable (${t.status})`}catch{return"offline"}}n!==null&&(n.textContent="Deliver",o().then(t=>{let e=document.getElementById("status");e!==null&&(e.textContent=t)}));
