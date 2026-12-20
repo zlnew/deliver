@@ -49,7 +49,26 @@ test.afterAll(async () => { await server.close(); });
 test.beforeEach(() => {
   server.sse.setMode("ok");
   server.sse.drop();
+  attentionLive = [...attentionBilling];
+  holdTask202 = false;
+  taskGatePromise = null;
+  taskGateResolve = null;
 });
+
+let attentionLive: Rec[] = [...attentionBilling];
+let holdTask202 = false;
+let taskGatePromise: Promise<void> | null = null;
+let taskGateResolve: (() => void) | null = null;
+function hold202Detail(): void {
+  holdTask202 = true;
+  taskGatePromise = new Promise<void>((resolve) => { taskGateResolve = resolve; });
+}
+function release202Detail(): void {
+  holdTask202 = false;
+  taskGateResolve?.();
+  taskGatePromise = null;
+  taskGateResolve = null;
+}
 
 const apiLog: string[] = [];
 
@@ -92,14 +111,14 @@ async function installFixtures(page: Page): Promise<void> {
 
     if (rest === "attention" && method === "GET") {
       const status = url.searchParams.get("status") ?? "OPEN";
-      const all = (isBill ? attentionBilling : attentionEditorial)
+      const all = (isBill ? attentionLive : attentionEditorial)
         .filter((a) => a["status"] === status);
       return json(envelope({ items: all }, slug));
     }
     const attnDetail = rest.match(/^attention\/([^/]+)$/);
     if (attnDetail && method === "GET") {
       const key = decodeURIComponent(attnDetail[1] ?? "");
-      const item = [...attentionBilling, ...attentionEditorial]
+      const item = [...attentionLive, ...attentionEditorial]
         .find((a) => a["attention_key"] === key);
       if (!item) return json(errBody("NOT_FOUND", "no attention"), 404);
       const tk = String(item["task_key"]);
@@ -148,6 +167,9 @@ async function installFixtures(page: Page): Promise<void> {
       const t = [...tasksBilling, { task_key: "TASK-E01", title: "Editorial ready", state: "READY" }]
         .find((x) => x["task_key"] === tk);
       if (!t) return json(errBody("NOT_FOUND", "no task"), 404);
+      if (tk === "TASK-202" && holdTask202 && taskGatePromise !== null) {
+        await taskGatePromise;
+      }
       return json(envelope({ ...t, depends_on: [], criteria: [], attestations: [
         { ac_key: "AC-001", kind: "SPEC", status: "PASS", artifact_hash: LONG_HASH, voided_at: null, void_reason: null },
       ], missing_gates: [], attention: null, grant: null }, slug));
@@ -555,6 +577,9 @@ test("AC-DLV-023 desktop Back on the auto-selected first match hides the slip (R
   await page.locator("#back-button").click();
   await expect(page.getByTestId("decision-slip")).toBeHidden({ timeout: 10_000 });
   await expect(page.getByRole("listitem")).toHaveCount(4);
+  // Selection marks cleared on Back (round-2 item 3).
+  await expect(page.locator('#rows button.is-selected')).toHaveCount(0);
+  await expect(page.locator('#rows button[aria-current]')).toHaveCount(0);
   // Picking a row afterwards shows that row's slip again.
   await page.locator('#rows button[data-attention-key="ATN-002"]').click();
   await expect(page.getByTestId("decision-slip")).toContainText("Beta export review", { timeout: 10_000 });
@@ -565,6 +590,11 @@ test("AC-DLV-023 desktop Back on the auto-selected first match hides the slip (R
   await page.locator(".tasks-detail").getByRole("button", { name: /back to tasks/i }).click();
   await expect(page.locator(".tasks-detail")).toBeHidden({ timeout: 10_000 });
   await expect(page.locator(".master-detail")).toHaveClass(/is-single/);
+  // Wait until the rebuilt rows actually exist: is-single/hidden
+  // are set on creation, before the async list rebuild lands.
+  await expect(page.locator("#tasks-view .view-row")).toHaveCount(4, { timeout: 10_000 });
+  await expect(page.locator("#tasks-view .view-row.is-selected")).toHaveCount(0);
+  await expect(page.locator("#tasks-view .view-row[aria-current]")).toHaveCount(0);
   await page.locator('#tasks-view button[data-task-key="TASK-202"]').click();
   await expect(page.locator(".tasks-detail")).toContainText("TASK-202", { timeout: 10_000 });
 });
@@ -685,4 +715,107 @@ test("AC-DLV-023 resize 700->1100 issues exactly one list and one slip fetch (RE
   expect(slipFetches, `slip fetches in ${JSON.stringify(apiLog)}`).toBe(1);
   expect(listFetches, `list fetches in ${JSON.stringify(apiLog)}`).toBe(1);
   await expect(page.locator("main")).toHaveClass(/layout-split/);
+});
+
+function pushSse(entityKey: string, id: string): void {
+  server.sse.push({ event_id: id, project: "billing", type: "attention.updated",
+    entity_key: entityKey, actor: "fixture", source: "fixture",
+    payload: { task_key: entityKey }, created_at: "2026-12-19T10:00:00.000Z" });
+}
+
+test("AC-DLV-023 desktop SSE refresh emptying queue or filter hides stale slip (REQ-DLV-023)", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openApp(page);
+  await expect(page.getByTestId("decision-slip")).toContainText("Checkout approval", { timeout: 10_000 });
+
+  // (a) SSE refresh returns an empty queue: no stale slip beside it.
+  attentionLive = [];
+  pushSse("TASK-101", "evt-r2-empty-1");
+  await expect(page.locator("#empty-state")).toContainText(/All caught up/, { timeout: 15_000 });
+  await expect(page.getByTestId("decision-slip")).toBeHidden({ timeout: 10_000 });
+  await expect(page.locator("main")).not.toHaveClass(/layout-split/);
+
+  // Queue returns via SSE: first match auto-selected again.
+  attentionLive = [...attentionBilling];
+  pushSse("TASK-101", "evt-r2-empty-2");
+  await expect(page.getByTestId("decision-slip")).toContainText("Checkout approval", { timeout: 15_000 });
+  await expect(page.locator("main")).toHaveClass(/layout-split/);
+
+  // (b) Filter active, SSE removes the only match: slip hides.
+  await page.getByRole("button", { name: /search and filter/i }).click();
+  await page.getByLabel(/search attention/i).fill("Beta");
+  await expect(page.getByTestId("decision-slip")).toContainText("Beta export review", { timeout: 10_000 });
+  attentionLive = attentionBilling.filter((a) => a["attention_key"] !== "ATN-002");
+  pushSse("TASK-102", "evt-r2-filter-1");
+  await expect(page.locator("#empty-state")).toContainText(/No matches/, { timeout: 15_000 });
+  await expect(page.getByTestId("decision-slip")).toBeHidden({ timeout: 10_000 });
+  await expect(page.locator("main")).not.toHaveClass(/layout-split/);
+
+  // A new matching item appears via SSE: auto-selected again.
+  attentionLive = [...attentionLive, {
+    attention_key: "ATN-009", task_key: "TASK-109", title: "Beta returns",
+    status: "OPEN", reasons: [{ code: "GATE_FAILED", ac_key: "AC-002", detail: "Check failed" }],
+  }];
+  pushSse("TASK-109", "evt-r2-filter-2");
+  await expect(page.getByTestId("decision-slip")).toContainText("Beta returns", { timeout: 15_000 });
+  await expect(page.locator("main")).toHaveClass(/layout-split/);
+});
+
+test("AC-DLV-023 desktop explicit slip whose item disappears hides stale pane (REQ-DLV-023)", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openApp(page);
+  await page.goto(`${server.base}/#/attention/ATN-002`);
+  await expect(page.getByTestId("decision-slip")).toContainText("Beta export review", { timeout: 10_000 });
+  attentionLive = attentionBilling.filter((a) => a["attention_key"] !== "ATN-002");
+  pushSse("TASK-102", "evt-r2-explicit-1");
+  await expect(page.getByTestId("decision-slip")).toBeHidden({ timeout: 15_000 });
+  await expect(page.locator("main")).not.toHaveClass(/layout-split/);
+  await expect(page.locator("#load-error")).toBeVisible();
+  await expect(page.getByRole("listitem")).toHaveCount(3);
+});
+
+test("AC-DLV-023 tasks stale silent detail response does not hide newer pane (REQ-DLV-023)", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openApp(page);
+  await page.goto(`${server.base}/#/tasks`);
+  await expect(page.locator(".tasks-detail")).toContainText("TASK-201", { timeout: 10_000 });
+
+  // Hold TASK-202's detail response, request it via a silent filter
+  // auto-select, then quickly request TASK-203 the same way.
+  // The observer catches even a transient hide of the pane (which
+  // a later success would mask in a final-state assertion).
+  await page.evaluate(() => {
+    const el = document.querySelector(".tasks-detail") as HTMLElement;
+    const w = window as unknown as { __hideLog?: number[] };
+    w.__hideLog = [];
+    new MutationObserver(() => {
+      if (el.hidden) w.__hideLog?.push(Date.now());
+    }).observe(el, { attributes: true, attributeFilter: ["hidden"] });
+  });
+  hold202Detail();
+  const before202 = apiLog.filter((p) => p.endsWith("/tasks/TASK-202")).length;
+  await page.getByLabel(/search tasks/i).fill("Beta");
+  await expect.poll(() =>
+    apiLog.filter((p) => p.endsWith("/tasks/TASK-202")).length,
+  ).toBeGreaterThan(before202);
+  await page.getByLabel(/search tasks/i).fill("Gamma");
+  await expect(page.locator(".tasks-detail")).toContainText("TASK-203", { timeout: 10_000 });
+  await expect(page.locator(".tasks-detail")).toContainText("Gamma ready task");
+  // Synchronise on the success branch itself: the is-selected mark
+  // is applied only there, proving the newer call fully landed
+  // before the stale response is released.
+  await expect(page.locator('#tasks-view .view-row.is-selected[data-task-key="TASK-203"]'))
+    .toHaveCount(1, { timeout: 10_000 });
+
+  // Release the stale response: newer pane must stay, unhidden,
+  // with no transient hide either (MutationObserver record).
+  release202Detail();
+  await page.waitForTimeout(600);
+  const hideLog = await page.evaluate(() =>
+    (window as unknown as { __hideLog?: number[] }).__hideLog ?? []);
+  expect(hideLog, "transient hides of the detail pane").toEqual([]);
+  await expect(page.locator(".tasks-detail")).toBeVisible();
+  await expect(page.locator(".tasks-detail")).toContainText("TASK-203");
+  await expect(page.locator(".tasks-detail")).not.toContainText("Beta ready task");
+  await expect(page.locator(".master-detail")).not.toHaveClass(/is-single/);
 });

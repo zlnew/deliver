@@ -283,6 +283,13 @@ async function refreshList(
   syncStart?: () => void,
   onRows?: (rows: TaskRow[]) => void,
 ): Promise<TaskRow[]> {
+  // A list reload is a new selection intent: invalidate any
+  // in-flight detail call now (not when its replacement starts).
+  // Every fetch aborts the previous one, so a superseded detail
+  // call otherwise completes (as an abort) BEFORE its replacement
+  // starts and the showDetail generation guard could never engage
+  // (round-2 stale-guard test).
+  detailSeq += 1;
   host.replaceChildren();
   let rows: TaskRow[];
   try {

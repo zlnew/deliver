@@ -590,6 +590,12 @@ export async function renderAttention(ctx: HostContext, slipKey: string | null):
   const first = filteredItems()[0];
   if (first !== undefined) {
     await renderSlip(ctx, first.attentionKey, { keepList: true, silent: true });
+  } else {
+    // Zero items / zero filter matches after a refresh (e.g. an SSE
+    // event emptied the queue while suspendAuto suppressed the
+    // in-render auto-detail): never leave a stale slip beside the
+    // empty state (round-2 critical). Matches hideSlipPane/hideDetail.
+    hideSlipPane();
   }
   return true;
 }
@@ -612,12 +618,17 @@ async function renderSlip(
   } catch (error) {
     if (guardUnauthorized(ctx, error)) return false;
     if (opts.silent) { hideSlipPane(); return false; }
+    // Explicit desktop key whose item disappeared: the list was
+    // just re-rendered beside the pane, so a stale slip must not
+    // remain visible next to it (round-2 audit).
+    if (opts.keepList) hideSlipPane();
     ctx.showLoadError("Could not load this decision. Retry.");
     return false;
   }
   if (mySeq !== slipSeq) return false;
   if (slip === null) {
     if (opts.silent) { hideSlipPane(); return false; }
+    if (opts.keepList) hideSlipPane();
     ctx.showLoadError("Could not load this decision. Retry.");
     return false;
   }
