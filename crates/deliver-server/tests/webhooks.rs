@@ -260,6 +260,13 @@ async fn retry_then_dead_and_reset() {
             1
         );
         assert_eq!(f.rows()[0]["attempts"], 1);
+        let mut rx = rx;
+        for _ in 0..7 {
+            rx.hits
+                .try_recv()
+                .unwrap()
+                .assert_webhook_headers(&[SECRET, "test-token-0000"]);
+        }
     })
     .await
     .unwrap();
@@ -318,8 +325,11 @@ async fn whole_request_deadline() {
         // header acquisition; only a total timeout survives steady body reads.
         let response = client.post(&rx.url).send().await.unwrap();
         assert!(response.bytes().await.unwrap_err().is_timeout());
+        let probe = rx.hits.try_recv().unwrap();
+        assert!(probe.body.is_empty());
         f.advance(5);
         assert_eq!(f.attempt(&client, &cfg).await.sent, 1);
+        verify(&rx.hits.try_recv().unwrap(), f.now());
     })
     .await
     .unwrap()
@@ -396,6 +406,8 @@ async fn offline_then_explicit() {
         );
         assert_eq!(rx.connections(), 1);
         assert_eq!(f.rows()[0]["status"], "SENT");
+        let mut rx = rx;
+        verify(&rx.hits.try_recv().unwrap(), f.now());
     })
     .await
     .unwrap()
@@ -413,6 +425,7 @@ async fn lease_restart_and_competing_drain() {
             .unwrap()
             .unwrap();
         let first = rx.hits.recv().await.unwrap();
+        verify(&first, f.now());
         assert_eq!(f.rows()[0]["status"], "DELIVERING");
         // The receiver has not answered. An independent writer must still get the lock.
         let path = f.db.path().unwrap().to_owned();
@@ -438,6 +451,7 @@ async fn lease_restart_and_competing_drain() {
         let (a, b) = tokio::join!(f.attempt(&client, &cfg), f.attempt(&client, &cfg));
         assert_eq!(a.sent + b.sent, 1);
         let second = rx.hits.try_recv().unwrap();
+        verify(&second, f.now());
         assert_eq!(
             first.headers["x-deliver-delivery"],
             second.headers["x-deliver-delivery"]
@@ -635,6 +649,10 @@ async fn drops_unbounded_response_after_headers() {
             "response socket remained open"
         );
         assert_eq!(Fixture::single(&rx).attempt(&client, &cfg).await.sent, 1);
+        let mut rx = rx;
+        for _ in 0..2 {
+            verify(&rx.hits.try_recv().unwrap(), f.now());
+        }
     })
     .await
     .unwrap()
@@ -658,6 +676,8 @@ async fn stale_completion_is_skipped_not_sent() {
         let winner = f.attempt(&client, &cfg).await;
         assert_eq!((winner.sent, winner.skipped), (1, 0));
         let replay = rx.hits.try_recv().unwrap();
+        verify(&original, f.now());
+        verify(&replay, f.now());
         assert_eq!(
             original.headers["x-deliver-delivery"],
             replay.headers["x-deliver-delivery"]

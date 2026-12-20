@@ -25,6 +25,21 @@ impl Hit {
     /// Check the raw field count as well as the map: inserting a duplicate
     /// field (even in a different case) would otherwise hide the first value.
     pub fn assert_webhook_headers(&self, credentials: &[&str]) {
+        WireHeaders {
+            headers: &self.headers,
+            header_count: self.header_count,
+        }
+        .assert_webhook_headers(credentials);
+    }
+}
+
+struct WireHeaders<'a> {
+    headers: &'a HashMap<String, String>,
+    header_count: usize,
+}
+
+impl WireHeaders<'_> {
+    fn assert_webhook_headers(&self, credentials: &[&str]) {
         const FIELDS: [&str; 9] = [
             "content-type",
             "x-deliver-event",
@@ -38,6 +53,17 @@ impl Hit {
             "user-agent",
         ];
         let headers = &self.headers;
+        if self.header_count != headers.len()
+            || headers.len() != FIELDS.len()
+            || FIELDS.iter().any(|name| !headers.contains_key(*name))
+        {
+            let mut observed: Vec<_> = headers.keys().collect();
+            observed.sort();
+            panic!(
+                "unexpected webhook fields: {} raw, names {observed:?}; expected {FIELDS:?}",
+                self.header_count
+            );
+        }
         assert_eq!(self.header_count, headers.len(), "duplicate webhook header");
         assert_eq!(
             headers.len(),
@@ -152,6 +178,16 @@ async fn serve(
             .map_or(0, |v| v.parse().unwrap())
     ];
     stream.read_exact(&mut body).await?;
+    // Redirect and status-line deadline tests consume these hits only as
+    // connection evidence. Validate before enqueueing so a failed check
+    // also fails try_recv in the test. The raw client probe uses DripBody.
+    if matches!(reply, Reply::Redirect(..) | Reply::Drip) {
+        WireHeaders {
+            headers: &headers,
+            header_count,
+        }
+        .assert_webhook_headers(&["test-secret-0000", "test-token-0000"]);
+    }
     let _ = tx.send(Hit {
         header_count,
         line,
