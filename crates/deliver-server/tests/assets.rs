@@ -133,8 +133,8 @@ async fn scenario() {
     for path in [
         js_path.as_str(),
         css_path.as_str(),
-        "/icons/192.v1.png",
-        "/icons/512.v1.png",
+        "/icons/192.v2.png",
+        "/icons/512.v2.png",
     ] {
         let want_type = if path.ends_with(".css") {
             "text/css; charset=utf-8"
@@ -367,8 +367,8 @@ async fn scenario() {
         "/",
         "/manifest.webmanifest",
         "/sw.js",
-        "/icons/192.v1.png",
-        "/icons/512.v1.png",
+        "/icons/192.v2.png",
+        "/icons/512.v2.png",
         js_path.as_str(),
         css_path.as_str(),
     ] {
@@ -482,7 +482,7 @@ fn verify_dist_manifest(entries: &[ManifestEntry]) {
         raw_shell > 0 && raw_shell <= 60 * 1024,
         "raw shell {raw_shell}"
     );
-    assert!(size_of("icons/192.v1.png") > 0);
+    assert!(size_of("icons/192.v2.png") > 0);
     // No sourcemaps or absolute host paths in dist text files.
     for f in files {
         let path = f["path"].as_str().unwrap();

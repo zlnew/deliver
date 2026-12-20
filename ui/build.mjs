@@ -29,18 +29,33 @@ function chunk(type, data) {
   return Buffer.concat([head, data, crc]);
 }
 function pngIcon(size) {
-  const margin = Math.floor(size / 8);
+  // Opaque full-bleed maskable icon: canvas background everywhere,
+  // two offset brass bars cut on one diagonal inside the safe zone.
   const raw = Buffer.alloc(size * (1 + size * 4));
+  const drawBar = (perpMin, perpMax, alongMin, alongMax, dx, dy) => {
+    const along = dx * 0.7071 + dy * 0.7071;
+    const perp = -dx * 0.7071 + dy * 0.7071;
+    return along >= alongMin && along <= alongMax && perp >= perpMin && perp <= perpMax;
+  };
   for (let y = 0; y < size; y += 1) {
     const row = y * (1 + size * 4);
     raw[row] = 0;
     for (let x = 0; x < size; x += 1) {
-      const inside = x >= margin && x < size - margin && y >= margin && y < size - margin;
+      const dx = x / size - 0.5;
+      const dy = y / size - 0.5;
+      const brass =
+        drawBar(-0.2, -0.04, -0.3, 0.05, dx, dy) || drawBar(0.04, 0.2, -0.05, 0.3, dx, dy);
       const off = row + 1 + x * 4;
-      raw[off] = inside ? 9 : 0;
-      raw[off + 1] = inside ? 9 : 0;
-      raw[off + 2] = inside ? 8 : 0;
-      raw[off + 3] = inside ? 255 : 0;
+      if (brass) {
+        raw[off] = 212;
+        raw[off + 1] = 184;
+        raw[off + 2] = 94;
+      } else {
+        raw[off] = 9;
+        raw[off + 1] = 9;
+        raw[off + 2] = 8;
+      }
+      raw[off + 3] = 255;
     }
   }
   const ihdr = Buffer.alloc(13);
@@ -65,7 +80,11 @@ const bundled = await esbuild.build({
   write: false,
 });
 const js = bundled.outputFiles[0].contents;
-const css = await readFile(join(root, "src/style.css"));
+const cssParts = await Promise.all([
+  readFile(join(root, "src/tokens.css")),
+  readFile(join(root, "src/mobile.css")),
+]);
+const css = Buffer.concat([cssParts[0], Buffer.from("\n"), cssParts[1]]);
 const jsName = `${sha256(js)}.js`;
 const cssName = `${sha256(css)}.css`;
 const jsHref = `/assets/${jsName}`;
@@ -93,8 +112,8 @@ const files = [
   ["sw.js", sw],
   [`assets/${jsName}`, js],
   [`assets/${cssName}`, css],
-  ["icons/192.v1.png", icon192],
-  ["icons/512.v1.png", icon512],
+  ["icons/192.v2.png", icon192],
+  ["icons/512.v2.png", icon512],
 ];
 for (const [name, bytes] of files) {
   await writeFile(join(dist, name), bytes);
