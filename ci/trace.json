@@ -600,7 +600,7 @@
         { "req": "REQ-DLV-025", "ac": "AC-DLV-025" }
       ],
       "proofs": [
-        { "kind": "DETERMINISTIC", "name": "node --test ui/tests/budgets.test.mjs", "status": "planned" }
+        { "kind": "DETERMINISTIC", "name": "node --test ui/tests/budgets.test.mjs", "status": "available" }
       ]
     },
     {
