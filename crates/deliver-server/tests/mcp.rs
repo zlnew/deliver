@@ -551,3 +551,13 @@ async fn ac_dlv_016_resources() {
     );
     assert_eq!(before, f.events());
 }
+
+#[tokio::test]
+async fn ac_dlv_016_discovery() {
+    tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        client::discovery::exercise(),
+    )
+    .await
+    .expect("transport watchdog");
+}

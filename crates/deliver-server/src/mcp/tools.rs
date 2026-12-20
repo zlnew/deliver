@@ -55,14 +55,51 @@ impl Mapping {
             if actor.is_some() || key.is_some() {
                 return Err(validation());
             }
-            let store = self.store.clone();
+            let limit = limit.unwrap_or(50);
+            let store = match &self.backend {
+                super::Backend::Local(store, _) => store.clone(),
+                super::Backend::Proxy(client) => {
+                    use crate::client::{Args, Operation};
+                    if !(1..=200).contains(&limit) {
+                        return Err(validation());
+                    }
+                    let mut args = Args::default();
+                    if let Some(slug) = &self.restriction {
+                        // One active project at most: never page through other projects.
+                        self.project(slug)?;
+                        if cursor.is_some() {
+                            return Err(validation());
+                        }
+                        args.path.insert("slug", slug.clone());
+                        let body =
+                            super::proxy_response(client.call(Operation::ProjectGet, args).await);
+                        let mut projects = Vec::new();
+                        if body["ok"] == true {
+                            if body["data"]["slug"] != *slug {
+                                return Err(internal());
+                            }
+                            if body["data"]["archived_at"].is_null() {
+                                projects.push(body["data"].clone());
+                            }
+                        } else if body["error"]["code"] != "NOT_FOUND" {
+                            return Ok(body);
+                        }
+                        return Ok(
+                            json!({"ok":true,"data":{"projects":projects},"meta":{"project":null,"next_cursor":null}}),
+                        );
+                    }
+                    args.query.push(("limit", limit.to_string()));
+                    if let Some(cursor) = cursor {
+                        args.query.push(("cursor", cursor));
+                    }
+                    return Ok(super::proxy_response(
+                        client.call(Operation::ProjectList, args).await,
+                    ));
+                }
+            };
             let restriction = self.restriction.clone();
             return blocking(move || {
-                store.list_projects(
-                    restriction.as_deref(),
-                    limit.unwrap_or(50),
-                    cursor.as_deref(),
-                )
+                store.list_projects(restriction.as_deref(), limit, cursor.as_deref())
             })
             .await;
         }

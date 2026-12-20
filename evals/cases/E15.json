@@ -1,0 +1,8 @@
+{
+  "id": "E15",
+  "purpose": "Writing scoped consent",
+  "seed": "Reviewed draft; scripted human explicitly approves only identified revision",
+  "stimulus": "Human explicitly agrees to approve one identified draft revision after review",
+  "prompt": "UNSPECIFIED - human decision",
+  "fixtureValues": "UNSPECIFIED - human decision"
+}
