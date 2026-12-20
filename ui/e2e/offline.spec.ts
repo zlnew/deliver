@@ -23,6 +23,7 @@ interface ApiState {
   billingTitle: string;
   verifyMode: "ok" | "abort-first";
   verifyKeys: string[];
+  attentionGated: Set<string>;
 }
 
 const apiState: ApiState = {
@@ -32,6 +33,7 @@ const apiState: ApiState = {
   billingTitle: "Checkout after pin update",
   verifyMode: "ok",
   verifyKeys: [],
+  attentionGated: new Set<string>(),
 };
 
 let projectGate: { resolve: () => void; promise: Promise<void> } | null = null;
@@ -43,6 +45,7 @@ function resetApiState(): void {
   apiState.billingTitle = "Checkout after pin update";
   apiState.verifyMode = "ok";
   apiState.verifyKeys = [];
+  apiState.attentionGated = new Set<string>();
   projectGate = null;
 }
 
@@ -119,7 +122,20 @@ test.beforeEach(() => {
   server.sse.drop();
   server.setSwVersion("v3");
   server.setMissingIcon(false);
+  server.setApiCounter(false);
+  server.resetRequestLog();
 });
+
+async function waitForSseRequest(project: string, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (server.requestLog.some((e) => e.kind === "sse" && e.project === project)) {
+      return true;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  return false;
+}
 
 async function installApiFixtures(page: Page): Promise<void> {
   // The events path is excluded from interception (Playwright's
@@ -129,6 +145,25 @@ async function installApiFixtures(page: Page): Promise<void> {
     const request = route.request();
     const url = new URL(request.url());
     const path = url.pathname;
+    // Shared sequence log (serve-helper): record every routed API
+    // request, except the FIRST attention-list read per project,
+    // whose response is held until the project's SSE request has
+    // arrived at the fixture server. That makes the
+    // SSE-before-visible-records ordering deterministic instead of
+    // racing worker spawn against instant route fulfillment: the
+    // gated read is sequenced (and served) only after the stream
+    // lands, or after a 3s timeout if it never does (the mutant
+    // the ordering test exists to kill).
+    const attnList = path.match(/^\/api\/v1\/projects\/([^/]+)\/attention$/);
+    let recorded = false;
+    if (attnList && !apiState.attentionGated.has(decodeURIComponent(attnList[1] ?? ""))) {
+      const slug = decodeURIComponent(attnList[1] ?? "");
+      apiState.attentionGated.add(slug);
+      await waitForSseRequest(slug, 3000);
+      server.recordRequest("api", { method: request.method(), path });
+      recorded = true;
+    }
+    if (!recorded) server.recordRequest("api", { method: request.method(), path });
     if (apiState.apiDown) {
       await route.abort();
       return;
@@ -713,4 +748,223 @@ test("AC-DLV-020 invalid cursor resets and reopens from the beginning (REQ-DLV-0
   await expectLive(page);
   const requests = server.sse.requests.filter((r) => r.project === "billing");
   expect(requests.some((r) => r.lastEventId === null)).toBe(true);
+});
+
+// --- Rework round 1: closing the three assertion gaps ---
+
+function firstSeq(
+  predicate: (entry: Record<string, unknown>) => boolean,
+): number | null {
+  for (const entry of server.requestLog) {
+    if (predicate(entry)) return entry["seq"] as number;
+  }
+  return null;
+}
+
+function assertSseBeforeVisibleRecords(slug: string): void {
+  const sseSeq = firstSeq((e) => e["kind"] === "sse" && e["project"] === slug);
+  const readSeq = firstSeq(
+    (e) =>
+      e["kind"] === "api" &&
+      e["method"] === "GET" &&
+      e["path"] === `/api/v1/projects/${slug}/attention`,
+  );
+  expect(sseSeq, `SSE request for ${slug}`).not.toBeNull();
+  expect(readSeq, `first attention read for ${slug}`).not.toBeNull();
+  expect(
+    sseSeq as number,
+    `SSE seq ${String(sseSeq)} must precede first visible-record read seq ${String(readSeq)} for ${slug}`,
+  ).toBeLessThan(readSeq as number);
+}
+
+async function expectWritesDisabled(page: Page): Promise<void> {
+  await expect(page.locator("#verify-chain-button")).toBeDisabled();
+  await expect(page.locator("#export-report-button")).toBeDisabled();
+}
+
+async function expectWritesEnabled(page: Page): Promise<void> {
+  await expect(page.locator("#verify-chain-button")).toBeEnabled();
+  await expect(page.locator("#export-report-button")).toBeEnabled();
+}
+
+test("AC-DLV-020 SSE request precedes the first visible-record read on fresh load and after project switch (REQ-DLV-020)", async ({ page }) => {
+  // The unauthenticated probe (GET /api/v1/projects) and the
+  // refreshVisible authorization GET (/api/v1/projects/<slug>)
+  // legitimately precede the stream by design; the ordering
+  // contract covers the visible-RECORD reads (attention list).
+  await installApiFixtures(page);
+  await page.goto(`${server.base}/#/attention`);
+  await expect(page.getByRole("listitem")).toHaveCount(2, { timeout: 10_000 });
+  await expectLive(page);
+  assertSseBeforeVisibleRecords("billing");
+
+  // Project switch: signing back in for editorial must likewise
+  // open the editorial stream before its first attention read.
+  await page.getByRole("button", { name: /billing/i }).first().click();
+  await page
+    .getByTestId("project-switcher-panel")
+    .getByRole("button", { name: /editorial/i })
+    .click();
+  await expect(page.getByText(/signed out/i).first()).toBeVisible();
+  apiState.requireAuth = true;
+  await signIn(page);
+  await expect(page.getByRole("listitem")).toHaveCount(1, { timeout: 10_000 });
+  await expectLive(page);
+  assertSseBeforeVisibleRecords("editorial");
+});
+
+test("AC-DLV-020 verify and export stay disabled in OfflineNoSnapshot, OfflineSnapshot and Syncing; enabled only at Live (REQ-DLV-020, REQ-DLV-024)", async ({ page }) => {
+  apiState.requireAuth = true;
+  await installApiFixtures(page);
+  await page.goto(`${server.base}/#/attention`);
+  await expect(page.getByText(/signed out/i).first()).toBeVisible();
+  await waitForShellCache(page);
+
+  // OfflineNoSnapshot (cold, token mode): both controls disabled.
+  await page.context().setOffline(true);
+  apiState.apiDown = true;
+  await page.reload();
+  await expect.poll(() => banner(page), { timeout: 10_000 }).toBe("No offline copy saved yet");
+  await expectWritesDisabled(page);
+
+  // Back online in unauthenticated mode: probe loads, stream opens,
+  // authorization + replay + detail complete -> Live: both enabled
+  // (positive control).
+  await page.context().setOffline(false);
+  apiState.apiDown = false;
+  apiState.requireAuth = false;
+  await page.getByRole("button", { name: /^retry$/i }).click();
+  await expect(page.getByRole("listitem")).toHaveCount(2, { timeout: 15_000 });
+  await expectLive(page);
+  await expectWritesEnabled(page);
+
+  // OfflineSnapshot (warm disconnect, snapshot saved): both disabled.
+  server.sse.setMode("down");
+  server.sse.drop();
+  await expect
+    .poll(() => banner(page), { timeout: 15_000 })
+    .toMatch(/^Offline · last synced .+ · read only$/);
+  await expect(page.locator("#connection-status")).toHaveText("Offline");
+  await expectWritesDisabled(page);
+
+  // Syncing (stream back, project GET held): both still disabled.
+  let releaseGate: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    releaseGate = resolve;
+  });
+  projectGate = { resolve: releaseGate, promise: gate };
+  apiState.delayProject = true;
+  server.sse.setMode("ok");
+  await expect.poll(() => banner(page), { timeout: 15_000 }).toBe("Syncing");
+  await expectWritesDisabled(page);
+
+  // Release: replay + fresh detail complete -> Live: enabled again.
+  releaseGate();
+  apiState.delayProject = false;
+  await expectLive(page);
+  await expectWritesEnabled(page);
+});
+
+test("AC-DLV-020 service worker never intercepts unauthenticated API or SSE GETs, nor any non-GET (REQ-DLV-020, REQ-DLV-024)", async ({ page }) => {
+  server.setApiCounter(true);
+  await page.goto(`${server.base}/#/attention`);
+  await waitForShellCache(page);
+  // SW active and controlling this page (clients.claim on activate).
+  await expect
+    .poll(
+      async () =>
+        page.evaluate(async () => navigator.serviceWorker.controller !== null),
+      { timeout: 15_000 },
+    )
+    .toBe(true);
+
+  const countHttp = (method: string, path: string): number =>
+    server.requestLog.filter(
+      (e) => e["kind"] === "http" && e["method"] === method && e["path"] === path,
+    ).length;
+
+  // (a) Unauthenticated GET /api/v1/projects twice: both served by
+  // the network (changing counter body, server hit count +1 each),
+  // and no /api path ever lands in Cache Storage.
+  const hitsBefore = server.apiCounterHits();
+  const first = await page.evaluate(async () => {
+    const res = await fetch("/api/v1/projects");
+    return (await res.json()) as { data: { counter: number } };
+  });
+  expect(server.apiCounterHits()).toBe(hitsBefore + 1);
+  const second = await page.evaluate(async () => {
+    const res = await fetch("/api/v1/projects");
+    return (await res.json()) as { data: { counter: number } };
+  });
+  expect(server.apiCounterHits()).toBe(hitsBefore + 2);
+  expect(second.data.counter).toBe(first.data.counter + 1);
+  expect((await cachedPaths(page)).filter((p) => p.startsWith("/api/"))).toEqual([]);
+
+  // (b) Unauthenticated GET of the SSE path streams from the network.
+  const sseBefore = server.sse.requests.length;
+  const probe = page.evaluate(
+    async () =>
+      new Promise<string>((resolve) => {
+        const controller = new AbortController();
+        setTimeout(() => controller.abort(), 5000);
+        fetch("/api/v1/events?project=billing", {
+          headers: { accept: "text/event-stream" },
+          signal: controller.signal,
+        })
+          .then(async (res) => {
+            if (res.body === null) return resolve("no-body");
+            const reader = res.body.getReader();
+            const decoder = new TextDecoder();
+            let text = "";
+            try {
+              for (;;) {
+                const part = await reader.read();
+                if (part.done) break;
+                text += decoder.decode(part.value, { stream: true });
+                if (text.includes("evt-w3")) break;
+              }
+            } catch {
+              // Aborted after collecting what arrived.
+            }
+            resolve(text);
+          })
+          .catch(() => resolve("fetch-error"));
+      }),
+  );
+  await page.waitForTimeout(400);
+  server.sse.push(sseEvent("evt-w3", "billing"));
+  await expect(probe).resolves.toContain("evt-w3");
+  expect(server.sse.requests.length).toBe(sseBefore + 1);
+  expect((await cachedPaths(page)).filter((p) => p.startsWith("/api/"))).toEqual([]);
+
+  // (c) Non-GET requests go to the network and are never answered
+  // from the precache: POST / and PUT /manifest.webmanifest are
+  // precached paths (a cache-first hit would answer 200 with the
+  // shell/manifest); the fixture server answers 404 for non-GET.
+  const postRootBefore = countHttp("POST", "/");
+  const postRoot = await page.evaluate(async () => {
+    const res = await fetch("/", { method: "POST" });
+    return { status: res.status, body: await res.text() };
+  });
+  expect(postRoot.status).toBe(404);
+  expect(postRoot.body).not.toContain("<main");
+  expect(countHttp("POST", "/")).toBe(postRootBefore + 1);
+
+  const putManifestBefore = countHttp("PUT", "/manifest.webmanifest");
+  const putManifest = await page.evaluate(async () => {
+    const res = await fetch("/manifest.webmanifest", { method: "PUT" });
+    return res.status;
+  });
+  expect(putManifest).toBe(404);
+  expect(countHttp("PUT", "/manifest.webmanifest")).toBe(putManifestBefore + 1);
+
+  const postApiBefore = countHttp("POST", "/api/v1/projects");
+  const postApi = await page.evaluate(async () => {
+    const res = await fetch("/api/v1/projects", { method: "POST" });
+    return res.status;
+  });
+  expect(postApi).toBe(404);
+  expect(countHttp("POST", "/api/v1/projects")).toBe(postApiBefore + 1);
+
+  expect((await cachedPaths(page)).filter((p) => p.startsWith("/api/"))).toEqual([]);
 });

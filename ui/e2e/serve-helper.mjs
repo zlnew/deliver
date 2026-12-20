@@ -28,7 +28,18 @@ export function startDistServer() {
   const sseState = { mode: "ok" };
   // Service-worker fixture toggles (SW fetches bypass page.route):
   // serve the v2 worker script, or drop a precache icon.
-  const fixture = { swVersion: "v3", missingIcon: false };
+  const fixture = { swVersion: "v3", missingIcon: false, apiCounter: false, apiCounterHits: 0 };
+  // Shared monotonic sequence over every request this server sees
+  // (kind "http"/"sse") plus requests the spec records from its
+  // page.route fixtures via recordRequest (kind "api"), so tests
+  // can assert cross-channel ordering (SSE vs visible-record GETs).
+  let requestSeq = 0;
+  const requestLog = [];
+  function recordRequest(kind, detail = {}) {
+    const entry = { seq: ++requestSeq, kind, ...detail };
+    requestLog.push(entry);
+    return entry.seq;
+  }
 
   const sse = {
     requests: sseRequests,
@@ -68,10 +79,13 @@ export function startDistServer() {
     try {
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
       let pathname = url.pathname;
+      const seq = recordRequest("http", { method: req.method ?? "GET", path: pathname });
 
       if (pathname === "/api/v1/events" && req.method === "GET") {
         const project = url.searchParams.get("project") ?? "";
+        recordRequest("sse", { project });
         sseRequests.push({
+          seq,
           project,
           authorization: req.headers["authorization"] ?? null,
           lastEventId: req.headers["last-event-id"] ?? null,
@@ -128,6 +142,32 @@ export function startDistServer() {
         return;
       }
 
+      if (pathname === "/api/v1/projects" && req.method === "GET" && fixture.apiCounter) {
+        fixture.apiCounterHits += 1;
+        res.writeHead(200, {
+          "content-type": "application/json",
+          "cache-control": "no-store",
+        });
+        res.end(
+          JSON.stringify({
+            ok: true,
+            data: {
+              projects: [
+                {
+                  id: "01J00000000000000000000001",
+                  slug: "billing",
+                  name: "Payments",
+                  stats: { open_attention: 0, by_state: {} },
+                },
+              ],
+              counter: fixture.apiCounterHits,
+            },
+            meta: { project: null, next_cursor: null },
+          }),
+        );
+        return;
+      }
+
       if (pathname === "/icons/192.v2.png" && fixture.missingIcon) {
         res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
         res.end("Not Found\n");
@@ -177,6 +217,19 @@ export function startDistServer() {
       resolve({
         base: `http://127.0.0.1:${port}`,
         sse,
+        requestLog,
+        recordRequest,
+        resetRequestLog() {
+          requestLog.length = 0;
+          requestSeq = 0;
+          fixture.apiCounterHits = 0;
+        },
+        setApiCounter(enabled) {
+          fixture.apiCounter = enabled;
+        },
+        apiCounterHits() {
+          return fixture.apiCounterHits;
+        },
         setSwVersion(version) {
           fixture.swVersion = version;
         },
