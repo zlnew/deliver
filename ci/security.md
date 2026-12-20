@@ -65,8 +65,13 @@ HTTP client (reqwest/hyper-util/hyper-rustls/tokio-rustls/rustls/
 rustls-webpki/webpki-root-certs/rustls-platform-verifier/openssl-probe —
 rustls only, no native-tls/openssl crate), MCP (rmcp/sse-stream),
 crypto (hmac/sha2/digest/block-buffer/crypto-common/hex/subtle/zeroize;
-`ring`/`aws-lc-rs` are rustls-provider transitives, and `aws-lc-rs` is a
-dev-dependency of `deliver-server` for test certificates), storage
+`aws-lc-rs` is the rustls provider (`cargo tree -i aws-lc-rs`: rustls ->
+reqwest/hyper-rustls/tokio-rustls, plus this crate's dev-dependency for
+test certificates). `ring` 0.17 appears in the resolved all-target graph
+only behind reqwest's optional HTTP/3 stack (`reqwest -> quinn ->
+quinn-proto -> ring`, per `cargo metadata`); it is not enabled by the
+workspace's reqwest features (`default-features = false`, features
+`rustls`+`json`) and is not compiled into the native binaries), storage
 (rusqlite/libsqlite3-sys), time/id (time/jiff/ulid), parsing
 (serde/serde_json/url/idna/unicode-*), runtime (tokio/mio/signal-hook),
 logging (tracing/tracing-subscriber/log), CLI (clap/anyhow/anstream).
@@ -105,14 +110,14 @@ separately and never ship in the binary.
 | `std::process::Command`, `tokio::process` | 0. `std::process` appears only as `ExitCode` in `deliver-cli/src/main.rs` | Allowed (exit status only) |
 | `Command::new` | `clap::Command::new(...)` builders throughout `deliver-cli/src/{args,intent,ledger,work}.rs` | Allowed: argument-builder DSL, not process spawning |
 | `reqwest::Client::builder` | `deliver-server/src/client.rs` (daemon proxy: `no_proxy`, redirect `Policy::none()`, retry never) and `deliver-server/src/webhooks.rs` (`build_webhook_client`: rustls, `https_only`, redirect none, retry never, timeout) | Allowed: configured daemon / configured webhook only |
-| `reqwest::Url::parse` | `deliver-server/src/mcp/mod.rs`, `deliver-server/src/mcp/tools.rs` — parse the constant `http://localhost/` as a query-building scratch value | Allowed: no fetch; input is never parsed as a URL by production code |
+| `Url::parse` | `deliver-server/src/client.rs` parses the **configured** daemon base URL (`config.base_url`); `deliver-server/src/webhooks.rs` parses the **configured webhook** URL at send time; `deliver-server/src/mcp/mod.rs` + `mcp/tools.rs` parse the constant `http://localhost/` as a query-building scratch value | Allowed: these are operator-configured endpoints, never stored content. Stored refs/URIs/rule text are never parsed as URLs and never fetched (the webhook URL is additionally https-only with no query/fragment/userinfo at send, and validated at registration) |
 | `TcpStream` | `deliver-cli/src/ledger.rs` SSE session to the configured daemon; `tokio::net::TcpListener` bind in `deliver-cli/src/main.rs` (server listener) | Allowed: configured daemon / own listener |
 | `UdpSocket`, `std::net::UdpStream` | 0 | — |
 | `eval`, `new Function`, `document.write`, `innerHTML`, `insertAdjacentHTML` (UI) | 0 in `crates/*/src` and `ui/src`. Rust `eval` hits are the fixed policy names `evaluate`/`classify_eval` in `deliver-core/src/policy.rs` | Allowed |
 | `subtle::ConstantTimeEq` | `deliver-server/src/auth.rs` bearer check (`ct_eq` on the supplied token bytes) | Allowed, required |
 | `.redirect(Policy::none())` | `client.rs`, `webhooks.rs` | Allowed, required (redirects never followed) |
 | `secret_ref` / `env:` resolution | `deliver-server/src/webhooks.rs`: name extracted from stored `secret_ref=env:VAR`, resolved via `secret_lookup` (default `std::env::var`) **at send time only**; missing/empty secret aborts the send. `deliver-store/src/outbox.rs` validates the `env:VAR` shape at registration and stores only the name | Allowed, required |
-| `tracing::` logging | `wire.rs` access log records method, matched route *template* (never raw path/query), status, latency; `webhooks.rs` warns only "webhook drain/poll unavailable" with no URL, body or secret | Allowed: no credential/body logging by construction |
+| `tracing::` logging | The `wire.rs` access event (method, matched route *template* — never raw path/query — status, latency) is INFO-level, and `deliver serve` initialises tracing at **WARN** (`deliver-cli/src/main.rs`), so the access event is filtered out at runtime in the served binary; `webhooks.rs` warns only "webhook drain/poll unavailable" with no URL, body or secret | Allowed: no credential/body logging by construction; the INFO access event would still be template-only if the level were raised |
 
 Test-only hits (not shipped): `std::process::Command` and
 `tokio::process` occur only under `crates/*/tests` (test harnesses spawn
@@ -144,7 +149,7 @@ holds only the public shell allowlist.
 | Webhook secret | `secret_ref = env:VAR` (validated shape, stored as a name), resolved at send time only; missing/empty ⇒ no send, never unsigned. Signature is `HMAC-SHA256("{ts}.{body}")` hex, headers `X-Deliver-Signature/-Delivery/-Timestamp`; body is the exact event bytes; URL must be https with no query/fragment/userinfo (`webhooks.rs` `send`, store `destination()` at registration) | `ac_dlv_022` |
 | MCP transport | HTTP MCP mounts behind the same guard (`mcp/http.rs` layers `auth::guard`); `Authorization` is stripped before the SDK sees the request; allowed hosts/origins disabled in the SDK config so the Deliver guard is the only boundary | `ac_dlv_018` `/mcp` cases |
 | Logs/errors/events | Access log uses route templates only; error envelopes are fixed-shape; transport errors that could embed URLs are suppressed in the webhook path (status only); SSE and exports carry stored content as JSON/text values, never as HTML | `wire.rs`, `webhooks.rs`; `clean()` assertions in both isolation suites |
-| Caches/IndexedDB/snapshots | API responses `Cache-Control: no-store`; shell precache is an exact public allowlist; token mode is memory-only and saves no snapshot; 401 clears snapshots (§ bootstrap-401 finding); offline sessions never write | `assets.rs` `api_headers`; `ui/src/snapshots.ts`, `ui/src/sw.js`; e2e hostile test storage/cache assertions |
+| Caches/IndexedDB/snapshots | API responses `Cache-Control: no-store`; shell precache is an exact public allowlist; token mode is memory-only and saves no snapshot; 401 clears snapshots (§ bootstrap-401 finding); offline sessions never write | `assets.rs` `api_headers`; `ui/src/snapshots.ts`, `ui/sw.js`; e2e hostile test storage/cache assertions |
 
 ### Route auth decisions (every non-`/api` route, DEBT-164)
 
@@ -162,20 +167,26 @@ bearer check then applies per path class:
 
 | AC | Proof | What was asserted |
 |---|---|---|
-| AC-DLV-027 inert data | `isolation::ac_dlv_027_inert_data`; `isolation.spec.ts` hostile test | Fixture in refs (`title`, `uri`, `text_excerpt`), MCP spec Markdown, req body, `rule_json`, task `target_uri`, artifact URI+summary, CLI `ref add`. Marker file a shell injection would create does not exist; no child processes (`/proc/self/task` children empty, Linux); loopback canary listener sees zero connections (Rust `accept` would-block; e2e trap server request log empty); stored values round-trip byte-identical as data (REST/MCP/export/SSE); UI excerpt is a text node (exact `textContent`, zero element children, no `javascript:`/img nodes, `window.fired` unset, no navigation, no outside-origin or non-GET requests); canary bearer + webhook secret absent from logs, errors, events, export, Cache Storage, IndexedDB, localStorage (`clean()`), and the prompt-injection text is not persisted to disk in token mode |
+| AC-DLV-027 inert data | `isolation::ac_dlv_027_inert_data`; `isolation.spec.ts` hostile test | Every field gets a **shell-valid** fixture variant (each line is a complete `sh -c` program) carrying its **own marker file**: REST ref `text_excerpt`, MCP spec Markdown, req title+body, criteria `rule_json` (`command`+`prompt`), task `target_uri`, artifact URI+summary, and CLI `ref add` text. No marker is created (a sink executing any field via `sh -c` would create that field's marker, naming the sink); a PATH-shim tripwire (`sh`/`bash`/`touch`/`curl`/`wget` shims record invocations instead of executing) logs nothing; `/proc/self/task` children are empty (Linux). Loopback canary listener sees zero connections. Round-trips asserted exactly where carried: REST/MCP return the variants byte-identical (ref excerpt, spec content, req title/body, `rule_json`, task artifact/target URIs); `GET …/events` and the SSE stream carry artifact summary+URI as JSON string values (asserted structurally); the Markdown export renders req body, serialised `rule_json` and artifact URI raw (asserted; spec content, artifact summary and `target_uri` are not part of the export and are not claimed). Rendered UI surfaces assert text-node-only display with no activation (`window.fired` unset, no `javascript:`/img nodes, no navigation, no outside/non-GET requests, trap log empty): reference excerpt `<pre>`, spec-detail req title `<h3>` + criteria description row, Pulse export `<pre>`, and the attention slip artifact-URI line. Canary bearer + env-resolved webhook secret are searched (`clean()`) in every response body **and headers** (success and error classes), MCP error envelopes, SSE frames, export, server logs, Cache Storage, IndexedDB and localStorage; the prompt-injection text is not persisted to disk in token mode |
 | AC-DLV-017 consent | `ac_dlv_017_consent_before_schema` | `spec_approve`/`req_remove`/`attention_resolve`: absent, `null` and `false` confirm ⇒ `CONFIRM_REQUIRED` before schema validation even with malformed other fields; non-null wrong types (`"true"`, `1`, `[]`, `{}`) ⇒ `VALIDATION_ERROR`; spec/req/attention state and event log byte-identical afterwards (see Observation on `null`) |
-| AC-DLV-018 HTTP boundary | `ac_dlv_018_public_shell_private_transports` | Bind/token rule, Host/Origin 403s, public-shell decisions above, `/mcp` 401/403 matrix, health-query 401, bearer-before-replay (denied replay carries no replay header), cursor validation (malformed and cross-query ⇒ 400), ascending-ID paging |
-| AC-DLV-022 signed delivery | `ac_dlv_022_signed_or_no_send` | No-env-secret ⇒ zero connections, failure recorded; same delivery id across attempts; signature recomputed independently as HMAC-SHA256 over `{timestamp}.{exact body}`; 307 redirect fails and the redirect target sees zero connections; secret/bearer absent from payload and headers other than the signature itself |
+| AC-DLV-018 HTTP boundary | `ac_dlv_018_public_shell_private_transports` | Bind/token rule, Host/Origin 403s, public-shell decisions above, `/mcp` 401/403 matrix, health-query 401, bearer-before-replay (denied replay carries no replay header), cursor validation (malformed and cross-query ⇒ 400), ascending-ID paging; authenticated 400 (malformed JSON, oversize >1 MiB StrictJson limit), 404, 409 and 401-with-canary-token error bodies **and headers** are canary-searched (in `ac_dlv_017`/`ac_dlv_027` likewise MCP `CONFIRM_REQUIRED`/`VALIDATION_ERROR` envelopes and the 409 claim-before-dispatch body) |
+| AC-DLV-022 signed delivery | `ac_dlv_022_signed_or_no_send` | No-env-secret ⇒ zero connections, failure recorded; same delivery id across attempts; signature recomputed independently as HMAC-SHA256 over `{timestamp}.{exact body}`; 307 redirect fails and the redirect target sees zero connections; secret/bearer absent from payload and headers other than the signature itself. In `ac_dlv_027` the secret is live via `secret_ref=env:ISO_HOOK_SECRET` (HMAC recomputed from the env value; searches then run over payload/events/export/subsequent responses), and in the e2e hostile test the server runs **with webhooks enabled**, delivery to the closed loopback port really is attempted (outbox `attempts` polled while canary-searching bodies/logs) |
 | AC-DLV-024 offline safety | e2e boot-401 test; e2e hostile test (offline half) | Token mode: authenticated offline shows "No offline copy saved yet", writes/verify/export disabled, zero non-GET requests, stored hostile text absent from the body. Bootstrap 401 clears a previously saved public snapshot before cold-offline (§ finding) |
 
-Mutation self-checks (scratch copy, each killed): follow webhook
-redirects; send with an empty/missing secret; skip the `/mcp` bearer
-check in the guard; treat absent MCP `confirm` as consent; dereference a
-stored ref URI on ref creation; execute the fixture's `$(...)`
-substitution from stored text; render the excerpt via `innerHTML`;
-remove the bootstrap-401 snapshot clear. Each mutant failed exactly the
-test named in the coverage map (the last is the pre-fix HEAD failing
-`boot 401`).
+Mutation self-checks (scratch copy, each killed — re-run for this
+revision against the hardened proofs): execute stored fields via
+`sh -c` on the MCP path (spec content / req body / artifact summary),
+the REST refs path, and the CLI `ref add` path (each fixture is a valid
+standalone shell program with its own marker, and the PATH shim catches
+PATH-resolved sinks); echo the `Authorization` header into StrictJson
+400 `error.details` (killed by the authenticated error-body canary
+searches); leak the webhook secret into the logging path after env
+resolution (killed by log canary searches); follow webhook redirects;
+send with an empty/missing secret; skip the `/mcp` bearer check in the
+guard; treat absent MCP `confirm` as consent; dereference a stored ref
+URI on ref creation; render the excerpt via `innerHTML`; remove the
+bootstrap-401 snapshot clear (pre-fix HEAD fails the e2e `boot 401`
+test).
 
 ## Findings
 
