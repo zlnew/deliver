@@ -32,6 +32,13 @@ const apiState = {
   projectGate: null as (Gate & { slug: string }) | null,
   project401Slugs: new Set<string>(),
   attentionHolds: [] as Gate[],
+  grantsHolds: [] as Gate[],
+  tasksHolds: [] as Gate[],
+  failAttention: false,
+  failGrants: false,
+  failTasks: false,
+  failSpecs: false,
+  failDoctor: false,
   writes: [] as string[],
 };
 
@@ -40,6 +47,13 @@ function resetState(): void {
   apiState.projectGate = null;
   apiState.project401Slugs = new Set<string>();
   apiState.attentionHolds = [];
+  apiState.grantsHolds = [];
+  apiState.tasksHolds = [];
+  apiState.failAttention = false;
+  apiState.failGrants = false;
+  apiState.failTasks = false;
+  apiState.failSpecs = false;
+  apiState.failDoctor = false;
   apiState.writes = [];
 }
 
@@ -105,6 +119,9 @@ async function install(page: Page): Promise<void> {
       return json(envelope(found ?? {}, slug));
     }
     const attnList = path.match(/^\/api\/v1\/projects\/([^/]+)\/attention$/);
+    if (attnList && method === "GET" && apiState.failAttention) {
+      return json(JSON.stringify({ ok: false, error: { code: "INTERNAL_ERROR", message: "fixture 500" } }), 500);
+    }
     if (attnList && method === "GET") {
       const slug = decodeURIComponent(attnList[1] ?? "");
       // Snapshot at arrival: a held response is stale by design.
@@ -129,6 +146,42 @@ async function install(page: Page): Promise<void> {
         attestations: [],
       }, slug));
     }
+    if (path === "/api/v1/doctor") {
+      if (apiState.failDoctor) return json(JSON.stringify({ ok: false, error: { code: "INTERNAL_ERROR", message: "fixture 500" } }), 500);
+      return json(envelope({ schema_version: 1, quick_check: "ok", grant_chain_ok: true, wal: { mode: "wal" }, outbox: { pending: 0, dead: 0 } }, null));
+    }
+    const grantsList = path.match(/^\/api\/v1\/projects\/([^/]+)\/grants$/);
+    if (grantsList && method === "GET") {
+      if (apiState.failGrants) return json(JSON.stringify({ ok: false, error: { code: "INTERNAL_ERROR", message: "fixture 500" } }), 500);
+      const body = envelope({ grants: [{ grant_key: "GRT-001", task_key: "TASK-101", spec_key: "SPEC-001", rev: 2, mode: "AUTO", title: "Checkout v1", artifact_uri: "a.tar", artifact_hash: "b".repeat(64), prev_hash: "GENESIS", grant_hash: "1".repeat(64), attestation_ids: [], checks: ["AC-001"], override_reasons_json: null }] }, "billing");
+      const hold = apiState.grantsHolds.shift();
+      if (hold) { hold.enteredResolve(); await hold.promise; }
+      return json(body);
+    }
+    const tasksList = path.match(/^\/api\/v1\/projects\/([^/]+)\/tasks$/);
+    if (tasksList && method === "GET") {
+      if (apiState.failTasks) return json(JSON.stringify({ ok: false, error: { code: "INTERNAL_ERROR", message: "fixture 500" } }), 500);
+      const body = envelope({ tasks: [{ task_key: "TASK-101", title: "Checkout v1 task", state: "READY", risk: "LOW", spec_key: "SPEC-001", rev: 1 }] });
+      const hold = apiState.tasksHolds.shift();
+      if (hold) { hold.enteredResolve(); await hold.promise; }
+      return json(body);
+    }
+    const taskDetail = path.match(/^\/api\/v1\/projects\/([^/]+)\/tasks\/([^/]+)$/);
+    if (taskDetail && method === "GET") {
+      return json(envelope({ task_key: "TASK-101", title: "Checkout v1 task", state: "READY", risk: "LOW", spec_key: "SPEC-001", rev: 1, depends_on: [], criteria: [], attestations: [], missing_gates: [], attention: null, grant: null }));
+    }
+    if (path.endsWith("/attestations")) return json(envelope({ attestations: [] }));
+    const specsList = path.match(/^\/api\/v1\/projects\/([^/]+)\/specs$/);
+    if (specsList && method === "GET") {
+      if (apiState.failSpecs) return json(JSON.stringify({ ok: false, error: { code: "INTERNAL_ERROR", message: "fixture 500" } }), 500);
+      return json(envelope({ specs: [{ spec_key: "SPEC-001", title: "Payments intent", rev: 2, state: "APPROVED", status: "APPROVED" }] }));
+    }
+    const specDetail = path.match(/^\/api\/v1\/projects\/([^/]+)\/specs\/([^/]+)$/);
+    if (specDetail && method === "GET") {
+      return json(envelope({ spec_key: "SPEC-001", title: "Payments intent", rev: 2, state: "APPROVED", status: "APPROVED", revisions: [{ rev: 2, state: "APPROVED" }], reqs: [] }));
+    }
+    if (path.endsWith("/webhooks/outbox")) return json(envelope({ outbox: [] }));
+    if (path.endsWith("/webhooks")) return json(envelope({ webhooks: [] }));
     return json(envelope({}, null));
   });
 }
@@ -361,4 +414,145 @@ test("F1 Probe4: pre-event resize render held across the event cannot earn Live"
   correctiveHold.resolve();
   await expect(page.getByRole("listitem").first()).toContainText("Checkout v2 replayed", { timeout: 15_000 });
   await expectLive(page);
+});
+
+async function dropAndReconnect(page: Page): Promise<void> {
+  server.sse.setMode("down");
+  server.sse.drop();
+  await expect.poll(() => banner(page), { timeout: 15_000 }).toMatch(/^Offline/);
+  server.sse.setMode("ok");
+  server.sse.drop();
+  await expect.poll(() => banner(page), { timeout: 15_000 }).toMatch(/^(Syncing|Live)$/);
+}
+async function expectGated(page: Page): Promise<void> {
+  await expect.poll(() => banner(page), { timeout: 2000 }).toBe("Syncing");
+  await expect(page.locator("#verify-chain-button")).toBeDisabled();
+  await expect(page.locator("#export-report-button")).toBeDisabled();
+  await expect(page.locator("#connection-status")).toHaveText("Syncing");
+  expect(apiState.writes).toEqual([]);
+}
+
+test("E1 ledger grants 500 in Phase 2 cannot earn Live; later successful render does", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openLiveBilling(page);
+  await page.goto(`${server.base}/#/ledger`);
+  await expect(page.locator("#ledger-view")).toContainText("GRT-001", { timeout: 15_000 });
+  apiState.failGrants = true;
+  await dropAndReconnect(page);
+  await expect(page.locator("#ledger-view")).toContainText("Could not load grants.", { timeout: 15_000 });
+  await page.waitForTimeout(900);
+  await expectGated(page);
+  apiState.failGrants = false;
+  server.sse.push(sseEvent("evt-e1-recover"));
+  await expectLive(page);
+  await expect(page.locator("#ledger-view")).toContainText("GRT-001");
+});
+
+test("E2 tasks list 500 in Phase 2 cannot earn Live; later successful render does", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openLiveBilling(page);
+  await page.goto(`${server.base}/#/tasks`);
+  await expect(page.locator("#tasks-view")).toContainText("TASK-101", { timeout: 15_000 });
+  apiState.failTasks = true;
+  await dropAndReconnect(page);
+  await expect(page.locator("#tasks-view")).toContainText("Could not load tasks.", { timeout: 15_000 });
+  await page.waitForTimeout(900);
+  await expectGated(page);
+  apiState.failTasks = false;
+  server.sse.push(sseEvent("evt-e2-recover"));
+  await expectLive(page);
+  await expect(page.locator("#tasks-view")).toContainText("TASK-101");
+});
+
+test("E-specs specs list 500 in Phase 2 cannot earn Live; later successful render does", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openLiveBilling(page);
+  await page.goto(`${server.base}/#/specs`);
+  await expect(page.locator("#specs-view")).toContainText("SPEC-001", { timeout: 15_000 });
+  apiState.failSpecs = true;
+  await dropAndReconnect(page);
+  await expect(page.locator("#load-error")).toContainText("Could not load specs.", { timeout: 15_000 });
+  await page.waitForTimeout(900);
+  await expectGated(page);
+  apiState.failSpecs = false;
+  server.sse.push(sseEvent("evt-es-recover"));
+  await expectLive(page);
+  await expect(page.locator("#specs-view")).toContainText("SPEC-001");
+});
+
+test("E-pulse doctor 500 in Phase 2 cannot earn Live; later successful render does", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openLiveBilling(page);
+  await page.goto(`${server.base}/#/pulse`);
+  await expect(page.locator("#pulse-view")).toContainText(/System health|Export report/, { timeout: 15_000 });
+  apiState.failDoctor = true;
+  await dropAndReconnect(page);
+  await page.waitForTimeout(1200);
+  await expectGated(page);
+  apiState.failDoctor = false;
+  server.sse.push(sseEvent("evt-ep-recover"));
+  await expectLive(page);
+});
+
+test("E3 ledger render aborted by a held user render must not note", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openLiveBilling(page);
+  await page.goto(`${server.base}/#/ledger`);
+  await expect(page.locator("#ledger-view")).toContainText("GRT-001", { timeout: 15_000 });
+  server.sse.setMode("down");
+  server.sse.drop();
+  await expect.poll(() => banner(page), { timeout: 15_000 }).toMatch(/^Offline/);
+  const projGate = { ...makeGate(), slug: "billing" };
+  apiState.projectGate = projGate;
+  server.sse.setMode("ok");
+  server.sse.drop();
+  await expect.poll(() => banner(page), { timeout: 15_000 }).toBe("Syncing");
+  await expect(page.locator("#ledger-view")).toContainText("GRT-001");
+  await page.waitForTimeout(300);
+  const grantsHold = makeGate();
+  apiState.grantsHolds.push(grantsHold);
+  projGate.resolve();
+  apiState.projectGate = null;
+  await grantsHold.entered;
+  const tasksHold = makeGate();
+  const retryHold = makeGate();
+  apiState.tasksHolds.push(tasksHold, retryHold);
+  await page.getByRole("link", { name: "Tasks", exact: true }).click();
+  await Promise.race([tasksHold.entered, page.waitForTimeout(4000)]);
+  // The aborted ledger Phase-2 loops into a retry render of the
+  // now-current Tasks route; hold that too so no legitimate note
+  // can occur while we assert gating.
+  await Promise.race([retryHold.entered, page.waitForTimeout(4000)]);
+  await page.waitForTimeout(500);
+  await expectGated(page);
+  retryHold.resolve();
+  tasksHold.resolve();
+  grantsHold.resolve();
+  await expectLive(page);
+  await expect(page.locator("#tasks-view")).toContainText("TASK-101", { timeout: 15_000 });
+});
+
+test("W1 exhausted retries: next buffered event schedules a gated refresh to Live without reload", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openLiveBilling(page);
+  apiState.failAttention = true;
+  await dropAndReconnect(page);
+  await expect(page.locator("#load-error")).toContainText("Could not load", { timeout: 15_000 });
+  await page.waitForTimeout(900);
+  await expectGated(page);
+  apiState.failAttention = false;
+  server.sse.push(sseEvent("evt-w1-kick"));
+  await expectLive(page);
+  await expect(page.getByRole("listitem").first()).toContainText("Checkout v1", { timeout: 15_000 });
+});
+
+test("success paths still earn Live on tasks, specs, ledger and pulse", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openLiveBilling(page);
+  for (const hash of ["#/tasks", "#/specs", "#/ledger", "#/pulse"] as const) {
+    await page.goto(`${server.base}/${hash}`);
+    await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible({ timeout: 15_000 });
+    await dropAndReconnect(page);
+    await expectLive(page);
+  }
 });

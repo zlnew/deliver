@@ -628,6 +628,14 @@ function ensureSync(): LiveSync {
         // state change). The counter lets refreshVisible tell
         // whether arrivals stale an in-flight gate render.
         bufferedEventSeq += 1;
+        // W1 handoff: if a previous refresh exhausted its bounded
+        // retries and parked in Syncing/authorized, this buffered
+        // event re-schedules one gated refresh (never loops:
+        // refreshVisible's own in-flight guard coalesces, and it
+        // cannot flip Live by itself). No-op while a refresh runs.
+        if (current.authorized && !state.refreshInFlight) {
+          void refreshVisible();
+        }
       }
       if (current !== undefined && current.status === "Live") {
         void refreshVisible();

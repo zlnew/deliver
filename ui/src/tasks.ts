@@ -279,6 +279,14 @@ export async function renderTasks(ctx: HostContext, taskKey: string | null, stat
   void refreshListAndChrome;
   masterHost.append(filtersHost, startBtn, reportHost, listHost);
   const initialRows = await refreshList(ctx, listHost, syncStart);
+  if (initialRows === null) {
+    // Failed/aborted list load: error text is already visible and
+    // this render must not note detail (C1: only successful
+    // renders earn Live).
+    renderReport(reportHost);
+    ctx.setStatus("");
+    return false;
+  }
   if (desktop && detailHost !== null) {
     if (taskKey !== null) detailSuppressed = false;
     const wanted = taskKey ?? (detailSuppressed ? null : (initialRows[0]?.taskKey ?? null));
@@ -316,7 +324,7 @@ async function refreshList(
   host: HTMLElement,
   syncStart?: () => void,
   onRows?: (rows: TaskRow[]) => void,
-): Promise<TaskRow[]> {
+): Promise<TaskRow[] | null> {
   // A list reload is a new selection intent: invalidate any
   // in-flight detail call now (not when its replacement starts).
   // Every fetch aborts the previous one, so a superseded detail
@@ -329,10 +337,10 @@ async function refreshList(
   try {
     rows = await loadTasks(ctx);
   } catch (error) {
-    if (guardUnauthorized(ctx, error)) return [];
+    if (guardUnauthorized(ctx, error)) return null;
     host.replaceChildren();
     host.append(h("p", "form-error", "Could not load tasks."));
-    return [];
+    return null;
   }
   if (keyedTaskList === null) {
     keyedTaskList = h("ul", "view-list", "");

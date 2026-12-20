@@ -1,14 +1,14 @@
 {
   "files": [
     {
-      "path": "assets/c993740d0e1f9242e5db49da982e7dd53151934597c56137fbb2f7724b432731.js",
-      "sha256": "c993740d0e1f9242e5db49da982e7dd53151934597c56137fbb2f7724b432731",
-      "size": 95655
-    },
-    {
       "path": "assets/d7750801d03dbb15c6053779c4231d2f5275df995879f42a415ca04ea8a65937.css",
       "sha256": "d7750801d03dbb15c6053779c4231d2f5275df995879f42a415ca04ea8a65937",
       "size": 19938
+    },
+    {
+      "path": "assets/ec209703946e5561e653f7296b7a18745e1fdc548dc149720448490f8a46525f.js",
+      "sha256": "ec209703946e5561e653f7296b7a18745e1fdc548dc149720448490f8a46525f",
+      "size": 95891
     },
     {
       "path": "icons/192.v2.png",
@@ -22,7 +22,7 @@
     },
     {
       "path": "index.html",
-      "sha256": "003b50cdcd1a15b9681a5e69df5d702b3d9ef0718e6019f4aca253ec124ee236",
+      "sha256": "6fc41e2dfe17885fcdc042686e5aaab9b4302bf1a3745db2d5e86f3eb2090d05",
       "size": 3778
     },
     {
@@ -32,13 +32,13 @@
     },
     {
       "path": "sw.js",
-      "sha256": "c076772cd05bd13023e0b9d7dec465c9cf76c9419e982e37efdb4086d25e9094",
+      "sha256": "7883ff8c485fdb67467307e44483ade66805834b41be8af9e67fc486bd2e4e9c",
       "size": 2052
     }
   ],
   "budgets": {
-    "shell_gzip_bytes": 34467,
+    "shell_gzip_bytes": 34546,
     "inline_critical_css_gzip_bytes": 0,
-    "precache_gzip_bytes": 37024
+    "precache_gzip_bytes": 37104
   }
 }

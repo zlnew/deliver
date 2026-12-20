@@ -81,9 +81,9 @@ function parseSpecSummary(value: unknown): SpecSummary | null {
   };
 }
 
-async function renderSpecList(ctx: HostContext, view: HTMLElement): Promise<void> {
+async function renderSpecList(ctx: HostContext, view: HTMLElement): Promise<boolean> {
   const base = projectBase(ctx);
-  if (base === null) return;
+  if (base === null) return false;
   const list = h("ul", "view-list", "");
   list.setAttribute("aria-label", "Specs");
   try {
@@ -103,19 +103,20 @@ async function renderSpecList(ctx: HostContext, view: HTMLElement): Promise<void
       list.append(li);
     }
   } catch (error) {
-    if (guardUnauthorized(ctx, error)) return;
+    if (guardUnauthorized(ctx, error)) return false;
     ctx.showLoadError("Could not load specs. Retry.");
-    return;
+    return false;
   }
   if (list.children.length === 0) {
     view.append(h("p", "empty-copy", "No specs in this project."));
   }
   view.append(list);
+  return true;
 }
 
-async function renderRefs(ctx: HostContext, view: HTMLElement): Promise<void> {
+async function renderRefs(ctx: HostContext, view: HTMLElement): Promise<boolean> {
   const base = projectBase(ctx);
-  if (base === null) return;
+  if (base === null) return false;
   const label = h("label", "field-label", "Search references");
   const input = h("input", "field-input", "");
   input.type = "search";
@@ -123,7 +124,7 @@ async function renderRefs(ctx: HostContext, view: HTMLElement): Promise<void> {
   label.append(input);
   const listHost = h("div", "", "");
   view.append(label, listHost);
-  const load = async (): Promise<void> => {
+  const load = async (): Promise<boolean> => {
     listHost.replaceChildren();
     try {
       const path = state.refQuery.trim() === ""
@@ -151,16 +152,18 @@ async function renderRefs(ctx: HostContext, view: HTMLElement): Promise<void> {
       }
       listHost.append(list);
       if (refs.length === 0) listHost.append(h("p", "empty-copy", "No references match."));
+      return true;
     } catch (error) {
-      if (guardUnauthorized(ctx, error)) return;
+      if (guardUnauthorized(ctx, error)) return false;
       listHost.append(h("p", "form-error", "Could not load references."));
+      return false;
     }
   };
   input.addEventListener("input", () => {
     state.refQuery = input.value;
     void load();
   });
-  await load();
+  return await load();
 }
 
 async function openRef(ctx: HostContext, base: string, refKey: string): Promise<void> {
@@ -230,9 +233,9 @@ function refsOf(req: Record<string, unknown>): string[] {
   return out;
 }
 
-async function renderSpecDetail(ctx: HostContext, view: HTMLElement, specKey: string, rev: number | null): Promise<void> {
+async function renderSpecDetail(ctx: HostContext, view: HTMLElement, specKey: string, rev: number | null): Promise<boolean> {
   const base = projectBase(ctx);
-  if (base === null) return;
+  if (base === null) return false;
   let data: Record<string, unknown> | null = null;
   let prev: Record<string, unknown> | null = null;
   try {
@@ -243,14 +246,18 @@ async function renderSpecDetail(ctx: HostContext, view: HTMLElement, specKey: st
     if (chosenRev !== null && chosenRev !== undefined && chosenRev > 1) {
       try {
         prev = dataOf(await apiGetBody(ctx, `${base}/specs/${encodeURIComponent(specKey)}?rev=${chosenRev - 1}`));
-      } catch {
+      } catch (error) {
+        // Superseded/aborted prev fetch: this render cannot note.
+        // A missing prev revision (non-abort HTTP error) keeps the
+        // prior behaviour (no lineage diff panel).
+        if (guardUnauthorized(ctx, error)) return false;
         prev = null;
       }
     }
   } catch (error) {
-    if (guardUnauthorized(ctx, error)) return;
+    if (guardUnauthorized(ctx, error)) return false;
     ctx.showLoadError("Could not load this spec. Retry.");
-    return;
+    return false;
   }
   const specState = asString(data["state"]) ?? asString(data["status"]) ?? "";
   const chosenRev = typeof data["rev"] === "number" ? data["rev"] : (rev ?? 0);
@@ -349,6 +356,7 @@ async function renderSpecDetail(ctx: HostContext, view: HTMLElement, specKey: st
   back.addEventListener("click", () => ctx.navigate("#/specs"));
   view.append(back);
   ctx.noteDetailRefreshed();
+  return true;
 }
 
 async function openDraftApproval(
@@ -405,15 +413,17 @@ export async function renderSpecs(ctx: HostContext, specKey: string | null, rev:
   ctx.clearLoadError();
   const rerender = (): void => { void renderSpecs(ctx, specKey, rev); };
   view.append(segmentBar(ctx, rerender));
+  let ok = false;
   if (specKey !== null) {
     state.segment = "specs";
-    await renderSpecDetail(ctx, view, specKey, rev);
+    ok = await renderSpecDetail(ctx, view, specKey, rev);
   } else if (state.segment === "refs") {
-    await renderRefs(ctx, view);
+    ok = await renderRefs(ctx, view);
   } else {
-    await renderSpecList(ctx, view);
+    ok = await renderSpecList(ctx, view);
   }
   ctx.setStatus("");
+  if (!ok) return false;
   ctx.noteDetailRefreshed();
   return true;
 }
