@@ -218,6 +218,7 @@ after any lockfile change.
 | sha2 | 0.11.3 | MIT OR Apache-2.0 |
 | sharded-slab | 0.1.7 | MIT |
 | shlex | 2.0.1 | MIT OR Apache-2.0 |
+| signal-hook-registry | 1.4.9 | MIT OR Apache-2.0 |
 | simd_cesu8 | 1.2.1 | Apache-2.0 OR MIT |
 | simdutf8 | 0.1.5 | MIT OR Apache-2.0 |
 | slab | 0.4.12 | MIT |
