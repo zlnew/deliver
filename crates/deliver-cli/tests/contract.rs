@@ -150,16 +150,22 @@ struct Served {
     child: Child,
     authority: String,
     stdout: std::sync::Arc<std::sync::Mutex<String>>,
-    stderr_so_far: String,
+    stderr: std::sync::Arc<std::sync::Mutex<String>>,
+    out_handle: Option<std::thread::JoinHandle<()>>,
+    err_handle: Option<std::thread::JoinHandle<()>>,
 }
 
 fn start_serve(args: &[&str], envs: &HashMap<String, String>) -> (Served, mpsc::Receiver<String>) {
     let owned: Vec<String> = args.iter().map(|s| s.to_string()).collect();
     let mut child = spawn(&owned, envs);
+    // Capture the ENTIRE stderr stream (not just the first line) so a
+    // secret echoed on any later line is detected after shutdown.
     let mut err_pipe = child.stderr.take().expect("stderr pipe");
+    let stderr = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    let stderr2 = stderr.clone();
     let (tx, rx) = mpsc::channel::<String>();
     let tx2 = tx.clone();
-    std::thread::spawn(move || {
+    let err_handle = std::thread::spawn(move || {
         let mut line = String::new();
         let mut buf = [0u8; 1];
         loop {
@@ -167,6 +173,10 @@ fn start_serve(args: &[&str], envs: &HashMap<String, String>) -> (Served, mpsc::
                 Ok(0) | Err(_) => break,
                 Ok(_) => {
                     if buf[0] == b'\n' {
+                        if let Ok(mut g) = stderr2.lock() {
+                            g.push_str(&line);
+                            g.push('\n');
+                        }
                         let _ = tx2.send(std::mem::take(&mut line));
                     } else {
                         line.push(buf[0] as char);
@@ -175,13 +185,16 @@ fn start_serve(args: &[&str], envs: &HashMap<String, String>) -> (Served, mpsc::
             }
         }
         if !line.is_empty() {
+            if let Ok(mut g) = stderr2.lock() {
+                g.push_str(&line);
+            }
             let _ = tx2.send(line);
         }
     });
     let mut out_pipe = child.stdout.take().expect("stdout pipe");
     let stdout = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
     let stdout2 = stdout.clone();
-    std::thread::spawn(move || {
+    let out_handle = std::thread::spawn(move || {
         let mut s = String::new();
         let _ = out_pipe.read_to_string(&mut s);
         if let Ok(mut g) = stdout2.lock() {
@@ -201,7 +214,9 @@ fn start_serve(args: &[&str], envs: &HashMap<String, String>) -> (Served, mpsc::
             child,
             authority,
             stdout,
-            stderr_so_far: first,
+            stderr,
+            out_handle: Some(out_handle),
+            err_handle: Some(err_handle),
         },
         rx,
     )
@@ -228,13 +243,22 @@ fn stop_serve(mut served: Served, sig: &str) {
         status.success(),
         "serve must exit cleanly on {sig}, got {status:?}"
     );
-    assert!(
-        !served.stderr_so_far.contains(TOKEN),
-        "token in serve stderr"
-    );
-    if let Ok(g) = served.stdout.lock() {
-        assert!(!g.contains(TOKEN), "token in serve stdout");
+    // Reader threads see EOF once the process exits; join them so the
+    // captured streams are complete before asserting on them.
+    if let Some(h) = served.err_handle.take() {
+        let _ = h.join();
     }
+    if let Some(h) = served.out_handle.take() {
+        let _ = h.join();
+    }
+    let stderr_all = served.stderr.lock().map(|g| g.clone()).unwrap_or_default();
+    let stdout_all = served.stdout.lock().map(|g| g.clone()).unwrap_or_default();
+    assert!(
+        stderr_all.trim_start().starts_with("listening on http://"),
+        "first stderr line must be the listening line: {stderr_all:?}"
+    );
+    assert!(!stderr_all.contains(TOKEN), "token in serve stderr");
+    assert!(!stdout_all.contains(TOKEN), "token in serve stdout");
 }
 
 #[test]
@@ -668,4 +692,109 @@ fn ac_dlv_015_serve_edges() {
     let out = run(&["--version"], &env(&[]));
     assert_eq!(out.code, 0, "version: {out:?}");
     assert!(!out.stdout.is_empty());
+}
+
+/// Differential oracle for `--no-webhooks` (W2): a fresh DB holds a
+/// project + webhook subscription to a closed https loopback port and a
+/// due PENDING outbox row (attempts=0, created through the supported
+/// store API: create_project → add_webhook fan-out → flush). The worker
+/// (default poll interval 1s, first pass at spawn) must claim the row
+/// (attempts=1) in the enabled run within 10s, and must not touch it in
+/// the disabled run after a wait far beyond one poll cycle.
+fn webhook_setup_db(path: &Path, url: &str) -> deliver_store::Store {
+    use deliver_core::types::ActorSource;
+    use deliver_store::{Audit, Store};
+    let audit = Audit {
+        actor: "test-operator",
+        source: ActorSource::Cli,
+        key: None,
+    };
+    let store = Store::open(path).expect("open webhook db");
+    store
+        .create_project(audit, "whproj", "Webhook Proj", None)
+        .expect("create project");
+    store
+        .add_webhook(audit, "whproj", url, &["*"], "env:DELIVER_TEST_HOOK_SECRET")
+        .expect("add webhook");
+    store
+        .flush_webhooks(audit, "whproj", false)
+        .expect("flush webhooks");
+    store
+}
+
+fn outbox_attempts(store: &deliver_store::Store) -> (usize, i64, bool) {
+    let resp = store
+        .list_outbox("whproj", None, 200, None)
+        .expect("list outbox");
+    let rows = resp["data"]["outbox"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let max_attempts = rows
+        .iter()
+        .filter_map(|r| r["attempts"].as_i64())
+        .max()
+        .unwrap_or(0);
+    let has_pending = rows.iter().any(|r| r["status"] == "PENDING");
+    (rows.len(), max_attempts, has_pending)
+}
+
+#[test]
+fn ac_dlv_015_no_webhooks_differential() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let url = format!("https://127.0.0.1:{}/hook", closed_port());
+    let hook_env = env(&[("DELIVER_TEST_HOOK_SECRET", "test-secret-0000")]);
+
+    // (a) enabled: the worker claims the due row (attempts >= 1).
+    let db_a = dir.path().join("enabled.db");
+    let store_a = webhook_setup_db(&db_a, &url);
+    let (count, attempts, pending) = outbox_attempts(&store_a);
+    assert!(count >= 1 && pending && attempts == 0, "setup rows ready");
+    let (served, _rx) = start_serve(
+        &[
+            "--db",
+            db_a.to_str().expect("utf8"),
+            "serve",
+            "--bind",
+            "127.0.0.1:0",
+        ],
+        &hook_env,
+    );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut attempts = 0;
+    while Instant::now() < deadline {
+        attempts = outbox_attempts(&store_a).1;
+        if attempts > 0 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(
+        attempts > 0,
+        "enabled worker must attempt delivery within 10s"
+    );
+    stop_serve(served, "-TERM");
+    drop(store_a);
+
+    // (b) --no-webhooks: the row is never claimed.
+    let db_b = dir.path().join("disabled.db");
+    let store_b = webhook_setup_db(&db_b, &url);
+    let (count, _, pending) = outbox_attempts(&store_b);
+    assert!(count >= 1 && pending, "setup rows ready (disabled)");
+    let (served, _rx) = start_serve(
+        &[
+            "--db",
+            db_b.to_str().expect("utf8"),
+            "serve",
+            "--bind",
+            "127.0.0.1:0",
+            "--no-webhooks",
+        ],
+        &hook_env,
+    );
+    std::thread::sleep(Duration::from_secs(5));
+    let (_, attempts, pending) = outbox_attempts(&store_b);
+    assert_eq!(attempts, 0, "--no-webhooks must not attempt delivery");
+    assert!(pending, "row must remain PENDING when worker disabled");
+    stop_serve(served, "-TERM");
 }
