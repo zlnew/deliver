@@ -39,7 +39,11 @@
 // Only same-origin routes are ever fetched: off-origin precache or
 // allowlist entries fail the run and are never requested. Set
 // CHECK_BUDGETS_NO_DIST_MANIFEST=1 to force fallback mode (no dist
-// manifest comparison), as the subprocess tests do.
+// manifest comparison), as the subprocess tests do. The switch is
+// honoured only for the exact value "1" ("0", "" or anything else
+// keeps the default cross-check). CHECK_BUDGETS_MANIFEST=<path>
+// overrides the manifest location (used by tests with fixtures);
+// the fallback switch wins when both are set.
 //
 // Asset contract, both directions:
 //  * Referenced set R = routes linked from `/` (stylesheet, script,
@@ -373,8 +377,18 @@ export function routesFromDistManifest(distManifest) {
   return routes;
 }
 
-function defaultDistManifestPath() {
+export function defaultDistManifestPath() {
   return fileURLToPath(new URL("../dist/manifest.json", import.meta.url));
+}
+
+// Resolve the CLI manifest override from the environment:
+// exactly "1" for CHECK_BUDGETS_NO_DIST_MANIFEST forces fallback
+// (null); otherwise a non-empty CHECK_BUDGETS_MANIFEST path wins;
+// otherwise undefined, meaning the default ui/dist/manifest.json.
+export function manifestPathFromEnv(env = process.env) {
+  if (env.CHECK_BUDGETS_NO_DIST_MANIFEST === "1") return null;
+  const path = env.CHECK_BUDGETS_MANIFEST;
+  return path ? path : undefined;
 }
 
 // options: { baseUrl, expectedRoutes?, distManifest?, manifestPath?,
@@ -688,7 +702,7 @@ async function main() {
   try {
     result = await checkBudgets({
       baseUrl: process.env.BASE_URL,
-      manifestPath: process.env.CHECK_BUDGETS_NO_DIST_MANIFEST ? null : undefined,
+      manifestPath: manifestPathFromEnv(process.env),
     });
   } catch (error) {
     if (error instanceof UsageError) {

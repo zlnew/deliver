@@ -6,7 +6,9 @@
 // their gzip-9 / raw sizes land exactly on, or one byte over, each limit.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -16,9 +18,12 @@ import {
   LIMITS,
   UsageError,
   checkBudgets,
+  defaultDistManifestPath,
   extractHtmlLinks,
   extractSwPrecache,
+  manifestPathFromEnv,
   parseBaseUrl,
+  routesFromDistManifest,
 } from "../scripts/check-budgets.mjs";
 
 const gz9 = (bytes) => gzipSync(bytes, { level: 9 }).length;
@@ -196,11 +201,15 @@ const SCRIPT = join(
 );
 
 // Async spawn so this process keeps serving fixtures while the CLI child runs.
+// Env entries with value undefined are deleted from the child environment.
 function runCli(env) {
   return new Promise((resolvePromise, reject) => {
-    const child = spawn(process.execPath, [SCRIPT], {
-      env: { ...process.env, ...env },
-    });
+    const childEnv = { ...process.env };
+    for (const [key, value] of Object.entries(env)) {
+      if (value === undefined) delete childEnv[key];
+      else childEnv[key] = value;
+    }
+    const child = spawn(process.execPath, [SCRIPT], { env: childEnv });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (chunk) => (stdout += chunk));
@@ -1035,6 +1044,179 @@ test("AC-DLV-025 prototype fixtures are never fetched nor counted (REQ-DLV-025)"
     assert.ok(!seen.paths.includes("/prototype/page.html"), seen.paths.join(","));
     assert.ok(!seen.paths.includes("/prototype/only-text.html"), seen.paths.join(","));
   });
+});
+
+// A synthetic dist manifest matching the default fixture routes
+// (manifest.json itself included: it is build metadata, never served).
+function writeFixtureManifest(extraFiles = []) {
+  const dir = mkdtempSync(join(tmpdir(), "deliver-budgets-"));
+  const files = [
+    "index.html",
+    "manifest.webmanifest",
+    "sw.js",
+    "assets/app.js",
+    "assets/app.css",
+    "icons/192.v2.png",
+    "icons/512.v2.png",
+    "manifest.json",
+    ...extraFiles,
+  ].map((path) => ({ path }));
+  const manifestPath = join(dir, "manifest.json");
+  writeFileSync(manifestPath, JSON.stringify({ files }));
+  return { dir, manifestPath };
+}
+
+function extraAssetBodies() {
+  const bodies = defaultBodies();
+  bodies.html = Buffer.from(
+    '<link rel="manifest" href="/manifest.webmanifest">' +
+      '<link rel="stylesheet" href="/assets/app.css">' +
+      '<link rel="stylesheet" href="/assets/extra.css">' +
+      '<script type="module" src="/assets/app.js"></script><main>shell</main>',
+    "utf8",
+  );
+  bodies.sw = Buffer.from(
+    'const PRECACHE = ["/", "/manifest.webmanifest", "/assets/app.js", "/assets/app.css", "/assets/extra.css", "/icons/192.v2.png", "/icons/512.v2.png"];\n',
+    "utf8",
+  );
+  const routes = makeRoutes(bodies);
+  routes.set("/assets/extra.css", {
+    body: Buffer.from("p{}"),
+    contentType: "text/css",
+  });
+  return routes;
+}
+
+test("AC-DLV-025 default manifestPath resolves to the repo ui/dist/manifest.json (REQ-DLV-025)", () => {
+  const path = defaultDistManifestPath();
+  assert.ok(
+    path.replaceAll("\\", "/").endsWith("ui/dist/manifest.json"),
+    path,
+  );
+  assert.ok(existsSync(path), `default dist manifest must exist: ${path}`);
+  const parsed = JSON.parse(readFileSync(path, "utf8"));
+  const routes = routesFromDistManifest(parsed);
+  assert.ok(routes.includes("/"), "index.html maps to /");
+  assert.ok(routes.includes("/sw.js"));
+  assert.ok(routes.some((r) => /\.js$/.test(r)), routes.join(","));
+  assert.ok(routes.some((r) => /\.css$/.test(r)), routes.join(","));
+  assert.ok(!routes.includes("/manifest.json"), "manifest.json is never served");
+  assert.equal(
+    routes.length,
+    parsed.files.filter((f) => f.path !== "manifest.json").length,
+  );
+});
+
+test("AC-DLV-025 CHECK_BUDGETS_NO_DIST_MANIFEST only exactly '1' enables fallback (REQ-DLV-025)", async () => {
+  assert.equal(manifestPathFromEnv({}), undefined, "unset keeps the default");
+  assert.equal(
+    manifestPathFromEnv({ CHECK_BUDGETS_NO_DIST_MANIFEST: "0" }),
+    undefined,
+  );
+  assert.equal(
+    manifestPathFromEnv({ CHECK_BUDGETS_NO_DIST_MANIFEST: "" }),
+    undefined,
+  );
+  assert.equal(
+    manifestPathFromEnv({ CHECK_BUDGETS_NO_DIST_MANIFEST: "true" }),
+    undefined,
+  );
+  assert.equal(
+    manifestPathFromEnv({ CHECK_BUDGETS_NO_DIST_MANIFEST: "1" }),
+    null,
+    "exactly '1' forces fallback",
+  );
+  assert.equal(
+    manifestPathFromEnv({ CHECK_BUDGETS_MANIFEST: "/some/manifest.json" }),
+    "/some/manifest.json",
+  );
+  assert.equal(
+    manifestPathFromEnv({
+      CHECK_BUDGETS_NO_DIST_MANIFEST: "1",
+      CHECK_BUDGETS_MANIFEST: "/some/manifest.json",
+    }),
+    null,
+    "explicit fallback wins over CHECK_BUDGETS_MANIFEST",
+  );
+  // Subprocess: "0" and "" must NOT disable the cross-check, so the
+  // extra-precached-asset fixture still fails against the manifest.
+  const { dir, manifestPath } = writeFixtureManifest();
+  try {
+    for (const value of ["0", ""]) {
+      await withServer(extraAssetBodies(), async (baseUrl) => {
+        const run = await runCli({
+          BASE_URL: baseUrl,
+          CHECK_BUDGETS_MANIFEST: manifestPath,
+          CHECK_BUDGETS_NO_DIST_MANIFEST: value,
+        });
+        assert.equal(run.status, 1, `value=${JSON.stringify(value)}: ${run.stdout}${run.stderr}`);
+        assert.match(run.stderr, /FAIL extra:\/assets\/extra\.css/);
+      });
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("AC-DLV-025 CLI default dist manifest: matching fixture exits 0 (REQ-DLV-025)", async () => {
+  const { dir, manifestPath } = writeFixtureManifest();
+  try {
+    await withServer(makeRoutes(defaultBodies()), async (baseUrl) => {
+      const run = await runCli({
+        BASE_URL: baseUrl,
+        CHECK_BUDGETS_MANIFEST: manifestPath,
+        CHECK_BUDGETS_NO_DIST_MANIFEST: undefined,
+      });
+      assert.equal(run.status, 0, run.stderr);
+      assert.equal(run.stderr, "");
+      assert.equal(run.stdout.trim().split("\n").length, 3, run.stdout);
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("AC-DLV-025 CLI default dist manifest: extra precached asset not in manifest exits 1, fallback passes (REQ-DLV-025)", async () => {
+  const { dir, manifestPath } = writeFixtureManifest();
+  try {
+    await withServer(extraAssetBodies(), async (baseUrl) => {
+      const run = await runCli({
+        BASE_URL: baseUrl,
+        CHECK_BUDGETS_MANIFEST: manifestPath,
+        CHECK_BUDGETS_NO_DIST_MANIFEST: undefined,
+      });
+      assert.equal(run.status, 1, run.stdout + run.stderr);
+      assert.match(run.stderr, /FAIL extra:\/assets\/extra\.css/);
+      // Same fixture under fallback mode passes: this is what separates
+      // the default manifest cross-check from fallback.
+      const fallback = await runCli({
+        BASE_URL: baseUrl,
+        CHECK_BUDGETS_MANIFEST: undefined,
+        CHECK_BUDGETS_NO_DIST_MANIFEST: "1",
+      });
+      assert.equal(fallback.status, 0, fallback.stderr);
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("AC-DLV-025 CLI default dist manifest: missing manifest route exits 1 (REQ-DLV-025)", async () => {
+  const { dir, manifestPath } = writeFixtureManifest(["assets/missing.js"]);
+  try {
+    await withServer(makeRoutes(defaultBodies()), async (baseUrl) => {
+      const run = await runCli({
+        BASE_URL: baseUrl,
+        CHECK_BUDGETS_MANIFEST: manifestPath,
+        CHECK_BUDGETS_NO_DIST_MANIFEST: undefined,
+      });
+      assert.equal(run.status, 1, run.stdout + run.stderr);
+      assert.match(run.stderr, /FAIL missing:\/assets\/missing\.js/);
+      assert.match(run.stderr, /FAIL missing-reference:\/assets\/missing\.js/);
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("AC-DLV-025 CLI refuses non-loopback BASE_URL with exit 2 (REQ-DLV-025)", () => {
