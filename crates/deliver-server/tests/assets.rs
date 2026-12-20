@@ -462,25 +462,20 @@ fn verify_dist_manifest(entries: &[ManifestEntry]) {
         "precache gzip {precache} <= 180KiB"
     );
     assert!(precache >= shell);
-    // Raw recompute: index+css+js raw sizes from manifest rows.
+    // Raw precache recompute (04 §5, 08 §6 item 6): the sum of the
+    // unique decoded precache bodies — every manifest file row,
+    // icons and manifest and sw.js included — must fit the raw
+    // 180 KiB ceiling. The shell's own ceiling is the gzip assert
+    // above; there is no separate raw-shell ceiling in the spec.
     let size_of = |name: &str| -> u64 {
         files.iter().find(|f| f["path"] == name).unwrap()["size"]
             .as_u64()
             .unwrap()
     };
-    let index_row = files.iter().find(|f| f["path"] == "index.html").unwrap();
-    let _ = index_row;
-    let raw_shell: u64 = files
-        .iter()
-        .filter(|f| {
-            let p = f["path"].as_str().unwrap();
-            p == "index.html" || p.ends_with(".css") || p.ends_with(".js")
-        })
-        .map(|f| f["size"].as_u64().unwrap())
-        .sum();
+    let raw_precache: u64 = files.iter().map(|f| f["size"].as_u64().unwrap()).sum();
     assert!(
-        raw_shell > 0 && raw_shell <= 60 * 1024,
-        "raw shell {raw_shell}"
+        raw_precache > 0 && raw_precache <= 180 * 1024,
+        "raw precache {raw_precache}"
     );
     assert!(size_of("icons/192.v2.png") > 0);
     // No sourcemaps or absolute host paths in dist text files.

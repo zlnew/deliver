@@ -568,7 +568,7 @@
         { "req": "REQ-DLV-024", "ac": "AC-DLV-024" }
       ],
       "proofs": [
-        { "kind": "DETERMINISTIC", "name": "decisions.spec.ts", "status": "planned" }
+        { "kind": "DETERMINISTIC", "name": "decisions.spec.ts", "status": "available" }
       ]
     },
     {

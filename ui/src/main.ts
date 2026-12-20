@@ -21,7 +21,30 @@ import {
   snapshotsAllowed,
   type SnapshotRecord,
 } from "./snapshots";
+import {
+  clearAttentionRows,
+  reasonLabel,
+  renderAttention,
+  resetAttention,
+} from "./attention";
+import { renderLedger, resetLedger } from "./ledger";
+import { renderPulse, resetPulse } from "./pulse";
+import {
+  dismissAllDialogs,
+  dismissDialogsForEvent,
+  newIdempotencyKey,
+  reconcileRegistered,
+  resendRegistered,
+  resetReviewState,
+  type AttentionSummary,
+  type HostContext,
+} from "./review";
+import { renderSpecs, resetSpecs } from "./specs";
+import { renderTasks, resetTasks } from "./tasks";
 type DestinationId = "attention" | "specs" | "tasks" | "ledger" | "pulse";
+
+// Five decision views (TASK-029) live in their own modules; this
+// shell owns routing, auth, snapshots and the sync bar.
 
 interface Destination {
   readonly id: DestinationId;
@@ -43,42 +66,6 @@ interface Project {
   readonly openAttention: number;
 }
 
-interface Reason {
-  readonly code: string;
-  readonly acKey: string | null;
-}
-
-interface AttentionRow {
-  readonly attentionKey: string;
-  readonly taskKey: string;
-  readonly title: string | null;
-  readonly status: string | null;
-  readonly reasons: readonly Reason[];
-}
-
-interface SlipDetail {
-  readonly attentionKey: string;
-  readonly taskKey: string;
-  readonly title: string | null;
-  readonly status: string | null;
-  readonly reasons: readonly Reason[];
-  readonly specKey: string | null;
-  readonly rev: number | null;
-  readonly artifactUri: string | null;
-  readonly artifactHash: string | null;
-}
-
-const REASON_LABELS: Readonly<Record<string, string>> = {
-  SPEC_DRIFT: "Spec changed",
-  GATE_FAILED: "Check failed",
-  LOW_RISK_REQUIRED: "High risk",
-  EVAL_BORDERLINE: "Borderline score",
-  HUMAN_CRITERION: "Needs sign-off",
-  AMBIGUITY_FLAGGED: "Needs clarification",
-  MISSING_EVIDENCE: "Missing check",
-  STALE_EVIDENCE: "Outdated check",
-};
-
 const state = {
   token: "",
   signedOut: true,
@@ -89,14 +76,54 @@ const state = {
   syncPrevStatus: "OfflineNoSnapshot" as SyncState["status"],
   refreshInFlight: false,
   refreshQueued: false,
-  lastAttentionItems: [] as AttentionRow[],
+  lastAttentionItems: [] as AttentionSummary[],
   projects: [] as Project[],
   projectSlug: null as string | null,
   destination: "attention" as DestinationId,
   slipKey: null as string | null,
+  detailKey: null as string | null,
   slipReturnHash: "#/attention",
   abort: null as AbortController | null,
 };
+
+const hostCtx: HostContext = {
+  slug: () => state.projectSlug,
+  token: () => state.token,
+  syncState: () => currentSyncState(),
+  dispatch: (event) => {
+    if (state.sync !== null) state.sync.dispatch(event);
+  },
+  generation: () => state.sync?.getState().generation ?? 0,
+  onUnauthorized: () => handleUnauthorized(),
+  nextSignal: () => nextAbort(),
+  setStatus: (text) => setStatus(text),
+  showLoadError: (text) => showLoadError(text),
+  clearLoadError: () => clearLoadError(),
+  refreshVisible: () => refreshVisible(),
+  noteDetailRefreshed: () => noteVisibleDetailRefreshed(),
+  navigate: (hash) => {
+    if (window.location.hash !== hash) {
+      window.location.hash = hash;
+    } else {
+      void renderRoute();
+    }
+  },
+  noteAttentionItems: (items, saveSnapshot) => {
+    state.lastAttentionItems = [...items];
+    if (saveSnapshot) void maybeSaveSnapshot();
+  },
+};
+
+function resetAllViews(): void {
+  resetReviewState();
+  resetAttention();
+  resetSpecs();
+  resetTasks();
+  resetLedger();
+  resetPulse();
+  el("view-body").replaceChildren();
+  el("view-body").hidden = true;
+}
 
 function el<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
@@ -154,43 +181,6 @@ async function apiGet(path: string, signal: AbortSignal): Promise<unknown> {
   return (await response.json()) as unknown;
 }
 
-function parseReasons(value: unknown): Reason[] {
-  if (!Array.isArray(value)) return [];
-  const reasons: Reason[] = [];
-  for (const entry of value) {
-    if (!isRecord(entry)) continue;
-    const code = asString(entry["code"]);
-    if (code === null) continue;
-    reasons.push({ code, acKey: asString(entry["ac_key"]) });
-  }
-  return reasons;
-}
-
-function parseAttentionRow(value: unknown): AttentionRow | null {
-  if (!isRecord(value)) return null;
-  const attentionKey = asString(value["attention_key"]);
-  const taskKey = asString(value["task_key"]);
-  if (attentionKey === null || taskKey === null) return null;
-  return {
-    attentionKey,
-    taskKey,
-    title: asString(value["title"]),
-    status: asString(value["status"]),
-    reasons: parseReasons(value["reasons"]),
-  };
-}
-
-function parseGenericRow(value: unknown, keys: readonly string[]): { title: string; meta: string } | null {
-  if (!isRecord(value)) return null;
-  const parts: string[] = [];
-  for (const key of keys) {
-    const text = asString(value[key]);
-    if (text !== null) parts.push(text);
-  }
-  if (parts.length === 0) return null;
-  return { title: parts[0] ?? "", meta: parts.slice(1).join(" · ") };
-}
-
 function setStatus(text: string): void {
   el("view-status").textContent = text;
 }
@@ -200,6 +190,10 @@ function showSignedOut(message: string | null): void {
   state.unauthenticated = false;
   state.token = "";
   state.lastAttentionItems = [];
+  dismissAllDialogs();
+  clearAttentionRows();
+  el("view-body").replaceChildren();
+  el("view-body").hidden = true;
   if (state.sync !== null) state.sync.stop();
   const bar = document.getElementById("sync-bar");
   if (bar !== null) bar.hidden = true;
@@ -274,6 +268,8 @@ function applySyncUI(syncState: SyncState): void {
       "Pending decision — not found on the server. Retry uses the original idempotency key.";
     reconcile.hidden = true;
     retryPending.hidden = false;
+    // The retry is a POST: only enabled from a writable Live state.
+    retryPending.disabled = !writable;
   } else {
     pendingStatus.hidden = false;
     pendingStatus.textContent = "Pending decision — sending…";
@@ -605,7 +601,13 @@ function ensureSync(): LiveSync {
     tokenProvider: () => state.token,
     onState: (next) => onSyncStateChanged(next),
     onConnected: () => onSyncConnected(),
-    onAppliedEvent: () => {
+    onAppliedEvent: (_eventId, entityKey) => {
+      // A relevant event stales any open confirmation (04 §4):
+      // dismiss it and reload instead of writing from stale proof.
+      const dismissed = dismissDialogsForEvent(entityKey);
+      if (dismissed > 0) {
+        setStatus("Record changed — confirmation dismissed. Review the latest details.");
+      }
       const current = state.sync?.getState();
       if (current !== undefined && current.status === "Live") {
         void refreshVisible();
@@ -746,18 +748,6 @@ async function startProjectSync(slug: string): Promise<void> {
   void refreshVisible();
 }
 
-function newIdempotencyKey(): string {
-  const cryptoObject = window.crypto;
-  if (typeof cryptoObject.randomUUID === "function") {
-    return cryptoObject.randomUUID();
-  }
-  const bytes = new Uint8Array(16);
-  cryptoObject.getRandomValues(bytes);
-  let out = "";
-  for (const byte of bytes) out += byte.toString(16).padStart(2, "0");
-  return out;
-}
-
 async function sendVerifyWithKey(key: string): Promise<void> {
   const sync = state.sync;
   const slug = state.projectSlug;
@@ -819,6 +809,9 @@ async function reconcilePending(): Promise<void> {
   if (sync === null || slug === null) return;
   const pending = sync.getState().pendingWrite;
   if (pending === null || pending.phase !== "uncertain") return;
+  // Registered decision writes reconcile against their own entity;
+  // the legacy verify path below is unchanged.
+  if (await reconcileRegistered(hostCtx, pending.key)) return;
   try {
     const signal = nextAbort();
     await apiGet(`/api/v1/projects/${encodeURIComponent(slug)}/grants`, signal);
@@ -844,6 +837,13 @@ async function retryPending(): Promise<void> {
   if (sync === null) return;
   const pending = sync.getState().pendingWrite;
   if (pending === null || pending.phase !== "retryable") return;
+  if (!canWrite(sync.getState())) {
+    setStatus("Offline — pending retry is disabled until sync is Live.");
+    return;
+  }
+  // Registered writes resend their original request with the
+  // original key; the legacy verify retry below is unchanged.
+  if (await resendRegistered(hostCtx, pending.key)) return;
   sync.dispatch({
     type: "writeRetry",
     generation: sync.getState().generation,
@@ -897,7 +897,7 @@ async function clearLocalData(): Promise<void> {
   const sync = state.sync;
   if (sync !== null && state.offlineCold) {
     sync.dispatch({ type: "unauthorized", generation: sync.getState().generation });
-    keyedRows.clear();
+    clearAttentionRows();
     el("rows").replaceChildren();
     el("empty-state").hidden = true;
   }
@@ -962,10 +962,6 @@ function updateSwitcherLabel(): void {
   slugSpan.textContent = state.projectSlug ?? "select project";
 }
 
-function setBusy(busy: boolean): void {
-  el("main").setAttribute("aria-busy", busy ? "true" : "false");
-  if (busy) setStatus("Loading…");
-}
 
 function clearLoadError(): void {
   el("load-error").hidden = true;
@@ -981,100 +977,6 @@ function showLoadError(text: string): void {
   setStatus(text);
 }
 
-function reasonLabel(row: AttentionRow): string {
-  const first = row.reasons[0];
-  const base = first ? (REASON_LABELS[first.code] ?? first.code) : "Needs review";
-  const extra = row.reasons.length > 1 ? ` +${row.reasons.length - 1}` : "";
-  return `${base}${extra}`;
-}
-
-const keyedRows = new Map<string, HTMLLIElement>();
-
-function renderAttentionRows(items: readonly AttentionRow[]): void {
-  const list = el("rows");
-  list.setAttribute("aria-label", "Attention queue");
-  const seen = new Set<string>();
-  for (const item of items) {
-    seen.add(item.attentionKey);
-    let li = keyedRows.get(item.attentionKey);
-    if (li === undefined) {
-      li = document.createElement("li");
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "attention-row";
-      button.dataset["attentionKey"] = item.attentionKey;
-      const title = document.createElement("span");
-      title.className = "row-title";
-      title.dataset["role"] = "title";
-      const reason = document.createElement("span");
-      reason.className = "row-reason";
-      reason.dataset["role"] = "reason";
-      const metaLine = document.createElement("span");
-      metaLine.className = "row-meta-line";
-      const keys = document.createElement("span");
-      keys.className = "row-keys mono";
-      keys.dataset["role"] = "keys";
-      const status = document.createElement("span");
-      status.className = "row-status";
-      status.dataset["role"] = "status";
-      const strip = document.createElement("span");
-      strip.className = "gate-strip";
-      strip.setAttribute("role", "img");
-      strip.setAttribute("aria-label", "Gate strip: not required");
-      for (let i = 0; i < 4; i += 1) {
-        strip.append(document.createElement("i"));
-      }
-      metaLine.append(keys, status, strip);
-      button.append(title, reason, metaLine);
-      button.addEventListener("click", () => {
-        openSlip(item.attentionKey);
-      });
-      li.append(button);
-      keyedRows.set(item.attentionKey, li);
-    }
-    const button = li.querySelector("button");
-    if (button !== null) {
-      button.dataset["attentionKey"] = item.attentionKey;
-      const title = button.querySelector('[data-role="title"]');
-      if (title !== null) title.textContent = item.title ?? item.taskKey;
-      const reason = button.querySelector('[data-role="reason"]');
-      if (reason !== null) reason.textContent = reasonLabel(item);
-      const keys = button.querySelector('[data-role="keys"]');
-      if (keys !== null) keys.textContent = `${item.attentionKey} · ${item.taskKey}`;
-      const status = button.querySelector('[data-role="status"]');
-      if (status !== null) status.textContent = item.status === "OPEN" ? "Needs review" : (item.status ?? "");
-    }
-    list.append(li);
-  }
-  for (const [key, li] of keyedRows) {
-    if (!seen.has(key)) {
-      li.remove();
-      keyedRows.delete(key);
-    }
-  }
-}
-
-function renderGenericRows(rows: { title: string; meta: string }[]): void {
-  keyedRows.clear();
-  const list = el("rows");
-  list.replaceChildren();
-  list.setAttribute("aria-label", `${destinationLabel(state.destination)} list`);
-  for (const row of rows) {
-    const li = document.createElement("li");
-    const wrap = document.createElement("div");
-    wrap.className = "generic-row";
-    const title = document.createElement("span");
-    title.className = "row-title";
-    title.textContent = row.title;
-    const meta = document.createElement("span");
-    meta.className = "row-keys mono";
-    meta.textContent = row.meta;
-    wrap.append(title, meta);
-    li.append(wrap);
-    list.append(li);
-  }
-}
-
 function destinationLabel(id: DestinationId): string {
   const found = DESTINATIONS.find((d) => d.id === id);
   return found ? found.label : "Attention";
@@ -1084,9 +986,7 @@ function updateNav(): void {
   const nav = el("destinations");
   for (const link of nav.querySelectorAll<HTMLAnchorElement>("a[data-destination]")) {
     const id = link.dataset["destination"];
-    if (id === state.destination && state.slipKey === null) {
-      link.setAttribute("aria-current", "page");
-    } else if (id === "attention" && state.slipKey !== null) {
+    if (id === state.destination) {
       link.setAttribute("aria-current", "page");
     } else {
       link.removeAttribute("aria-current");
@@ -1096,11 +996,6 @@ function updateNav(): void {
   document.title = `Deliver — ${destinationLabel(state.destination)}`;
 }
 
-function setEmpty(heading: string, copy: string): void {
-  el("empty-heading").textContent = heading;
-  el("empty-copy").textContent = copy;
-  el("empty-state").hidden = false;
-}
 
 function nextAbort(): AbortSignal {
   if (state.abort !== null) state.abort.abort();
@@ -1184,7 +1079,9 @@ async function switchProject(slug: string): Promise<void> {
   state.token = "";
   state.projectSlug = slug;
   state.slipKey = null;
-  keyedRows.clear();
+  state.detailKey = null;
+  resetAllViews();
+  clearAttentionRows();
   el("rows").replaceChildren();
   el("decision-slip").hidden = true;
   closeSwitcher(false);
@@ -1199,204 +1096,86 @@ async function switchProject(slug: string): Promise<void> {
   el("view-status").textContent = "";
 }
 
-function openSlip(attentionKey: string): void {
-  state.slipReturnHash = window.location.hash === "" ? "#/attention" : window.location.hash;
-  const target = `#/attention/${encodeURIComponent(attentionKey)}`;
-  if (window.location.hash === target) {
-    void renderRoute();
-  } else {
-    window.location.hash = target;
-  }
+interface RouteInfo {
+  readonly destination: DestinationId;
+  readonly slipKey: string | null;
+  readonly detailKey: string | null;
+  readonly rev: number | null;
+  readonly statePreset: string | null;
+  readonly segmentPreset: string | null;
+  readonly taskPreset: string | null;
 }
 
-async function loadSlip(attentionKey: string): Promise<boolean> {
-  const slug = state.projectSlug;
-  if (slug === null) return false;
-  setBusy(true);
-  try {
-    const signal = nextAbort();
-    const body = await apiGet(
-      `/api/v1/projects/${encodeURIComponent(slug)}/attention/${encodeURIComponent(attentionKey)}`,
-      signal,
-    );
-    const data = dataOf(body);
-    if (data === null) throw new HttpError(500);
-    const taskValue = data["task"];
-    const task = isRecord(taskValue) ? taskValue : null;
-    const detail: SlipDetail = {
-      attentionKey: asString(data["attention_key"]) ?? attentionKey,
-      taskKey: asString(task?.["task_key"]) ?? asString(data["task_key"]) ?? "",
-      title: asString(task?.["title"]) ?? asString(data["title"]),
-      status: asString(data["status"]),
-      reasons: parseReasons(data["reasons"]),
-      specKey: asString(task?.["spec_key"]),
-      rev: asNumber(task?.["rev"]),
-      artifactUri: asString(task?.["artifact_uri"]),
-      artifactHash: asString(task?.["artifact_hash"]),
-    };
-    el("rows").replaceChildren();
-    el("empty-state").hidden = true;
-    const slip = el("decision-slip");
-    slip.hidden = false;
-    el("slip-title").textContent = detail.title ?? detail.taskKey;
-    const firstReason = detail.reasons[0];
-    el("slip-reason").textContent = firstReason
-      ? (REASON_LABELS[firstReason.code] ?? firstReason.code)
-      : "";
-    const fields = el("slip-fields");
-    fields.replaceChildren();
-    const rows: readonly (readonly [string, string])[] = [
-      ["Attention key", detail.attentionKey],
-      ["Task key", detail.taskKey],
-      ["Spec", detail.specKey ?? "—"],
-      ["Revision", detail.rev !== null ? String(detail.rev) : "—"],
-      ["Status", detail.status ?? "—"],
-      ["Artifact URI", detail.artifactUri ?? "—"],
-      ["Artifact hash", detail.artifactHash ?? "—"],
-    ];
-    for (const [label, value] of rows) {
-      const dt = document.createElement("dt");
-      dt.textContent = label;
-      const dd = document.createElement("dd");
-      dd.className = "mono wrap-anywhere";
-      dd.textContent = value;
-      fields.append(dt, dd);
-    }
-    setStatus("");
-    noteVisibleDetailRefreshed();
-    return true;
-  } catch (error) {
-    if (error instanceof DOMException && error.name === "AbortError") return false;
-    if (error instanceof HttpError && error.status === 401) {
-      await handleUnauthorized();
-      return false;
-    }
-    showLoadError("Could not load this decision. Retry.");
-    return false;
-  } finally {
-    setBusy(false);
-  }
-}
-
-async function loadList(): Promise<boolean> {
-  const slug = state.projectSlug;
-  if (slug === null) return false;
-  clearLoadError();
-  el("decision-slip").hidden = true;
-  setBusy(true);
-  try {
-    const signal = nextAbort();
-    const base = `/api/v1/projects/${encodeURIComponent(slug)}`;
-    if (state.destination === "pulse") {
-      const body = await apiGet(base, signal);
-      const data = dataOf(body);
-      let openAttention = 0;
-      if (data !== null && isRecord(data["stats"])) {
-        const stats = data["stats"] as Record<string, unknown>;
-        openAttention = asNumber(stats["open_attention"]) ?? 0;
-      }
-      keyedRows.clear();
-      renderGenericRows([
-        {
-          title: `${slug}`,
-          meta: `Open attention ${openAttention}`,
-        },
-      ]);
-      setStatus("");
-      noteVisibleDetailRefreshed();
-      return true;
-    }
-    const path =
-      state.destination === "attention"
-        ? `${base}/attention?status=OPEN`
-        : state.destination === "specs"
-          ? `${base}/specs`
-          : state.destination === "tasks"
-            ? `${base}/tasks`
-            : `${base}/grants`;
-    const body = await apiGet(path, signal);
-    const data = dataOf(body);
-    const raw = data === null ? [] : firstArray(data);
-    if (state.destination === "attention") {
-      const items: AttentionRow[] = [];
-      for (const entry of raw) {
-        const parsed = parseAttentionRow(entry);
-        if (parsed !== null) items.push(parsed);
-      }
-      state.lastAttentionItems = items;
-      if (items.length === 0) {
-        keyedRows.clear();
-        el("rows").replaceChildren();
-        setEmpty("All caught up — nothing waiting", "No open attention for this project.");
-      } else {
-        el("empty-state").hidden = true;
-        renderAttentionRows(items);
-      }
-    } else {
-      el("empty-state").hidden = true;
-      const keys =
-        state.destination === "specs"
-          ? (["title", "spec_key", "state"] as const)
-          : state.destination === "tasks"
-            ? (["title", "task_key", "state"] as const)
-            : (["grant_key", "task_key", "mode"] as const);
-      const rows: { title: string; meta: string }[] = [];
-      for (const entry of raw) {
-        const parsed: { title: string; meta: string } | null = parseGenericRow(entry, keys);
-        if (parsed !== null) rows.push(parsed);
-      }
-      renderGenericRows(rows);
-    }
-    setStatus("");
-    noteVisibleDetailRefreshed();
-    if (state.destination === "attention") void maybeSaveSnapshot();
-    return true;
-  } catch (error) {
-    if (error instanceof DOMException && error.name === "AbortError") return false;
-    if (error instanceof HttpError && error.status === 401) {
-      await handleUnauthorized();
-      return false;
-    }
-    showLoadError("Could not load. Your last view is preserved above. Retry.");
-    return false;
-  } finally {
-    setBusy(false);
-  }
-}
-
-function parseHash(): { destination: DestinationId; slipKey: string | null } {
-  const raw = window.location.hash.replace(/^#\/?/, "");
+function parseHash(): RouteInfo {
+  const hash = window.location.hash;
+  const queryIndex = hash.indexOf("?");
+  const pathPart = queryIndex === -1 ? hash : hash.slice(0, queryIndex);
+  const query = new URLSearchParams(queryIndex === -1 ? "" : hash.slice(queryIndex + 1));
+  const raw = pathPart.replace(/^#\/?/, "");
   const parts = raw.split("/").filter((part) => part !== "");
   const first = parts[0] ?? "attention";
   const destination = DESTINATIONS.find((d) => d.id === first)?.id ?? "attention";
-  const slipPart = destination === "attention" ? parts[1] : undefined;
-  let slipKey: string | null = null;
-  if (slipPart !== undefined && slipPart !== "") {
+  const decode = (part: string | undefined): string | null => {
+    if (part === undefined || part === "") return null;
     try {
-      slipKey = decodeURIComponent(slipPart);
+      return decodeURIComponent(part);
     } catch {
-      slipKey = slipPart;
+      return part;
     }
-  }
-  return { destination, slipKey };
+  };
+  const second = decode(parts[1]);
+  const revRaw = query.get("rev");
+  const revNum = revRaw === null ? null : Number(revRaw);
+  return {
+    destination,
+    slipKey: destination === "attention" ? second : null,
+    detailKey: destination === "attention" ? null : second,
+    rev: revNum !== null && Number.isFinite(revNum) && revNum > 0 ? revNum : null,
+    statePreset: query.get("state"),
+    segmentPreset: query.get("seg"),
+    taskPreset: query.get("task"),
+  };
 }
 
 async function renderRoute(): Promise<boolean> {
   const route = parseHash();
   state.destination = route.destination;
   state.slipKey = route.slipKey;
+  state.detailKey = route.detailKey;
   updateNav();
   if (state.signedOut || state.projectSlug === null) {
     el("signed-out").hidden = state.offlineCold;
     el("decision-slip").hidden = true;
+    el("view-body").hidden = true;
     return false;
   }
   el("signed-out").hidden = true;
-  let ok: boolean;
-  if (state.slipKey !== null) {
-    ok = await loadSlip(state.slipKey);
-  } else {
-    ok = await loadList();
+  const viewBody = el("view-body");
+  let ok = false;
+  try {
+    if (route.destination === "attention") {
+      viewBody.hidden = true;
+      viewBody.replaceChildren();
+      el("rows").hidden = false;
+      ok = await renderAttention(hostCtx, route.slipKey);
+    } else {
+      el("rows").hidden = true;
+      el("decision-slip").hidden = true;
+      el("empty-state").hidden = true;
+      viewBody.hidden = false;
+      if (route.destination === "specs") {
+        ok = await renderSpecs(hostCtx, route.detailKey, route.rev);
+      } else if (route.destination === "tasks") {
+        ok = await renderTasks(hostCtx, route.detailKey, route.statePreset);
+      } else if (route.destination === "ledger") {
+        ok = await renderLedger(hostCtx, route.segmentPreset, route.taskPreset);
+      } else {
+        ok = await renderPulse(hostCtx);
+      }
+    }
+  } catch {
+    showLoadError("Could not load. Your last view is preserved above. Retry.");
+    ok = false;
   }
   updateNav();
   return ok;
@@ -1421,7 +1200,9 @@ async function showColdOffline(): Promise<void> {
       at: snapshot.syncedAt,
     });
     updateSwitcherLabel();
-    keyedRows.clear();
+    clearAttentionRows();
+    el("rows").hidden = false;
+    el("view-body").hidden = true;
     el("rows").replaceChildren();
     el("rows").setAttribute("aria-label", "Attention queue");
     el("empty-state").hidden = true;

@@ -448,6 +448,39 @@ test("AC-DLV-024 pending retry is refused after the 24h idempotency TTL (REQ-DLV
   assert.equal(state.pendingWrite?.attempts, 2);
 });
 
+test("AC-DLV-024 writeRetry is refused unless the sync state can write (REQ-DLV-024)", () => {
+  const retryable = apply(
+    liveBilling(),
+    { type: "writeStarted", generation: 1, key: "key-1", intent: "attention-resolve", at: AT },
+    { type: "writeUncertain", generation: 1, key: "key-1" },
+    { type: "writeReconciled", generation: 1, key: "key-1", found: false },
+  );
+  assert.equal(retryable.pendingWrite?.phase, "retryable");
+  assert.equal(retryable.status, "Live");
+
+  // Offline: the retry event must leave the state untouched — no
+  // inflight transition, no attempt consumed, write stays pending.
+  const offline = reduceSync(retryable, { type: "disconnected", generation: 1 });
+  assert.notEqual(offline.status, "Live");
+  const afterOfflineRetry = reduceSync(offline, { type: "writeRetry", generation: 1, key: "key-1", at: AT2 });
+  assert.equal(afterOfflineRetry.status, offline.status);
+  assert.equal(afterOfflineRetry.pendingWrite?.attempts, 1);
+  assert.equal(afterOfflineRetry.pendingWrite?.phase, "retryable");
+  assert.equal(afterOfflineRetry.pendingWrite?.key, "key-1");
+
+  // Syncing (reconnecting, gates not yet re-earned): also refused.
+  const syncing = reduceSync(retryable, { type: "connected", generation: 1 });
+  assert.equal(syncing.status, "Syncing");
+  const afterSyncingRetry = reduceSync(syncing, { type: "writeRetry", generation: 1, key: "key-1", at: AT2 });
+  assert.equal(afterSyncingRetry.pendingWrite?.attempts, 1);
+  assert.equal(afterSyncingRetry.pendingWrite?.phase, "retryable");
+
+  // Positive control: still Live -> the explicit retry proceeds.
+  const afterLiveRetry = reduceSync(retryable, { type: "writeRetry", generation: 1, key: "key-1", at: AT2 });
+  assert.equal(afterLiveRetry.pendingWrite?.attempts, 2);
+  assert.equal(afterLiveRetry.pendingWrite?.phase, "inflight");
+});
+
 test("AC-DLV-024 offline banners use the exact design strings (REQ-DLV-024)", () => {
   const noSnap = initialSyncState();
   assert.equal(bannerText(noSnap), "No offline copy saved yet");
