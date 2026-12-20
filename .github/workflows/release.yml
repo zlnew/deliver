@@ -35,6 +35,7 @@ jobs:
       facts: ${{ steps.check.outputs.facts }}
       base: ${{ steps.check.outputs.base }}
       run: ${{ steps.check.outputs.run }}
+      pin: ${{ steps.freeze.outputs.pin }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -65,6 +66,12 @@ jobs:
           rustup toolchain install 1.100.1 --profile minimal
           export COMPILER="$(rustc +1.100.1 -V | cut -d' ' -f2)"
           node trusted/ci/release.mjs preflight
+      - id: freeze
+        if: github.event_name == 'push'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ steps.check.outputs.run }}
+        run: node trusted/ci/release.mjs artifacts pin
 
   ui:
     if: github.event_name == 'workflow_dispatch' && inputs.dry_run
@@ -151,12 +158,6 @@ jobs:
   package:
     if: github.event_name == 'workflow_dispatch' && inputs.dry_run
     needs: [preflight, build]
-    outputs:
-      x86_64-unknown-linux-musl: ${{ steps.record.outputs['x86_64-unknown-linux-musl'] }}
-      aarch64-unknown-linux-musl: ${{ steps.record.outputs['aarch64-unknown-linux-musl'] }}
-      aarch64-apple-darwin: ${{ steps.record.outputs['aarch64-apple-darwin'] }}
-      x86_64-apple-darwin: ${{ steps.record.outputs['x86_64-apple-darwin'] }}
-      x86_64-pc-windows-msvc: ${{ steps.record.outputs['x86_64-pc-windows-msvc'] }}
     strategy:
       fail-fast: false
       matrix:
@@ -205,19 +206,12 @@ jobs:
           if [[ "$TARGET" == *darwin ]]; then otool -L "$exe" > linkage.txt; fi
           node trusted/ci/package.mjs "$exe" linkage.txt expected.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        id: native
         with:
-          name: native-${{ matrix.target }}
+          # upload-artifact v4 rejects duplicate names in a run. Never overwrite.
+          name: package-${{ matrix.target }}
           path: stage/
           if-no-files-found: error
           retention-days: 7
-      - id: record
-        shell: bash
-        env:
-          ARTIFACT_ID: ${{ steps.native.outputs.artifact-id }}
-        run: |
-          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
-          echo "$TARGET=$ARTIFACT_ID" >> "$GITHUB_OUTPUT"
 
   # Treat this runner as untrusted after execution. A malicious candidate
   # can forge its own behavioral result, not the package job's immutable
@@ -225,12 +219,6 @@ jobs:
   smoke:
     if: github.event_name == 'workflow_dispatch' && inputs.dry_run
     needs: [preflight, package]
-    outputs:
-      x86_64-unknown-linux-musl: ${{ matrix.target == 'x86_64-unknown-linux-musl' && steps.behavior.outputs['x86_64-unknown-linux-musl'] || '' }}
-      aarch64-unknown-linux-musl: ${{ matrix.target == 'aarch64-unknown-linux-musl' && steps.behavior.outputs['aarch64-unknown-linux-musl'] || '' }}
-      aarch64-apple-darwin: ${{ matrix.target == 'aarch64-apple-darwin' && steps.behavior.outputs['aarch64-apple-darwin'] || '' }}
-      x86_64-apple-darwin: ${{ matrix.target == 'x86_64-apple-darwin' && steps.behavior.outputs['x86_64-apple-darwin'] || '' }}
-      x86_64-pc-windows-msvc: ${{ matrix.target == 'x86_64-pc-windows-msvc' && steps.behavior.outputs['x86_64-pc-windows-msvc'] || '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -260,18 +248,20 @@ jobs:
         with:
           node-version: 24.21.0
       - run: node trusted/ci/release.mjs inputs
-        env:
-          PACKAGE_IDS: ${{ toJSON(needs.package.outputs) }}
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          artifact-ids: ${{ needs.package.outputs[matrix.target] }}
-          merge-multiple: true
+          name: package-${{ matrix.target }}
           path: native
-      - id: behavior
-        shell: bash
+      - shell: bash
         run: |
           exe="native/deliver-$TAG-$TARGET"
-          node trusted/ci/smoke.mjs "$exe" "$TAG" expected.json --verify-digest "native/$TARGET.json"
+          node trusted/ci/smoke.mjs "$exe" "$TAG" expected.json --verify-digest "native/$TARGET.json" > smoke.log
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: smoke-${{ matrix.target }}
+          path: smoke.log
+          if-no-files-found: error
+          retention-days: 7
 
   release-ready:
     needs: [preflight, ui, build, package, smoke]
@@ -292,18 +282,21 @@ jobs:
           node-version: 24.21.0
       - env:
           FACTS: ${{ needs.preflight.outputs.facts }}
-          PACKAGE_IDS: ${{ toJSON(needs.package.outputs) }}
         run: node trusted/ci/release.mjs inputs
+      - id: inventory
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ needs.preflight.outputs.run }}
+        run: node trusted/ci/release.mjs artifacts stage
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           run-id: ${{ needs.preflight.outputs.run }}
           github-token: ${{ github.token }}
-          artifact-ids: ${{ join(needs.package.outputs.*, ',') }}
-          merge-multiple: true
-          path: bundle
+          artifact-ids: ${{ steps.inventory.outputs.ids }}
+          merge-multiple: false
+          path: incoming
       - id: seal
         env:
-          SMOKE_PROOFS: ${{ toJSON(needs.smoke.outputs) }}
           RELEASE_APPROVAL: ${{ vars.RELEASE_APPROVAL }}
           FACTS: ${{ needs.preflight.outputs.facts }}
         run: node trusted/ci/release.mjs seal
@@ -342,11 +335,18 @@ jobs:
       - env:
           FACTS: ${{ needs.preflight.outputs.facts }}
         run: node trusted/ci/release.mjs inputs
+      - id: inventory
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ needs.preflight.outputs.run }}
+          ARTIFACT_PIN: ${{ needs.preflight.outputs.pin }}
+        run: node trusted/ci/release.mjs artifacts sealed
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           run-id: ${{ needs.preflight.outputs.run }}
           github-token: ${{ github.token }}
-          name: sealed-${{ needs.preflight.outputs.run }}
+          artifact-ids: ${{ steps.inventory.outputs.ids }}
+          merge-multiple: true
           path: bundle
       - shell: bash
         env:

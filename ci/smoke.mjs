@@ -2,7 +2,7 @@
 import {execFileSync,spawn} from 'node:child_process';
 import {randomBytes} from 'node:crypto';
 import {once} from 'node:events';
-import {appendFileSync,mkdtempSync,readFileSync,rmSync,copyFileSync,chmodSync,writeFileSync} from 'node:fs';
+import {mkdtempSync,readFileSync,rmSync,copyFileSync,chmodSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -108,9 +108,6 @@ async function smoke(dir) {
   const proof = budgets.trimEnd()+'\nverified grant and crash recovery\nembedded '+digest(manifest)+
     '\nbinary '+original+'\n';
   process.stdout.write(proof);
-  // The only handoff from the execution runner is this untrusted data.
-  if (inputs && process.env.GITHUB_OUTPUT)
-    appendFileSync(process.env.GITHUB_OUTPUT,target+'='+Buffer.from(proof).toString('base64')+'\n');
 }
 
 const dir = mkdtempSync(join(tmpdir(),'deliver-smoke-'));

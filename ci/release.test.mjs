@@ -7,6 +7,7 @@ import {mkdirSync,mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:f
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {decide, plan, verifyAssets} from './release.mjs';
+import * as release from './release.mjs';
 import {targets, binaryName, sums, digest, elf, mac, windows, scan, linkage} from './package.mjs';
 
 const beta = 'v0.1.0-beta.1';
@@ -211,26 +212,31 @@ test('AC-DLV-015 synthetic seal, approved run validation, relay and draft compar
       assert.equal(result.status,expected === 'allow' ? 0 : 1);
       if (reason) assert.match(JSON.parse(result.stdout).reasons.join(),reason);
     };
-    mkdirSync(join(dir,'bundle'));
+    mkdirSync(join(dir,'incoming'));
     put('expected.json',JSON.stringify(expected));
     facts.context.time = Date.now()-1000;
     const run_started_at = new Date(facts.context.time).toISOString();
-    const proofs = {};
-    for (const file of manifest.files) {
+    for (const [i,file] of manifest.files.entries()) {
       file.evidence.time = facts.context.time;
       const {proof,evidence,...metadata} = file;
-      put('bundle/'+file.target+'.json',JSON.stringify(metadata));
-      proofs[file.target] = Buffer.from(proof).toString('base64');
+      const folder = 'incoming/package-'+file.target;
+      mkdirSync(join(dir,folder));
+      mkdirSync(join(dir,'incoming/smoke-'+file.target));
+      put(folder+'/'+file.target+'.json',JSON.stringify(metadata));
+      put(folder+'/'+file.name,artifacts[i].bytes);
+      put('incoming/smoke-'+file.target+'/smoke.log',proof);
     }
-    env.SMOKE_PROOFS = JSON.stringify(proofs);
-    for (const {name,bytes} of artifacts) put('bundle/'+name,bytes);
     const promotion = {...facts};
     const record = {...approval,manifestSha256:digest(JSON.stringify(manifest))};
     Object.assign(facts,{event:'workflow_dispatch',created:false,tagSha:null,ref:'refs/heads/main',dryRun:true});
     Object.assign(approval,{kind:'stage',manifestSha256:null,runId:null,notesSha256:null});
-    env.SMOKE_PROOFS = JSON.stringify({...proofs,[targets[0]]:proofs[targets[1]]});
+    const proofPath = 'incoming/smoke-'+targets[0]+'/smoke.log';
+    put(proofPath,manifest.files[1].proof);
     run('seal','blocked',/smoke digest/);
-    env.SMOKE_PROOFS = JSON.stringify(proofs);
+    put(proofPath,manifest.files[0].proof);
+    put('incoming/smoke-'+targets[0]+'/extra','unexpected');
+    run('seal','blocked',/unexpected/);
+    rmSync(join(dir,'incoming/smoke-'+targets[0]+'/extra'));
     run('seal');
     assert.equal(readFileSync(join(dir,'bundle/manifest.json'),'utf8'),JSON.stringify(manifest));
     Object.assign(facts,promotion);
@@ -398,11 +404,77 @@ test('AC-DLV-015 promotion rejects a proof for other bytes', () => {
   forged(0,(_,f,d) => f.proof = d.manifest.files[1].proof,/smoke digest/);
 });
 
+// Synthetic REST inventory; no Actions run, credentials or network.
+const request = {kind:'stage',runId:'123',now:1800000000000};
+const names = targets.flatMap(t => ['package-'+t,'smoke-'+t]);
+function listing(keys = names) {
+  const artifacts = keys.map((name,i) => ({name,id:101+i,expired:false,
+    expires_at:new Date(request.now+60000).toISOString(),workflow_run:{id:123},
+    digest:'sha256:'+digest(name)}));
+  return {total_count:artifacts.length,artifacts};
+}
+test('AC-DLV-015 inventory selects exactly one listed ID per target, independent of order', () => {
+  const data = listing([...names,'raw-other']);
+  data.artifacts.reverse();
+  const found = release.selectArtifacts(data,request);
+  assert.deepEqual(found.map(a => a.name),names);
+  assert.deepEqual(found.map(a => a.id),names.map((_,i) => 101+i));
+  assert.throws(() => release.selectArtifacts({...data,total_count:101},request),/incomplete/);
+});
+test('AC-DLV-015 missing or wrongly named artifact blocks', () => {
+  for (const keys of [names.slice(1),[...names.slice(1),'package-other'],[...names,'smoke-unapproved']])
+    assert.throws(() => release.selectArtifacts(listing(keys),request),/artifact set/);
+});
+test('AC-DLV-015 duplicate artifact name or ID blocks', () => {
+  assert.throws(() => release.selectArtifacts(listing([...names,names[0]]),request),/artifact set/);
+  const data = listing();
+  data.artifacts[1].id = data.artifacts[0].id;
+  assert.throws(() => release.selectArtifacts(data,request),/duplicate artifact ID/);
+});
+test('AC-DLV-015 expired, non-numeric, unbound or malformed listed artifacts block', () => {
+  for (const bad of [{expired:true},{expired:null},{expires_at:new Date(request.now).toISOString()},
+    {expires_at:'invalid'},{id:0},{id:'101'},{id:'bad'},{id:1.5},{id:2**54},
+    {workflow_run:{id:999}},{digest:null}]) {
+    const data = listing();
+    Object.assign(data.artifacts[2],bad);
+    assert.throws(() => release.selectArtifacts(data,request),/invalid or expired artifact/);
+  }
+});
+test('AC-DLV-027 IDs come only from run-scoped REST inventory; no caller override', async () => {
+  const env = {GITHUB_REPOSITORY:'synthetic/repo',GITHUB_RUN_ID:'123',RUN_ID:'123',
+    GITHUB_TOKEN:'synthetic',ARTIFACT_IDS:'999'};
+  const mock = async (url,options) => {
+    assert.equal(url,'https://api.github.com/repos/synthetic/repo/actions/runs/123/artifacts?per_page=100');
+    assert.equal(options.redirect,'error');
+    return {ok:true,json:async () => listing()};
+  };
+  const result = await release.resolveArtifacts('stage',env,mock,request.now);
+  assert.equal(result.ids,'101,102,103,104,105,106,107,108,109,110');
+  assert.throws(() => release.selectArtifacts(listing(),{...request,ids:'999'}),/fields/);
+  await assert.rejects(release.resolveArtifacts('stage',{...env,RUN_ID:'124'},mock,request.now),/run/);
+  await assert.rejects(release.resolveArtifacts('stage',env,async () => ({ok:false}),request.now),/inventory/);
+});
+test('AC-DLV-015 sealed artifact pin rejects substituted ID or archive digest', async () => {
+  const data = listing(['sealed-123']);
+  const env = {GITHUB_REPOSITORY:'synthetic/repo',GITHUB_RUN_ID:'456',RUN_ID:'123',GITHUB_TOKEN:'synthetic'};
+  const lookup = kind => release.resolveArtifacts(kind,env,async () => ({ok:true,json:async () => data}),request.now);
+  const {ids,pin} = await lookup('pin');
+  assert.equal(ids,'101');
+  env.ARTIFACT_PIN = pin;
+  assert.equal((await lookup('sealed')).ids,ids);
+  data.artifacts[0].id = 102;
+  await assert.rejects(lookup('sealed'),/substitution/);
+  data.artifacts[0].id = 101;
+  data.artifacts[0].digest = 'sha256:'+digest('replaced');
+  await assert.rejects(lookup('sealed'),/substitution/);
+});
+
 function workflowPolicy(source) {
   assert.match(source,/^on:\n  workflow_dispatch:\n/m);
   assert.match(source,/^  push:\n    tags: \['v\*-beta\.\*', 'v\*'\]$/m);
   assert.doesNotMatch(source,/pull_request|workflow_run|secrets\.|continue-on-error|id-token|latest successful/);
-  assert.match(source,/^permissions:\n  contents: read\n/m);
+  assert.match(source,/^permissions:\n  contents: read\n\nconcurrency:/m);
+  assert.doesNotMatch(source,/needs\.(build|package|smoke)\.outputs|needs\[['"](?:build|package|smoke)['"]\]/);
   assert.match(source,/cancel-in-progress: false/);
   for (const step of source.split(/uses: /).slice(1)) {
     assert.match(step,/^actions\/(checkout|setup-node|upload-artifact|download-artifact)@[a-f0-9]{40} # v\d+\.\d+\.\d+\n/);
@@ -429,12 +501,21 @@ function workflowPolicy(source) {
   assert.match(jobs.smoke,/node trusted\/ci\/smoke.mjs "\$exe" "\$TAG" expected.json --verify-digest "native\/\$TARGET.json"/);
   assert.match(jobs.package,/node trusted\/ci\/package.mjs /);
   assert.doesNotMatch(jobs.package,/smoke\.mjs|chmod|(?:^|\n)\s*(?:- run: )?(?:["']?\$exe|\.?\/?raw\/deliver|\.?\/?stage\/deliver)/);
-  assert.doesNotMatch(jobs.smoke,/upload-artifact|overwrite:|actions: write|package\.mjs|github\.token|native-\$/);
-  for (const job of [jobs.smoke,jobs['release-ready']])
-    assert.match(job,/PACKAGE_IDS: \$\{\{ toJSON\(needs.package.outputs\) \}\}[\s\S]*artifact-ids:/);
-  assert.match(jobs.smoke,/artifact-ids: \$\{\{ needs.package.outputs\[matrix.target\] \}\}/);
-  assert.match(jobs['release-ready'],/artifact-ids: \$\{\{ join\(needs.package.outputs.\*, ','\) \}\}/);
-  assert.match(jobs['release-ready'],/SMOKE_PROOFS: \$\{\{ toJSON\(needs.smoke.outputs\) \}\}/);
+  assert.doesNotMatch(jobs.smoke,/overwrite:|actions: write|package\.mjs|github\.token|native-\$/);
+  for (const job of [jobs.build,jobs.package,jobs.smoke])
+    assert.doesNotMatch(job,/^    outputs:|actions: read/m);
+  assert.match(jobs.package,/name: package-\$\{\{ matrix.target \}\}\n +path: stage\//);
+  assert.match(jobs.smoke,/name: package-\$\{\{ matrix.target \}\}\n +path: native/);
+  assert.equal(jobs.smoke.match(/upload-artifact@/g)?.length,1);
+  assert.match(jobs.smoke,/upload-artifact@.*\n +with:\n +name: smoke-\$\{\{ matrix.target \}\}\n +path: smoke.log\n/);
+  assert.match(jobs['release-ready'],/artifact-ids: \$\{\{ steps.inventory.outputs.ids \}\}\n +merge-multiple: false\n +path: incoming/);
+  assert.match(jobs.validate,/ARTIFACT_PIN: \$\{\{ needs.preflight.outputs.pin \}\}/);
+  assert.match(jobs.validate,/artifact-ids: \$\{\{ steps.inventory.outputs.ids \}\}/);
+  for (const [name,job] of Object.entries(jobs)) {
+    const kind = {preflight:'pin','release-ready':'stage',validate:'sealed'}[name];
+    assert.equal(job.includes('actions: read'),Boolean(kind),name);
+    if (kind) assert.ok(job.includes('node trusted/ci/release.mjs artifacts '+kind+'\n'));
+  }
   for (const job of [jobs.build,jobs.package,jobs.smoke,jobs.validate,jobs.publish]) {
     assert.doesNotMatch(job,/\bnode (?!trusted\/)(?:\S*\/)?ci\/|ui\/dist\/manifest\.json/);
   }
@@ -462,6 +543,13 @@ test('REQ-DLV-015/027 protected workflow and broken copies', () => {
     ['node trusted/ci/package.mjs','"$exe" --version\n          node trusted/ci/package.mjs'],
     [' --verify-digest "native/$TARGET.json"',''],
     ['  smoke:\n','  smoke:\n    permissions:\n      actions: write\n'],
+    ['  contents: read\n\nconcurrency:', '  contents: read\n  actions: read\n\nconcurrency:'],
+    ['steps.inventory.outputs.ids','needs.package.outputs.ids'],
+    ['steps.inventory.outputs.ids','needs.smoke.outputs.ids'],
+    ['name: smoke-${{ matrix.target }}','name: package-${{ matrix.target }}'],
+    ['path: smoke.log','path: native/'],
+    ['artifact-ids: ${{ steps.inventory.outputs.ids }}','name: smoke-*'],
+    ['merge-multiple: false','merge-multiple: true'],
     ['needs: [preflight, ui, build, package, smoke]','needs: [preflight, ui, build, package]'],
     ['node trusted/ci/package.mjs','node ci/package.mjs'],['node trusted/ci/smoke.mjs','node ci/smoke.mjs'],
     ['node trusted/ci/release.mjs plan','node ci/release.mjs plan'],

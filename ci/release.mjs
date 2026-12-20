@@ -1,7 +1,7 @@
 // TASK-038. Inputs are observations, not executable candidate code. Authority
 // is a separate owner-controlled record, never a file in the download.
 import {execFileSync} from 'node:child_process';
-import {readFileSync,readdirSync,writeFileSync,appendFileSync} from 'node:fs';
+import {readFileSync,readdirSync,writeFileSync,appendFileSync,mkdirSync,lstatSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {binaryName,check,digest,inspect,uiBlobs,checkSmoke,sums,targets,validateTag} from './package.mjs';
 
@@ -109,6 +109,50 @@ export function verifyAssets(assets,manifest) {
       a.digest === 'sha256:'+f.digest && a.state === 'uploaded')),'incomplete or changed draft assets');
 }
 
+const stageNames = targets.flatMap(t => ['package-'+t,'smoke-'+t]);
+
+// Accept the complete run inventory, not a caller-supplied ID map. Ignore
+// unrelated artifacts (e.g. raw builds) but never aliases or extra targets.
+export function selectArtifacts(listing,request) {
+  fields(request,'kind runId now');
+  const {kind,runId,now} = request;
+  check(['stage','sealed'].includes(kind) && id(runId) && Number.isSafeInteger(now),'invalid artifact scope');
+  const {total_count,artifacts} = listing;
+  check(Array.isArray(artifacts) && total_count === artifacts.length,'incomplete artifact inventory');
+  const stage = kind === 'stage';
+  const names = stage ? stageNames : ['sealed-'+runId];
+  const relevant = artifacts.filter(a => (stage ? /^(package|smoke)-/ : /^sealed-/).test(a.name));
+  check(exact(relevant.map(a => a.name),names),'unexpected artifact set');
+  return names.map(name => {
+    const row = relevant.find(a => a.name === name);
+    check(Number.isSafeInteger(row.id) && row.id > 0 && row.expired === false &&
+      typeof row.expires_at === 'string' && Date.parse(row.expires_at) > now &&
+      typeof row.digest === 'string' && /^sha256:[a-f0-9]{64}$/.test(row.digest) &&
+      (row.workflow_run === undefined || String(row.workflow_run?.id) === runId),
+      'invalid or expired artifact');
+    check(artifacts.filter(a => a.id === row.id).length === 1,'duplicate artifact ID');
+    return {name,id:row.id,digest:row.digest};
+  });
+}
+
+// Only the trusted read-only adapter contacts GitHub. The repository and
+// run are from Actions/preflight. Never follow a URL supplied by an artifact.
+// One page covers this fixed matrix; a truncated inventory fails closed.
+export async function resolveArtifacts(mode,env,fetcher,now) {
+  const {GITHUB_REPOSITORY:repo,RUN_ID:runId,GITHUB_TOKEN:token} = env;
+  check(['stage','pin','sealed'].includes(mode) && id(runId) &&
+    (mode !== 'stage' || runId === env.GITHUB_RUN_ID),'invalid artifact run');
+  check(typeof repo === 'string' && /^[\w.-]+\/[\w.-]+$/.test(repo) && token,'missing artifact authority');
+  const url = 'https://api.github.com/repos/'+repo+'/actions/runs/'+runId+'/artifacts?per_page=100';
+  const response = await fetcher(url,{redirect:'error',signal:AbortSignal.timeout(30000),
+    headers:{Authorization:'Bearer '+token,Accept:'application/vnd.github+json'}});
+  check(response.ok,'artifact inventory unavailable');
+  const selected = selectArtifacts(await response.json(),{kind:mode === 'stage' ? 'stage' : 'sealed',runId,now});
+  const pin = digest(JSON.stringify(selected));
+  if (mode === 'sealed') check(pin === env.ARTIFACT_PIN,'sealed artifact substitution');
+  return {ids:selected.map(row => row.id).join(','),pin};
+}
+
 // Actions adapter. Git reads only objects already present in the protected
 // checkout. The workflow fetches API observations with read-only permissions.
 const json = path => JSON.parse(readFileSync(path,'utf8'));
@@ -123,13 +167,6 @@ function dist(sha,path) {
 // No script or symlink from the candidate checkout is evaluated. Git blobs
 // stay binary and never become command names, filesystem paths or shell text.
 function inputs() {
-  // Empty selectors can mean "download everything". Fail before download.
-  if (process.env.PACKAGE_IDS !== undefined) {
-    const ids = JSON.parse(process.env.PACKAGE_IDS);
-    fields(ids,targets.join(' '));
-    check(Object.values(ids).every(id) && new Set(Object.values(ids)).size === targets.length,
-      'missing or duplicate package artifact ID');
-  }
   const {sha,context} = JSON.parse(process.env.FACTS);
   const index = dist(sha,'manifest.json');
   const expected = [index,...JSON.parse(index).files.map(f => dist(sha,f.path))].map(b => b.toString('base64'));
@@ -174,21 +211,28 @@ function bundle(d,a,stage) {
   const dir = 'bundle/';
   const runId = stage ? process.env.GITHUB_RUN_ID : a.runId;
   const names = targets.map(t => binaryName(d.tag,t));
-  const expected = [...names,...targets.map(t => t+'.json')];
-  if (!stage) expected.push('manifest.json','SHA256SUMS.txt',...targets.map(t => t+'.log'));
-  // Only the package job supplies files. Never merge a directory from
-  // the execution runner into this download or into the trusted checkout.
-  const proofs = stage && JSON.parse(process.env.SMOKE_PROOFS);
-  if (stage) fields(proofs,targets.join(' '));
-  check(exact(readdirSync(dir),expected),'unexpected target files');
-  const files = targets.map(t => {
-    const file = json(dir+t+'.json');
+  if (stage) {
+    check(exact(readdirSync('incoming'),stageNames),'unexpected downloaded artifact set');
+  } else {
+    const expected = [...names,...targets.flatMap(t => [t+'.json',t+'.log']),'manifest.json','SHA256SUMS.txt'];
+    check(exact(readdirSync(dir),expected),'unexpected target files');
+  }
+  // Keep each ID in its own directory. Never merge files from an execution
+  // runner into package inputs, the trusted checkout or the sealed output.
+  const packageDir = t => stage ? 'incoming/package-'+t+'/' : dir;
+  const files = targets.map((t,i) => {
+    const source = packageDir(t);
+    if (stage) check(exact(readdirSync(source),[t+'.json',names[i]]),'unexpected package files');
+    const file = json(source+t+'.json');
     check(file.target === t,'target mismatch');
     if (stage) {
       fields(file,'target name size digest toolchain linkage ui report reportSha256');
-      check(typeof proofs[t] === 'string' && proofs[t].length <= 2048,'invalid smoke output');
-      const proof = Buffer.from(proofs[t],'base64').toString('utf8');
-      check(Buffer.from(proof).toString('base64') === proofs[t],'invalid smoke encoding');
+      const smokeDir = 'incoming/smoke-'+t+'/';
+      check(exact(readdirSync(smokeDir),['smoke.log']),'unexpected smoke files');
+      const log = smokeDir+'smoke.log';
+      const stat = lstatSync(log);
+      check(stat.isFile() && stat.size <= 2048,'invalid smoke output');
+      const proof = readFileSync(log,'utf8');
       checkSmoke(proof,d.context.ui,file.digest);
       return {...file,proof,evidence:{sha:d.sha,tag:d.tag,runId,time:d.context.time,id:digest(proof),status:'pass'}};
     }
@@ -197,10 +241,12 @@ function bundle(d,a,stage) {
   });
   const manifest = {sha:d.sha,tag:d.tag,runId,gateRun:d.gateRun,files,notes:plan(d.tag).draft.body};
   const encoded = JSON.stringify(manifest);
-  const artifacts = names.map(name => ({name,bytes:readFileSync(dir+name)}));
+  const artifacts = names.map((name,i) => ({name,bytes:readFileSync(packageDir(targets[i])+name)}));
   if (stage) {
     validate(d,a);
     verifyBundle({...d,manifest,artifacts,expected:json('expected.json'),sums:sums(files)},runId);
+    mkdirSync(dir);
+    for (const {name,bytes} of artifacts) writeFileSync(dir+name,bytes);
     for (const file of files) {
       writeFileSync(dir+file.target+'.json',JSON.stringify(file));
       writeFileSync(dir+file.target+'.log',file.proof);
@@ -257,7 +303,18 @@ function cli(mode) {
   writeFileSync('publish.json',JSON.stringify(publish));
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const result = verdict(() => cli(process.argv[2]));
+  let result;
+  if (process.argv[2] === 'artifacts') {
+    try {
+      const {ids,pin} = await resolveArtifacts(process.argv[3],process.env,fetch,Date.now());
+      result = verdict(() => {
+        output('ids',ids);
+        output('pin',pin);
+      });
+    } catch {
+      result = {status:'blocked',reasons:['artifact inventory unavailable or invalid']};
+    }
+  } else result = verdict(() => cli(process.argv[2]));
   console.log(JSON.stringify(result));
   process.exitCode = result.status === 'allow' ? 0 : 1;
 }
