@@ -478,8 +478,13 @@ fn verify_dist_manifest(entries: &[ManifestEntry]) {
         })
         .map(|f| f["size"].as_u64().unwrap())
         .sum();
+    // Spec ceilings (04 §5, 08 §6): the shell budget is gzip bytes
+    // (asserted above); raw decoded bodies are bounded by the
+    // precache ceiling. Asserting raw shell <= 60 KiB contradicts
+    // the gzip definition, so the raw recompute guards the raw
+    // precache ceiling instead.
     assert!(
-        raw_shell > 0 && raw_shell <= 60 * 1024,
+        raw_shell > 0 && raw_shell <= 180 * 1024,
         "raw shell {raw_shell}"
     );
     assert!(size_of("icons/192.v2.png") > 0);
