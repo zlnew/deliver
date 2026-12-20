@@ -4,12 +4,15 @@
 mod attention;
 mod attest;
 pub mod db;
+mod doctor;
 mod drafts;
 mod events;
+mod export;
 mod grants;
 pub mod migrate;
 pub mod outbox;
 mod projects;
+mod read;
 mod refs;
 mod replay;
 mod revisions;

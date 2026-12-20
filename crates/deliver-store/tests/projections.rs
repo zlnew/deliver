@@ -1,0 +1,820 @@
+//! AC-DLV-015 (TASK-016): read projections, Markdown export and doctor.
+//! Expected key sets and golden files are hand-written literals.
+
+use deliver_core::types::ActorSource;
+use deliver_store::db::{Connection, Store};
+use deliver_store::{Audit, StoreError};
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+use std::sync::mpsc;
+use std::time::Duration;
+
+const AUDIT: Audit<'static> = Audit {
+    actor: "alice",
+    source: ActorSource::Cli,
+    key: None,
+};
+const H1: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const H2: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const H3: &str = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+const REF_SHA: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+
+fn key_set(v: &Value) -> BTreeSet<String> {
+    v.as_object().expect("object").keys().cloned().collect()
+}
+fn keys(list: &[&str]) -> BTreeSet<String> {
+    list.iter().map(|s| (*s).to_owned()).collect()
+}
+fn scalar_text(c: &Connection, sql: &str) -> String {
+    c.query_row(sql, [], |r| r.get(0)).unwrap()
+}
+fn scalar_int(c: &Connection, sql: &str) -> i64 {
+    c.query_row(sql, [], |r| r.get(0)).unwrap()
+}
+
+/// Grant hashes bind random ULIDs, so normalize the 12-char prefix token.
+fn normalize_prefixes(md: &str) -> String {
+    md.lines()
+        .map(|line| match line.split_once("grant_hash: ") {
+            Some((head, tail)) => {
+                let token: String = tail.chars().take_while(|c| !c.is_whitespace()).collect();
+                assert_eq!(token.len(), 12, "grant hash prefix: {line}");
+                assert!(token.bytes().all(|b| b.is_ascii_hexdigit()));
+                format!("{head}grant_hash: <prefix>")
+            }
+            None => line.to_owned(),
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n"
+}
+
+fn claimed(s: &Store, slug: &str, spec: &str, rev: i64, task: Value) -> String {
+    let a = AUDIT;
+    let r = s.plan_tasks(a, slug, spec, rev, &[task]).unwrap();
+    let k = r.body["data"]["task_keys"][0].as_str().unwrap().to_owned();
+    s.ready_task(a, slug, &k).unwrap();
+    s.dispatch_tasks(a, slug, &[&k]).unwrap();
+    s.claim_task(a, slug, &k, None).unwrap();
+    k
+}
+fn planned(s: &Store, slug: &str, spec: &str, rev: i64, task: Value) -> String {
+    s.plan_tasks(AUDIT, slug, spec, rev, &[task]).unwrap().body["data"]["task_keys"][0]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+fn bind(s: &Store, slug: &str, k: &str, uri: &str, h: &str) {
+    s.submit_artifact(
+        AUDIT,
+        slug,
+        k,
+        &json!({"artifact_uri": uri, "artifact_hash": h}),
+    )
+    .unwrap();
+}
+fn attest(s: &Store, slug: &str, k: &str, ac: &str, h: &str, summary: Option<&str>) -> Value {
+    let mut body = json!({"ac_key": ac, "artifact_hash": h, "status": "PASS"});
+    if let Some(text) = summary {
+        body["summary"] = json!(text);
+    }
+    s.attest(AUDIT, slug, k, &body).unwrap().body["data"].clone()
+}
+
+fn fixture() -> (tempfile::TempDir, Store, Connection, std::path::PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("projections.db");
+    let s = Store::open(&path)
+        .unwrap()
+        .with_clock(|| time::OffsetDateTime::UNIX_EPOCH);
+    let a = AUDIT;
+    s.create_project(a, "one", "One", None).unwrap();
+    s.create_project(a, "two", "Two", None).unwrap();
+    s.add_ref(
+        a,
+        "one",
+        "Alpha Reference",
+        "v1",
+        Some("urn:ref:alpha"),
+        REF_SHA,
+        Some("alpha excerpt"),
+    )
+    .unwrap();
+    // SPEC-001
+    s.create_spec(a, "one", "Alpha", "Alpha intent.").unwrap();
+    s.upsert_requirement(
+        a,
+        "one",
+        "SPEC-001",
+        1,
+        None,
+        "Alpha req",
+        "Alpha body.",
+        Some(&["REF-001"]),
+    )
+    .unwrap();
+    s.set_criteria(
+        a,
+        "one",
+        "REQ-001",
+        "append",
+        &[
+            json!({"kind": "SPEC", "description": "alpha spec gate"}),
+            json!({"kind": "DETERMINISTIC", "description": "alpha test gate", "rule_json": {"strict": true}}),
+            json!({"kind": "EVAL", "description": "alpha quality", "threshold": 0.9, "borderline_min": 0.8}),
+        ],
+    )
+    .unwrap();
+    s.approve_spec(a, "one", "SPEC-001", 1, true, None).unwrap();
+    // SPEC-002
+    s.create_spec(a, "one", "Beta", "Beta intent.").unwrap();
+    s.upsert_requirement(
+        a,
+        "one",
+        "SPEC-002",
+        1,
+        None,
+        "Beta req",
+        "Beta body.",
+        None,
+    )
+    .unwrap();
+    // REQ-002 is the second requirement key allocated in the project.
+    s.set_criteria(
+        a,
+        "one",
+        "REQ-002",
+        "append",
+        &[json!({"kind": "DETERMINISTIC", "description": "beta test gate"})],
+    )
+    .unwrap();
+    s.approve_spec(a, "one", "SPEC-002", 1, true, None).unwrap();
+
+    // TASK-001: delivered AUTO on SPEC-001 (GRT-001, ATT-001/002).
+    let t1 = claimed(
+        &s,
+        "one",
+        "SPEC-001",
+        1,
+        json!({"title": "Alpha build", "risk": "low", "ac_keys": ["AC-002", "AC-001"]}),
+    );
+    assert_eq!(t1, "TASK-001");
+    bind(&s, "one", &t1, "urn:build:alpha", H1);
+    assert_eq!(
+        attest(&s, "one", &t1, "AC-001", H1, Some("spec ok"))["att_key"],
+        "ATT-001"
+    );
+    let delivered = attest(&s, "one", &t1, "AC-002", H1, Some("tests ok"));
+    assert_eq!(delivered["grant_key"], "GRT-001");
+
+    // TASK-002: medium risk, superseded receipt, then OPEN attention (ATN-001).
+    let t2 = claimed(
+        &s,
+        "one",
+        "SPEC-001",
+        1,
+        json!({"title": "Alpha review", "risk": "medium", "ac_keys": ["AC-001", "AC-002"]}),
+    );
+    assert_eq!(t2, "TASK-002");
+    bind(&s, "one", &t2, "urn:build:review", H2);
+    assert_eq!(
+        attest(&s, "one", &t2, "AC-001", H2, Some("first pass"))["att_key"],
+        "ATT-003"
+    );
+    assert_eq!(
+        attest(&s, "one", &t2, "AC-001", H2, Some("second pass"))["att_key"],
+        "ATT-004"
+    );
+    let stopped = attest(&s, "one", &t2, "AC-002", H2, None);
+    assert_eq!(stopped["attention_key"], "ATN-001");
+
+    // TASK-003: DRAFT depending on the delivered TASK-001.
+    let t3 = planned(
+        &s,
+        "one",
+        "SPEC-001",
+        1,
+        json!({"title": "Alpha followup", "risk": "low", "ac_keys": ["AC-002"], "depends_on": ["TASK-001"]}),
+    );
+    assert_eq!(t3, "TASK-003");
+
+    // TASK-004: delivered AUTO on SPEC-002 (GRT-002, ATT-006).
+    let t4 = claimed(
+        &s,
+        "one",
+        "SPEC-002",
+        1,
+        json!({"title": "Beta build", "risk": "low", "ac_keys": ["AC-004"]}),
+    );
+    assert_eq!(t4, "TASK-004");
+    bind(&s, "one", &t4, "urn:build:gamma", H3);
+    assert_eq!(
+        attest(&s, "one", &t4, "AC-004", H3, None)["grant_key"],
+        "GRT-002"
+    );
+
+    // TASK-005: DRAFT on SPEC-002.
+    let t5 = planned(
+        &s,
+        "one",
+        "SPEC-002",
+        1,
+        json!({"title": "Beta followup", "risk": "high", "ac_keys": ["AC-004"]}),
+    );
+    assert_eq!(t5, "TASK-005");
+
+    let c = Connection::open(&path).unwrap();
+    (dir, s, c, path)
+}
+
+const SPEC_LIST_KEYS: &[&str] = &[
+    "approval_note",
+    "approved_at",
+    "approved_by",
+    "content",
+    "content_hash",
+    "created_at",
+    "created_by",
+    "id",
+    "project",
+    "rev",
+    "spec_key",
+    "status",
+    "title",
+];
+const TASK_LIST_KEYS: &[&str] = &[
+    "ambiguity_flag",
+    "ambiguity_note",
+    "artifact_hash",
+    "artifact_uri",
+    "claimed_by",
+    "created_at",
+    "description",
+    "id",
+    "project",
+    "rev",
+    "risk",
+    "spec_drift_flag",
+    "spec_drift_rev",
+    "spec_key",
+    "state",
+    "target_uri",
+    "task_key",
+    "title",
+    "updated_at",
+];
+const ATT_KEYS: &[&str] = &[
+    "ac_key",
+    "artifact_hash",
+    "att_key",
+    "attestor",
+    "created_at",
+    "evidence_uri",
+    "id",
+    "project",
+    "score",
+    "source",
+    "status",
+    "summary",
+    "task_key",
+    "void_reason",
+    "voided_at",
+];
+const ATN_LIST_KEYS: &[&str] = &[
+    "attention_key",
+    "comment",
+    "created_at",
+    "decision",
+    "id",
+    "project",
+    "reasons",
+    "resolved_at",
+    "resolved_by",
+    "resolved_src",
+    "status",
+    "task_key",
+];
+const GRANT_KEYS: &[&str] = &[
+    "approved_by",
+    "artifact_hash",
+    "artifact_uri",
+    "attestation_ids",
+    "grant_hash",
+    "grant_key",
+    "id",
+    "issued_at",
+    "mode",
+    "override_reasons_json",
+    "prev_hash",
+    "project",
+    "project_id",
+    "rev",
+    "spec_key",
+    "spec_rev_id",
+    "task_id",
+    "task_key",
+];
+const EVENT_KEYS: &[&str] = &[
+    "actor",
+    "created_at",
+    "entity_key",
+    "event_id",
+    "payload",
+    "project",
+    "source",
+    "type",
+];
+
+fn inner() {
+    let (_dir, s, c, path) = fixture();
+
+    // --- (a) scoped golden exports -------------------------------------
+    let all = normalize_prefixes(&s.export_markdown("one", None).unwrap());
+    assert_eq!(all, include_str!("golden/export-all.md"));
+    let scoped = normalize_prefixes(&s.export_markdown("one", Some("SPEC-001")).unwrap());
+    assert_eq!(scoped, include_str!("golden/export-spec-alpha.md"));
+    assert!(
+        !scoped.contains("SPEC-002")
+            && !scoped.contains("TASK-004")
+            && !scoped.contains("ATT-006")
+            && !scoped.contains("GRT-002")
+    );
+    assert!(matches!(
+        s.export_markdown("one", Some("SPEC-999")),
+        Err(StoreError::NotFound)
+    ));
+    assert!(matches!(
+        s.export_markdown("one", Some("bogus")),
+        Err(StoreError::Validation)
+    ));
+    assert!(matches!(
+        s.export_markdown("ghost", None),
+        Err(StoreError::NotFound)
+    ));
+    let rendered = s.render_spec_markdown("one", "SPEC-001").unwrap();
+    assert!(rendered.starts_with("# SPEC-001: Alpha\n"), "{rendered}");
+    assert!(rendered.contains("#### REQ-001: Alpha req"));
+    assert!(!rendered.contains("TASK-001"));
+    assert!(rendered.ends_with('\n') && !rendered.ends_with("\n\n"));
+
+    // Snapshot DB state; every read below must leave it unchanged.
+    let db_state = || {
+        json!({
+            "events": scalar_int(&c, "SELECT count(*) FROM events"),
+            "events_max": scalar_text(&c, "SELECT coalesce(max(id),'') FROM events"),
+            "counters": scalar_int(&c, "SELECT coalesce(sum(next_val),0) FROM project_counters"),
+            "attestations": scalar_int(&c, "SELECT count(*) FROM attestations"),
+            "grants": scalar_int(&c, "SELECT count(*) FROM delivery_grants"),
+            "attention": scalar_int(&c, "SELECT count(*) FROM attention_items"),
+            "outbox": scalar_int(&c, "SELECT count(*) FROM webhook_outbox"),
+            "idem": scalar_int(&c, "SELECT count(*) FROM idempotency_keys"),
+        })
+    };
+    let before = db_state();
+
+    // --- (b) detail vs list fields -------------------------------------
+    // Specs.
+    let spec_page = s.list_specs("one", None, None, None).unwrap();
+    assert_eq!(
+        spec_page["meta"],
+        json!({"project": "one", "next_cursor": null})
+    );
+    let spec_items = spec_page["data"]["specs"].as_array().unwrap().clone();
+    assert_eq!(spec_items.len(), 2);
+    for item in &spec_items {
+        assert_eq!(key_set(item), keys(SPEC_LIST_KEYS), "spec list keys");
+        assert!(!item.as_object().unwrap().contains_key("reqs"));
+    }
+    let spec_detail = s.show_spec("one", "SPEC-001", None).unwrap();
+    let mut detail_keys = keys(SPEC_LIST_KEYS);
+    detail_keys.insert("reqs".to_owned());
+    assert_eq!(key_set(&spec_detail), detail_keys, "spec detail keys");
+    assert_eq!(spec_detail["reqs"][0]["refs"][0]["ref_key"], "REF-001");
+    assert_eq!(
+        spec_detail["reqs"][0]["criteria"].as_array().unwrap().len(),
+        3
+    );
+    for field in SPEC_LIST_KEYS {
+        assert_eq!(
+            spec_items[0][*field], spec_detail[*field],
+            "spec shared {field}"
+        );
+    }
+
+    // Tasks.
+    let task_page = s.list_tasks("one", None, None, None, None, None).unwrap();
+    let task_items = task_page["data"]["tasks"].as_array().unwrap().clone();
+    assert_eq!(task_items.len(), 5);
+    for item in &task_items {
+        assert_eq!(key_set(item), keys(TASK_LIST_KEYS), "task list keys");
+    }
+    let mut task_detail_keys = keys(TASK_LIST_KEYS);
+    for extra in [
+        "depends_on",
+        "criteria",
+        "attestations",
+        "attention",
+        "grant",
+        "missing_gates",
+    ] {
+        task_detail_keys.insert(extra.to_owned());
+    }
+    let t1_detail = s.show_task("one", "TASK-001").unwrap();
+    assert_eq!(key_set(&t1_detail), task_detail_keys, "task detail keys");
+    for field in TASK_LIST_KEYS {
+        assert_eq!(
+            task_items[0][*field], t1_detail[*field],
+            "task shared {field}"
+        );
+    }
+    // Gate order: SPEC (AC-001) before DETERMINISTIC (AC-002) despite input order.
+    let acs: Vec<&str> = t1_detail["criteria"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["ac_key"].as_str().unwrap())
+        .collect();
+    assert_eq!(acs, ["AC-001", "AC-002"]);
+    assert_eq!(t1_detail["missing_gates"], json!([]));
+    assert_eq!(t1_detail["attention"], Value::Null);
+    assert_eq!(t1_detail["grant"]["grant_key"], "GRT-001");
+    assert_eq!(t1_detail["attestations"].as_array().unwrap().len(), 2);
+
+    let t3_detail = s.show_task("one", "TASK-003").unwrap();
+    assert_eq!(t3_detail["depends_on"], json!(["TASK-001"]));
+    assert_eq!(t3_detail["missing_gates"], json!(["AC-002"]));
+    assert_eq!(t3_detail["grant"], Value::Null);
+    assert_eq!(t3_detail["attention"], Value::Null);
+
+    let t2_detail = s.show_task("one", "TASK-002").unwrap();
+    assert_eq!(t2_detail["attention"]["attention_key"], "ATN-001");
+    assert_eq!(t2_detail["grant"], Value::Null);
+    assert_eq!(t2_detail["missing_gates"], json!([]));
+
+    // Attestations: list (incl. voided) vs bundle active entries agree.
+    let atts = s
+        .list_attestations("one", "TASK-002", true, None, None)
+        .unwrap();
+    let att_items = atts["data"]["attestations"].as_array().unwrap().clone();
+    assert_eq!(att_items.len(), 3);
+    for item in &att_items {
+        assert_eq!(key_set(item), keys(ATT_KEYS), "attestation keys");
+    }
+    assert_eq!(att_items[0]["att_key"], "ATT-003");
+    assert_eq!(att_items[0]["summary"], "first pass");
+    assert_eq!(att_items[0]["void_reason"], "SUPERSEDED");
+    assert!(att_items[0]["voided_at"].is_string());
+    let active = s
+        .list_attestations("one", "TASK-002", false, None, None)
+        .unwrap();
+    assert_eq!(active["data"]["attestations"].as_array().unwrap().len(), 2);
+    let bundle_atts = t2_detail["attestations"].as_array().unwrap().clone();
+    assert_eq!(bundle_atts.len(), 2);
+    for (from_list, from_bundle) in active["data"]["attestations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(&bundle_atts)
+    {
+        assert_eq!(from_list, from_bundle, "attestation list/bundle agree");
+    }
+
+    // Attention: list omits task/attestations; detail adds both.
+    let atn_page = s.list_attention("one", Some("OPEN"), None, None).unwrap();
+    let atn_items = atn_page["data"]["items"].as_array().unwrap().clone();
+    assert_eq!(atn_items.len(), 1);
+    assert_eq!(
+        key_set(&atn_items[0]),
+        keys(ATN_LIST_KEYS),
+        "attention list keys"
+    );
+    assert_eq!(atn_items[0]["reasons"][0]["code"], "LOW_RISK_REQUIRED");
+    let atn_detail = s.show_attention("one", "ATN-001").unwrap();
+    let mut atn_detail_keys = keys(ATN_LIST_KEYS);
+    atn_detail_keys.insert("task".to_owned());
+    atn_detail_keys.insert("attestations".to_owned());
+    assert_eq!(
+        key_set(&atn_detail),
+        atn_detail_keys,
+        "attention detail keys"
+    );
+    for field in ATN_LIST_KEYS {
+        assert_eq!(
+            atn_items[0][*field], atn_detail[*field],
+            "attention shared {field}"
+        );
+    }
+    assert_eq!(key_set(&atn_detail["task"]), keys(TASK_LIST_KEYS));
+    assert_eq!(atn_detail["task"]["task_key"], "TASK-002");
+    assert_eq!(atn_detail["attestations"].as_array().unwrap().len(), 3);
+    assert_eq!(atn_detail["attestations"][0]["void_reason"], "SUPERSEDED");
+
+    // Grants: list and detail identical, exact keys.
+    let grant_page = s.list_grants("one", None, None, None).unwrap();
+    let grant_items = grant_page["data"]["grants"].as_array().unwrap().clone();
+    assert_eq!(grant_items.len(), 2);
+    for item in &grant_items {
+        assert_eq!(key_set(item), keys(GRANT_KEYS), "grant keys");
+    }
+    let g1 = s.show_grant("one", "GRT-001").unwrap();
+    assert_eq!(g1, grant_items[0]);
+
+    // --- (c) exclusive ID pages ----------------------------------------
+    let mut seen_ids: Vec<String> = Vec::new();
+    let mut token: Option<String> = None;
+    let mut pages = 0;
+    loop {
+        let page = s
+            .list_tasks("one", None, None, None, Some(2), token.as_deref())
+            .unwrap();
+        pages += 1;
+        assert!(pages <= 4, "paging must terminate");
+        let items = page["data"]["tasks"].as_array().unwrap();
+        for item in items {
+            seen_ids.push(item["id"].as_str().unwrap().to_owned());
+        }
+        match page["meta"]["next_cursor"].as_str() {
+            Some(next) => token = Some(next.to_owned()),
+            None => break,
+        }
+    }
+    assert_eq!(pages, 3);
+    let mut sorted = seen_ids.clone();
+    sorted.sort();
+    assert_eq!(seen_ids, sorted, "ascending id order");
+    assert_eq!(seen_ids.len(), 5);
+    assert_eq!(
+        seen_ids.iter().collect::<BTreeSet<_>>().len(),
+        5,
+        "disjoint pages"
+    );
+    assert_eq!(seen_ids.iter().map(|_| ()).count(), task_items.len());
+
+    // Default limit (None = 50) returns all five with no cursor.
+    let default_page = s.list_tasks("one", None, None, None, None, None).unwrap();
+    assert_eq!(default_page["data"]["tasks"].as_array().unwrap().len(), 5);
+    assert_eq!(default_page["meta"]["next_cursor"], Value::Null);
+
+    // Filtered list agrees and binds its cursor.
+    let delivered = s
+        .list_tasks("one", Some("DELIVERED"), None, None, Some(1), None)
+        .unwrap();
+    assert_eq!(delivered["data"]["tasks"][0]["task_key"], "TASK-001");
+    let delivered_cursor = delivered["meta"]["next_cursor"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let delivered2 = s
+        .list_tasks(
+            "one",
+            Some("DELIVERED"),
+            None,
+            None,
+            Some(1),
+            Some(&delivered_cursor),
+        )
+        .unwrap();
+    assert_eq!(delivered2["data"]["tasks"][0]["task_key"], "TASK-004");
+    assert_eq!(delivered2["meta"]["next_cursor"], Value::Null);
+    // Cursor reused with a different filter / path / project -> Validation.
+    assert!(matches!(
+        s.list_tasks(
+            "one",
+            Some("DRAFT"),
+            None,
+            None,
+            Some(1),
+            Some(&delivered_cursor)
+        ),
+        Err(StoreError::Validation)
+    ));
+    assert!(matches!(
+        s.list_specs("one", None, Some(1), Some(&delivered_cursor)),
+        Err(StoreError::Validation)
+    ));
+    assert!(matches!(
+        s.list_tasks("two", None, None, None, Some(1), Some(&delivered_cursor)),
+        Err(StoreError::Validation)
+    ));
+    // Tampered cursor -> Validation.
+    let mut tampered = delivered_cursor.clone();
+    let last = tampered.pop().unwrap();
+    tampered.push(if last == 'A' { 'B' } else { 'A' });
+    assert!(matches!(
+        s.list_tasks(
+            "one",
+            Some("DELIVERED"),
+            None,
+            None,
+            Some(1),
+            Some(&tampered)
+        ),
+        Err(StoreError::Validation)
+    ));
+    assert!(matches!(
+        s.list_tasks("one", None, None, None, Some(1), Some("not-a-cursor")),
+        Err(StoreError::Validation)
+    ));
+    // Limit bounds.
+    for bad in [Some(0), Some(201)] {
+        assert!(
+            matches!(
+                s.list_tasks("one", None, None, None, bad, None),
+                Err(StoreError::Validation)
+            ),
+            "limit {bad:?}"
+        );
+        assert!(matches!(
+            s.list_specs("one", None, bad, None),
+            Err(StoreError::Validation)
+        ));
+        assert!(matches!(
+            s.list_grants("one", None, bad, None),
+            Err(StoreError::Validation)
+        ));
+        assert!(matches!(
+            s.list_events("one", None, bad, None),
+            Err(StoreError::Validation)
+        ));
+    }
+    // Invalid filter enums -> Validation.
+    assert!(matches!(
+        s.list_tasks("one", Some("BOGUS"), None, None, None, None),
+        Err(StoreError::Validation)
+    ));
+    assert!(matches!(
+        s.list_tasks("one", None, Some("BOGUS"), None, None, None),
+        Err(StoreError::Validation)
+    ));
+    assert!(matches!(
+        s.list_attention("one", Some("BOGUS"), None, None),
+        Err(StoreError::Validation)
+    ));
+
+    // Events: since is exclusive; unknown / wrong-project since -> Validation.
+    let ev1 = s.list_events("one", None, Some(2), None).unwrap();
+    assert_eq!(key_set(&ev1["data"]["events"][0]), keys(EVENT_KEYS));
+    let first_two: Vec<String> = ev1["data"]["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["event_id"].as_str().unwrap().to_owned())
+        .collect();
+    let ev_cursor = ev1["meta"]["next_cursor"].as_str().unwrap().to_owned();
+    let ev_next = s
+        .list_events("one", None, Some(2), Some(&ev_cursor))
+        .unwrap();
+    let next_ids: Vec<String> = ev_next["data"]["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["event_id"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(next_ids.len(), 2);
+    assert!(first_two[1] < next_ids[0], "exclusive ascending pages");
+    // since = second event id yields exactly the cursor page's first row.
+    let ev_since = s
+        .list_events("one", Some(&first_two[1]), Some(1), None)
+        .unwrap();
+    assert_eq!(ev_since["data"]["events"][0]["event_id"], next_ids[0]);
+    let unknown = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    assert!(matches!(
+        s.list_events("one", Some(unknown), None, None),
+        Err(StoreError::Validation)
+    ));
+    let two_events = s.list_events("two", None, Some(1), None).unwrap();
+    let foreign = two_events["data"]["events"][0]["event_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(matches!(
+        s.list_events("one", Some(&foreign), None, None),
+        Err(StoreError::Validation)
+    ));
+
+    // --- (d) decoded proof ---------------------------------------------
+    let stored_ids: Vec<Value> = serde_json::from_str(&scalar_text(
+        &c,
+        "SELECT attestation_ids FROM delivery_grants WHERE grant_key='GRT-001'",
+    ))
+    .unwrap();
+    assert_eq!(t1_detail["grant"]["attestation_ids"], json!(stored_ids));
+    assert_eq!(stored_ids.len(), 2);
+    assert_eq!(t1_detail["grant"]["override_reasons_json"], Value::Null);
+    // Independent oracle: stored ULIDs map to ATT-001 / ATT-002.
+    let mut att_keys_by_id = Vec::new();
+    for id in &stored_ids {
+        att_keys_by_id.push(scalar_text(
+            &c,
+            &format!(
+                "SELECT att_key FROM attestations WHERE id='{}'",
+                id.as_str().unwrap()
+            ),
+        ));
+    }
+    assert_eq!(att_keys_by_id, ["ATT-001", "ATT-002"]);
+    // Hashed fields match the stored row exactly.
+    let row = c
+        .query_row(
+            "SELECT id,project_id,task_id,spec_rev_id,artifact_uri,artifact_hash,mode,
+             approved_by,prev_hash,grant_hash,issued_at FROM delivery_grants WHERE grant_key='GRT-001'",
+            [],
+            |r| {
+                Ok(json!({
+                    "id": r.get::<_, String>(0)?, "project_id": r.get::<_, String>(1)?,
+                    "task_id": r.get::<_, String>(2)?, "spec_rev_id": r.get::<_, String>(3)?,
+                    "artifact_uri": r.get::<_, String>(4)?, "artifact_hash": r.get::<_, String>(5)?,
+                    "mode": r.get::<_, String>(6)?, "approved_by": r.get::<_, Option<String>>(7)?,
+                    "prev_hash": r.get::<_, String>(8)?, "grant_hash": r.get::<_, String>(9)?,
+                    "issued_at": r.get::<_, String>(10)?,
+                }))
+            },
+        )
+        .unwrap();
+    for (field, value) in row.as_object().unwrap() {
+        assert_eq!(t1_detail["grant"][field], *value, "hashed field {field}");
+    }
+    assert_eq!(t1_detail["grant"]["task_key"], "TASK-001");
+    assert_eq!(t1_detail["grant"]["spec_key"], "SPEC-001");
+    assert_eq!(t1_detail["grant"]["rev"], 1);
+
+    // --- (f) doctor literal fields --------------------------------------
+    let doctor = s.doctor().unwrap();
+    assert_eq!(
+        key_set(&doctor),
+        keys(&[
+            "grant_chain_ok",
+            "outbox",
+            "quick_check",
+            "schema_version",
+            "wal"
+        ])
+    );
+    assert_eq!(doctor["schema_version"], 1);
+    assert_eq!(doctor["quick_check"], "ok");
+    assert_eq!(doctor["grant_chain_ok"], true);
+    assert_eq!(
+        doctor["outbox"],
+        json!({"PENDING": 0, "DELIVERING": 0, "SENT": 0, "DEAD": 0})
+    );
+    assert_eq!(
+        key_set(&doctor["wal"]),
+        keys(&[
+            "freelist_count",
+            "journal_mode",
+            "page_count",
+            "page_size",
+            "wal_autocheckpoint",
+            "wal_bytes"
+        ])
+    );
+    assert_eq!(doctor["wal"]["journal_mode"], "wal");
+    assert!(doctor["wal"]["page_count"].as_i64().unwrap() > 0);
+    assert_eq!(doctor["wal"]["wal_autocheckpoint"], 1000);
+    assert_eq!(s.health(), json!({"ok": true}));
+
+    // --- read-only guarantee --------------------------------------------
+    assert_eq!(db_state(), before, "reads must not mutate the store");
+
+    // --- (e) first broken grant on a fixture copy ------------------------
+    drop(c);
+    drop(s);
+    let copy = _dir.path().join("copy.db");
+    std::fs::copy(&path, &copy).unwrap();
+    let corrupt = Connection::open(&copy).unwrap();
+    corrupt
+        .execute_batch(
+            "DROP TRIGGER delivery_grants_no_UPDATE;
+             UPDATE delivery_grants SET artifact_uri='urn:changed' WHERE grant_key='GRT-001'",
+        )
+        .unwrap();
+    drop(corrupt);
+    let copy_store = Store::open(&copy).unwrap();
+    let broken = copy_store.doctor().unwrap();
+    assert_eq!(broken["grant_chain_ok"], false);
+    assert_eq!(broken["first_broken_grant_key"], "GRT-001");
+    assert_eq!(broken["first_broken_project"], "one");
+    assert_eq!(
+        copy_store.verify_grants("one", None).unwrap(),
+        Err("GRT-001".into())
+    );
+    // Original untouched and still ok.
+    let original = Store::open(&path).unwrap();
+    assert_eq!(original.doctor().unwrap()["grant_chain_ok"], true);
+    assert_eq!(original.verify_grants("one", None).unwrap(), Ok(2));
+}
+
+#[test]
+fn ac_dlv_015_markdown() {
+    let (tx, rx) = mpsc::channel();
+    let handle = std::thread::spawn(move || {
+        let result = std::panic::catch_unwind(inner);
+        tx.send(result).unwrap();
+    });
+    match rx.recv_timeout(Duration::from_secs(20)) {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => std::panic::resume_unwind(e),
+        Err(_) => panic!("projections watchdog: exceeded 20s"),
+    }
+    handle.join().unwrap();
+}
