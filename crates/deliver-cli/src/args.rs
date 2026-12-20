@@ -168,6 +168,10 @@ pub struct Globals {
 pub enum CommandKind {
     Init,
     Doctor,
+    McpStdio,
+    McpHttp {
+        bind: Option<String>,
+    },
     Serve {
         bind: Option<String>,
         no_ui: bool,
@@ -257,6 +261,25 @@ pub fn build_cli() -> Command {
                         .help("Disable the background webhook worker"),
                 ),
         )
+        .subcommand(
+            Command::new("mcp")
+                .about("Serve the Model Context Protocol")
+                .subcommand_required(true)
+                .subcommand(
+                    Command::new("stdio")
+                        .about("Use stdin/stdout (local or proxy; --project restricts access)"),
+                )
+                .subcommand(
+                    Command::new("http")
+                        .about("Serve /mcp over Streamable HTTP")
+                        .arg(opt_arg(
+                            "bind",
+                            "bind",
+                            "ADDR",
+                            "Socket address to bind [default: 127.0.0.1:7421]",
+                        )),
+                ),
+        )
         .subcommand(crate::intent::project_command())
         .subcommand(crate::intent::ref_command())
         .subcommand(crate::intent::spec_command())
@@ -339,6 +362,13 @@ pub fn resolve(matches: &ArgMatches) -> Result<(Globals, CommandKind), CliError>
     let kind = match name {
         "init" => CommandKind::Init,
         "doctor" => CommandKind::Doctor,
+        "mcp" => match sub.subcommand() {
+            Some(("stdio", _)) => CommandKind::McpStdio,
+            Some(("http", m)) => CommandKind::McpHttp {
+                bind: get_str(m, "bind"),
+            },
+            _ => return Err(CliError::validation("missing MCP transport")),
+        },
         "serve" => CommandKind::Serve {
             bind: sub.get_one::<String>("bind").cloned(),
             no_ui: sub.get_flag("no-ui"),
@@ -358,7 +388,11 @@ pub fn resolve(matches: &ArgMatches) -> Result<(Globals, CommandKind), CliError>
             "conflicting --db and --server options",
         ));
     }
-    if matches!(kind, CommandKind::Init | CommandKind::Serve { .. }) && server.is_some() {
+    if matches!(
+        kind,
+        CommandKind::Init | CommandKind::Serve { .. } | CommandKind::McpHttp { .. }
+    ) && server.is_some()
+    {
         return Err(CliError::validation(
             "--server is not allowed for this command",
         ));

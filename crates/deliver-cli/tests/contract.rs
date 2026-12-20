@@ -62,7 +62,11 @@ fn drain(mut child: Child) -> (i32, String, String) {
         match child.try_wait().expect("try_wait") {
             Some(s) => break s,
             None => {
-                assert!(Instant::now() < deadline, "watchdog: process hung");
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    panic!("watchdog: process hung");
+                }
                 std::thread::sleep(Duration::from_millis(10));
             }
         }
@@ -147,8 +151,16 @@ fn http_get(authority: &str, path: &str, token: Option<&str>) -> (u16, String) {
     (status, resp)
 }
 
+struct Reap(Child);
+impl Drop for Reap {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 struct Served {
-    child: Child,
+    child: Reap,
     authority: String,
     stdout: std::sync::Arc<std::sync::Mutex<String>>,
     stderr: std::sync::Arc<std::sync::Mutex<String>>,
@@ -202,6 +214,7 @@ fn start_serve(args: &[&str], envs: &HashMap<String, String>) -> (Served, mpsc::
             *g = s;
         }
     });
+    let child = Reap(child);
     let first = rx
         .recv_timeout(Duration::from_secs(20))
         .expect("serve listening line on stderr");
@@ -224,7 +237,7 @@ fn start_serve(args: &[&str], envs: &HashMap<String, String>) -> (Served, mpsc::
 }
 
 fn stop_serve(mut served: Served, sig: &str) {
-    let pid = served.child.id().to_string();
+    let pid = served.child.0.id().to_string();
     let st = Command::new("kill")
         .args([sig, &pid])
         .status()
@@ -232,7 +245,7 @@ fn stop_serve(mut served: Served, sig: &str) {
     assert!(st.success(), "kill {sig} failed");
     let deadline = Instant::now() + WATCHDOG;
     let status = loop {
-        match served.child.try_wait().expect("try_wait") {
+        match served.child.0.try_wait().expect("try_wait") {
             Some(s) => break s,
             None => {
                 assert!(Instant::now() < deadline, "watchdog: serve hung");
@@ -3728,4 +3741,266 @@ fn ac_dlv_015_follow_rework() {
         joined.contains(&format!("since={SSE_E2}")),
         "reconnect since: {joined}"
     );
+}
+
+// TASK-026 / AC-DLV-015,016,017: independent wire client, real executable.
+const INIT: &str = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"process","version":"1"}}}"#;
+
+fn stdio_session(envs: &HashMap<String, String>) {
+    use std::io::{BufRead, BufReader};
+    let mut child = Reap(
+        Command::new(bin())
+            .args(["mcp", "stdio", "--project", "demo", "--json"])
+            .env_clear()
+            .envs(envs)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let mut input = child.0.stdin.take().unwrap();
+    let mut output = BufReader::new(child.0.stdout.take().unwrap());
+    let (tx, rx) = mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        loop {
+            let mut bytes = vec![];
+            if output.read_until(b'\n', &mut bytes).unwrap() == 0 {
+                break;
+            }
+            tx.send(bytes).unwrap();
+        }
+    });
+    let frame = |id: i32| {
+        let bytes = rx.recv_timeout(WATCHDOG).expect("missing stdout frame");
+        assert!(bytes.starts_with(b"{") && bytes.ends_with(b"}\n"));
+        assert!(!bytes.contains(&b'\r'));
+        assert!(!String::from_utf8_lossy(&bytes).contains(TOKEN));
+        let v: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(v["jsonrpc"], "2.0");
+        assert_eq!(v["id"], id);
+        assert_ne!(v.get("result").is_some(), v.get("error").is_some());
+        v
+    };
+    writeln!(input, "{INIT}").unwrap();
+    assert_eq!(frame(1)["result"]["protocolVersion"], "2025-11-25");
+    writeln!(
+        input,
+        r#"{{"jsonrpc":"2.0","method":"notifications/initialized"}}"#
+    )
+    .unwrap();
+    writeln!(input, "not-json").unwrap();
+    assert_eq!(rx.recv_timeout(WATCHDOG).unwrap(),b"{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"Parse error\"}}\n");
+    let mut call = |id, method: &str, params: Value| {
+        let request = serde_json::json!({"jsonrpc":"2.0","id":id,"method":method,"params":params});
+        writeln!(input, "{request}").unwrap();
+        frame(id)
+    };
+    let list = call(
+        2,
+        "tools/call",
+        serde_json::json!({"name":"project_list","arguments":{}}),
+    );
+    let projects = &list["result"]["structuredContent"]["data"]["projects"];
+    assert_eq!(projects.as_array().unwrap().len(), 1);
+    assert_eq!(projects[0]["slug"], "demo");
+    let read = call(
+        3,
+        "resources/read",
+        serde_json::json!({"uri":"deliver://demo/overview"}),
+    );
+    let detail: Value =
+        serde_json::from_str(read["result"]["contents"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(detail["data"]["name"], "Demo");
+    let denied = call(
+        4,
+        "resources/read",
+        serde_json::json!({"uri":"deliver://other/overview"}),
+    );
+    assert_eq!(denied["error"]["code"], -32002);
+    let approve = call(
+        5,
+        "tools/call",
+        serde_json::json!({"name":"spec_approve","arguments":{"project":"demo","spec_key":"SPEC-001","rev":1}}),
+    );
+    let result = &approve["result"];
+    assert_eq!(result["isError"], true);
+    assert_eq!(
+        result["structuredContent"]["error"]["code"],
+        "CONFIRM_REQUIRED"
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(result["content"][0]["text"].as_str().unwrap()).unwrap(),
+        result["structuredContent"]
+    );
+    drop(input);
+    let deadline = Instant::now() + WATCHDOG;
+    while child.0.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "EOF did not stop stdio");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(child.0.wait().unwrap().success());
+    reader.join().unwrap();
+    assert!(rx.try_recv().is_err(), "extra stdout bytes");
+    let mut stderr = String::new();
+    child
+        .0
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut stderr)
+        .unwrap();
+    assert!(!stderr.contains(TOKEN));
+}
+
+fn http_init(authority: &str, host: &str, token: Option<&str>, expected: u16) {
+    use std::io::{BufRead, BufReader};
+    let mut s = TcpStream::connect_timeout(&authority.parse().unwrap(), WATCHDOG).unwrap();
+    s.set_read_timeout(Some(WATCHDOG)).unwrap();
+    s.set_write_timeout(Some(WATCHDOG)).unwrap();
+    let auth = token
+        .map(|t| format!("Authorization: Bearer {t}\r\n"))
+        .unwrap_or_default();
+    write!(s,"POST /mcp HTTP/1.1\r\nHost: {host}\r\n{auth}Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{INIT}",INIT.len()).unwrap();
+    let mut lines = BufReader::new(s).lines();
+    assert!(
+        lines
+            .next()
+            .unwrap()
+            .unwrap()
+            .starts_with(&format!("HTTP/1.1 {expected} "))
+    );
+    if expected == 200 {
+        let mut session = false;
+        for line in lines {
+            let line = line.unwrap();
+            assert!(!line.contains(TOKEN));
+            session |= line.to_ascii_lowercase().starts_with("mcp-session-id: ");
+            if let Some(data) = line.strip_prefix("data:") {
+                if data.trim().is_empty() {
+                    continue;
+                }
+                let v: Value = serde_json::from_str(data).unwrap();
+                assert!(session);
+                assert_eq!(v["id"], 1);
+                assert_eq!(v["jsonrpc"], "2.0");
+                assert_eq!(v["result"]["protocolVersion"], "2025-11-25");
+                return;
+            }
+        }
+        panic!("missing initialize result");
+    }
+}
+
+#[test]
+fn ac_dlv_016_mcp_process() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("session.db");
+    let fallback = dir.path().join("unused.db");
+    let local = env(&[
+        ("DELIVER_DB", db.to_str().unwrap()),
+        ("DELIVER_TOKEN", TOKEN),
+    ]);
+    let url = format!("http://127.0.0.1:{}", closed_port());
+    let mut proxy = env(&[
+        ("DELIVER_SERVER", &url),
+        ("DELIVER_TOKEN", TOKEN),
+        ("DELIVER_DB", fallback.to_str().unwrap()),
+        ("DELIVER_JSON", "1"),
+    ]);
+    let down = run(&["mcp", "stdio"], &proxy);
+    assert_no_token(&down);
+    assert_eq!(down.code, 7, "{down:?}");
+    assert!(down.stdout.is_empty() && down.stderr.contains("DAEMON_UNREACHABLE"));
+    for args in [
+        &["mcp", "stdio", "--db", fallback.to_str().unwrap()][..],
+        &["mcp", "stdio", "--bad", "--token", TOKEN],
+        &["mcp", "--json", "stdio", "--help", "--bad"],
+    ] {
+        let out = run(args, &proxy);
+        assert_no_token(&out);
+        assert!(out.stdout.is_empty() && !out.stderr.is_empty());
+    }
+    assert_eq!(run(&["mcp", "http"], &proxy).code, 2);
+    assert!(!fallback.exists());
+    let refused = run(
+        &[
+            "--db",
+            db.to_str().unwrap(),
+            "mcp",
+            "http",
+            "--bind",
+            "192.0.2.1:0",
+        ],
+        &base_env(),
+    );
+    assert_eq!(refused.code, 2);
+    assert!(!db.exists());
+    for args in [
+        &["project", "create", "demo", "--name", "Demo"][..],
+        &["project", "create", "other", "--name", "Other"],
+        &[
+            "--project",
+            "demo",
+            "spec",
+            "create",
+            "--title",
+            "Sample",
+            "--content",
+            "Body",
+        ],
+        &[
+            "--project",
+            "demo",
+            "req",
+            "add",
+            "SPEC-001",
+            "--rev",
+            "1",
+            "--title",
+            "Rule",
+            "--body",
+            "Body",
+        ],
+        &[
+            "--project",
+            "demo",
+            "ac",
+            "add",
+            "REQ-001",
+            "--kind",
+            "DETERMINISTIC",
+            "--description",
+            "Check",
+        ],
+    ] {
+        let out = run(args, &local);
+        assert_eq!(out.code, 0, "{out:?}");
+    }
+    let draft = || {
+        okv(&run(
+            &["--project", "demo", "--json", "spec", "show", "SPEC-001"],
+            &local,
+        ))
+    };
+    let before = draft();
+    assert_eq!(before["data"]["status"], "DRAFT");
+    stdio_session(&local);
+    assert_eq!(draft(), before);
+    let (daemon, _) = start_serve(&["serve", "--bind", "127.0.0.1:0", "--no-webhooks"], &local);
+    proxy.insert(
+        "DELIVER_SERVER".into(),
+        format!("http://{}", daemon.authority),
+    );
+    stdio_session(&proxy);
+    stop_serve(daemon, "-TERM");
+    assert_eq!(draft(), before);
+    assert!(!fallback.exists());
+    let (http, _) = start_serve(&["mcp", "http", "--bind", "127.0.0.1:0"], &local);
+    let addr = &http.authority;
+    http_init(addr, "wrong.invalid", Some(TOKEN), 403);
+    http_init(addr, addr, None, 401);
+    http_init(addr, addr, Some("wrong"), 401);
+    http_init(addr, addr, Some(TOKEN), 200);
+    stop_serve(http, "-TERM");
 }
