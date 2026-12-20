@@ -527,3 +527,843 @@ async fn boundary() {
         && line.contains("/api/v1/write")
         && line.contains("200")));
 }
+
+// ---------------------------------------------------------------------------
+// AC-DLV-019 (TASK-018 Phase A): REST route corpus over a real listener.
+// Route-independent helpers live in this support section; rows are appended
+// here by later phases without touching the runner.
+// ---------------------------------------------------------------------------
+use deliver_server::routes::{AppState, api_router};
+use std::collections::BTreeSet as CorpusBTreeSet;
+
+fn corpus_subset(expected: &Value, actual: &Value, at: &str) {
+    match expected {
+        Value::Object(fields) => {
+            let actual = actual
+                .as_object()
+                .unwrap_or_else(|| panic!("{at}: not an object"));
+            for (key, want) in fields {
+                let got = actual
+                    .get(key)
+                    .unwrap_or_else(|| panic!("{at}.{key}: missing"));
+                corpus_subset(want, got, &format!("{at}.{key}"));
+            }
+        }
+        Value::Array(items) => {
+            let actual = actual
+                .as_array()
+                .unwrap_or_else(|| panic!("{at}: not an array"));
+            assert_eq!(actual.len(), items.len(), "{at}: array length");
+            for (i, want) in items.iter().enumerate() {
+                corpus_subset(want, &actual[i], &format!("{at}[{i}]"));
+            }
+        }
+        _ => assert_eq!(actual, expected, "{at}"),
+    }
+}
+
+struct Row {
+    method: &'static str,
+    path: String,
+    body: Option<String>,
+    auth: bool,
+    ctype: Option<&'static str>,
+    headers: Vec<(&'static str, String)>,
+    status: u16,
+    code: Option<&'static str>,
+    data: Option<Value>,
+}
+
+fn row(method: &'static str, path: &str, status: u16) -> Row {
+    Row {
+        method,
+        path: path.to_owned(),
+        body: None,
+        auth: true,
+        ctype: None,
+        headers: Vec::new(),
+        status,
+        code: None,
+        data: None,
+    }
+}
+
+impl Row {
+    fn body(mut self, value: Value) -> Self {
+        self.body = Some(value.to_string());
+        self
+    }
+    fn code(mut self, code: &'static str) -> Self {
+        self.code = Some(code);
+        self
+    }
+    fn data(mut self, value: Value) -> Self {
+        self.data = Some(value);
+        self
+    }
+    fn hdr(mut self, name: &'static str, value: &str) -> Self {
+        self.headers.push((name, value.to_owned()));
+        self
+    }
+    fn no_auth(mut self) -> Self {
+        self.auth = false;
+        self
+    }
+    fn ctype(mut self, value: &'static str) -> Self {
+        self.ctype = Some(value);
+        self
+    }
+}
+
+async fn corpus_run(client: &Client, base: &str, rows: Vec<Row>) -> Vec<Value> {
+    let mut bodies = Vec::new();
+    for r in rows {
+        let method = reqwest::Method::from_bytes(r.method.as_bytes()).unwrap();
+        let mut req = client.request(method, format!("{base}{}", r.path));
+        if r.auth {
+            req = req.bearer_auth(TOKEN);
+        }
+        if let Some(body) = &r.body {
+            req = req
+                .header("content-type", r.ctype.unwrap_or("application/json"))
+                .body(body.clone());
+        } else if let Some(ctype) = r.ctype {
+            req = req.header("content-type", ctype);
+        }
+        for (name, value) in &r.headers {
+            req = req.header(*name, value.clone());
+        }
+        let res = req.send().await.unwrap();
+        assert_eq!(
+            res.status().as_u16(),
+            r.status,
+            "{} {} (expected data {:?})",
+            r.method,
+            r.path,
+            r.data
+        );
+        assert_eq!(res.headers()["content-type"], "application/json");
+        let body: Value = res.json().await.unwrap();
+        if let Some(code) = r.code {
+            assert_eq!(body["ok"], false, "{} {}", r.method, r.path);
+            assert_eq!(body["error"]["code"], code, "{} {}", r.method, r.path);
+        } else {
+            assert_eq!(body["ok"], true, "{} {}", r.method, r.path);
+            if let Some(want) = &r.data {
+                corpus_subset(want, &body["data"], &format!("{} {}", r.method, r.path));
+            }
+        }
+        bodies.push(body);
+    }
+    bodies
+}
+
+fn corpus_req(
+    client: &Client,
+    base: &str,
+    method: reqwest::Method,
+    path: &str,
+    body: Option<&Value>,
+) -> RequestBuilder {
+    let mut req = client
+        .request(method, format!("{base}{path}"))
+        .bearer_auth(TOKEN);
+    if let Some(value) = body {
+        req = req
+            .header("content-type", "application/json")
+            .body(value.to_string());
+    }
+    req
+}
+
+async fn corpus_call(
+    client: &Client,
+    base: &str,
+    method: reqwest::Method,
+    path: &str,
+    body: Option<&Value>,
+) -> (u16, reqwest::header::HeaderMap, Value) {
+    let res = corpus_req(client, base, method, path, body)
+        .send()
+        .await
+        .unwrap();
+    let status = res.status().as_u16();
+    let headers = res.headers().clone();
+    let value: Value = res.json().await.unwrap();
+    (status, headers, value)
+}
+
+async fn corpus_spawn(
+    store: Arc<Store>,
+    token: Option<&str>,
+) -> (String, tokio::task::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let config = ServerConfig::new(addr, token.map(str::to_owned)).unwrap();
+    let router = boundary_router(config, api_router(AppState { store }));
+    let handle = tokio::spawn(async move {
+        axum::serve(listener, router).await.unwrap();
+    });
+    (format!("http://{addr}/api/v1"), handle)
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn ac_dlv_019_route_corpus() {
+    timeout(Duration::from_secs(60), corpus_phases())
+        .await
+        .unwrap();
+}
+
+async fn corpus_phases() {
+    // Pin the shared request-trace callsite interest to enabled with a sink
+    // subscriber: without it, this test's requests can cache the callsite
+    // as disabled before the boundary test installs its capture subscriber
+    // on its own thread.
+    let _corpus_log_guard = tracing::subscriber::set_default(
+        tracing_subscriber::fmt::Subscriber::builder()
+            .with_writer(std::io::sink)
+            .with_max_level(tracing::Level::INFO)
+            .finish(),
+    );
+    const A64: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const B64: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    const C64: &str = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+    const D64: &str = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
+    const E64: &str = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+    let client = Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("corpus.db");
+    let store = Arc::new(Store::open(&path).unwrap());
+    let reader = Connection::open(&path).unwrap();
+    let (base, server) = corpus_spawn(store.clone(), Some(TOKEN)).await;
+
+    // -- System, projects, refs (§3.1-3.3) -----------------------------------
+    corpus_run(
+        &client,
+        &base,
+        vec![
+            row("GET", "/doctor", 401).no_auth().code("UNAUTHORIZED"),
+            row("POST", "/projects", 401)
+                .no_auth()
+                .body(json!({"slug":"demo","name":"Demo"}))
+                .code("UNAUTHORIZED"),
+            row("GET", "/doctor", 200).data(json!({
+                "quick_check":"ok","grant_chain_ok":true,
+                "outbox":{"PENDING":0,"DELIVERING":0,"SENT":0,"DEAD":0},
+                "wal":{"journal_mode":"wal"}
+            })),
+            row("GET", "/projects", 200).data(json!({"projects":[]})),
+            row("GET", "/projects/Bad", 400).code("VALIDATION_ERROR"),
+            row("GET", "/projects/unknown", 404).code("NOT_FOUND"),
+            row("GET", "/projects/demo?bogus=1", 400).code("VALIDATION_ERROR"),
+            row("POST", "/projects", 400)
+                .body(json!({"slug":"Bad","name":"x"}))
+                .code("VALIDATION_ERROR"),
+            row("POST", "/projects", 400)
+                .body(json!({"slug":"demo"}))
+                .code("VALIDATION_ERROR"),
+            row("POST", "/projects", 400)
+                .body(json!({"slug":"demo","name":"Demo","extra":1}))
+                .code("VALIDATION_ERROR"),
+            row("POST", "/projects", 400)
+                .ctype("text/plain")
+                .body(json!({"slug":"demo","name":"Demo"}))
+                .code("VALIDATION_ERROR"),
+            row("POST", "/projects", 200)
+                .hdr("idempotency-key", "proj-create-1")
+                .body(json!({"slug":"demo","name":"Demo Project","description":"first"}))
+                .data(json!({"slug":"demo","name":"Demo Project","description":"first",
+                             "stats":{"open_attention":0}})),
+            row("POST", "/projects", 409)
+                .body(json!({"slug":"demo","name":"Again"}))
+                .code("CONFLICT"),
+            row("GET", "/projects/demo", 200).data(json!({
+                "slug":"demo","name":"Demo Project","description":"first",
+                "stats":{"open_attention":0}
+            })),
+            row("POST", "/projects", 200)
+                .body(json!({"slug":"proj-b","name":"Project B"}))
+                .data(json!({"slug":"proj-b","name":"Project B"})),
+            row("POST", "/projects", 200)
+                .body(json!({"slug":"proj-c","name":"Project C"}))
+                .data(json!({"slug":"proj-c","name":"Project C"})),
+            row("POST", "/projects", 200)
+                .body(json!({"slug":"proj-d","name":"Project D"}))
+                .data(json!({"slug":"proj-d","name":"Project D"})),
+            row("POST", "/projects", 200)
+                .body(json!({"slug":"proj-e","name":"Project E"}))
+                .data(json!({"slug":"proj-e","name":"Project E"})),
+            row("GET", "/projects?limit=0", 400).code("VALIDATION_ERROR"),
+            row("GET", "/projects?limit=201", 400).code("VALIDATION_ERROR"),
+            row("GET", "/projects?limit=abc", 400).code("VALIDATION_ERROR"),
+            row("GET", "/projects?limit=1", 200),
+            row("GET", "/projects?limit=200", 200),
+            row("GET", "/projects?bogus=1", 400).code("VALIDATION_ERROR"),
+            row("POST", "/projects/proj-e/archive", 403)
+                .body(json!({}))
+                .code("CONFIRM_REQUIRED"),
+            row("POST", "/projects/proj-e/archive", 403)
+                .body(json!({"confirm":false}))
+                .code("CONFIRM_REQUIRED"),
+            row("POST", "/projects/proj-e/archive", 400)
+                .body(json!({"confirm":"yes"}))
+                .code("VALIDATION_ERROR"),
+            row("POST", "/projects/proj-e/archive", 400)
+                .body(json!({"confirm":true,"extra":1}))
+                .code("VALIDATION_ERROR"),
+            row("GET", "/projects/demo/refs", 200).data(json!({"refs":[]})),
+            row("GET", "/projects/demo/refs/REF-001", 404).code("NOT_FOUND"),
+            row("GET", "/projects/demo/refs/REF-01", 400).code("VALIDATION_ERROR"),
+            row("GET", "/projects/demo/refs/ref-001", 400).code("VALIDATION_ERROR"),
+            row("GET", "/projects/Bad/refs", 400).code("VALIDATION_ERROR"),
+            row("GET", "/projects/unknown/refs", 404).code("NOT_FOUND"),
+            row("POST", "/projects/demo/refs", 400)
+                .body(json!({"title":"t","version":"v"}))
+                .code("VALIDATION_ERROR"),
+            row("POST", "/projects/demo/refs", 400)
+                .body(json!({"title":"t","version":"v","sha256":A64,"extra":1}))
+                .code("VALIDATION_ERROR"),
+            row("POST", "/projects/demo/refs", 400)
+                .body(json!({"title":"t","version":"v","sha256":"xyz"}))
+                .code("VALIDATION_ERROR"),
+            row("POST", "/projects/demo/refs", 400)
+                .hdr("x-deliver-source", "bogus")
+                .body(json!({"title":"t","version":"v","sha256":A64}))
+                .code("VALIDATION_ERROR"),
+            row("POST", "/projects/demo/refs", 200)
+                .body(json!({"title":"Alpha Ref","version":"1.0","sha256":A64,
+                             "uri":"https://example.invalid/a","text_excerpt":"alpha needle"}))
+                .data(json!({"ref_key":"REF-001","title":"Alpha Ref","version":"1.0",
+                             "sha256":A64,"created":true})),
+            row("POST", "/projects/demo/refs", 200)
+                .body(json!({"title":"Renamed","version":"9","sha256":A64}))
+                .data(json!({"ref_key":"REF-001","title":"Alpha Ref","created":false})),
+            row("POST", "/projects/demo/refs", 200)
+                .body(json!({"title":"Ref Two","version":"2","sha256":B64}))
+                .data(json!({"ref_key":"REF-002","title":"Ref Two","created":true})),
+            row("POST", "/projects/demo/refs", 200)
+                .body(json!({"title":"Ref Three","version":"3","sha256":C64}))
+                .data(json!({"ref_key":"REF-003","title":"Ref Three","created":true})),
+            row("POST", "/projects/demo/refs", 200)
+                .body(json!({"title":"Ref Four","version":"4","sha256":D64}))
+                .data(json!({"ref_key":"REF-004","title":"Ref Four","created":true})),
+            row("POST", "/projects/demo/refs", 200)
+                .body(json!({"title":"Ref Five","version":"5","sha256":E64}))
+                .data(json!({"ref_key":"REF-005","title":"Ref Five","created":true})),
+            row("POST", "/projects/demo/refs", 200)
+                .hdr("x-deliver-actor", "alice")
+                .hdr("x-deliver-source", "cli")
+                .body(json!({"title":"Ref Six","version":"6","sha256":"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"}))
+                .data(json!({"ref_key":"REF-006","title":"Ref Six","created":true})),
+            row("GET", "/projects/demo/refs/REF-002", 200)
+                .data(json!({"ref_key":"REF-002","title":"Ref Two","text_excerpt":null})),
+            row("GET", "/projects/demo/refs?q=alpha", 200)
+                .data(json!({"refs":[{"ref_key":"REF-001","title":"Alpha Ref"}]})),
+            row("GET", "/projects/demo/refs?q=nomatch", 200).data(json!({"refs":[]})),
+        ],
+    )
+    .await;
+
+    // -- Specs, requirements, criteria (§3.4) --------------------------------
+    corpus_run(
+        &client,
+        &base,
+        vec![
+            row("GET", "/projects/demo/specs", 200).data(json!({"specs":[]})),
+            row("GET", "/projects/demo/specs/SPEC-001", 404).code("NOT_FOUND"),
+            row("GET", "/projects/demo/specs/SPEC-01", 400).code("VALIDATION_ERROR"),
+            row("GET", "/projects/demo/specs?status=BOGUS", 400).code("VALIDATION_ERROR"),
+            row("GET", "/projects/unknown/specs", 404).code("NOT_FOUND"),
+            row("POST", "/projects/demo/specs", 400)
+                .body(json!({"title":"Billing Spec"}))
+                .code("VALIDATION_ERROR"),
+            row("POST", "/projects/demo/specs", 400)
+                .body(json!({"title":"Billing Spec","content":"Spec body one","extra":1}))
+                .code("VALIDATION_ERROR"),
+            row("POST", "/projects/demo/specs", 200)
+                .hdr("idempotency-key", "spec-create-1")
+                .body(json!({"title":"Billing Spec","content":"Spec body one"}))
+                .data(json!({"spec_key":"SPEC-001","rev":1,"status":"DRAFT"})),
+            row("POST", "/projects/demo/specs", 200)
+                .body(json!({"title":"Second Spec","content":"Spec body two"}))
+                .data(json!({"spec_key":"SPEC-002","rev":1,"status":"DRAFT"})),
+            row("GET", "/projects/demo/specs/SPEC-001", 200).data(json!({
+                "spec_key":"SPEC-001","title":"Billing Spec","rev":1,"status":"DRAFT",
+                "content":"Spec body one","reqs":[]
+            })),
+            row("POST", "/projects/demo/specs/SPEC-001/revisions/1/reqs", 400)
+                .body(json!({"body":"Charge the card"}))
+                .code("VALIDATION_ERROR"),
+            row("POST", "/projects/demo/specs/SPEC-001/revisions/1/reqs", 400)
+                .body(json!({"title":"Charge req","body":"Charge the card","extra":1}))
+                .code("VALIDATION_ERROR"),
+            row("POST", "/projects/demo/specs/SPEC-001/revisions/abc/reqs", 400)
+                .body(json!({"title":"Charge req","body":"Charge the card"}))
+                .code("VALIDATION_ERROR"),
+            row("POST", "/projects/demo/specs/SPEC-001/revisions/99/reqs", 404)
+                .body(json!({"title":"Charge req","body":"Charge the card"}))
+                .code("NOT_FOUND"),
+            row("POST", "/projects/demo/specs/SPEC-001/revisions/1/reqs", 404)
+                .body(json!({"title":"Charge req","body":"Charge the card","ref_keys":["REF-999"]}))
+                .code("NOT_FOUND"),
+            row("POST", "/projects/demo/specs/SPEC-001/revisions/1/reqs", 400)
+                .body(json!({"title":"Charge req","body":"Charge the card","ref_keys":["REF-01"]}))
+                .code("VALIDATION_ERROR"),
+            row("POST", "/projects/demo/specs/SPEC-001/revisions/1/reqs", 200)
+                .body(json!({"title":"Charge req","body":"Charge the card","ref_keys":["REF-001"]}))
+                .data(json!({"req_key":"REQ-001","spec_key":"SPEC-001","rev":1})),
+            row("POST", "/projects/demo/specs/SPEC-001/revisions/1/reqs", 200)
+                .body(json!({"title":"Refund req","body":"Refund the card"}))
+                .data(json!({"req_key":"REQ-002","spec_key":"SPEC-001","rev":1})),
+            row("PUT", "/projects/demo/reqs/REQ-001/criteria", 400)
+                .body(json!({"criteria":[{"kind":"SPEC","description":"Charge succeeds"}]}))
+                .code("VALIDATION_ERROR"),
+            row("PUT", "/projects/demo/reqs/REQ-001/criteria", 400)
+                .body(json!({"mode":"append","criteria":[{"kind":"SPEC","description":"x","bogus":1}]}))
+                .code("VALIDATION_ERROR"),
+            row("PUT", "/projects/demo/reqs/REQ-01/criteria", 400)
+                .body(json!({"mode":"append","criteria":[{"kind":"SPEC","description":"x"}]}))
+                .code("VALIDATION_ERROR"),
+            row("PUT", "/projects/demo/reqs/REQ-999/criteria", 404)
+                .body(json!({"mode":"append","criteria":[{"kind":"SPEC","description":"x"}]}))
+                .code("NOT_FOUND"),
+            row("PUT", "/projects/demo/reqs/REQ-001/criteria", 200)
+                .hdr("idempotency-key", "crit-1")
+                .body(json!({"mode":"append","criteria":[{"kind":"SPEC","description":"Charge succeeds"}]}))
+                .data(json!({"ac_keys":["AC-001"]})),
+            // Same key and body under a different path parameter of the same
+            // route template must conflict: the digest binds path parameters.
+            row("PUT", "/projects/demo/reqs/REQ-002/criteria", 409)
+                .hdr("idempotency-key", "crit-1")
+                .body(json!({"mode":"append","criteria":[{"kind":"SPEC","description":"Charge succeeds"}]}))
+                .code("IDEMPOTENCY_CONFLICT"),
+            row("PUT", "/projects/demo/reqs/REQ-002/criteria", 200)
+                .body(json!({"mode":"append","criteria":[{"kind":"DETERMINISTIC","description":"Refund runs"}]}))
+                .data(json!({"ac_keys":["AC-002"]})),
+            row("GET", "/projects/demo/specs/SPEC-001", 200).data(json!({
+                "spec_key":"SPEC-001","status":"DRAFT",
+                "reqs":[
+                    {"req_key":"REQ-001","title":"Charge req",
+                     "refs":[{"ref_key":"REF-001"}],
+                     "criteria":[{"ac_key":"AC-001","kind":"SPEC","description":"Charge succeeds"}]},
+                    {"req_key":"REQ-002","title":"Refund req",
+                     "criteria":[{"ac_key":"AC-002","kind":"DETERMINISTIC","description":"Refund runs"}]}
+                ]
+            })),
+            row("POST", "/projects/demo/specs/SPEC-001/revisions/1/approve", 403)
+                .body(json!({}))
+                .code("CONFIRM_REQUIRED"),
+            row("POST", "/projects/demo/specs/SPEC-001/revisions/1/approve", 403)
+                .body(json!({"confirm":false}))
+                .code("CONFIRM_REQUIRED"),
+            row("POST", "/projects/demo/specs/SPEC-001/revisions/1/approve", 400)
+                .body(json!({"confirm":true,"note":123}))
+                .code("VALIDATION_ERROR"),
+            row("POST", "/projects/demo/specs/SPEC-001/revisions/1/approve", 200)
+                .hdr("idempotency-key", "approve-1")
+                .body(json!({"confirm":true,"note":"approved"}))
+                .data(json!({"spec_key":"SPEC-001","rev":1,"status":"APPROVED","drifted_tasks":[]})),
+            row("POST", "/projects/demo/specs/SPEC-001/revisions/1/approve", 409)
+                .body(json!({"confirm":true}))
+                .code("INVALID_TRANSITION"),
+            // Bad slug on approve: route validation is the only guard (the
+            // store would otherwise answer NOT_FOUND).
+            row("POST", "/projects/Bad/specs/SPEC-001/revisions/1/approve", 400)
+                .body(json!({"confirm":true}))
+                .code("VALIDATION_ERROR"),
+            row("GET", "/projects/demo/specs?status=APPROVED", 200)
+                .data(json!({"specs":[{"spec_key":"SPEC-001","status":"APPROVED","rev":1}]})),
+            row("POST", "/projects/demo/specs/SPEC-001/revisions/1/reqs", 409)
+                .body(json!({"title":"Late req","body":"Too late"}))
+                .code("INVALID_TRANSITION"),
+            row("DELETE", "/projects/demo/specs/SPEC-001/revisions/1/reqs/REQ-001", 403)
+                .body(json!({}))
+                .code("CONFIRM_REQUIRED"),
+            row("DELETE", "/projects/demo/specs/SPEC-001/revisions/1/reqs/REQ-001", 409)
+                .body(json!({"confirm":true}))
+                .code("INVALID_TRANSITION"),
+            row("POST", "/projects/demo/specs/SPEC-001/revisions", 200)
+                .body(json!({"content":"Spec body one revised"}))
+                .data(json!({"spec_key":"SPEC-001","rev":2,"status":"DRAFT"})),
+            row("GET", "/projects/demo/specs/SPEC-001?rev=1", 200).data(json!({
+                "spec_key":"SPEC-001","rev":1,"status":"APPROVED","content":"Spec body one"
+            })),
+            row("GET", "/projects/demo/specs/SPEC-001?rev=0", 400).code("VALIDATION_ERROR"),
+            row("GET", "/projects/demo/specs/SPEC-001?rev=abc", 400).code("VALIDATION_ERROR"),
+            row("GET", "/projects/demo/specs/SPEC-001?bogus=1", 400).code("VALIDATION_ERROR"),
+            row("POST", "/projects/demo/specs/SPEC-001/revisions", 400)
+                .body(json!({"content":"x","extra":1}))
+                .code("VALIDATION_ERROR"),
+        ],
+    )
+    .await;
+
+    // Draft rev 2 copied REQ-001/REQ-002 as REQ-003/REQ-004; delete REQ-003.
+    corpus_run(
+        &client,
+        &base,
+        vec![
+            row(
+                "DELETE",
+                "/projects/demo/specs/SPEC-001/revisions/2/reqs/REQ-003",
+                403,
+            )
+            .body(json!({}))
+            .code("CONFIRM_REQUIRED"),
+            row(
+                "DELETE",
+                "/projects/demo/specs/SPEC-001/revisions/2/reqs/REQ-003",
+                200,
+            )
+            .body(json!({"confirm":true}))
+            .data(json!({"spec_key":"SPEC-001","rev":2,"removed_req_key":"REQ-003"})),
+            row(
+                "DELETE",
+                "/projects/demo/specs/SPEC-001/revisions/2/reqs/REQ-003",
+                404,
+            )
+            .body(json!({"confirm":true}))
+            .code("NOT_FOUND"),
+            row(
+                "DELETE",
+                "/projects/demo/specs/SPEC-001/revisions/2/reqs/REQ-01",
+                400,
+            )
+            .body(json!({"confirm":true}))
+            .code("VALIDATION_ERROR"),
+        ],
+    )
+    .await;
+
+    // -- Pagination: exclusive, disjoint, ascending, cursor binding ---------
+    let (status, _, all_projects) = corpus_call(
+        &client,
+        &base,
+        reqwest::Method::GET,
+        "/projects?limit=200",
+        None,
+    )
+    .await;
+    assert_eq!(status, 200);
+    let all_ids: Vec<&str> = all_projects["data"]["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(all_ids.len(), 5);
+    let mut seen: Vec<String> = Vec::new();
+    let mut cursor: Option<String> = None;
+    let mut pages = 0;
+    loop {
+        let path = match &cursor {
+            Some(c) => format!("/projects?limit=2&cursor={c}"),
+            None => "/projects?limit=2".to_owned(),
+        };
+        let (status, _, page) =
+            corpus_call(&client, &base, reqwest::Method::GET, &path, None).await;
+        assert_eq!(status, 200, "{path}");
+        pages += 1;
+        for p in page["data"]["projects"].as_array().unwrap() {
+            seen.push(p["id"].as_str().unwrap().to_owned());
+        }
+        match page["meta"]["next_cursor"].as_str() {
+            Some(next) => cursor = Some(next.to_owned()),
+            None => break,
+        }
+        assert!(pages < 10, "paging must terminate");
+    }
+    assert_eq!(pages, 3);
+    assert_eq!(seen, all_ids);
+    let unique: CorpusBTreeSet<&str> = seen.iter().map(String::as_str).collect();
+    assert_eq!(unique.len(), seen.len(), "pages are disjoint");
+    let mut sorted = seen.clone();
+    sorted.sort();
+    assert_eq!(seen, sorted, "ascending by id");
+
+    let (status, _, refs_page1) = corpus_call(
+        &client,
+        &base,
+        reqwest::Method::GET,
+        "/projects/demo/refs?limit=2",
+        None,
+    )
+    .await;
+    assert_eq!(status, 200);
+    let refs_cursor = refs_page1["meta"]["next_cursor"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    corpus_run(
+        &client,
+        &base,
+        vec![
+            // A refs cursor reused on the projects route: wrong binding.
+            row(
+                "GET",
+                &format!("/projects?limit=2&cursor={refs_cursor}"),
+                400,
+            )
+            .code("VALIDATION_ERROR"),
+            // A refs cursor reused under a different q filter: wrong binding.
+            row(
+                "GET",
+                &format!("/projects/demo/refs?q=alpha&limit=2&cursor={refs_cursor}"),
+                400,
+            )
+            .code("VALIDATION_ERROR"),
+            row("GET", "/projects/demo/refs?limit=0", 400).code("VALIDATION_ERROR"),
+            row("GET", "/projects/demo/refs?limit=201", 400).code("VALIDATION_ERROR"),
+            row("GET", "/projects/demo/refs?limit=abc", 400).code("VALIDATION_ERROR"),
+        ],
+    )
+    .await;
+
+    // Specs paging (2 specs, page size 1) and a status-filter binding check.
+    let (status, _, specs_page1) = corpus_call(
+        &client,
+        &base,
+        reqwest::Method::GET,
+        "/projects/demo/specs?limit=1",
+        None,
+    )
+    .await;
+    assert_eq!(status, 200);
+    let specs_cursor = specs_page1["meta"]["next_cursor"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    corpus_run(
+        &client,
+        &base,
+        vec![
+            row(
+                "GET",
+                &format!("/projects/demo/specs?status=DRAFT&limit=1&cursor={specs_cursor}"),
+                400,
+            )
+            .code("VALIDATION_ERROR"),
+            row(
+                "GET",
+                &format!("/projects?limit=1&cursor={specs_cursor}"),
+                400,
+            )
+            .code("VALIDATION_ERROR"),
+        ],
+    )
+    .await;
+    let (status, _, specs_page2) = corpus_call(
+        &client,
+        &base,
+        reqwest::Method::GET,
+        &format!("/projects/demo/specs?limit=1&cursor={specs_cursor}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(specs_page2["data"]["specs"].as_array().unwrap().len(), 1);
+    assert_eq!(specs_page2["meta"]["next_cursor"], Value::Null);
+
+    // -- Idempotent replay: identical body, no replay header first time ------
+    let replay_body = json!({"slug":"replay-proj","name":"Replay Project"});
+    let req = corpus_req(
+        &client,
+        &base,
+        reqwest::Method::POST,
+        "/projects",
+        Some(&replay_body),
+    )
+    .header("idempotency-key", "replay-1");
+    let first = req.send().await.unwrap();
+    assert_eq!(first.status().as_u16(), 200);
+    assert!(first.headers().get("x-idempotent-replay").is_none());
+    let first_body: Value = first.json().await.unwrap();
+    assert_eq!(first_body["data"]["slug"], "replay-proj");
+    let before = counters(&reader);
+    let req = corpus_req(
+        &client,
+        &base,
+        reqwest::Method::POST,
+        "/projects",
+        Some(&replay_body),
+    )
+    .header("idempotency-key", "replay-1");
+    let replayed = req.send().await.unwrap();
+    assert_eq!(replayed.status().as_u16(), 200);
+    assert_eq!(
+        replayed.headers()["x-idempotent-replay"],
+        "true",
+        "replay must carry the replay header"
+    );
+    let replayed_body: Value = replayed.json().await.unwrap();
+    assert_eq!(replayed_body, first_body);
+    assert_eq!(counters(&reader), before, "replay has no new effects");
+    corpus_run(
+        &client,
+        &base,
+        vec![
+            row("POST", "/projects", 409)
+                .hdr("idempotency-key", "replay-1")
+                .body(json!({"slug":"replay-proj","name":"Changed"}))
+                .code("IDEMPOTENCY_CONFLICT"),
+        ],
+    )
+    .await;
+    assert_eq!(counters(&reader), before, "conflict has no new effects");
+
+    // -- HTTP reads equal direct store reads (underlying data) ----------------
+    let (status, _, http_project) =
+        corpus_call(&client, &base, reqwest::Method::GET, "/projects/demo", None).await;
+    assert_eq!(status, 200);
+    assert_eq!(http_project["data"], store.show_project("demo").unwrap());
+    assert_eq!(http_project["meta"]["project"], "demo");
+    assert_eq!(http_project["meta"]["next_cursor"], Value::Null);
+    let (status, _, http_ref) = corpus_call(
+        &client,
+        &base,
+        reqwest::Method::GET,
+        "/projects/demo/refs/REF-001",
+        None,
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(http_ref["data"], store.show_ref("demo", "REF-001").unwrap());
+    let (status, _, http_spec) = corpus_call(
+        &client,
+        &base,
+        reqwest::Method::GET,
+        "/projects/demo/specs/SPEC-001",
+        None,
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        http_spec["data"],
+        store.show_spec("demo", "SPEC-001", None).unwrap()
+    );
+    let (status, _, http_spec1) = corpus_call(
+        &client,
+        &base,
+        reqwest::Method::GET,
+        "/projects/demo/specs/SPEC-001?rev=1",
+        None,
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        http_spec1["data"],
+        store.show_spec("demo", "SPEC-001", Some(1)).unwrap()
+    );
+    let direct_specs = store.list_specs("demo", None, Some(200), None).unwrap();
+    let (status, _, http_specs) = corpus_call(
+        &client,
+        &base,
+        reqwest::Method::GET,
+        "/projects/demo/specs?limit=200",
+        None,
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(http_specs["data"], direct_specs["data"]);
+    assert_eq!(http_specs["meta"], direct_specs["meta"]);
+    let direct_refs = store.list_refs("demo", Some("alpha"), 200, None).unwrap();
+    let (status, _, http_refs) = corpus_call(
+        &client,
+        &base,
+        reqwest::Method::GET,
+        "/projects/demo/refs?q=alpha&limit=200",
+        None,
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(http_refs["data"], direct_refs["data"]);
+    assert_eq!(http_refs["meta"], direct_refs["meta"]);
+
+    // -- Archive: confirm gate, then read-only lock ---------------------------
+    let (status, _, archived) = corpus_call(
+        &client,
+        &base,
+        reqwest::Method::POST,
+        "/projects/proj-e/archive",
+        Some(&json!({"confirm":true})),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(archived["data"]["slug"], "proj-e");
+    assert!(archived["data"]["archived_at"].as_str().is_some());
+    corpus_run(
+        &client,
+        &base,
+        vec![
+            row("POST", "/projects/proj-e/refs", 409)
+                .body(json!({"title":"Late","version":"1","sha256":B64}))
+                .code("CONFLICT"),
+            row("GET", "/projects/proj-e", 200).data(json!({"slug":"proj-e"})),
+        ],
+    )
+    .await;
+    let (status, _, listed) = corpus_call(
+        &client,
+        &base,
+        reqwest::Method::GET,
+        "/projects?limit=200",
+        None,
+    )
+    .await;
+    assert_eq!(status, 200);
+    let slugs: Vec<&str> = listed["data"]["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["slug"].as_str().unwrap())
+        .collect();
+    assert!(
+        !slugs.contains(&"proj-e"),
+        "archived project leaves the list"
+    );
+    server.abort();
+
+    // -- Default limit 50 on an isolated store (no token configured) ---------
+    let dir2 = tempfile::tempdir().unwrap();
+    let store2 = Arc::new(Store::open(dir2.path().join("many.db")).unwrap());
+    let audit = Audit {
+        actor: "local",
+        source: ActorSource::Http,
+        key: None,
+    };
+    for i in 1..=55 {
+        store2
+            .create_project(audit, &format!("many-{i:02}"), "Many", None)
+            .unwrap();
+    }
+    let (base2, server2) = corpus_spawn(store2, None).await;
+    let plain = Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap();
+    let res = plain.get(format!("{base2}/projects")).send().await.unwrap();
+    assert_eq!(res.status().as_u16(), 200);
+    let page: Value = res.json().await.unwrap();
+    assert_eq!(page["data"]["projects"].as_array().unwrap().len(), 50);
+    assert!(page["meta"]["next_cursor"].as_str().is_some());
+    let res = plain
+        .get(format!("{base2}/projects?limit=200"))
+        .send()
+        .await
+        .unwrap();
+    let page: Value = res.json().await.unwrap();
+    assert_eq!(page["data"]["projects"].as_array().unwrap().len(), 55);
+    assert_eq!(page["meta"]["next_cursor"], Value::Null);
+    let res = plain
+        .get(format!("{base2}/projects?limit=1"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status().as_u16(), 200);
+    server2.abort();
+}
