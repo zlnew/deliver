@@ -1,0 +1,28 @@
+Submit or list task attestations
+
+Usage: deliver attest [OPTIONS] [TASK-XXX] [COMMAND]
+
+Commands:
+  list  List attestations for a task
+  help  Print this message or the help of the given subcommand(s)
+
+Arguments:
+  [TASK-XXX]  Task key
+
+Options:
+      --criterion <AC-XXX>     Criterion AC key
+      --db <PATH>              SQLite database file path [env: DELIVER_DB]
+      --artifact-hash <HEX>    Artifact SHA-256 hex digest
+      --server <URL>           Route commands via daemon REST API [env: DELIVER_SERVER]
+      --status <STATUS>        PASS, FAIL or BORDERLINE [possible values: PASS, FAIL, BORDERLINE]
+      --token <SECRET>         Bearer token for --server [env: DELIVER_TOKEN]
+      --project <SLUG>         Active project slug [env: DELIVER_PROJECT]
+      --score <0..1>           Attestation score
+      --json                   Emit machine-readable JSON envelope on stdout [env: DELIVER_JSON]
+      --summary <TEXT>         Attestation summary
+      --evidence-uri <URI>     Evidence URI
+      --idempotency-key <KEY>  Idempotency key for mutating commands
+      --actor <NAME>           Recorded actor name [env: DELIVER_ACTOR; default: $USER/local]
+      --attestor <NAME>        Attestor name
+  -q, --quiet                  Suppress non-essential human output
+  -h, --help                   Print help
