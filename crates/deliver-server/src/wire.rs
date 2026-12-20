@@ -5,7 +5,7 @@ use axum::{
     Json, Router,
     body::to_bytes,
     extract::{DefaultBodyLimit, FromRequest, MatchedPath, Request},
-    http::{HeaderName, StatusCode, header},
+    http::{HeaderName, Method, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::get,
@@ -204,6 +204,17 @@ async fn trace(req: Request, next: Next) -> Response {
     response
 }
 
+/// HEAD is not a listed method on any route, but axum's `get` would
+/// implicitly serve it. Reject it with the 404 NOT_FOUND envelope.
+/// Installed inside the auth guard, so an unauthenticated HEAD still
+/// gets the guard's 401/403 and never becomes an oracle.
+async fn reject_head(req: Request, next: Next) -> Response {
+    if req.method() == Method::HEAD {
+        return ApiError::from(ApiCode::NotFound).into_response();
+    }
+    next.run(req).await
+}
+
 /// Supply application routes without fallbacks or a health route.
 /// Sensitive headers and template-only tracing wrap Host → Origin → bearer
 /// → key validation → handler (including any store lookup or replay).
@@ -220,6 +231,7 @@ pub fn boundary_router(config: ServerConfig, inner: Router) -> Router {
         .method_not_allowed_fallback(missing)
         .layer(DefaultBodyLimit::max(LIMIT))
         .layer(middleware::from_fn(auth::validate_key))
+        .layer(middleware::from_fn(reject_head))
         .layer(middleware::from_fn_with_state(
             std::sync::Arc::new(config),
             auth::guard,

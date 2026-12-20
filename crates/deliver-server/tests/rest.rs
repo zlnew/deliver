@@ -152,6 +152,18 @@ async fn error(req: RequestBuilder, status: u16, code: &str) {
     );
 }
 
+async fn head_error(req: RequestBuilder, status: u16, code: &str) {
+    let res = req.send().await.unwrap();
+    assert_eq!(res.status().as_u16(), status);
+    assert_eq!(res.headers()["content-type"], "application/json");
+    let bytes = res.bytes().await.unwrap();
+    if !bytes.is_empty() {
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["ok"], false);
+        assert_eq!(body["error"]["code"], code);
+    }
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn ac_dlv_018_boundary() {
     timeout(Duration::from_secs(60), boundary()).await.unwrap();
@@ -389,6 +401,22 @@ async fn boundary() {
         "NOT_FOUND",
     )
     .await;
+    // HEAD is not a listed method on any route (r1): unauthenticated HEAD
+    // still gets the guard's 401; authenticated HEAD gets the 404 envelope.
+    head_error(client.head(format!("{base}/doctor")), 401, "UNAUTHORIZED").await;
+    head_error(client.head(format!("{base}/health")), 401, "UNAUTHORIZED").await;
+    head_error(
+        client.head(format!("{base}/health")).bearer_auth(TOKEN),
+        404,
+        "NOT_FOUND",
+    )
+    .await;
+    head_error(
+        client.head(format!("{base}/doctor")).bearer_auth(TOKEN),
+        404,
+        "NOT_FOUND",
+    )
+    .await;
     server.abort();
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -591,6 +619,10 @@ fn row(method: &'static str, path: &str, status: u16) -> Row {
 impl Row {
     fn body(mut self, value: Value) -> Self {
         self.body = Some(value.to_string());
+        self
+    }
+    fn raw(mut self, value: &str) -> Self {
+        self.body = Some(value.to_owned());
         self
     }
     fn code(mut self, code: &'static str) -> Self {
@@ -1283,6 +1315,279 @@ async fn corpus_phases() {
     assert_eq!(http_refs["data"], direct_refs["data"]);
     assert_eq!(http_refs["meta"], direct_refs["meta"]);
 
+    // -- r1: percent-path rejections, query strictness, confirm bodies, HEAD -
+    // Every row below is an error row: corpus_run asserts
+    // content-type application/json for ALL rows, so a plain-text axum
+    // rejection (e.g. PathRejection) fails here.
+    let before_r1 = counters(&reader);
+    corpus_run(
+        &client,
+        &base,
+        vec![
+            // Invalid percent-encoded UTF-8 in every path parameter.
+            row("GET", "/projects/%ff", 400).code("VALIDATION_ERROR"),
+            row("GET", "/projects/%FF", 400).code("VALIDATION_ERROR"),
+            row("GET", "/projects/%zz", 400).code("VALIDATION_ERROR"),
+            row("GET", "/projects/%00", 400).code("VALIDATION_ERROR"),
+            row("GET", "/projects/%c0%af", 400).code("VALIDATION_ERROR"),
+            row("GET", "/projects/%e0%80%af", 400).code("VALIDATION_ERROR"),
+            row("GET", "/projects/%ff/refs", 400).code("VALIDATION_ERROR"),
+            row("GET", "/projects/demo/refs/%ff", 400).code("VALIDATION_ERROR"),
+            row("GET", "/projects/demo/refs/%FF", 400).code("VALIDATION_ERROR"),
+            row("GET", "/projects/demo/specs/%FF", 400).code("VALIDATION_ERROR"),
+            row("GET", "/projects/demo/specs/%ff", 400).code("VALIDATION_ERROR"),
+            row("PUT", "/projects/demo/reqs/%ff/criteria", 400)
+                .body(json!({"mode":"append","criteria":[{"kind":"SPEC","description":"x"}]}))
+                .code("VALIDATION_ERROR"),
+            row("PUT", "/projects/demo/reqs/%FF/criteria", 400)
+                .body(json!({"mode":"append","criteria":[{"kind":"SPEC","description":"x"}]}))
+                .code("VALIDATION_ERROR"),
+            row(
+                "DELETE",
+                "/projects/demo/specs/SPEC-001/revisions/2/reqs/%ff",
+                400,
+            )
+            .body(json!({"confirm":true}))
+            .code("VALIDATION_ERROR"),
+            row(
+                "DELETE",
+                "/projects/demo/specs/SPEC-001/revisions/2/reqs/%FF",
+                400,
+            )
+            .body(json!({"confirm":true}))
+            .code("VALIDATION_ERROR"),
+            row("POST", "/projects/%ff/archive", 400)
+                .body(json!({"confirm":true}))
+                .code("VALIDATION_ERROR"),
+            row(
+                "POST",
+                "/projects/demo/specs/%ff/revisions/2/approve",
+                400,
+            )
+            .body(json!({"confirm":true}))
+            .code("VALIDATION_ERROR"),
+            row(
+                "POST",
+                "/projects/demo/specs/SPEC-001/revisions/%ff/approve",
+                400,
+            )
+            .body(json!({"confirm":true}))
+            .code("VALIDATION_ERROR"),
+            // Query decoding stays JSON-enveloped too.
+            row("GET", "/projects?limit=%ff", 400).code("VALIDATION_ERROR"),
+            row("GET", "/projects?limit=%zz", 400).code("VALIDATION_ERROR"),
+            row("GET", "/projects?cursor=%ff", 400).code("VALIDATION_ERROR"),
+            // Unknown query params on every GET route.
+            row("GET", "/doctor?bogus=1", 400).code("VALIDATION_ERROR"),
+            row("GET", "/projects?bogus=1", 400).code("VALIDATION_ERROR"),
+            row("GET", "/projects/demo?bogus=1", 400).code("VALIDATION_ERROR"),
+            row("GET", "/projects/demo/refs?bogus=1", 400).code("VALIDATION_ERROR"),
+            row("GET", "/projects/demo/refs/REF-001?bogus=1", 400)
+                .code("VALIDATION_ERROR"),
+            row("GET", "/projects/demo/specs?bogus=1", 400).code("VALIDATION_ERROR"),
+            row("GET", "/projects/demo/specs/SPEC-001?bogus=1", 400)
+                .code("VALIDATION_ERROR"),
+            // Unknown fields: approve, requirement DELETE, criteria (top + item).
+            row(
+                "POST",
+                "/projects/demo/specs/SPEC-001/revisions/2/approve",
+                400,
+            )
+            .body(json!({"confirm":false,"extra":1}))
+            .code("VALIDATION_ERROR"),
+            row(
+                "POST",
+                "/projects/demo/specs/SPEC-001/revisions/2/approve",
+                400,
+            )
+            .body(json!({"confirm":true,"extra":1}))
+            .code("VALIDATION_ERROR"),
+            row(
+                "DELETE",
+                "/projects/demo/specs/SPEC-001/revisions/2/reqs/REQ-004",
+                400,
+            )
+            .body(json!({"confirm":false,"extra":1}))
+            .code("VALIDATION_ERROR"),
+            row(
+                "DELETE",
+                "/projects/demo/specs/SPEC-001/revisions/2/reqs/REQ-004",
+                400,
+            )
+            .body(json!({"confirm":true,"extra":1}))
+            .code("VALIDATION_ERROR"),
+            row("PUT", "/projects/demo/reqs/REQ-004/criteria", 400)
+                .body(json!({"mode":"append","criteria":[{"kind":"SPEC","description":"x"}],"extra":1}))
+                .code("VALIDATION_ERROR"),
+            row("PUT", "/projects/demo/reqs/REQ-004/criteria", 400)
+                .body(json!({"mode":"append","criteria":[{"kind":"SPEC","description":"x","bogus":1}]}))
+                .code("VALIDATION_ERROR"),
+            // Confirm bodies: absent/false/null -> 403, wrong types -> 400.
+            row("POST", "/projects/proj-b/archive", 403).code("CONFIRM_REQUIRED"),
+            row("POST", "/projects/proj-b/archive", 403)
+                .raw("")
+                .code("CONFIRM_REQUIRED"),
+            row("POST", "/projects/proj-b/archive", 403)
+                .body(json!({}))
+                .code("CONFIRM_REQUIRED"),
+            row("POST", "/projects/proj-b/archive", 403)
+                .body(json!({"confirm":false}))
+                .code("CONFIRM_REQUIRED"),
+            row("POST", "/projects/proj-b/archive", 403)
+                .body(json!({"confirm":null}))
+                .code("CONFIRM_REQUIRED"),
+            row("POST", "/projects/proj-b/archive", 400)
+                .body(json!({"confirm":"true"}))
+                .code("VALIDATION_ERROR"),
+            row("POST", "/projects/proj-b/archive", 400)
+                .body(json!({"confirm":1}))
+                .code("VALIDATION_ERROR"),
+            row("POST", "/projects/proj-b/archive", 400)
+                .ctype("text/plain")
+                .body(json!({"confirm":true}))
+                .code("VALIDATION_ERROR"),
+            row(
+                "POST",
+                "/projects/demo/specs/SPEC-001/revisions/2/approve",
+                403,
+            )
+            .code("CONFIRM_REQUIRED"),
+            row(
+                "POST",
+                "/projects/demo/specs/SPEC-001/revisions/2/approve",
+                403,
+            )
+            .raw("")
+            .code("CONFIRM_REQUIRED"),
+            row(
+                "POST",
+                "/projects/demo/specs/SPEC-001/revisions/2/approve",
+                403,
+            )
+            .body(json!({"confirm":null}))
+            .code("CONFIRM_REQUIRED"),
+            row(
+                "POST",
+                "/projects/demo/specs/SPEC-001/revisions/2/approve",
+                400,
+            )
+            .body(json!({"confirm":"true"}))
+            .code("VALIDATION_ERROR"),
+            row(
+                "POST",
+                "/projects/demo/specs/SPEC-001/revisions/2/approve",
+                400,
+            )
+            .ctype("text/plain")
+            .body(json!({"confirm":true}))
+            .code("VALIDATION_ERROR"),
+            row(
+                "DELETE",
+                "/projects/demo/specs/SPEC-001/revisions/2/reqs/REQ-004",
+                403,
+            )
+            .code("CONFIRM_REQUIRED"),
+            row(
+                "DELETE",
+                "/projects/demo/specs/SPEC-001/revisions/2/reqs/REQ-004",
+                403,
+            )
+            .raw("")
+            .code("CONFIRM_REQUIRED"),
+            row(
+                "DELETE",
+                "/projects/demo/specs/SPEC-001/revisions/2/reqs/REQ-004",
+                403,
+            )
+            .body(json!({"confirm":null}))
+            .code("CONFIRM_REQUIRED"),
+            row(
+                "DELETE",
+                "/projects/demo/specs/SPEC-001/revisions/2/reqs/REQ-004",
+                400,
+            )
+            .body(json!({"confirm":"true"}))
+            .code("VALIDATION_ERROR"),
+            row(
+                "DELETE",
+                "/projects/demo/specs/SPEC-001/revisions/2/reqs/REQ-004",
+                400,
+            )
+            .ctype("text/plain")
+            .body(json!({"confirm":true}))
+            .code("VALIDATION_ERROR"),
+        ],
+    )
+    .await;
+    assert_eq!(counters(&reader), before_r1, "4xx rows change no state");
+    let (status, _, proj_b) = corpus_call(
+        &client,
+        &base,
+        reqwest::Method::GET,
+        "/projects/proj-b",
+        None,
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(proj_b["data"]["archived_at"], Value::Null);
+    let (status, _, spec_now) = corpus_call(
+        &client,
+        &base,
+        reqwest::Method::GET,
+        "/projects/demo/specs/SPEC-001",
+        None,
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(spec_now["data"]["status"], "DRAFT");
+    assert_eq!(spec_now["data"]["rev"], 2);
+    // HEAD on API routes: 401 without a token, 404 envelope with one.
+    head_error(client.head(format!("{base}/doctor")), 401, "UNAUTHORIZED").await;
+    head_error(client.head(format!("{base}/projects")), 401, "UNAUTHORIZED").await;
+    head_error(
+        client.head(format!("{base}/health")).bearer_auth(TOKEN),
+        404,
+        "NOT_FOUND",
+    )
+    .await;
+    head_error(
+        client.head(format!("{base}/doctor")).bearer_auth(TOKEN),
+        404,
+        "NOT_FOUND",
+    )
+    .await;
+    head_error(
+        client.head(format!("{base}/projects")).bearer_auth(TOKEN),
+        404,
+        "NOT_FOUND",
+    )
+    .await;
+    head_error(
+        client
+            .head(format!("{base}/projects/demo"))
+            .bearer_auth(TOKEN),
+        404,
+        "NOT_FOUND",
+    )
+    .await;
+    head_error(
+        client
+            .head(format!("{base}/projects/demo/refs"))
+            .bearer_auth(TOKEN),
+        404,
+        "NOT_FOUND",
+    )
+    .await;
+    head_error(
+        client
+            .head(format!("{base}/projects/demo/specs/SPEC-001"))
+            .bearer_auth(TOKEN),
+        404,
+        "NOT_FOUND",
+    )
+    .await;
+    assert_eq!(counters(&reader), before_r1, "HEAD rows change no state");
+
     // -- Archive: confirm gate, then read-only lock ---------------------------
     let (status, _, archived) = corpus_call(
         &client,
@@ -1365,5 +1670,7 @@ async fn corpus_phases() {
         .await
         .unwrap();
     assert_eq!(res.status().as_u16(), 200);
+    head_error(plain.head(format!("{base2}/projects")), 404, "NOT_FOUND").await;
+    head_error(plain.head(format!("{base2}/health")), 404, "NOT_FOUND").await;
     server2.abort();
 }

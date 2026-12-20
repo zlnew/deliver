@@ -1,13 +1,10 @@
 //! §3.2 projects.
 use super::{
-    AppState, AuditLabels, QueryParams, blocking, check_slug, detail_response, list_response,
-    write_response,
+    AppState, AuditLabels, ConfirmBody, ConfirmJson, JsonPath, QueryParams, blocking, check_slug,
+    detail_response, list_response, write_response,
 };
 use crate::wire::{ApiError, StrictJson};
-use axum::{
-    extract::{Path, State},
-    response::Response as HttpResponse,
-};
+use axum::{extract::State, response::Response as HttpResponse};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -16,12 +13,6 @@ pub(crate) struct CreateProject {
     slug: String,
     name: String,
     description: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ConfirmBody {
-    confirm: Option<bool>,
 }
 
 pub(crate) async fn list_projects(
@@ -59,7 +50,7 @@ pub(crate) async fn create_project(
 
 pub(crate) async fn show_project(
     State(state): State<AppState>,
-    Path(slug): Path<String>,
+    JsonPath(slug): JsonPath<String>,
     query: QueryParams,
 ) -> Result<HttpResponse, ApiError> {
     query.ensure_only(&[])?;
@@ -72,10 +63,10 @@ pub(crate) async fn show_project(
 
 pub(crate) async fn archive_project(
     State(state): State<AppState>,
-    Path(slug): Path<String>,
+    JsonPath(slug): JsonPath<String>,
     labels: AuditLabels,
     query: QueryParams,
-    StrictJson(input): StrictJson<ConfirmBody>,
+    ConfirmJson(input): ConfirmJson<ConfirmBody>,
 ) -> Result<HttpResponse, ApiError> {
     query.ensure_only(&[])?;
     check_slug(&slug)?;

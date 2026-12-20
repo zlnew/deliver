@@ -1,13 +1,10 @@
 //! §3.4 specs, requirements, and acceptance criteria.
 use super::{
-    AppState, AuditLabels, QueryParams, blocking, check_key, check_slug, detail_response,
-    list_response, parse_rev, write_response,
+    AppState, AuditLabels, ConfirmBody, ConfirmJson, JsonPath, QueryParams, blocking, check_key,
+    check_slug, detail_response, list_response, parse_rev, write_response,
 };
 use crate::wire::{ApiError, StrictJson};
-use axum::{
-    extract::{Path, State},
-    response::Response as HttpResponse,
-};
+use axum::{extract::State, response::Response as HttpResponse};
 use deliver_core::types::{AcKey, RefKey, ReqKey, SpecKey};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -39,12 +36,6 @@ pub(crate) struct UpsertRequirement {
     title: String,
     body: String,
     ref_keys: Option<Vec<String>>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ConfirmBody {
-    confirm: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -86,7 +77,7 @@ fn criterion_value(input: &CriterionBody) -> Value {
 
 pub(crate) async fn list_specs(
     State(state): State<AppState>,
-    Path(slug): Path<String>,
+    JsonPath(slug): JsonPath<String>,
     query: QueryParams,
 ) -> Result<HttpResponse, ApiError> {
     query.ensure_only(&["status", "limit", "cursor"])?;
@@ -103,7 +94,7 @@ pub(crate) async fn list_specs(
 
 pub(crate) async fn create_spec(
     State(state): State<AppState>,
-    Path(slug): Path<String>,
+    JsonPath(slug): JsonPath<String>,
     labels: AuditLabels,
     query: QueryParams,
     StrictJson(input): StrictJson<CreateSpec>,
@@ -119,7 +110,7 @@ pub(crate) async fn create_spec(
 
 pub(crate) async fn show_spec(
     State(state): State<AppState>,
-    Path((slug, spec_key)): Path<(String, String)>,
+    JsonPath((slug, spec_key)): JsonPath<(String, String)>,
     query: QueryParams,
 ) -> Result<HttpResponse, ApiError> {
     query.ensure_only(&["rev"])?;
@@ -137,7 +128,7 @@ pub(crate) async fn show_spec(
 
 pub(crate) async fn draft_revision(
     State(state): State<AppState>,
-    Path((slug, spec_key)): Path<(String, String)>,
+    JsonPath((slug, spec_key)): JsonPath<(String, String)>,
     labels: AuditLabels,
     query: QueryParams,
     StrictJson(input): StrictJson<DraftRevision>,
@@ -154,10 +145,10 @@ pub(crate) async fn draft_revision(
 
 pub(crate) async fn approve_revision(
     State(state): State<AppState>,
-    Path((slug, spec_key, rev_raw)): Path<(String, String, String)>,
+    JsonPath((slug, spec_key, rev_raw)): JsonPath<(String, String, String)>,
     labels: AuditLabels,
     query: QueryParams,
-    StrictJson(input): StrictJson<ApproveRevision>,
+    ConfirmJson(input): ConfirmJson<ApproveRevision>,
 ) -> Result<HttpResponse, ApiError> {
     query.ensure_only(&[])?;
     check_slug(&slug)?;
@@ -181,7 +172,7 @@ pub(crate) async fn approve_revision(
 
 pub(crate) async fn upsert_requirement(
     State(state): State<AppState>,
-    Path((slug, spec_key, rev_raw)): Path<(String, String, String)>,
+    JsonPath((slug, spec_key, rev_raw)): JsonPath<(String, String, String)>,
     labels: AuditLabels,
     query: QueryParams,
     StrictJson(input): StrictJson<UpsertRequirement>,
@@ -221,10 +212,10 @@ pub(crate) async fn upsert_requirement(
 
 pub(crate) async fn remove_requirement(
     State(state): State<AppState>,
-    Path((slug, spec_key, rev_raw, req_key)): Path<(String, String, String, String)>,
+    JsonPath((slug, spec_key, rev_raw, req_key)): JsonPath<(String, String, String, String)>,
     labels: AuditLabels,
     query: QueryParams,
-    StrictJson(input): StrictJson<ConfirmBody>,
+    ConfirmJson(input): ConfirmJson<ConfirmBody>,
 ) -> Result<HttpResponse, ApiError> {
     query.ensure_only(&[])?;
     check_slug(&slug)?;
@@ -242,7 +233,7 @@ pub(crate) async fn remove_requirement(
 
 pub(crate) async fn set_criteria(
     State(state): State<AppState>,
-    Path((slug, req_key)): Path<(String, String)>,
+    JsonPath((slug, req_key)): JsonPath<(String, String)>,
     labels: AuditLabels,
     query: QueryParams,
     StrictJson(input): StrictJson<SetCriteria>,

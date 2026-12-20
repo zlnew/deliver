@@ -8,13 +8,14 @@
 use crate::wire::{ApiCode, ApiError, success};
 use axum::{
     Router,
-    extract::FromRequestParts,
-    http::{HeaderValue, StatusCode, request::Parts},
+    extract::{FromRequest, FromRequestParts, Path},
+    http::{HeaderValue, Request, StatusCode, request::Parts},
     response::{IntoResponse, Response as HttpResponse},
     routing::{delete, get, post, put},
 };
 use deliver_core::types::ActorSource;
 use deliver_store::{Audit, Store, StoreError};
+use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -83,6 +84,71 @@ pub fn api_router(state: AppState) -> Router {
 
 pub(crate) fn validation() -> ApiError {
     ApiCode::ValidationError.into()
+}
+
+/// JSON-enveloped path parameters. Phase B (and every later phase) MUST
+/// use this wrapper instead of axum's `Path` in every handler: axum's
+/// `Path` rejection for invalid percent-encoded UTF-8 (or a failed
+/// parameter deserialization) is a plain-text 400, which would escape
+/// the REST error envelope. This wrapper delegates to `Path<T>` and
+/// maps any rejection to the generic validation envelope, echoing
+/// neither the rejection text nor the parameter name.
+pub(crate) struct JsonPath<T>(pub T);
+
+impl<T, S> FromRequestParts<S> for JsonPath<T>
+where
+    T: DeserializeOwned + Send,
+    S: Send + Sync,
+{
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
+        Path::from_request_parts(parts, state)
+            .await
+            .map(|Path(value)| Self(value))
+            .map_err(|_| validation())
+    }
+}
+
+/// Confirm flag DTO shared by every confirm-taking route (archive,
+/// requirement removal). `null` deserializes as absent; any non-boolean
+/// value is a strict-parse validation error via the extractor below.
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ConfirmBody {
+    pub(crate) confirm: Option<bool>,
+}
+
+/// Confirm-body extractor (`ConfirmJson<ConfirmBody>` or
+/// `ConfirmJson<ApproveRevision>`): a zero-length body is treated as
+/// `{}` (confirm absent, so the store answers 403 CONFIRM_REQUIRED),
+/// while any non-empty body stays fully strict through
+/// [`crate::wire::StrictJson`] (JSON content-type, strict parse,
+/// `deny_unknown_fields` on the DTO).
+pub(crate) struct ConfirmJson<T>(pub T);
+
+impl<T, S> FromRequest<S> for ConfirmJson<T>
+where
+    T: DeserializeOwned + Send + 'static,
+    S: Send + Sync,
+{
+    type Rejection = ApiError;
+
+    async fn from_request(req: Request<axum::body::Body>, state: &S) -> Result<Self, ApiError> {
+        let (parts, body) = req.into_parts();
+        let bytes = axum::body::to_bytes(body, 1024 * 1024)
+            .await
+            .map_err(|_| validation())?;
+        if bytes.is_empty() {
+            let value: T =
+                serde_json::from_value(serde_json::json!({})).map_err(|_| validation())?;
+            return Ok(Self(value));
+        }
+        let rebuilt = Request::from_parts(parts, axum::body::Body::from(bytes));
+        crate::wire::StrictJson::<T>::from_request(rebuilt, state)
+            .await
+            .map(|crate::wire::StrictJson(value)| Self(value))
+    }
 }
 
 pub(crate) fn internal() -> ApiError {

@@ -1,13 +1,10 @@
 //! §3.3 references.
 use super::{
-    AppState, AuditLabels, QueryParams, blocking, check_key, check_slug, detail_response,
+    AppState, AuditLabels, JsonPath, QueryParams, blocking, check_key, check_slug, detail_response,
     list_response, write_response,
 };
 use crate::wire::{ApiError, StrictJson};
-use axum::{
-    extract::{Path, State},
-    response::Response as HttpResponse,
-};
+use axum::{extract::State, response::Response as HttpResponse};
 use deliver_core::types::RefKey;
 use serde::Deserialize;
 
@@ -23,7 +20,7 @@ pub(crate) struct CreateRef {
 
 pub(crate) async fn list_refs(
     State(state): State<AppState>,
-    Path(slug): Path<String>,
+    JsonPath(slug): JsonPath<String>,
     query: QueryParams,
 ) -> Result<HttpResponse, ApiError> {
     query.ensure_only(&["q", "limit", "cursor"])?;
@@ -40,7 +37,7 @@ pub(crate) async fn list_refs(
 
 pub(crate) async fn create_ref(
     State(state): State<AppState>,
-    Path(slug): Path<String>,
+    JsonPath(slug): JsonPath<String>,
     labels: AuditLabels,
     query: QueryParams,
     StrictJson(input): StrictJson<CreateRef>,
@@ -65,7 +62,7 @@ pub(crate) async fn create_ref(
 
 pub(crate) async fn show_ref(
     State(state): State<AppState>,
-    Path((slug, ref_key)): Path<(String, String)>,
+    JsonPath((slug, ref_key)): JsonPath<(String, String)>,
     query: QueryParams,
 ) -> Result<HttpResponse, ApiError> {
     query.ensure_only(&[])?;
