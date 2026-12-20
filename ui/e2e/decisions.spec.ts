@@ -131,8 +131,8 @@ function freshDb() {
     events: [
       { event_id: "evt-0001", type: "attention.opened", entity_key: "TASK-101", actor: "system", source: "system", payload: { task_key: "TASK-101" }, created_at: "2026-12-19T09:00:00.000Z" },
       { event_id: "evt-0002", type: "task.delivered", entity_key: "TASK-205", actor: "system", source: "system", payload: { grant_key: "GRT-001", task_key: "TASK-205" }, created_at: "2026-12-19T09:05:00.000Z" },
-      { event_id: "evt-0003", type: "spec.approved", entity_key: "SPEC-001", actor: "maul", source: "web", payload: { rev: 3 }, created_at: "2026-12-19T09:10:00.000Z" },
-      { event_id: "evt-0004", type: "webhook.flushed", entity_key: "billing", actor: "maul", source: "web", payload: { queued: 1 }, created_at: "2026-12-19T09:15:00.000Z" },
+      { event_id: "evt-0003", type: "spec.approved", entity_key: "SPEC-001", actor: "owner", source: "web", payload: { rev: 3 }, created_at: "2026-12-19T09:10:00.000Z" },
+      { event_id: "evt-0004", type: "webhook.flushed", entity_key: "billing", actor: "owner", source: "web", payload: { queued: 1 }, created_at: "2026-12-19T09:15:00.000Z" },
     ],
     webhooks: [
       { wh_key: "WHK-001", url: "https://hooks.example.test/deliver", events: ["task.delivered"], secret_ref: "env:DELIVER_WEBHOOK_SECRET", secret: WH_SECRET_CANARY, resolved_secret: WH_SECRET_CANARY, enabled: true, state: "ON" },
