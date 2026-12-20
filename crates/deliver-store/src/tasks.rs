@@ -66,7 +66,7 @@ impl Store {
                 .optional()?
                 .ok_or(Error::NotFound)?;
             if status != "APPROVED" {
-                return Err(Error::InvalidTransition);
+                return Err(Error::SpecNotApproved);
             }
             let mut rows = Vec::with_capacity(tasks.len());
             for item in &inputs {
@@ -98,8 +98,7 @@ impl Store {
         );
         self.write(r, |w| {
             let task = w.task(key)?;
-            task.check(Action::Ready)
-                .map_err(|_| Error::InvalidTransition)?;
+            task.check(Action::Ready)?;
             w.set_task_state(&task.id, TaskState::Ready)?;
             w.event("task.ready", key, &json!({"task_key":key}))?;
             Ok(json!({"task_key":key,"state":"READY"}))
@@ -135,7 +134,9 @@ impl Store {
                     Err(Error::Validation) => "VALIDATION_ERROR",
                     Err(e) => return Err(e),
                     Ok(task) => match task.check(Action::Dispatch) {
-                        Err(code) => code,
+                        Err(Error::DependencyUnmet) => "DEPENDENCY_UNMET",
+                        Err(Error::SpecNotApproved) => "SPEC_NOT_APPROVED",
+                        Err(_) => "INVALID_TRANSITION",
                         Ok(()) => {
                             w.set_task_state(&task.id, TaskState::Dispatched)?;
                             w.event("task.dispatched", key, &json!({"task_key":key}))?;
@@ -172,8 +173,7 @@ impl Store {
             if task.snapshot.state == TaskState::InProgress {
                 return Err(Error::Conflict);
             }
-            task.check(Action::Claim)
-                .map_err(|_| Error::InvalidTransition)?;
+            task.check(Action::Claim)?;
             let changed = w.db.execute(
                 "UPDATE tasks SET state='IN_PROGRESS',claimed_by=?,updated_at=?
                  WHERE id=? AND project_id=? AND state='DISPATCHED'",
@@ -231,8 +231,7 @@ impl Store {
         );
         self.write(r, |w| {
             let task = w.task(key)?;
-            task.check(Action::Cancel { confirmed: confirm })
-                .map_err(|_| Error::InvalidTransition)?;
+            task.check(Action::Cancel { confirmed: confirm })?;
             w.set_task_state(&task.id, TaskState::Canceled)?;
             w.canceled_event(key,Some(reason))?;
             let attention = w.resolve_open(
@@ -259,13 +258,13 @@ struct Task {
 }
 
 impl Task {
-    fn check(&self, action: Action) -> Result<(), &'static str> {
+    fn check(&self, action: Action) -> Result<(), Error> {
         match transition(&self.snapshot, action) {
             Decision::Accepted { .. } => Ok(()),
             Decision::Rejected { reasons } => Err(match reasons.first() {
-                Some(RejectReason::DependenciesUnmet) => "DEPENDENCY_UNMET",
-                Some(RejectReason::SpecDriftBlocks) => "SPEC_NOT_APPROVED",
-                _ => "INVALID_TRANSITION",
+                Some(RejectReason::DependenciesUnmet) => Error::DependencyUnmet,
+                Some(RejectReason::SpecDriftBlocks) => Error::SpecNotApproved,
+                _ => Error::InvalidTransition,
             }),
         }
     }

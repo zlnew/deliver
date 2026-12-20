@@ -41,11 +41,15 @@ pub enum ApiCode {
     InternalError,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct ApiError {
     code: ApiCode,
     status: StatusCode,
     message: &'static str,
+    /// Optional machine-readable `error.details` object. Set only where
+    /// the REST contract names one (grants verify: `details.grant_key`);
+    /// all other errors keep the fixed generic message and no details.
+    details: Option<Value>,
 }
 
 impl ApiError {
@@ -53,6 +57,16 @@ impl ApiError {
         Self {
             status: StatusCode::FORBIDDEN,
             ..ApiCode::Unauthorized.into()
+        }
+    }
+
+    /// Attach a `details` object to an error built from an `ApiCode`
+    /// (currently only the grants-verify 409 CONFLICT carrying the
+    /// first broken `grant_key`).
+    pub(crate) fn with_details(code: ApiCode, details: Value) -> Self {
+        Self {
+            details: Some(details),
+            ..code.into()
         }
     }
 }
@@ -77,6 +91,7 @@ impl From<ApiCode> for ApiError {
             code,
             status,
             message,
+            details: None,
         }
     }
 }
@@ -94,6 +109,8 @@ impl From<StoreError> for ApiError {
             InvalidTransition => ApiCode::InvalidTransition,
             ArtifactHashMismatch => ApiCode::ArtifactHashMismatch,
             IdempotencyConflict => ApiCode::IdempotencyConflict,
+            SpecNotApproved => ApiCode::SpecNotApproved,
+            DependencyUnmet => ApiCode::DependencyUnmet,
             Busy
             | LockPoisoned
             | Sqlite(_)
@@ -109,11 +126,11 @@ impl From<StoreError> for ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        (
-            self.status,
-            Json(json!({"ok":false,"error":{"code":self.code,"message":self.message}})),
-        )
-            .into_response()
+        let mut error = json!({"code":self.code,"message":self.message});
+        if let Some(details) = self.details {
+            error["details"] = details;
+        }
+        (self.status, Json(json!({"ok":false,"error":error}))).into_response()
     }
 }
 

@@ -19,10 +19,16 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::sync::Arc;
 
+mod attention;
+mod events;
+mod export;
+mod grants;
 mod projects;
 mod refs;
 mod specs;
 mod system;
+mod tasks;
+mod webhooks;
 
 /// Shared handler state. `Store` is not `Clone`, so it is shared by `Arc`.
 #[derive(Clone)]
@@ -78,6 +84,92 @@ pub fn api_router(state: AppState) -> Router {
         .route(
             "/api/v1/projects/{slug}/reqs/{req_key}/criteria",
             put(specs::set_criteria),
+        )
+        // Static segments are registered before the `{task_key}` /
+        // `{wh_key}` / `{grant_key}` parameter routes so a literal
+        // `dispatch` / `outbox` / `flush` / `verify` can never be read
+        // as a human key.
+        .route(
+            "/api/v1/projects/{slug}/tasks",
+            get(tasks::list_tasks).post(tasks::plan_tasks),
+        )
+        .route(
+            "/api/v1/projects/{slug}/tasks/dispatch",
+            post(tasks::dispatch_tasks),
+        )
+        .route(
+            "/api/v1/projects/{slug}/tasks/{task_key}",
+            get(tasks::show_task),
+        )
+        .route(
+            "/api/v1/projects/{slug}/tasks/{task_key}/ready",
+            post(tasks::ready_task),
+        )
+        .route(
+            "/api/v1/projects/{slug}/tasks/{task_key}/claim",
+            post(tasks::claim_task),
+        )
+        .route(
+            "/api/v1/projects/{slug}/tasks/{task_key}/artifact",
+            post(tasks::submit_artifact),
+        )
+        .route(
+            "/api/v1/projects/{slug}/tasks/{task_key}/ambiguity",
+            post(tasks::flag_ambiguity),
+        )
+        .route(
+            "/api/v1/projects/{slug}/tasks/{task_key}/evaluate",
+            post(tasks::evaluate_task),
+        )
+        .route(
+            "/api/v1/projects/{slug}/tasks/{task_key}/cancel",
+            post(tasks::cancel_task),
+        )
+        .route(
+            "/api/v1/projects/{slug}/tasks/{task_key}/attestations",
+            get(tasks::list_attestations).post(tasks::submit_attestation),
+        )
+        .route(
+            "/api/v1/projects/{slug}/attention",
+            get(attention::list_attention),
+        )
+        .route(
+            "/api/v1/projects/{slug}/attention/{attention_key}",
+            get(attention::show_attention),
+        )
+        .route(
+            "/api/v1/projects/{slug}/attention/{attention_key}/resolve",
+            post(attention::resolve_attention),
+        )
+        .route("/api/v1/projects/{slug}/grants", get(grants::list_grants))
+        .route(
+            "/api/v1/projects/{slug}/grants/verify",
+            post(grants::verify_grants),
+        )
+        .route(
+            "/api/v1/projects/{slug}/grants/{grant_key}",
+            get(grants::show_grant),
+        )
+        .route("/api/v1/projects/{slug}/events", get(events::list_events))
+        .route(
+            "/api/v1/projects/{slug}/export/markdown",
+            get(export::export_markdown),
+        )
+        .route(
+            "/api/v1/projects/{slug}/webhooks",
+            get(webhooks::list_webhooks).post(webhooks::register_webhook),
+        )
+        .route(
+            "/api/v1/projects/{slug}/webhooks/outbox",
+            get(webhooks::list_outbox),
+        )
+        .route(
+            "/api/v1/projects/{slug}/webhooks/flush",
+            post(webhooks::flush_webhooks),
+        )
+        .route(
+            "/api/v1/projects/{slug}/webhooks/{wh_key}",
+            delete(webhooks::disable_webhook),
         )
         .with_state(state)
 }
