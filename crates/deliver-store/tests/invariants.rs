@@ -1285,3 +1285,378 @@ fn draft_replace_preserves_lineage_and_hashes_parsed_rules() {
         "def56b3ff86c16ef6ae693038c4aaea5beec8d0dc5b1c498a1aea825e85d5303"
     );
 }
+
+#[test]
+fn ac_dlv_005_skipped_revisions() {
+    use deliver_core::types::AttentionDecision::*;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("approval.db");
+    assert!(!path.exists());
+    let store = Store::open(&path).unwrap();
+    let db = Connection::open(&path).unwrap();
+    exec_ok(&db, "PRAGMA foreign_keys=ON");
+    let a = REF_AUDIT;
+    let spec = "SPEC-001";
+    store.create_project(a, "one", "One", None).unwrap();
+    store.create_spec(a, "one", "Intent", "same").unwrap();
+    let approve = |rev, yes| store.approve_spec(a, "one", spec, rev, yes, None);
+    assert!(matches!(
+        approve(1, false),
+        Err(StoreError::ConfirmRequired)
+    ));
+    assert!(matches!(approve(1, true), Err(StoreError::Validation)));
+    store
+        .add_ref(a, "one", "Local", "1", None, H1, None)
+        .unwrap();
+    for key in ["REQ-001", "REQ-002", "REQ-003", "REQ-004"] {
+        store
+            .upsert_requirement(a, "one", spec, 1, None, "R", "B", None)
+            .unwrap();
+        store
+            .set_criteria(
+                a,
+                "one",
+                key,
+                "append",
+                &[json!({"kind":"DETERMINISTIC","description":"test"})],
+            )
+            .unwrap();
+    }
+    let keyed = || {
+        store
+            .approve_spec(
+                Audit {
+                    key: Some("approve"),
+                    ..a
+                },
+                "one",
+                spec,
+                1,
+                true,
+                Some("ok"),
+            )
+            .unwrap()
+    };
+    assert_eq!(
+        keyed().body["data"],
+        json!({"spec_key":"SPEC-001","rev":1,"status":"APPROVED","drifted_tasks":[]})
+    );
+    assert!(keyed().replayed);
+    assert!(matches!(
+        approve(1, true),
+        Err(StoreError::InvalidTransition)
+    ));
+    assert!(matches!(
+        store.remove_requirement(a, "one", spec, 1, "REQ-001", true),
+        Err(StoreError::InvalidTransition)
+    ));
+
+    for (n, (state, ac)) in [
+        ("DRAFT", "AC-001"),
+        ("READY", "AC-002"),
+        ("DISPATCHED", "AC-003"),
+        ("IN_PROGRESS", "AC-004"),
+        ("SUBMITTED", "AC-001"),
+        ("EVALUATING", "AC-002"),
+        ("SUBMITTED", "AC-003"),
+        ("DELIVERED", "AC-001"),
+        ("REJECTED", "AC-002"),
+        ("CANCELED", "AC-003"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let key = format!("TASK-{:03}", n + 1);
+        db.execute("INSERT INTO tasks(id,project_id,task_key,spec_id,spec_rev_id,title,risk,state,created_at,updated_at)
+         SELECT ?1,project_id,?1,spec_id,id,'title','low',?2,'then','then' FROM spec_revisions WHERE rev=1", [&key,*state]).unwrap();
+        db.execute(
+            "INSERT INTO task_criteria SELECT ?,id FROM criteria WHERE ac_key=?",
+            [&key, *ac],
+        )
+        .unwrap();
+    }
+    exec_ok(&db,"INSERT INTO task_criteria SELECT 'TASK-007',id FROM criteria WHERE ac_key='AC-002';
+    UPDATE tasks SET claimed_by='agent',artifact_uri='file:out',artifact_hash=printf('%064d',1) WHERE task_key='TASK-007';
+    INSERT INTO attestations(id,project_id,att_key,task_id,criterion_id,artifact_hash,status,attestor,source,created_at)
+    SELECT 'proof',t.project_id,'ATT-001',t.id,c.id,t.artifact_hash,'PASS','agent','cli','then'
+    FROM tasks t, criteria c WHERE t.task_key='TASK-007' AND c.ac_key='AC-002';
+    UPDATE tasks SET state='NEEDS_ATTENTION',ambiguity_flag=1,ambiguity_note='unclear' WHERE task_key='TASK-007';
+    INSERT INTO attention_items(id,project_id,atn_key,task_id,reasons_json,status,created_at)
+    SELECT '00000000000000000000000001',project_id,'ATN-100',id,'[{\"code\":\"AMBIGUITY_FLAGGED\",\"detail\":\"unclear\"}]','OPEN','then' FROM tasks WHERE task_key='TASK-007';
+    INSERT INTO webhooks SELECT 'hook',id,'WH-001','https://example.invalid','[\"*\"]','env:HOOK',1,'then' FROM projects");
+    let terminal = || {
+        let mut stmt=db.prepare("SELECT t.*,tc.criterion_id FROM tasks t JOIN task_criteria tc ON tc.task_id=t.id WHERE t.task_key IN ('TASK-008','TASK-009','TASK-010') ORDER BY t.id").unwrap();
+        stmt.query_map([], |r| {
+            (0..r.as_ref().column_count())
+                .map(|i| r.get::<_, rusqlite::types::Value>(i))
+                .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap()
+    };
+    let history = terminal();
+    let draft = |content| store.draft_spec(a, "one", spec, content).unwrap();
+    draft("same");
+    assert_eq!(
+        approve(2, true).unwrap().body["data"]["drifted_tasks"],
+        json!([])
+    );
+    draft("same");
+    store
+        .upsert_requirement(
+            a,
+            "one",
+            spec,
+            3,
+            Some("REQ-009"),
+            "R",
+            "B",
+            Some(&["REF-001"]),
+        )
+        .unwrap();
+    store.set_criteria(a,"one","REQ-010","replace",&[json!({"ac_key":"AC-010","kind":"DETERMINISTIC","description":"test","rule_json":{"strict":true}})]).unwrap();
+    store
+        .remove_requirement(a, "one", spec, 3, "REQ-011", true)
+        .unwrap();
+    let changed = json!([
+        "TASK-001", "TASK-002", "TASK-003", "TASK-005", "TASK-006", "TASK-007"
+    ]);
+    assert_eq!(
+        approve(3, true).unwrap().body["data"]["drifted_tasks"],
+        changed
+    );
+    draft("same");
+    // Restore the old refs, deliberately leaving the copied draft hash stale.
+    exec_ok(
+        &db,
+        "DELETE FROM requirement_refs WHERE requirement_id=(SELECT id FROM requirements WHERE req_key='REQ-013')",
+    );
+    store
+        .set_criteria(
+            a,
+            "one",
+            "REQ-014",
+            "replace",
+            &[json!({"ac_key":"AC-014","kind":"DETERMINISTIC","description":"test"})],
+        )
+        .unwrap();
+    assert_eq!(
+        approve(4, true).unwrap().body["data"]["drifted_tasks"],
+        changed
+    );
+    assert_eq!(
+        scalar_int(
+            &db,
+            "SELECT count(*) FROM tasks t JOIN spec_revisions v ON t.spec_rev_id=v.id WHERE v.rev=1 AND v.status='SUPERSEDED' AND t.task_key='TASK-004' AND t.state='IN_PROGRESS' AND t.updated_at='then' AND spec_drift_flag=0"
+        ),
+        1
+    );
+    assert_eq!(
+        scalar_int(
+            &db,
+            "SELECT a.content_hash=b.content_hash FROM spec_revisions a,spec_revisions b WHERE a.rev=1 AND b.rev=4"
+        ),
+        0
+    );
+    assert_eq!(
+        scalar_int(
+            &db,
+            "SELECT a.content_hash=b.content_hash FROM requirements a,requirements b WHERE a.req_key='REQ-001' AND b.req_key='REQ-013'"
+        ),
+        1
+    );
+    draft("changed prose");
+    // Interrupt fanout after tasks and attention have been updated.
+    exec_ok(
+        &db,
+        "CREATE TRIGGER fail_approval BEFORE INSERT ON webhook_outbox
+        WHEN (SELECT type FROM events WHERE id=NEW.event_id)='spec.approved'
+        BEGIN SELECT RAISE(ABORT,'stop'); END",
+    );
+    assert!(matches!(approve(5, true), Err(StoreError::Sqlite(_))));
+    assert_eq!(
+        scalar_int(
+            &db,
+            "SELECT rev FROM spec_revisions WHERE status='APPROVED'"
+        ),
+        4
+    );
+    assert_eq!(
+        scalar_int(&db, "SELECT count(*) FROM tasks WHERE spec_drift_rev=5"),
+        0
+    );
+    exec_ok(&db, "DROP TRIGGER fail_approval");
+    assert_eq!(
+        approve(5, true).unwrap().body["data"]["drifted_tasks"],
+        json!([
+            "TASK-001", "TASK-002", "TASK-003", "TASK-004", "TASK-005", "TASK-006", "TASK-007"
+        ])
+    );
+    assert_eq!(terminal(), history);
+    assert_eq!(
+        scalar_int(
+            &db,
+            "SELECT count(*) FROM tasks WHERE state='NEEDS_ATTENTION' AND spec_drift_flag=1 AND spec_drift_rev=5"
+        ),
+        7
+    );
+    assert_eq!(
+        scalar_int(
+            &db,
+            "SELECT count(*) FROM attention_items WHERE status='OPEN'"
+        ),
+        7
+    );
+    let reasons = || {
+        serde_json::from_str::<Value>(&scalar_text(
+            &db,
+            "SELECT reasons_json FROM attention_items WHERE atn_key='ATN-100'",
+        ))
+        .unwrap()
+    };
+    let expected = json!([{"code":"SPEC_DRIFT","detail":"SPEC-001 revision 5"},{"code":"AMBIGUITY_FLAGGED","detail":"unclear"}]);
+    assert_eq!(reasons(), expected);
+    let resolve = |d, yes, rev, keys: Option<&[&str]>| {
+        store.resolve_drift(a, "one", "ATN-100", d, yes, rev, keys, None, None)
+    };
+    let keys = Some(&["AC-017", "AC-018"][..]);
+    assert!(matches!(
+        resolve(RepinSpec, false, Some(5), keys),
+        Err(StoreError::ConfirmRequired)
+    ));
+    assert!(matches!(
+        resolve(Approve, true, None, None),
+        Err(StoreError::InvalidTransition)
+    ));
+    for (rev, bad) in [
+        (4, keys),
+        (5, Some(&["AC-017"][..])),
+        (5, Some(&["AC-017", "AC-017"][..])),
+        (5, Some(&["AC-017", "AC-002"][..])),
+    ] {
+        assert!(matches!(
+            resolve(RepinSpec, true, Some(rev), bad),
+            Err(StoreError::Validation)
+        ));
+    }
+    assert_eq!(
+        scalar_int(
+            &db,
+            "SELECT count(*) FROM attestations WHERE voided_at IS NULL"
+        ),
+        1
+    );
+    assert_eq!(
+        resolve(RepinSpec, true, Some(5), keys).unwrap().body["data"]["task_state"],
+        "DRAFT"
+    );
+    assert!(matches!(
+        resolve(Cancel, true, None, None),
+        Err(StoreError::Conflict)
+    ));
+    assert_eq!(
+        scalar_int(
+            &db,
+            "SELECT count(*) FROM tasks t JOIN spec_revisions v ON v.id=t.spec_rev_id WHERE task_key='TASK-007' AND v.rev=5 AND state='DRAFT' AND spec_drift_flag=0 AND spec_drift_rev IS NULL AND claimed_by IS NULL AND artifact_hash IS NULL AND artifact_uri IS NULL AND ambiguity_flag=1 AND ambiguity_note='unclear'"
+        ),
+        1
+    );
+    assert_eq!(
+        names(
+            &db,
+            "SELECT ac_key FROM task_criteria tc JOIN criteria c ON c.id=tc.criterion_id WHERE task_id='TASK-007' ORDER BY ac_key"
+        ),
+        ["AC-017", "AC-018"]
+    );
+    assert_eq!(
+        scalar_text(
+            &db,
+            "SELECT void_reason FROM attestations WHERE voided_at IS NOT NULL"
+        ),
+        "REPIN_SPEC"
+    );
+    assert_eq!(reasons(), expected);
+    // Even fresh passing evidence on the replacement pin cannot clear ambiguity.
+    use deliver_core::policy::{CriterionInput, EvaluationInput, ProofInput, Triage, evaluate};
+    use deliver_core::types::{AttentionReason, AttestationStatus, RiskLevel};
+    let criteria: Vec<_> = ["AC-017", "AC-018"]
+        .into_iter()
+        .map(|key| CriterionInput {
+            ac_key: key.parse().unwrap(),
+            rule: serde_json::from_value(json!({"kind":"DETERMINISTIC"})).unwrap(),
+        })
+        .collect();
+    let proofs = criteria
+        .iter()
+        .map(|c| ProofInput {
+            ac_key: c.ac_key.clone(),
+            status: AttestationStatus::Pass,
+            score: None,
+            fresh: true,
+        })
+        .collect();
+    let input = EvaluationInput {
+        risk: RiskLevel::Low,
+        criteria,
+        proofs,
+        drift_flag: false,
+        ambiguity_flag: scalar_int(
+            &db,
+            "SELECT ambiguity_flag FROM tasks WHERE task_key='TASK-007'",
+        ) == 1,
+    };
+    assert!(
+        matches!(evaluate(&input,true).unwrap(),Triage::NeedsAttention{reasons}
+        if reasons.len()==1 && reasons[0].reason==AttentionReason::AmbiguityFlagged)
+    );
+    assert_eq!(
+        store
+            .resolve_drift(a, "one", "ATN-001", Cancel, true, None, None, None, None)
+            .unwrap()
+            .body["data"]["task_state"],
+        "CANCELED"
+    );
+    assert_eq!(
+        scalar_int(
+            &db,
+            "SELECT count(*) FROM events WHERE type='spec.approved' AND entity_key='SPEC-001'"
+        ),
+        5
+    );
+    assert_eq!(
+        scalar_int(
+            &db,
+            "SELECT count(*) FROM events WHERE type='spec.drift_detected' AND entity_key=json_extract(payload,'$.task_key')"
+        ),
+        19
+    );
+    assert_eq!(
+        scalar_int(
+            &db,
+            "SELECT count(*) FROM events WHERE type='attention.opened'"
+        ),
+        6
+    );
+    assert_eq!(
+        scalar_int(
+            &db,
+            "SELECT count(*) FROM events WHERE type='attention.updated'"
+        ),
+        13
+    );
+    assert_eq!(
+        scalar_int(
+            &db,
+            "SELECT count(*) FROM events WHERE type='attention.resolved' AND entity_key='ATN-100' AND json_extract(payload,'$.override')=0 AND json_extract(payload,'$.decision')='REPIN_SPEC'"
+        ),
+        1
+    );
+    assert_eq!(
+        scalar_int(
+            &db,
+            "SELECT count(*) FROM webhook_outbox o JOIN events e ON e.id=o.event_id WHERE e.type LIKE 'attention.%'"
+        ),
+        21
+    );
+}
