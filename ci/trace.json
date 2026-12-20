@@ -530,7 +530,7 @@
         { "req": "REQ-DLV-025", "ac": "AC-DLV-025" }
       ],
       "proofs": [
-        { "kind": "DETERMINISTIC", "name": "mobile.spec.ts", "status": "planned" }
+        { "kind": "DETERMINISTIC", "name": "mobile.spec.ts", "status": "available" }
       ]
     },
     {
