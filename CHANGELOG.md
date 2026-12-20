@@ -1,5 +1,12 @@
 # Changelog
 
-All notable changes to Deliver will be recorded here using [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
+
+### Added
+
+- Core lifecycle and triage decisions, grant digests and chain verification.
+- SQLite schema migrations, scoped writes, event recording and idempotent replay.
+- Immutable references with search, plus draft specification trees and
+  confirmed removal limited to drafts.
