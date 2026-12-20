@@ -6,6 +6,7 @@ Commands:
   init       Create/migrate the SQLite DB (idempotent)
   doctor     Check DB integrity and diagnostics
   serve      Serve the REST API and embedded UI over HTTP
+  mcp        Serve the Model Context Protocol
   project    Manage projects
   ref        Manage references
   spec       Manage specs
