@@ -215,7 +215,7 @@ authorization and human sign-off remain PENDING.
 ## CI gates (TASK-037)
 
 After static/security, trace review and deterministic tests, compare
-`node ci/fingerprint.mjs [revision]` at the event base and tested SHA.
+`node ci/fingerprint.mjs [--root tree] [revision]` at the event base and tested SHA.
 The SHA-256 covers the frozen discovery digest and sorted path/content
 digests: Cargo inputs, production crates (including migrations, shared
 errors and both transports), MCP/discovery snapshots, eval data and
@@ -234,5 +234,14 @@ validation inputs, not authorization: never take approvals from PR files.
 The Actions adapter has no authorized evidence source: it conservatively
 requires the first suite and walkthrough. The main-only reporter has no
 repository access or credentials; missing results and skipped jobs block.
+The fingerprint and aggregate jobs load decision code only from the PR
+base SHA (previous SHA on main pushes). Candidate Git blobs are data.
+Missing or zero base revisions block. The first PR introducing the gate
+also blocks with "trusted gate unavailable": it cannot approve itself.
+A PR supplies the workflow YAML, so owner-enforced review of changes to
+`.github/workflows/**`, `ci/**` and `evals/grading.mjs` is still necessary.
+Gate 0 defers `cargo deny check` pending an owner decision on `deny.toml`;
+`cargo audit` is the interim advisory check.
+
 Independent review of unlisted behavior, protected settings, runner
 authorization and spend remain owner decisions.

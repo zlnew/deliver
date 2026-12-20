@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fingerprint } from './fingerprint.mjs';
 import { decide, fromActions } from './gate.mjs';
@@ -116,6 +118,28 @@ check('Actions adapter fails closed on every cancelled, failed or skipped need',
     ['gate 3: skipped', ...missing]);
 });
 
+check('trusted CLI reads a hostile candidate as data, not code', t => {
+  const root = mkdtempSync(join(tmpdir(), 'candidate-'));
+  t.after(() => rmSync(root, {recursive:true, force:true}));
+  assert.equal(spawnSync('git', ['init','-q',root]).status, 0);
+  for (const dir of ['ci','evals']) mkdirSync(join(root,dir));
+  const baseline = JSON.stringify({interfaceSha256:frozen});
+  writeFileSync(join(root,'evals/baseline.json'),baseline);
+  writeFileSync(join(root,'ci/fingerprint.mjs'),"console.log('forged')");
+  function run(value) {
+    writeFileSync(join(root,'evals/rubric.md'),value);
+    const result = spawnSync(process.execPath, ['ci/fingerprint.mjs','--root',root], {encoding:'utf8'});
+    assert.equal(result.status,0);
+    assert.equal(result.stdout.trim(),fingerprint([
+      ['evals/baseline.json',baseline], ['evals/rubric.md',value]
+    ], frozen));
+  }
+  run('original');
+  writeFileSync(join(root,'ci/fingerprint.mjs'),"throw Error('candidate executed')");
+  run('original');
+  run('changed');
+});
+
 // Strict subset used here: block jobs, inline needs arrays, one action per step.
 const workflow = readFileSync('.github/workflows/ci.yml','utf8');
 function policy(source) {
@@ -144,7 +168,31 @@ function policy(source) {
   const aggregate = body['release-readiness'];
   assert.match(aggregate, /^    if: always\(\)$/m);
   assert.ok(aggregate.includes('toJSON(needs)'));
-  assert.match(aggregate, /run: node ci\/gate.mjs --actions\n/);
+  for (const job of Object.values(body)) {
+    // Earlier gates exercise the candidate's boundary and trace checks;
+    // only the trusted checkout may supply verdict scripts.
+    assert.doesNotMatch(job, /\bnode\s+(?:\.\/)?(?:ci\/(?!(?:trace|workspace-check)\.mjs\b)|evals\/)/);
+  }
+  const trustedRef = 'github.event.pull_request.base.sha || github.event.before';
+  for (const job of [body.fingerprint, aggregate]) {
+    assert.doesNotMatch(job, /working-directory:|\bcd\s|NODE_OPTIONS|NODE_PATH|\bnode\s+(?!trusted\/ci\/)/);
+    const steps = job.split(/^      - /m).slice(1);
+    const checkouts = steps.filter(step => step.startsWith('uses: actions/checkout@'));
+    assert.equal(checkouts.length, job === aggregate ? 1 : 2);
+    const trusted = checkouts[0];
+    assert.ok(trusted.includes('          ref: $' + '{{ ' + trustedRef + ' }}\n          path: trusted\n'));
+    const guard = steps[0];
+    assert.ok(guard.includes('BASE_SHA: $' + '{{ ' + trustedRef + ' }}\n'));
+    assert.ok(guard.includes('[[ ! "$BASE_SHA" =~ ^[a-f0-9]{40}$ || "$BASE_SHA" == 0000000000000000000000000000000000000000 ]]'));
+    assert.match(guard, /trusted revision unavailable.*\n +exit 1/);
+    if (job !== aggregate) {
+      assert.match(checkouts[1], /ref: \$\{\{ github\.sha \}\}\n          path: candidate\n/);
+    }
+  }
+  assert.match(body.fingerprint, /base=\$\(node trusted\/ci\/fingerprint\.mjs --root trusted "\$BASE_SHA"\)/);
+  assert.match(body.fingerprint, /candidate=\$\(node trusted\/ci\/fingerprint\.mjs --root candidate "\$GITHUB_SHA"\)/);
+  assert.match(aggregate, /trusted gate unavailable.*\n +exit 1/);
+  assert.match(aggregate, /run: node trusted\/ci\/gate\.mjs --actions\n/);
 }
 test('REQ-DLV-007/015/025/027 protected workflow and broken copies', () => {
   policy(workflow);
@@ -155,7 +203,14 @@ test('REQ-DLV-007/015/025/027 protected workflow and broken copies', () => {
     ['persist-credentials: false','persist-credentials: true'], ['concurrency:', 'other:'],
     ['if: always()', 'if: success()'], [', external]',']'], ['needs: [trace]','needs: [ui]'],
     ["github.event_name == 'push'",'true'], ['status=missing','status=pass'],
-    ['toJSON(needs)','null'], ['node ci/gate.mjs --actions','true']
+    ['toJSON(needs)','null'], ['node trusted/ci/gate.mjs --actions','true'],
+    ['node trusted/ci/gate.mjs','node ci/gate.mjs'],
+    ['node ci/trace.mjs','node ci/trace.mjs && node ci/other-verdict.mjs'],
+    ['node trusted/ci/fingerprint.mjs','node ci/fingerprint.mjs'],
+    [/ref: .*before \}\}/,'ref: HEAD'],
+    ['github.event.before }}','github.event.before || github.sha }}'],
+    ['path: trusted','path: candidate'], ['--root candidate','--root trusted'],
+    ['trusted gate unavailable','pass'], ['run: node trusted/ci/gate.mjs','working-directory: candidate\n        run: node trusted/ci/gate.mjs']
   ]) {
     const broken = workflow.replace(before, after);
     assert.notEqual(broken, workflow);

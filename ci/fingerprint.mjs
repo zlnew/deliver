@@ -6,6 +6,8 @@
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { lstatSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 
 function relevant(path) {
@@ -27,26 +29,29 @@ export function fingerprint(entries, frozen) {
   return hash.digest('hex');
 }
 
-const git = (...args) => execFileSync('git', args, {stdio:['ignore','pipe','pipe']});
-export function repository(ref) {
+// Only Git and data reads target root; never change the module search path.
+export function repository(ref, root = '.') {
+  const git = (...args) => execFileSync('git', args, {cwd:root, stdio:['ignore','pipe','pipe']});
   const revision = ref && git('rev-parse','--verify','--end-of-options',ref + '^{commit}').toString().trim();
   const names = revision ? git('ls-tree','-r','-z','--name-only',revision)
     : git('ls-files','-z','--cached','--others','--exclude-standard');
   const files = new Map();
   for (const name of names.toString().split('\0').filter(relevant)) {
     if (!revision) {
-      const stat = lstatSync(name, {throwIfNoEntry:false});
+      const stat = lstatSync(join(root,name), {throwIfNoEntry:false});
       if (!stat) continue; // unstaged removal
       if (!stat.isFile()) throw Error('non-file input');
     }
-    files.set(name, revision ? git('cat-file','blob',revision + ':' + name) : readFileSync(name));
+    files.set(name, revision ? git('cat-file','blob',revision + ':' + name) : readFileSync(join(root,name)));
   }
   return fingerprint([...files], JSON.parse(files.get('evals/baseline.json')).interfaceSha256);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    console.log(repository(process.argv[2]));
+    const {values, positionals} = parseArgs({options:{root:{type:'string'}}, allowPositionals:true});
+    if (positionals.length > 1 || values.root === '' || positionals[0] === '') throw Error('invalid target');
+    console.log(repository(positionals[0], values.root));
   } catch {
     console.error('Cannot fingerprint repository inputs');
     process.exitCode = 1;
