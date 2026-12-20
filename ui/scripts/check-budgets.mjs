@@ -25,8 +25,21 @@
 // gzip-9 of the combined inline <style> critical CSS <= 5,120 B (those
 // bytes are already inside the HTML counted above, never added twice);
 // sum of unique decoded precache bodies (icons and the web manifest
-// included, de-duplicated by body digest so duplicate precache entries
-// or identical bodies count once, no gzip discount) <= 184,320 B.
+// included, de-duplicated by route so a duplicate entry for the same
+// route counts once while distinct routes each count their own decoded
+// length — the same sum the Rust oracle takes over dist manifest rows;
+// no gzip discount) <= 184,320 B.
+//
+// Responses are measured DECODED: any Content-Encoding (gzip/deflate/br,
+// stacked lists decoded in reverse) is removed with node:zlib before
+// measuring, unknown encodings are a contract failure, and decoding is
+// capped at 8 MiB per body so a decompression bomb fails fast. Each
+// request has a hard 15 s deadline and the whole run a 120 s deadline
+// (options.requestTimeoutMs / options.overallTimeoutMs override both).
+// Only same-origin routes are ever fetched: off-origin precache or
+// allowlist entries fail the run and are never requested. Set
+// CHECK_BUDGETS_NO_DIST_MANIFEST=1 to force fallback mode (no dist
+// manifest comparison), as the subprocess tests do.
 //
 // Asset contract, both directions:
 //  * Referenced set R = routes linked from `/` (stylesheet, script,
@@ -48,13 +61,18 @@
 //  * Every fetched route (R ∪ E ∪ {/, /sw.js}) must answer 200 — a
 //    redirect or any other status is `missing:` — with the content type
 //    its extension implies (else `content-type:`).
-import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { get as httpGet } from "node:http";
 import { get as httpsGet } from "node:https";
 import { resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { gzipSync } from "node:zlib";
+import {
+  brotliDecompressSync,
+  gunzipSync,
+  gzipSync,
+  inflateRawSync,
+  inflateSync,
+} from "node:zlib";
 
 export const LIMITS = {
   shellGzipBytes: 61440,
@@ -62,6 +80,9 @@ export const LIMITS = {
   precacheRawBytes: 184320,
 };
 export const GZIP_LEVEL = 9;
+export const MAX_DECODED_BYTES = 8 * 1024 * 1024;
+export const REQUEST_TIMEOUT_MS = 15000;
+export const OVERALL_TIMEOUT_MS = 120000;
 
 export class UsageError extends Error {
   constructor(message) {
@@ -104,7 +125,76 @@ function isLoopbackHostname(hostname) {
 }
 
 const gzLen = (bytes) => gzipSync(bytes, { level: GZIP_LEVEL }).length;
-const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+
+// Decode stacked Content-Encodings (listed in application order, so
+// remove them in reverse). Throws an Error carrying `.encodingFailure`
+// of "encoding" (unknown/corrupt) or "encoding-too-large" (over cap).
+function decodeBody(body, header) {
+  const tokens = (header ?? "")
+    .split(",")
+    .map((token) => token.trim().toLowerCase())
+    .filter((token) => token !== "" && token !== "identity");
+  let out = body;
+  for (const enc of [...tokens].reverse()) {
+    try {
+      if (enc === "gzip" || enc === "x-gzip") {
+        out = gunzipSync(out, { maxOutputLength: MAX_DECODED_BYTES + 1 });
+      } else if (enc === "deflate") {
+        try {
+          out = inflateSync(out, { maxOutputLength: MAX_DECODED_BYTES + 1 });
+        } catch (error) {
+          if (error.code === "ERR_OUT_OF_RANGE" || error.code === "ERR_BUFFER_TOO_LARGE") throw error;
+          out = inflateRawSync(out, { maxOutputLength: MAX_DECODED_BYTES + 1 });
+        }
+      } else if (enc === "br") {
+        out = brotliDecompressSync(out, { maxOutputLength: MAX_DECODED_BYTES + 1 });
+      } else {
+        const error = new Error("unknown content-encoding");
+        error.encodingFailure = "encoding";
+        throw error;
+      }
+    } catch (error) {
+      if (error.encodingFailure) throw error;
+      const wrapped = new Error("content-encoding decode failed");
+      wrapped.encodingFailure =
+        error.code === "ERR_OUT_OF_RANGE" || error.code === "ERR_BUFFER_TOO_LARGE"
+          ? "encoding-too-large"
+          : "encoding";
+      throw wrapped;
+    }
+    if (out.length > MAX_DECODED_BYTES) {
+      const error = new Error("decoded body too large");
+      error.encodingFailure = "encoding-too-large";
+      throw error;
+    }
+  }
+  if (out.length > MAX_DECODED_BYTES) {
+    const error = new Error("decoded body too large");
+    error.encodingFailure = "encoding-too-large";
+    throw error;
+  }
+  return out;
+}
+
+// A route is fetched only when it is a same-origin path: exactly one
+// leading slash, no backslash, no dot-dot segments. Returns the clean
+// pathname or null for anything off-origin / malformed.
+function sameOriginPathname(raw, origin) {
+  if (typeof raw !== "string") return null;
+  const value = raw.trim();
+  if (!value.startsWith("/") || value.startsWith("//") || value.includes("\\")) return null;
+  for (const segment of value.split("/")) {
+    let decoded = segment;
+    try { decoded = decodeURIComponent(segment); } catch { return null; }
+    if (decoded === "..") return null;
+  }
+  try {
+    const url = new URL(value, `${origin}/`);
+    return url.origin === origin ? url.pathname : null;
+  } catch {
+    return null;
+  }
+}
 
 function attribute(tag, name) {
   const match = new RegExp(
@@ -213,22 +303,61 @@ function expectedContentType(route) {
   return null;
 }
 
-function fetchOnce(url) {
+function fetchOnce(url, timeoutMs) {
   return new Promise((resolvePromise, reject) => {
     const get = url.protocol === "https:" ? httpsGet : httpGet;
+    let settled = false;
+    let status = 0;
+    let contentType = "";
+    let contentEncoding = "";
+    const finishEntry = (body, decodeError) =>
+      resolvePromise({ status, contentType, contentEncoding, body, decodeError });
     const req = get(url, { agent: false, headers: { accept: "*/*" } }, (res) => {
+      status = res.statusCode ?? 0;
+      contentType = res.headers["content-type"] ?? "";
+      contentEncoding = res.headers["content-encoding"] ?? "";
       const chunks = [];
-      res.on("data", (chunk) => chunks.push(chunk));
-      res.on("end", () =>
-        resolvePromise({
-          status: res.statusCode ?? 0,
-          contentType: res.headers["content-type"] ?? "",
-          body: Buffer.concat(chunks),
-        }),
-      );
+      let wireBytes = 0;
+      res.on("data", (chunk) => {
+        wireBytes += chunk.length;
+        if (wireBytes > MAX_DECODED_BYTES) {
+          const error = new Error("response too large");
+          error.tooLarge = true;
+          req.destroy(error);
+          return;
+        }
+        chunks.push(chunk);
+      });
+      res.on("end", () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (status !== 200) {
+          finishEntry(Buffer.concat(chunks), null);
+          return;
+        }
+        try {
+          finishEntry(decodeBody(Buffer.concat(chunks), contentEncoding), null);
+        } catch (error) {
+          finishEntry(Buffer.alloc(0), error.encodingFailure ?? "encoding");
+        }
+      });
     });
-    req.setTimeout(10000, () => req.destroy(new Error("timeout")));
-    req.on("error", reject);
+    const timer = setTimeout(() => {
+      const error = new Error("timeout");
+      error.gateTimeout = true;
+      req.destroy(error);
+    }, timeoutMs);
+    req.on("error", (error) => {
+      clearTimeout(timer);
+      if (settled) return;
+      settled = true;
+      if (error.tooLarge) {
+        finishEntry(Buffer.alloc(0), "encoding-too-large");
+      } else {
+        reject(error);
+      }
+    });
   });
 }
 
@@ -249,14 +378,24 @@ function defaultDistManifestPath() {
 }
 
 // options: { baseUrl, expectedRoutes?, distManifest?, manifestPath?,
-//   limits? } — manifestPath defaults to the built dist manifest when
-// neither expectedRoutes nor distManifest is given; pass null to force
-// fallback mode. Returns { ok, failures, budgets, routes } without ever
-// exposing response bodies. UsageError (exit 2) is thrown for bad
-// BASE_URL values only.
+//   limits?, requestTimeoutMs?, overallTimeoutMs? } — manifestPath
+// defaults to the built dist manifest when neither expectedRoutes nor
+// distManifest is given; pass null to force fallback mode. Timeouts
+// default to REQUEST_TIMEOUT_MS / OVERALL_TIMEOUT_MS and must be
+// positive finite numbers (tests inject short deadlines). Returns
+// { ok, failures, budgets, routes } without ever exposing response
+// bodies. UsageError (exit 2) is thrown for bad BASE_URL values only.
 export async function checkBudgets(options = {}) {
   const base = parseBaseUrl(options.baseUrl);
   const origin = base.origin;
+  const requestTimeoutMs = options.requestTimeoutMs ?? REQUEST_TIMEOUT_MS;
+  const overallTimeoutMs = options.overallTimeoutMs ?? OVERALL_TIMEOUT_MS;
+  for (const value of [requestTimeoutMs, overallTimeoutMs]) {
+    if (!Number.isFinite(value) || value <= 0) {
+      throw new UsageError("timeout options must be positive numbers");
+    }
+  }
+  const deadline = Date.now() + overallTimeoutMs;
   const limits = { ...LIMITS, ...(options.limits ?? {}) };
   const failures = [];
   const fail = (line) => {
@@ -286,20 +425,49 @@ export async function checkBudgets(options = {}) {
     }
   }
 
+  if (expected) {
+    const sanitized = [];
+    for (const route of expected) {
+      const path = sameOriginPathname(route, origin);
+      if (path) { if (!sanitized.includes(path)) sanitized.push(path); }
+      else fail("off-origin:expected");
+    }
+    expected = sanitized;
+  }
+
   const cache = new Map();
   const get = async (route) => {
     if (!cache.has(route)) {
+      const empty = (extra = {}) => ({ route, status: 0, contentType: "", body: Buffer.alloc(0), decodeError: null, ...extra });
+      const path = sameOriginPathname(route, origin);
+      if (!path) {
+        fail("off-origin:fetch");
+        cache.set(route, empty());
+        return cache.get(route);
+      }
+      const remainingMs = deadline - Date.now();
+      if (remainingMs <= 0) {
+        fail("timeout:overall");
+        cache.set(route, empty());
+        return cache.get(route);
+      }
       try {
-        cache.set(route, { route, ...(await fetchOnce(new URL(route, `${origin}/`))) });
-      } catch {
-        cache.set(route, { route, status: 0, contentType: "", body: Buffer.alloc(0) });
+        const entry = await fetchOnce(
+          new URL(path, `${origin}/`),
+          Math.min(requestTimeoutMs, remainingMs),
+        );
+        cache.set(route, { route, ...entry });
+        if (entry.decodeError) fail(`${entry.decodeError}:${route}`);
+      } catch (error) {
+        if (error.gateTimeout) fail(`timeout:${route}`);
+        cache.set(route, empty());
       }
     }
     return cache.get(route);
   };
   const fetchedOk = (route) => {
     const entry = cache.get(route);
-    return entry && entry.status === 200 ? entry : null;
+    return entry && entry.status === 200 && !entry.decodeError ? entry : null;
   };
   const checkContentType = (entry) => {
     const want = expectedContentType(entry.route);
@@ -321,12 +489,14 @@ export async function checkBudgets(options = {}) {
   const swEntry = await get("/sw.js");
   if (swEntry.status !== 200) fail(`missing:/sw.js status=${swEntry.status}`);
   else checkContentType(swEntry);
-  const precacheRaw =
-    swEntry.status === 200 ? extractSwPrecache(swEntry.body.toString("utf8")) : null;
-  if (swEntry.status === 200 && !precacheRaw) fail("contract:sw-precache");
-  const precache = precacheRaw ?? [];
-  for (const entry of precache) {
-    if (!entry.startsWith("/") || entry.startsWith("//")) fail(`contract:sw-precache-entry`);
+  const precacheRawList =
+    swEntry.status === 200 && !swEntry.decodeError ? extractSwPrecache(swEntry.body.toString("utf8")) : null;
+  if (swEntry.status === 200 && !swEntry.decodeError && !precacheRawList) fail("contract:sw-precache");
+  const precache = [];
+  for (const entry of precacheRawList ?? []) {
+    const path = sameOriginPathname(entry, origin);
+    if (path) precache.push(path);
+    else fail("off-origin:precache");
   }
 
   const manifestRoutes = [
@@ -446,7 +616,7 @@ function finish({ failures, limits, html, links, cache, precache = [], expected 
   const entry = (route) => cache?.get(route);
   const ok200 = (route) => {
     const found = entry(route);
-    return found && found.status === 200 ? found : null;
+    return found && found.status === 200 && !found.decodeError ? found : null;
   };
 
   // (2) Initial shell: HTML + linked CSS + linked JS + embedded fonts,
@@ -472,25 +642,19 @@ function finish({ failures, limits, html, links, cache, precache = [], expected 
   }
 
   // (4) Unique decoded precache bodies: the expected allowlist when one
-  // is known, otherwise precache ∪ linked ∪ manifest icons ∪ fonts,
-  // plus /sw.js itself. De-duplicated by body digest.
+  // is known, otherwise precache ∪ linked ∪ fonts, plus /sw.js itself.
+  // De-duplicated by route: each distinct precached route counts its own
+  // decoded length (matching the Rust oracle's per-manifest-row sum),
+  // while duplicate entries for the same route count once.
   const precacheRoutes = new Set(
     expected ??
       ["/sw.js", ...precache, ...(links?.all ?? []), ...cssFonts],
   );
-  if (!expected && links) {
-    // manifest icon routes were added to `wanted` but are in links.all
-    // only when also precached/linked; include them via precache above.
-  }
-  const byDigest = new Map();
+  let precacheRaw = 0;
   for (const route of precacheRoutes) {
     const found = ok200(route);
-    if (!found) continue;
-    const digest = sha256(found.body);
-    if (!byDigest.has(digest)) byDigest.set(digest, found.body.length);
+    if (found) precacheRaw += found.body.length;
   }
-  let precacheRaw = 0;
-  for (const size of byDigest.values()) precacheRaw += size;
 
   const budgets = [
     { name: "shell", measured: shell, limit: limits.shellGzipBytes },
@@ -522,7 +686,10 @@ export function formatBudgets(result) {
 async function main() {
   let result;
   try {
-    result = await checkBudgets({ baseUrl: process.env.BASE_URL });
+    result = await checkBudgets({
+      baseUrl: process.env.BASE_URL,
+      manifestPath: process.env.CHECK_BUDGETS_NO_DIST_MANIFEST ? null : undefined,
+    });
   } catch (error) {
     if (error instanceof UsageError) {
       console.error(`error: ${error.message}`);

@@ -5,12 +5,12 @@
 // searched (binary search over a deterministic incompressible pool) so
 // their gzip-9 / raw sizes land exactly on, or one byte over, each limit.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { gzipSync } from "node:zlib";
+import { brotliCompressSync, deflateSync, gzipSync } from "node:zlib";
 import {
   GZIP_LEVEL,
   LIMITS,
@@ -150,11 +150,32 @@ async function withServer(routes, fn) {
       res.end("no");
       return;
     }
+    if (route.drip) {
+      res.writeHead(200, { "content-type": route.contentType });
+      const dripTimer = setInterval(() => res.write("x"), 25);
+      const endTimer = setTimeout(() => {
+        clearInterval(dripTimer);
+        res.end();
+      }, route.dripMs ?? 2500);
+      res.on("close", () => {
+        clearInterval(dripTimer);
+        clearTimeout(endTimer);
+      });
+      return;
+    }
+    const headers = { "content-type": route.contentType };
+    let body = route.body;
+    if (route.encode) {
+      body = applyEncoding(body, route.encode);
+      headers["content-encoding"] = route.encode.join(", ");
+    } else if (route.contentEncoding) {
+      headers["content-encoding"] = route.contentEncoding;
+    }
     res.writeHead(route.status ?? 200, {
-      "content-type": route.contentType,
+      ...headers,
       ...(route.location ? { location: route.location } : {}),
     });
-    res.end(route.status && route.status >= 300 ? "" : route.body);
+    res.end(route.status && route.status >= 300 ? "" : body);
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
@@ -168,6 +189,37 @@ async function withServer(routes, fn) {
 
 const byName = (result) =>
   Object.fromEntries(result.budgets.map((b) => [b.name, b]));
+
+const SCRIPT = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "../scripts/check-budgets.mjs",
+);
+
+// Async spawn so this process keeps serving fixtures while the CLI child runs.
+function runCli(env) {
+  return new Promise((resolvePromise, reject) => {
+    const child = spawn(process.execPath, [SCRIPT], {
+      env: { ...process.env, ...env },
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (chunk) => (stdout += chunk));
+    child.stderr.on("data", (chunk) => (stderr += chunk));
+    child.on("error", reject);
+    child.on("close", (status) => resolvePromise({ status, stdout, stderr }));
+  });
+}
+
+function applyEncoding(body, encodings) {
+  let out = Buffer.from(body);
+  for (const enc of encodings) {
+    if (enc === "gzip") out = gzipSync(out);
+    else if (enc === "br") out = brotliCompressSync(out);
+    else if (enc === "deflate") out = deflateSync(out);
+    else throw new Error(`test bug: ${enc}`);
+  }
+  return out;
+}
 
 test("AC-DLV-025 budget limits and gzip level are pinned (REQ-DLV-025)", () => {
   assert.deepEqual(LIMITS, {
@@ -367,26 +419,27 @@ test("AC-DLV-025 duplicate precache entries are counted once (REQ-DLV-025)", asy
   });
 });
 
-test("AC-DLV-025 identical bodies at two precache routes counted once by digest (REQ-DLV-025)", async () => {
+test("AC-DLV-025 identical bodies at two precache routes are each counted (REQ-DLV-025)", async () => {
+  // REWORK RULING: dedupe is by route only (the Rust oracle sums every
+  // manifest row). Two distinct routes serve identical 100 KiB bodies;
+  // both count, so measured precache exceeds the 180 KiB ceiling.
   const bodies = defaultBodies();
-  const icon = Buffer.from("one-icon-body-served-at-both-routes");
-  const jsAt = (k) => Buffer.from(`console.log(1);\n/*${"a".repeat(k)}*/\n`);
-  const others =
-    bodies.html.length +
-    bodies.css.length +
-    bodies.manifest.length +
-    bodies.sw.length +
-    icon.length; // counted once by digest, although served at two routes
-  const k = PRECACHE_LIMIT - others - jsAt(0).length;
-  assert.ok(k > 0);
-  bodies.js = jsAt(k);
+  const icon = Buffer.alloc(100 * 1024, 0x61);
   const routes = makeRoutes(bodies);
   routes.set("/icons/192.v2.png", { body: icon, contentType: "image/png" });
   routes.set("/icons/512.v2.png", { body: icon, contentType: "image/png" });
+  const oracle =
+    bodies.html.length +
+    bodies.js.length +
+    bodies.css.length +
+    bodies.manifest.length +
+    bodies.sw.length +
+    icon.length * 2;
   await withServer(routes, async (baseUrl) => {
     const result = await checkBudgets({ baseUrl, expectedRoutes: EXPECTED });
-    assert.equal(result.ok, true, result.failures.join("; "));
-    assert.equal(byName(result).precache.measured, PRECACHE_LIMIT);
+    assert.equal(result.ok, false);
+    assert.equal(byName(result).precache.measured, oracle);
+    assert.ok(result.failures.some((f) => f.startsWith("budget:precache")));
   });
 });
 
@@ -686,6 +739,302 @@ test("AC-DLV-025 non-loopback and non-http BASE_URL refused as usage error (REQ-
   ]) {
     assert.equal(parseBaseUrl(good).href, new URL(good).href);
   }
+});
+
+test("AC-DLV-025 gzip-encoded JS is measured decoded at exactly the precache limit (REQ-DLV-025)", async () => {
+  const bodies = precacheExactBodies(PRECACHE_LIMIT);
+  const routes = makeRoutes(bodies);
+  routes.set("/assets/app.js", {
+    body: bodies.js,
+    contentType: "text/javascript",
+    encode: ["gzip"],
+  });
+  const oracleShell = gz9(bodies.html) + gz9(bodies.css) + gz9(bodies.js);
+  await withServer(routes, async (baseUrl) => {
+    const result = await checkBudgets({ baseUrl, expectedRoutes: EXPECTED });
+    assert.equal(result.ok, true, result.failures.join("; "));
+    assert.equal(byName(result).precache.measured, PRECACHE_LIMIT);
+    assert.equal(byName(result).shell.measured, oracleShell);
+  });
+});
+
+test("AC-DLV-025 gzip-encoded JS one byte over the decoded precache limit fails (REQ-DLV-025)", async () => {
+  const bodies = precacheExactBodies(PRECACHE_LIMIT + 1);
+  const routes = makeRoutes(bodies);
+  routes.set("/assets/app.js", {
+    body: bodies.js,
+    contentType: "text/javascript",
+    encode: ["gzip"],
+  });
+  await withServer(routes, async (baseUrl) => {
+    const result = await checkBudgets({ baseUrl, expectedRoutes: EXPECTED });
+    assert.equal(result.ok, false);
+    assert.equal(byName(result).precache.measured, PRECACHE_LIMIT + 1);
+    assert.ok(result.failures.some((f) => f.startsWith("budget:precache")));
+  });
+});
+
+test("AC-DLV-025 encoded HTML/SW/manifest parse and measure identically to unencoded (REQ-DLV-025)", async () => {
+  const bodies = defaultBodies();
+  let plain;
+  await withServer(makeRoutes(bodies), async (baseUrl) => {
+    plain = await checkBudgets({ baseUrl, expectedRoutes: EXPECTED });
+  });
+  assert.equal(plain.ok, true, plain.failures.join("; "));
+  const routes = makeRoutes(bodies);
+  routes.set("/", {
+    body: bodies.html,
+    contentType: "text/html; charset=utf-8",
+    encode: ["gzip"],
+  });
+  routes.set("/sw.js", {
+    body: bodies.sw,
+    contentType: "text/javascript",
+    encode: ["br"],
+  });
+  routes.set("/manifest.webmanifest", {
+    body: bodies.manifest,
+    contentType: "application/manifest+json",
+    encode: ["deflate"],
+  });
+  routes.set("/assets/app.css", {
+    body: bodies.css,
+    contentType: "text/css; charset=utf-8",
+    encode: ["gzip", "br"],
+  });
+  await withServer(routes, async (baseUrl) => {
+    const encoded = await checkBudgets({ baseUrl, expectedRoutes: EXPECTED });
+    assert.equal(encoded.ok, true, encoded.failures.join("; "));
+    assert.deepEqual(encoded.budgets, plain.budgets);
+  });
+});
+
+test("AC-DLV-025 unknown content-encoding is a contract failure (REQ-DLV-025)", async () => {
+  const routes = makeRoutes(defaultBodies());
+  routes.set("/assets/app.js", {
+    body: defaultBodies().js,
+    contentType: "text/javascript",
+    contentEncoding: "compress",
+  });
+  await withServer(routes, async (baseUrl) => {
+    const result = await checkBudgets({ baseUrl, expectedRoutes: EXPECTED });
+    assert.equal(result.ok, false);
+    assert.ok(
+      result.failures.some((f) => f.startsWith("encoding:/assets/app.js")),
+      result.failures.join("; "),
+    );
+  });
+});
+
+test("AC-DLV-025 decompression bomb fails fast instead of hanging (REQ-DLV-025)", async () => {
+  const routes = makeRoutes(defaultBodies());
+  routes.set("/assets/app.js", {
+    body: gzipSync(Buffer.alloc(16 * 1024 * 1024, 0x61)),
+    contentType: "text/javascript",
+    contentEncoding: "gzip",
+  });
+  await withServer(routes, async (baseUrl) => {
+    const started = Date.now();
+    const result = await checkBudgets({ baseUrl, expectedRoutes: EXPECTED });
+    assert.ok(Date.now() - started < 10000, "bomb must fail fast");
+    assert.equal(result.ok, false);
+    assert.ok(
+      result.failures.some((f) => f.startsWith("encoding-too-large:/assets/app.js")),
+      result.failures.join("; "),
+    );
+  });
+});
+
+test("AC-DLV-025 CLI subprocess exit 0 with three budget lines and empty stderr (REQ-DLV-025)", async () => {
+  await withServer(makeRoutes(defaultBodies()), async (baseUrl) => {
+    const run = await runCli({
+      BASE_URL: baseUrl,
+      CHECK_BUDGETS_NO_DIST_MANIFEST: "1",
+    });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stderr, "");
+    const lines = run.stdout.trim().split("\n");
+    assert.equal(lines.length, 3, run.stdout);
+    assert.match(lines[0], /^shell: measured=\d+ limit=61440 margin=-?\d+$/);
+    assert.match(lines[1], /^inline: measured=\d+ limit=5120 margin=-?\d+$/);
+    assert.match(lines[2], /^precache: measured=\d+ limit=184320 margin=-?\d+$/);
+  });
+});
+
+test("AC-DLV-025 CLI subprocess exit 1 on budget failure without printing bodies (REQ-DLV-025)", async () => {
+  const bodies = precacheExactBodies(PRECACHE_LIMIT);
+  bodies.js = Buffer.concat([
+    bodies.js,
+    Buffer.from("\n//DO_NOT_PRINT_BODY_MARKER\n"),
+  ]);
+  await withServer(makeRoutes(bodies), async (baseUrl) => {
+    const run = await runCli({
+      BASE_URL: baseUrl,
+      CHECK_BUDGETS_NO_DIST_MANIFEST: "1",
+    });
+    assert.equal(run.status, 1, run.stdout + run.stderr);
+    assert.match(run.stderr, /FAIL budget:precache/);
+    assert.match(run.stdout, /^precache: measured=/m);
+    assert.ok(!run.stdout.includes("DO_NOT_PRINT_BODY_MARKER"));
+    assert.ok(!run.stderr.includes("DO_NOT_PRINT_BODY_MARKER"));
+  });
+});
+
+test("AC-DLV-025 CLI subprocess exit 1 on missing and extra assets (REQ-DLV-025)", async () => {
+  const missingRoutes = makeRoutes(defaultBodies());
+  missingRoutes.delete("/assets/app.js");
+  await withServer(missingRoutes, async (baseUrl) => {
+    const run = await runCli({
+      BASE_URL: baseUrl,
+      CHECK_BUDGETS_NO_DIST_MANIFEST: "1",
+    });
+    assert.equal(run.status, 1, run.stdout + run.stderr);
+    assert.match(run.stderr, /FAIL missing:\/assets\/app\.js/);
+  });
+  const bodies = defaultBodies();
+  bodies.html = Buffer.from(
+    '<link rel="manifest" href="/manifest.webmanifest">' +
+      '<link rel="stylesheet" href="/assets/app.css">' +
+      '<link rel="stylesheet" href="/assets/extra.css">' +
+      '<script type="module" src="/assets/app.js"></script><main>shell</main>',
+    "utf8",
+  );
+  const extraRoutes = makeRoutes(bodies);
+  extraRoutes.set("/assets/extra.css", {
+    body: Buffer.from("p{}"),
+    contentType: "text/css",
+  });
+  await withServer(extraRoutes, async (baseUrl) => {
+    const run = await runCli({
+      BASE_URL: baseUrl,
+      CHECK_BUDGETS_NO_DIST_MANIFEST: "1",
+    });
+    assert.equal(run.status, 1, run.stdout + run.stderr);
+    assert.match(run.stderr, /FAIL extra:\/assets\/extra\.css/);
+  });
+});
+
+test("AC-DLV-025 trickling response hits the hard per-request deadline (REQ-DLV-025)", async () => {
+  const routes = makeRoutes(defaultBodies());
+  routes.set("/assets/app.js", {
+    body: Buffer.from(""),
+    contentType: "text/javascript",
+    drip: true,
+    dripMs: 2500,
+  });
+  await withServer(routes, async (baseUrl) => {
+    const started = Date.now();
+    const result = await checkBudgets({
+      baseUrl,
+      expectedRoutes: EXPECTED,
+      requestTimeoutMs: 200,
+      overallTimeoutMs: 10000,
+    });
+    assert.ok(Date.now() - started < 2000, "deadline must cut the trickle");
+    assert.equal(result.ok, false);
+    assert.ok(
+      result.failures.some((f) => f.startsWith("timeout:/assets/app.js")),
+      result.failures.join("; "),
+    );
+  });
+});
+
+test("AC-DLV-025 overall deadline bounds the whole run (REQ-DLV-025)", async () => {
+  const routes = makeRoutes(defaultBodies());
+  routes.set("/assets/app.js", {
+    body: Buffer.from(""),
+    contentType: "text/javascript",
+    drip: true,
+    dripMs: 2500,
+  });
+  await withServer(routes, async (baseUrl) => {
+    const started = Date.now();
+    const result = await checkBudgets({
+      baseUrl,
+      expectedRoutes: EXPECTED,
+      requestTimeoutMs: 10000,
+      overallTimeoutMs: 250,
+    });
+    assert.ok(Date.now() - started < 2000, "overall deadline must bound the run");
+    assert.equal(result.ok, false);
+    assert.ok(
+      result.failures.some((f) => f.startsWith("timeout:")),
+      result.failures.join("; "),
+    );
+  });
+});
+
+test("AC-DLV-025 off-origin precache and expected entries are never fetched (REQ-DLV-025)", async () => {
+  const otherRoutes = new Map([
+    ["/x.js", { body: Buffer.from("x();"), contentType: "text/javascript" }],
+    ["/y.js", { body: Buffer.from("y();"), contentType: "text/javascript" }],
+  ]);
+  await withServer(otherRoutes, async (otherBase, otherSeen) => {
+    const otherPort = new URL(otherBase).port;
+    const bodies = defaultBodies();
+    bodies.sw = Buffer.from(
+      `const PRECACHE = ["/", "/manifest.webmanifest", "/assets/app.js", "/assets/app.css", "/icons/192.v2.png", "/icons/512.v2.png", "//127.0.0.1:${otherPort}/x.js", "http://127.0.0.1:${otherPort}/y.js"];\n`,
+      "utf8",
+    );
+    await withServer(makeRoutes(bodies), async (baseUrl) => {
+      const result = await checkBudgets({ baseUrl, manifestPath: null });
+      assert.equal(result.ok, false);
+      assert.ok(
+        result.failures.some((f) => f.startsWith("off-origin:")),
+        result.failures.join("; "),
+      );
+    });
+    assert.equal(otherSeen.paths.length, 0, "off-origin precache must never be requested");
+    await withServer(makeRoutes(defaultBodies()), async (baseUrl) => {
+      const result = await checkBudgets({
+        baseUrl,
+        expectedRoutes: [...EXPECTED, `//127.0.0.1:${otherPort}/x.js`],
+      });
+      assert.equal(result.ok, false);
+      assert.ok(
+        result.failures.some((f) => f.startsWith("off-origin:")),
+        result.failures.join("; "),
+      );
+    });
+    assert.equal(otherSeen.paths.length, 0, "off-origin expected route must never be requested");
+  });
+});
+
+test("AC-DLV-025 prototype fixtures are never fetched nor counted (REQ-DLV-025)", async () => {
+  const bodies = defaultBodies();
+  bodies.html = Buffer.from(
+    '<link rel="manifest" href="/manifest.webmanifest">' +
+      '<link rel="stylesheet" href="/assets/app.css">' +
+      '<script type="module" src="/assets/app.js"></script>' +
+      '<main><a href="/prototype/page.html">preview</a>' +
+      '<p>only mentioned in prose: /prototype/only-text.html</p>' +
+      '<!-- /prototype/page.html --></main>',
+    "utf8",
+  );
+  const routes = makeRoutes(bodies);
+  routes.set("/prototype/page.html", {
+    body: Buffer.from("<p>prototype fixture DO_NOT_COUNT</p>"),
+    contentType: "text/html",
+  });
+  routes.set("/prototype/only-text.html", {
+    body: Buffer.from("<p>prototype fixture DO_NOT_COUNT</p>"),
+    contentType: "text/html",
+  });
+  const oraclePrecache =
+    bodies.html.length +
+    bodies.js.length +
+    bodies.css.length +
+    bodies.manifest.length +
+    bodies.sw.length +
+    ICON192.length +
+    ICON512.length;
+  await withServer(routes, async (baseUrl, seen) => {
+    const result = await checkBudgets({ baseUrl, expectedRoutes: EXPECTED });
+    assert.equal(result.ok, true, result.failures.join("; "));
+    assert.equal(byName(result).precache.measured, oraclePrecache);
+    assert.ok(!seen.paths.includes("/prototype/page.html"), seen.paths.join(","));
+    assert.ok(!seen.paths.includes("/prototype/only-text.html"), seen.paths.join(","));
+  });
 });
 
 test("AC-DLV-025 CLI refuses non-loopback BASE_URL with exit 2 (REQ-DLV-025)", () => {
