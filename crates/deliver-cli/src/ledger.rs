@@ -10,7 +10,7 @@ use crate::backend::{
     split_csv,
 };
 use clap::{ArgMatches, Command};
-use deliver_core::types::AttentionDecision;
+use deliver_core::types::{AttentionDecision, GrtKey};
 use deliver_server::client::{Operation, Reply};
 use deliver_server::webhooks::{WebhookConfig, build_webhook_client, drain};
 use serde_json::{Value, json};
@@ -765,7 +765,7 @@ async fn run_follow_inner(
     }
 }
 
-pub async fn run(g: &Globals, cmd: &Cmd) -> Result<Outcome, CliError> {
+pub async fn run(g: &Globals, cmd: &Cmd, broken: &mut Option<GrtKey>) -> Result<Outcome, CliError> {
     match cmd {
         Cmd::AttentionList {
             status,
@@ -917,7 +917,32 @@ pub async fn run(g: &Globals, cmd: &Cmd) -> Result<Outcome, CliError> {
                 Backend::Proxy(client) => {
                     let body = grant.as_ref().map(|k| json!({"grant_key": k}));
                     let args = client_args(g, true, &[("slug", slug)], Vec::new(), body);
-                    proxy_outcome(&client, Operation::GrantVerify, args).await
+                    match client.call(Operation::GrantVerify, args).await {
+                        Ok(Reply::Json { data, meta, .. }) => Ok(Outcome::new(
+                            data,
+                            meta["project"].as_str().map(str::to_owned),
+                            meta["next_cursor"].as_str().map(str::to_owned),
+                        )),
+                        Ok(Reply::Markdown(_)) => {
+                            Err(CliError::internal("invalid daemon response"))
+                        }
+                        Err(e) => {
+                            // Only surface a validated human key, never raw daemon details.
+                            if let deliver_server::client::ClientError::Api {
+                                status: 409,
+                                code,
+                                details: Some(details),
+                                ..
+                            } = &e
+                                && code == "CONFLICT"
+                            {
+                                *broken = details["grant_key"]
+                                    .as_str()
+                                    .and_then(|key| key.parse().ok());
+                            }
+                            Err(CliError::from_client(&e))
+                        }
+                    }
                 }
                 Backend::Direct(_) => {
                     let result = direct_call(g, |s| s.verify_grants(&slug, grant.as_deref()))?;
@@ -927,7 +952,10 @@ pub async fn run(g: &Globals, cmd: &Cmd) -> Result<Outcome, CliError> {
                             Some(slug),
                             None,
                         )),
-                        Err(_) => Err(CliError::conflict()),
+                        Err(key) => {
+                            *broken = key.parse().ok();
+                            Err(CliError::conflict())
+                        }
                     }
                 }
             }

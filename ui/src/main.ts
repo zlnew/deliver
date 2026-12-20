@@ -1263,7 +1263,7 @@ async function bootstrap(): Promise<void> {
   state.offlineCold = false;
   const probe = await probeProjectsUnauthenticated();
   if (attempt !== state.bootAttempt || state.token !== "") return;
-  if (probe.kind === "unauthorized") return;
+  if (probe.kind === "unauthorized") return handleUnauthorized();
   if (probe.kind === "offline") {
     await showColdOffline();
     return;
