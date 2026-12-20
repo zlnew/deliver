@@ -413,6 +413,7 @@ dependencies = [
 name = "deliver-server"
 version = "0.1.0"
 dependencies = [
+ "aws-lc-rs",
  "axum",
  "deliver-core",
  "deliver-store",
@@ -422,6 +423,7 @@ dependencies = [
  "include_dir",
  "reqwest",
  "rusqlite",
+ "rustls",
  "serde",
  "serde_json",
  "sha2",
@@ -430,6 +432,7 @@ dependencies = [
  "thiserror",
  "time",
  "tokio",
+ "tokio-rustls",
  "tokio-stream",
  "tower",
  "tower-http 0.7.1",

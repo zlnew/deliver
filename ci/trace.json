@@ -398,7 +398,7 @@
         { "req": "REQ-DLV-027", "ac": "AC-DLV-027" }
       ],
       "proofs": [
-        { "kind": "DETERMINISTIC", "name": "webhooks::ac_dlv_022_raw_body", "status": "planned" }
+        { "kind": "DETERMINISTIC", "name": "webhooks::ac_dlv_022_raw_body", "status": "available" }
       ]
     },
     {

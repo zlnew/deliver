@@ -8,6 +8,7 @@ pub mod client;
 mod client_tests;
 pub mod events;
 pub mod routes;
+pub mod webhooks;
 pub mod wire;
 
 pub use assets::{UiMode, serve_router};

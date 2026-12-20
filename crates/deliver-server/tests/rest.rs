@@ -773,7 +773,7 @@ async fn corpus_spawn(
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let config = ServerConfig::new(addr, token.map(str::to_owned)).unwrap();
-    let router = boundary_router(config, api_router(AppState { store }));
+    let router = boundary_router(config, api_router(AppState::new(store)));
     let handle = tokio::spawn(async move {
         axum::serve(listener, router).await.unwrap();
     });

@@ -48,6 +48,20 @@ pub(crate) use {
 #[derive(Clone)]
 pub struct AppState {
     pub store: Arc<Store>,
+    webhook_signal: Option<Arc<tokio::sync::Notify>>,
+}
+
+impl AppState {
+    pub fn new(store: Arc<Store>) -> Self {
+        Self {
+            store,
+            webhook_signal: None,
+        }
+    }
+    pub fn with_webhook_signal(mut self, signal: Arc<tokio::sync::Notify>) -> Self {
+        self.webhook_signal = Some(signal);
+        self
+    }
 }
 
 /// All API routes for this phase, without health (the boundary adds it).
