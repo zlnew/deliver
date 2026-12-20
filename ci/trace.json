@@ -249,7 +249,7 @@
         { "req": "REQ-DLV-006", "ac": "AC-DLV-006" }
       ],
       "proofs": [
-        { "kind": "DETERMINISTIC", "name": "invariants::ac_dlv_005_skipped_revisions", "status": "planned" }
+        { "kind": "DETERMINISTIC", "name": "invariants::ac_dlv_005_skipped_revisions", "status": "available" }
       ]
     },
     {
