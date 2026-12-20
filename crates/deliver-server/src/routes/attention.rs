@@ -1,7 +1,7 @@
 //! §3.7 attention queue.
 use super::{
-    AppState, AuditLabels, ConfirmJson, JsonPath, QueryParams, blocking, check_key, check_slug,
-    detail_response, list_response, validation, write_response,
+    AppState, AuditLabels, ConfirmJson, JsonPath, QueryParams, blocking, check_key,
+    check_opt_array, check_slug, detail_response, list_response, validation, write_response,
 };
 use crate::wire::{ApiCode, ApiError};
 use axum::{extract::State, response::Response as HttpResponse};
@@ -74,6 +74,7 @@ pub(crate) async fn resolve_attention(
     }
     let decision_raw = input.decision.ok_or_else(validation)?;
     let decision = AttentionDecision::from_str(&decision_raw).map_err(|_| validation())?;
+    check_opt_array(&input.ac_keys)?;
     if let Some(keys) = &input.ac_keys {
         for key in keys {
             check_key::<AcKey>(key)?;

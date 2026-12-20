@@ -2,8 +2,8 @@
 //! exposes only the `secret_ref` name (`env:VAR`), never a resolved
 //! secret value.
 use super::{
-    AppState, AuditLabels, ConfirmBody, ConfirmJson, JsonPath, QueryParams, blocking, check_key,
-    check_slug, list_response, write_response,
+    AppState, AuditLabels, ConfirmBody, ConfirmJson, JsonPath, QueryParams, blocking, check_array,
+    check_key, check_slug, list_response, write_response,
 };
 use crate::wire::{ApiError, StrictJson};
 use axum::{extract::State, response::Response as HttpResponse};
@@ -47,6 +47,7 @@ pub(crate) async fn register_webhook(
 ) -> Result<HttpResponse, ApiError> {
     query.ensure_only(&[])?;
     check_slug(&slug)?;
+    check_array(&input.events)?;
     let store = state.store.clone();
     let response = blocking(move || {
         let events: Vec<&str> = input.events.iter().map(String::as_str).collect();

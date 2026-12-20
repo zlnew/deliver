@@ -1,8 +1,8 @@
 //! §3.5 tasks & dispatch and §3.6 attestations. Transport validation
 //! only: each handler calls exactly one store command.
 use super::{
-    AppState, AuditLabels, ConfirmJson, JsonPath, QueryParams, blocking, check_key, check_slug,
-    detail_response, list_response, validation, write_response,
+    AppState, AuditLabels, ConfirmJson, JsonPath, QueryParams, blocking, check_array, check_key,
+    check_opt_array, check_slug, detail_response, list_response, validation, write_response,
 };
 use crate::wire::{ApiError, StrictJson};
 use axum::{extract::State, response::Response as HttpResponse};
@@ -15,7 +15,7 @@ use serde_json::{Map, Value, json};
 #[serde(deny_unknown_fields)]
 pub(crate) struct EmptyBody {}
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct TaskItem {
     title: String,
@@ -196,10 +196,13 @@ pub(crate) async fn plan_tasks(
     query.ensure_only(&[])?;
     check_slug(&slug)?;
     check_key::<SpecKey>(&input.spec_key)?;
+    check_array(&input.tasks)?;
     for item in &input.tasks {
+        check_array(&item.ac_keys)?;
         for ac in &item.ac_keys {
             check_key::<AcKey>(ac)?;
         }
+        check_opt_array(&item.depends_on)?;
         if let Some(deps) = &item.depends_on {
             for dep in deps {
                 check_key::<TaskKey>(dep)?;
@@ -253,6 +256,7 @@ pub(crate) async fn dispatch_tasks(
 ) -> Result<HttpResponse, ApiError> {
     query.ensure_only(&[])?;
     check_slug(&slug)?;
+    check_array(&input.task_keys)?;
     // Member keys are not pre-validated here: the store returns per-item
     // `blocked[]` reasons (NOT_FOUND / VALIDATION_ERROR) in request
     // order, per §3.10. Only the transport shape is checked above.

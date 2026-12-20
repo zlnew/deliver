@@ -137,7 +137,7 @@ impl IntoResponse for ApiError {
 /// Request DTOs (including nested structs) must use serde deny_unknown_fields.
 pub struct StrictJson<T>(pub T);
 
-fn json_type(value: &str) -> bool {
+pub(crate) fn json_type(value: &str) -> bool {
     let mut parts = value.split(';').map(str::trim);
     if !parts
         .next()

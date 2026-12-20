@@ -217,6 +217,12 @@ pub(crate) struct ConfirmBody {
 /// while any non-empty body stays fully strict through
 /// [`crate::wire::StrictJson`] (JSON content-type, strict parse,
 /// `deny_unknown_fields` on the DTO).
+///
+/// Content-type rule for zero-length bodies: accepted only with no
+/// `Content-Type` header or `application/json` (optional
+/// `; charset=utf-8`); any other content type is a 400
+/// VALIDATION_ERROR even though the body is empty, so a mutating
+/// request can never smuggle a state change past a non-JSON carrier.
 pub(crate) struct ConfirmJson<T>(pub T);
 
 impl<T, S> FromRequest<S> for ConfirmJson<T>
@@ -232,6 +238,14 @@ where
             .await
             .map_err(|_| validation())?;
         if bytes.is_empty() {
+            let accepted = match crate::auth::single(&parts.headers, "content-type") {
+                Ok(None) => true,
+                Ok(Some(value)) => crate::wire::json_type(value),
+                Err(()) => false,
+            };
+            if !accepted {
+                return Err(validation());
+            }
             let value: T =
                 serde_json::from_value(serde_json::json!({})).map_err(|_| validation())?;
             return Ok(Self(value));
@@ -240,6 +254,41 @@ where
         crate::wire::StrictJson::<T>::from_request(rebuilt, state)
             .await
             .map(|crate::wire::StrictJson(value)| Self(value))
+    }
+}
+
+/// Array-valued request inputs must be nonempty and free of duplicate
+/// entries (MCP contract \u00a74, normative for REST): an omitted optional
+/// array stays valid, but a present-but-empty array or one with a
+/// duplicate entry is a 400 VALIDATION_ERROR at the route layer,
+/// before the store is called. The store's own leniency (silent
+/// dedupe) stays in the store; the HTTP layer is stricter.
+pub(crate) fn check_array<T: PartialEq>(values: &[T]) -> Result<(), ApiError> {
+    if values.is_empty() {
+        return Err(validation());
+    }
+    check_unique(values)
+}
+
+/// Duplicate-entry check for a list whose emptiness is governed
+/// elsewhere (e.g. the `ac_key`s already present inside a criteria list).
+pub(crate) fn check_unique<T: PartialEq>(values: &[T]) -> Result<(), ApiError> {
+    if values
+        .iter()
+        .enumerate()
+        .any(|(index, value)| values[..index].contains(value))
+    {
+        return Err(validation());
+    }
+    Ok(())
+}
+
+/// Present-but-empty or duplicate-containing optional arrays reject;
+/// an omitted array is untouched.
+pub(crate) fn check_opt_array<T: PartialEq>(values: &Option<Vec<T>>) -> Result<(), ApiError> {
+    match values {
+        Some(values) => check_array(values),
+        None => Ok(()),
     }
 }
 
@@ -442,14 +491,55 @@ impl<S: Send + Sync> FromRequestParts<S> for QueryParams {
     }
 }
 
-/// Run one blocking store command off the async runtime. A task failure is
-/// a generic 500; store errors map through the shared `From<StoreError>`.
-pub(crate) async fn blocking<T, F>(work: F) -> Result<T, ApiError>
+/// Total wait budget for [`run_busy_retry`]: after this long the
+/// generic 500 is returned.
+const BUSY_BUDGET: std::time::Duration = std::time::Duration::from_secs(5);
+const BUSY_INITIAL_DELAY: std::time::Duration = std::time::Duration::from_millis(2);
+const BUSY_MAX_DELAY: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// Retry `work` while it answers [`StoreError::Busy`], with bounded
+/// exponential backoff (2 ms doubling to a 50 ms cap) inside a total
+/// wait budget. Retrying is safe because Busy means the store's
+/// writer was contended *before* the closure ran: no part of the
+/// attempted write took effect, so re-running the whole command can
+/// neither double-apply nor resurrect. Only Busy is retried; every
+/// other error returns immediately after exactly one call. On budget
+/// exhaustion the last Busy is returned (mapped to the generic 500
+/// by [`blocking`]). Sleeps happen on the blocking thread, never on
+/// the async runtime.
+fn run_busy_retry<T, F>(mut work: F, budget: std::time::Duration) -> Result<T, StoreError>
+where
+    F: FnMut() -> Result<T, StoreError>,
+{
+    let start = std::time::Instant::now();
+    let mut delay = BUSY_INITIAL_DELAY;
+    loop {
+        match work() {
+            Ok(value) => return Ok(value),
+            Err(StoreError::Busy) => {
+                let elapsed = start.elapsed();
+                if elapsed >= budget {
+                    return Err(StoreError::Busy);
+                }
+                std::thread::sleep(delay.min(budget - elapsed));
+                delay = (delay * 2).min(BUSY_MAX_DELAY);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+/// Run one blocking store command off the async runtime, retrying
+/// only [`StoreError::Busy`] contention (see [`run_busy_retry`]). A
+/// task failure is a generic 500; store errors map through the shared
+/// `From<StoreError>`.
+pub(crate) async fn blocking<T, F>(mut work: F) -> Result<T, ApiError>
 where
     T: Send + 'static,
-    F: FnOnce() -> Result<T, StoreError> + Send + 'static,
+    F: FnMut() -> Result<T, StoreError> + Send + 'static,
 {
-    match tokio::task::spawn_blocking(work).await {
+    let run = move || run_busy_retry(&mut work, BUSY_BUDGET);
+    match tokio::task::spawn_blocking(run).await {
         Ok(Ok(value)) => Ok(value),
         Ok(Err(error)) => Err(ApiError::from(error)),
         Err(_) => Err(internal()),
@@ -570,5 +660,88 @@ mod tests {
         assert!(decode_component("%zz").is_err());
         assert!(decode_component("%4").is_err());
         assert!(decode_component("%ff").is_err());
+    }
+
+    #[test]
+    fn array_inputs_must_be_nonempty_without_duplicates() {
+        assert!(check_array(&["a".to_owned()]).is_ok());
+        assert!(check_array::<String>(&[]).is_err());
+        assert!(check_array(&["a".to_owned(), "a".to_owned()]).is_err());
+        assert!(check_array(&["a".to_owned(), "b".to_owned()]).is_ok());
+        assert!(check_opt_array::<String>(&None).is_ok());
+        assert!(check_opt_array(&Some(Vec::<String>::new())).is_err());
+        assert!(check_opt_array(&Some(vec!["a".to_owned(), "a".to_owned()])).is_err());
+        assert!(check_unique::<String>(&[]).is_ok());
+        assert!(check_unique(&["a".to_owned(), "a".to_owned()]).is_err());
+    }
+
+    #[test]
+    fn busy_retry_succeeds_after_contention() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counted = calls.clone();
+        let result = run_busy_retry(
+            || {
+                if counted.fetch_add(1, Ordering::SeqCst) < 3 {
+                    Err(StoreError::Busy)
+                } else {
+                    Ok(42)
+                }
+            },
+            std::time::Duration::from_secs(5),
+        );
+        assert!(matches!(result, Ok(42)));
+        assert_eq!(calls.load(Ordering::SeqCst), 4, "Busy three times, then Ok");
+    }
+
+    #[test]
+    fn busy_retry_never_retries_other_errors() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counted = calls.clone();
+        let result: Result<i32, StoreError> = run_busy_retry(
+            || {
+                counted.fetch_add(1, Ordering::SeqCst);
+                Err(StoreError::Validation)
+            },
+            std::time::Duration::from_secs(5),
+        );
+        assert!(matches!(result, Err(StoreError::Validation)));
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "non-Busy returns at once");
+    }
+
+    #[test]
+    fn busy_retry_budget_exhaustion_returns_busy() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counted = calls.clone();
+        // Busy for the first 20 calls, then Ok: with an honest budget
+        // this gives up long before call 20; an unbounded retry would
+        // wrongly succeed and fail the assertion below.
+        let result: Result<i32, StoreError> = run_busy_retry(
+            || {
+                if counted.fetch_add(1, Ordering::SeqCst) < 20 {
+                    Err(StoreError::Busy)
+                } else {
+                    Ok(42)
+                }
+            },
+            std::time::Duration::from_millis(10),
+        );
+        assert!(matches!(result, Err(StoreError::Busy)));
+        let attempts = calls.load(Ordering::SeqCst);
+        assert!(
+            (2..20).contains(&attempts),
+            "gave up inside budget: {attempts}"
+        );
     }
 }

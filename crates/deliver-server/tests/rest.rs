@@ -681,6 +681,47 @@ async fn corpus_run(client: &Client, base: &str, rows: Vec<Row>) -> Vec<Value> {
             assert_eq!(body["error"]["code"], code, "{} {}", r.method, r.path);
         } else {
             assert_eq!(body["ok"], true, "{} {}", r.method, r.path);
+            // Pin `meta` on every success: project-scoped routes carry the
+            // slug from the path, global routes (`/doctor`, `/projects`
+            // list/create) carry null; details and writes carry no cursor.
+            let path_only = r.path.split('?').next().unwrap_or(&r.path);
+            let segments: Vec<&str> = path_only.trim_start_matches('/').split('/').collect();
+            let expected_project: Value = if segments.len() >= 2 && segments[0] == "projects" {
+                json!(segments[1])
+            } else {
+                Value::Null
+            };
+            assert_eq!(
+                body["meta"]["project"], expected_project,
+                "{} {} meta.project",
+                r.method, r.path
+            );
+            let is_list = r.method == "GET"
+                && (segments.as_slice() == ["projects"]
+                    || (segments.len() == 3
+                        && matches!(
+                            segments[2],
+                            "refs"
+                                | "specs"
+                                | "tasks"
+                                | "attention"
+                                | "grants"
+                                | "events"
+                                | "webhooks"
+                        ))
+                    || (segments.len() == 4
+                        && segments[2] == "webhooks"
+                        && segments[3] == "outbox")
+                    || (segments.len() == 5 && segments[4] == "attestations"));
+            if !is_list {
+                assert_eq!(
+                    body["meta"]["next_cursor"],
+                    Value::Null,
+                    "{} {} meta.next_cursor",
+                    r.method,
+                    r.path
+                );
+            }
             if let Some(want) = &r.data {
                 corpus_subset(want, &body["data"], &format!("{} {}", r.method, r.path));
             }
@@ -936,6 +977,9 @@ async fn corpus_phases() {
             row("POST", "/projects/demo/specs/SPEC-001/revisions/abc/reqs", 400)
                 .body(json!({"title":"Charge req","body":"Charge the card"}))
                 .code("VALIDATION_ERROR"),
+            row("POST", "/projects/demo/specs/SPEC-001/revisions/99/reqs", 400)
+                .body(json!({"title":"Charge req","body":"Charge the card","ref_keys":["REF-001","REF-001"]}))
+                .code("VALIDATION_ERROR"),
             row("POST", "/projects/demo/specs/SPEC-001/revisions/99/reqs", 404)
                 .body(json!({"title":"Charge req","body":"Charge the card"}))
                 .code("NOT_FOUND"),
@@ -944,6 +988,12 @@ async fn corpus_phases() {
                 .code("NOT_FOUND"),
             row("POST", "/projects/demo/specs/SPEC-001/revisions/1/reqs", 400)
                 .body(json!({"title":"Charge req","body":"Charge the card","ref_keys":["REF-01"]}))
+                .code("VALIDATION_ERROR"),
+            row("POST", "/projects/demo/specs/SPEC-001/revisions/1/reqs", 400)
+                .body(json!({"title":"Charge req","body":"Charge the card","ref_keys":[]}))
+                .code("VALIDATION_ERROR"),
+            row("POST", "/projects/demo/specs/SPEC-001/revisions/1/reqs", 400)
+                .body(json!({"title":"Charge req","body":"Charge the card","ref_keys":["REF-001","REF-001"]}))
                 .code("VALIDATION_ERROR"),
             row("POST", "/projects/demo/specs/SPEC-001/revisions/1/reqs", 200)
                 .body(json!({"title":"Charge req","body":"Charge the card","ref_keys":["REF-001"]}))
@@ -960,9 +1010,29 @@ async fn corpus_phases() {
             row("PUT", "/projects/demo/reqs/REQ-01/criteria", 400)
                 .body(json!({"mode":"append","criteria":[{"kind":"SPEC","description":"x"}]}))
                 .code("VALIDATION_ERROR"),
+            // Route-layer array validation precedes store lookup: on a
+            // nonexistent requirement these are 400, not 404.
+            row("PUT", "/projects/demo/reqs/REQ-999/criteria", 400)
+                .body(json!({"mode":"append","criteria":[]}))
+                .code("VALIDATION_ERROR"),
+            row("PUT", "/projects/demo/reqs/REQ-999/criteria", 400)
+                .body(json!({"mode":"append","criteria":[{"ac_key":"AC-001","kind":"SPEC","description":"x"},{"ac_key":"AC-001","kind":"SPEC","description":"y"}]}))
+                .code("VALIDATION_ERROR"),
             row("PUT", "/projects/demo/reqs/REQ-999/criteria", 404)
                 .body(json!({"mode":"append","criteria":[{"kind":"SPEC","description":"x"}]}))
                 .code("NOT_FOUND"),
+            row("PUT", "/projects/demo/reqs/REQ-001/criteria", 400)
+                .body(json!({"mode":"append","criteria":[]}))
+                .code("VALIDATION_ERROR"),
+            row("PUT", "/projects/demo/reqs/REQ-001/criteria", 400)
+                .body(json!({"mode":"replace","criteria":[]}))
+                .code("VALIDATION_ERROR"),
+            row("PUT", "/projects/demo/reqs/REQ-001/criteria", 400)
+                .body(json!({"mode":"append","criteria":[{"ac_key":"AC-001","kind":"SPEC","description":"x"},{"ac_key":"AC-001","kind":"SPEC","description":"y"}]}))
+                .code("VALIDATION_ERROR"),
+            row("PUT", "/projects/demo/reqs/REQ-001/criteria", 400)
+                .body(json!({"mode":"replace","criteria":[{"ac_key":"AC-001","kind":"SPEC","description":"x"},{"ac_key":"AC-001","kind":"SPEC","description":"y"}]}))
+                .code("VALIDATION_ERROR"),
             row("PUT", "/projects/demo/reqs/REQ-001/criteria", 200)
                 .hdr("idempotency-key", "crit-1")
                 .body(json!({"mode":"append","criteria":[{"kind":"SPEC","description":"Charge succeeds"}]}))
@@ -1446,6 +1516,12 @@ async fn corpus_phases() {
                 .ctype("text/plain")
                 .body(json!({"confirm":true}))
                 .code("VALIDATION_ERROR"),
+            // Zero-length body with a non-JSON Content-Type is a 400 even
+            // though the same empty body without one reaches the confirm gate.
+            row("POST", "/projects/proj-b/archive", 400)
+                .ctype("text/plain")
+                .raw("")
+                .code("VALIDATION_ERROR"),
             row(
                 "POST",
                 "/projects/demo/specs/SPEC-001/revisions/2/approve",
@@ -1482,6 +1558,14 @@ async fn corpus_phases() {
             .body(json!({"confirm":true}))
             .code("VALIDATION_ERROR"),
             row(
+                "POST",
+                "/projects/demo/specs/SPEC-001/revisions/2/approve",
+                400,
+            )
+            .ctype("text/plain")
+            .raw("")
+            .code("VALIDATION_ERROR"),
+            row(
                 "DELETE",
                 "/projects/demo/specs/SPEC-001/revisions/2/reqs/REQ-004",
                 403,
@@ -1515,6 +1599,14 @@ async fn corpus_phases() {
             )
             .ctype("text/plain")
             .body(json!({"confirm":true}))
+            .code("VALIDATION_ERROR"),
+            row(
+                "DELETE",
+                "/projects/demo/specs/SPEC-001/revisions/2/reqs/REQ-004",
+                400,
+            )
+            .ctype("text/plain")
+            .raw("")
             .code("VALIDATION_ERROR"),
             // Unknown query params on every WRITE route, with a valid
             // body/confirm: only `ensure_only` stands between these and a
@@ -1807,6 +1899,21 @@ async fn corpus_phases() {
                 .body(json!({"spec_key":"SPEC-003","rev":1,"tasks":[{"title":"x","risk":"low","ac_keys":[]}]}))
                 .code("VALIDATION_ERROR"),
             row("POST", "/projects/demo/tasks", 400)
+                .body(json!({"spec_key":"SPEC-003","rev":1,"tasks":[]}))
+                .code("VALIDATION_ERROR"),
+            row("POST", "/projects/demo/tasks", 400)
+                .body(json!({"spec_key":"SPEC-003","rev":1,"tasks":[{"title":"x","risk":"low","ac_keys":["AC-005"]},{"title":"x","risk":"low","ac_keys":["AC-005"]}]}))
+                .code("VALIDATION_ERROR"),
+            row("POST", "/projects/demo/tasks", 400)
+                .body(json!({"spec_key":"SPEC-003","rev":1,"tasks":[{"title":"x","risk":"low","ac_keys":["AC-005","AC-005"]}]}))
+                .code("VALIDATION_ERROR"),
+            row("POST", "/projects/demo/tasks", 400)
+                .body(json!({"spec_key":"SPEC-003","rev":1,"tasks":[{"title":"x","risk":"low","ac_keys":["AC-005"],"depends_on":[]}]}))
+                .code("VALIDATION_ERROR"),
+            row("POST", "/projects/demo/tasks", 400)
+                .body(json!({"spec_key":"SPEC-003","rev":1,"tasks":[{"title":"x","risk":"low","ac_keys":["AC-005"],"depends_on":["TASK-001","TASK-001"]}]}))
+                .code("VALIDATION_ERROR"),
+            row("POST", "/projects/demo/tasks", 400)
                 .body(json!({"spec_key":"SPEC-003","rev":1,"tasks":[{"title":"x","risk":"low","ac_keys":["AC-999"]}]}))
                 .code("VALIDATION_ERROR"),
             row("POST", "/projects/demo/tasks", 400)
@@ -1903,6 +2010,10 @@ async fn corpus_phases() {
                 .body(json!({"extra":1})).code("VALIDATION_ERROR"),
             row("POST", "/projects/demo/tasks/TASK-001/ready?bogus=1", 400).code("VALIDATION_ERROR"),
             row("POST", "/projects/demo/tasks/TASK-001/ready", 401).no_auth().code("UNAUTHORIZED"),
+            row("POST", "/projects/demo/tasks/TASK-001/ready", 400)
+                .ctype("text/plain")
+                .raw("")
+                .code("VALIDATION_ERROR"),
             row("POST", "/projects/demo/tasks/TASK-001/ready", 200)
                 .data(json!({"task_key":"TASK-001","state":"READY"})),
             row("POST", "/projects/demo/tasks/TASK-001/ready", 409).code("INVALID_TRANSITION"),
@@ -1921,6 +2032,9 @@ async fn corpus_phases() {
             row("POST", "/projects/demo/tasks/dispatch", 200)
                 .body(json!({"task_keys":["TASK-002"]}))
                 .data(json!({"dispatched":[],"blocked":[{"task_key":"TASK-002","reason":"INVALID_TRANSITION"}]})),
+            row("POST", "/projects/demo/tasks/dispatch", 400)
+                .body(json!({"task_keys":["TASK-001","TASK-001"]}))
+                .code("VALIDATION_ERROR"),
             row("POST", "/projects/demo/tasks/dispatch", 200)
                 .hdr("idempotency-key", "dispatch-1")
                 .body(json!({"task_keys":["TASK-001","TASK-999","TASK-002","TASK-01"]}))
@@ -1945,6 +2059,13 @@ async fn corpus_phases() {
             row("POST", "/projects/demo/tasks/dispatch?bogus=1", 400)
                 .body(json!({"task_keys":["TASK-003"]})).code("VALIDATION_ERROR"),
             // claim TASK-001 with an idempotency key, then replay/conflict
+            // Unknown query / empty-body content type: no state change.
+            row("POST", "/projects/demo/tasks/TASK-001/claim?bogus=1", 400)
+                .body(json!({"agent_name":"writer"})).code("VALIDATION_ERROR"),
+            row("POST", "/projects/demo/tasks/TASK-001/claim", 400)
+                .ctype("text/plain")
+                .raw("")
+                .code("VALIDATION_ERROR"),
             row("POST", "/projects/demo/tasks/TASK-001/claim", 200)
                 .hdr("idempotency-key", "claim-1")
                 .body(json!({"agent_name":"writer"}))
@@ -1956,6 +2077,10 @@ async fn corpus_phases() {
                 .body(json!({"agent_name":"writer"})).code("CONFLICT"),
             row("POST", "/projects/demo/tasks/TASK-003/claim", 409)
                 .body(json!({})).code("INVALID_TRANSITION"),
+            // Empty body with no Content-Type is accepted transport here
+            // (state guard still answers 409, not a body 400).
+            row("POST", "/projects/demo/tasks/TASK-003/claim", 409)
+                .code("INVALID_TRANSITION"),
             row("POST", "/projects/demo/tasks/TASK-999/claim", 404)
                 .body(json!({})).code("NOT_FOUND"),
             row("POST", "/projects/demo/tasks/TASK-01/claim", 400)
@@ -1969,6 +2094,7 @@ async fn corpus_phases() {
             row("POST", "/projects/demo/tasks/TASK-003/claim", 401).no_auth()
                 .body(json!({})).code("UNAUTHORIZED"),
             // task detail / list basics
+            row("GET", "/projects/demo/tasks/TASK-001?bogus=1", 400).code("VALIDATION_ERROR"),
             row("GET", "/projects/demo/tasks/TASK-001", 200)
                 .data(json!({"task_key":"TASK-001","state":"IN_PROGRESS","claimed_by":"writer",
                     "criteria":[{"ac_key":"AC-005"},{"ac_key":"AC-006"}],"depends_on":[]})),
@@ -2021,6 +2147,9 @@ async fn corpus_phases() {
         &client,
         &base,
         vec![
+            row("POST", "/projects/demo/tasks/TASK-001/artifact?bogus=1", 400)
+                .body(json!({"artifact_uri":"https://example.invalid/build/1","artifact_hash":A64}))
+                .code("VALIDATION_ERROR"),
             row("POST", "/projects/demo/tasks/TASK-001/artifact", 200)
                 .body(json!({"artifact_uri":"https://example.invalid/build/1","artifact_hash":A64}))
                 .data(json!({"task_key":"TASK-001","state":"SUBMITTED","voided_attestations":0})),
@@ -2069,6 +2198,9 @@ async fn corpus_phases() {
             row("POST", "/projects/demo/tasks/TASK-001/attestations", 401).no_auth()
                 .body(json!({"ac_key":"AC-005","artifact_hash":A64,"status":"PASS"}))
                 .code("UNAUTHORIZED"),
+            row("POST", "/projects/demo/tasks/TASK-001/attestations?bogus=1", 400)
+                .body(json!({"ac_key":"AC-005","artifact_hash":A64,"status":"PASS"}))
+                .code("VALIDATION_ERROR"),
             // first real receipt, keyed for replay below
             row("POST", "/projects/demo/tasks/TASK-001/attestations", 200)
                 .hdr("idempotency-key", "attest-1")
@@ -2206,6 +2338,10 @@ async fn corpus_phases() {
             row("POST", "/projects/demo/tasks/TASK-003/attestations", 400)
                 .body(json!({"ac_key":"AC-007","artifact_hash":C64,"status":"PASS"}))
                 .code("VALIDATION_ERROR"),
+            row("POST", "/projects/demo/tasks/TASK-003/evaluate", 400)
+                .ctype("text/plain")
+                .raw("")
+                .code("VALIDATION_ERROR"),
             row("POST", "/projects/demo/tasks/TASK-003/evaluate?bogus=1", 400).code("VALIDATION_ERROR"),
             row("POST", "/projects/demo/tasks/TASK-003/evaluate", 401).no_auth().code("UNAUTHORIZED"),
             row("POST", "/projects/demo/tasks/TASK-003/evaluate", 400)
@@ -2219,6 +2355,8 @@ async fn corpus_phases() {
                 .body(json!({"reason":"  "})).code("VALIDATION_ERROR"),
             row("POST", "/projects/demo/tasks/TASK-005/ambiguity", 400)
                 .body(json!({"reason":"unclear","extra":1})).code("VALIDATION_ERROR"),
+            row("POST", "/projects/demo/tasks/TASK-005/ambiguity?bogus=1", 400)
+                .body(json!({"reason":"unclear requirement"})).code("VALIDATION_ERROR"),
             row("POST", "/projects/demo/tasks/TASK-005/ambiguity", 200)
                 .body(json!({"reason":"unclear requirement"}))
                 .data(json!({"task_key":"TASK-005","state":"NEEDS_ATTENTION","attention_key":"ATN-001"})),
@@ -2308,6 +2446,8 @@ async fn corpus_phases() {
                 .body(json!({"decision":"APPROVE","confirm":true})).code("VALIDATION_ERROR"),
             row("GET", "/projects/demo/attention/ATN-003", 200)
                 .data(json!({"attention_key":"ATN-003","status":"OPEN","task_key":"TASK-003"})),
+            row("POST", "/projects/demo/attention/ATN-003/resolve?bogus=1", 400)
+                .body(json!({"decision":"APPROVE","confirm":true})).code("VALIDATION_ERROR"),
             // -- resolve ATN-001 REQUEST_REVISION, ATN-002 REJECT ----------
             row("POST", "/projects/demo/attention/ATN-001/resolve", 200)
                 .body(json!({"decision":"REQUEST_REVISION","confirm":true}))
@@ -2333,6 +2473,12 @@ async fn corpus_phases() {
                 .body(json!({"reason":"stop","confirm":true})).code("NOT_FOUND"),
             row("GET", "/projects/demo/tasks/TASK-005", 200)
                 .data(json!({"task_key":"TASK-005","state":"IN_PROGRESS"})),
+            row("POST", "/projects/demo/tasks/TASK-005/cancel", 400)
+                .ctype("text/plain")
+                .raw("")
+                .code("VALIDATION_ERROR"),
+            row("POST", "/projects/demo/tasks/TASK-005/cancel?bogus=1", 400)
+                .body(json!({"reason":"superseded","confirm":true})).code("VALIDATION_ERROR"),
             row("POST", "/projects/demo/tasks/TASK-005/cancel", 200)
                 .hdr("idempotency-key", "cancel-1")
                 .body(json!({"reason":"superseded","confirm":true}))
@@ -2408,6 +2554,7 @@ async fn corpus_phases() {
             row("GET", "/projects/demo/grants?limit=0", 400).code("VALIDATION_ERROR"),
             row("GET", "/projects/demo/grants?limit=201", 400).code("VALIDATION_ERROR"),
             row("GET", "/projects/demo/grants?limit=abc", 400).code("VALIDATION_ERROR"),
+            row("GET", "/projects/demo/grants/GRT-001?bogus=1", 400).code("VALIDATION_ERROR"),
             row("GET", "/projects/demo/grants/GRT-001", 200).data(json!({
                 "grant_key":"GRT-001","task_key":"TASK-001","mode":"AUTO","spec_key":"SPEC-003",
                 "prev_hash":"GENESIS"})),
@@ -2416,6 +2563,10 @@ async fn corpus_phases() {
             row("GET", "/projects/demo/grants/%ff", 400).code("VALIDATION_ERROR"),
             row("GET", "/projects/unknown/grants/GRT-001", 404).code("NOT_FOUND"),
             row("GET", "/projects/demo/grants/verify", 404).code("NOT_FOUND"),
+            row("POST", "/projects/demo/grants/verify", 400)
+                .ctype("text/plain")
+                .raw("")
+                .code("VALIDATION_ERROR"),
             row("POST", "/projects/demo/grants/verify", 200)
                 .body(json!({})).data(json!({"verified":3})),
             row("POST", "/projects/demo/grants/verify", 200)
@@ -2655,6 +2806,12 @@ async fn corpus_phases() {
                 .body(json!({"url":"https://example.invalid/hook","events":[],"secret_ref":"env:DELIVER_TEST_SECRET"}))
                 .code("VALIDATION_ERROR"),
             row("POST", "/projects/demo/webhooks", 400)
+                .body(json!({"url":"https://example.invalid/hook","events":["*","*"],"secret_ref":"env:DELIVER_TEST_SECRET"}))
+                .code("VALIDATION_ERROR"),
+            row("POST", "/projects/demo/webhooks", 400)
+                .body(json!({"url":"https://example.invalid/hook","events":["task.delivered","task.delivered"],"secret_ref":"env:DELIVER_TEST_SECRET"}))
+                .code("VALIDATION_ERROR"),
+            row("POST", "/projects/demo/webhooks", 400)
                 .body(json!({"url":"https://example.invalid/hook","events":["bogus.type"],"secret_ref":"env:DELIVER_TEST_SECRET"}))
                 .code("VALIDATION_ERROR"),
             row("POST", "/projects/demo/webhooks", 400)
@@ -2701,6 +2858,12 @@ async fn corpus_phases() {
                 .body(json!({"retry_dead":"yes"})).code("VALIDATION_ERROR"),
             row("POST", "/projects/demo/webhooks/flush", 400)
                 .body(json!({"extra":1})).code("VALIDATION_ERROR"),
+            row("POST", "/projects/demo/webhooks/flush?bogus=1", 400)
+                .body(json!({})).code("VALIDATION_ERROR"),
+            row("POST", "/projects/demo/webhooks/flush", 400)
+                .ctype("text/plain")
+                .raw("")
+                .code("VALIDATION_ERROR"),
             row("POST", "/projects/demo/webhooks/flush", 401).no_auth()
                 .body(json!({})).code("UNAUTHORIZED"),
             row("POST", "/projects/demo/webhooks?bogus=1", 400).body(json!({})).code("VALIDATION_ERROR"),
@@ -2741,6 +2904,39 @@ async fn corpus_phases() {
         hooks["data"]["webhooks"][0]["secret_ref"],
         "env:DELIVER_TEST_SECRET"
     );
+    // Outbox rows expose exactly this key set: no `lease_token`, no
+    // resolved secret, nothing else (exact-key oracle like hooks above).
+    let (status, _, outbox_row) = corpus_call(
+        &client,
+        &base,
+        reqwest::Method::GET,
+        "/projects/demo/webhooks/outbox?limit=200",
+        None,
+    )
+    .await;
+    assert_eq!(status, 200);
+    let outbox_keys: Vec<&str> = outbox_row["data"]["outbox"][0]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        outbox_keys,
+        vec![
+            "attempts",
+            "created_at",
+            "event_id",
+            "id",
+            "last_error",
+            "lease_until",
+            "next_attempt_at",
+            "sent_at",
+            "status",
+            "wh_key"
+        ]
+    );
+    assert!(!outbox_keys.contains(&"lease_token"));
     // Flush returns exactly {queued:<int>} and replays identically.
     let (status, _, flushed) = corpus_call(
         &client,
@@ -2793,6 +2989,10 @@ async fn corpus_phases() {
             row("DELETE", "/projects/demo/webhooks/WH-001?bogus=1", 400).body(json!({"confirm":true})).code("VALIDATION_ERROR"),
             row("GET", "/projects/demo/webhooks", 200)
                 .data(json!({"webhooks":[{"wh_key":"WH-001","enabled":true},{"wh_key":"WH-002","enabled":true}]})),
+            row("DELETE", "/projects/demo/webhooks/WH-001", 400)
+                .ctype("text/plain")
+                .raw("")
+                .code("VALIDATION_ERROR"),
             row("DELETE", "/projects/demo/webhooks/WH-001", 200)
                 .body(json!({"confirm":true}))
                 .data(json!({"wh_key":"WH-001","enabled":false,"secret_ref":"env:DELIVER_TEST_SECRET"})),
@@ -2940,6 +3140,36 @@ async fn corpus_phases() {
                 400,
             )
             .body(json!({"decision":"REPIN_SPEC","confirm":true,"to_rev":1,"ac_keys":["AC-008"]}))
+            .code("VALIDATION_ERROR"),
+            // Route-layer array validation precedes store lookup: on a
+            // nonexistent attention item these are 400, not 404.
+            row(
+                "POST",
+                "/projects/demo/attention/ATN-999/resolve",
+                400,
+            )
+            .body(json!({"decision":"REPIN_SPEC","confirm":true,"to_rev":2,"ac_keys":[]}))
+            .code("VALIDATION_ERROR"),
+            row(
+                "POST",
+                "/projects/demo/attention/ATN-999/resolve",
+                400,
+            )
+            .body(json!({"decision":"REPIN_SPEC","confirm":true,"to_rev":2,"ac_keys":["AC-008","AC-008"]}))
+            .code("VALIDATION_ERROR"),
+            row(
+                "POST",
+                &format!("/projects/demo/attention/{drift_atn}/resolve"),
+                400,
+            )
+            .body(json!({"decision":"REPIN_SPEC","confirm":true,"to_rev":2,"ac_keys":[]}))
+            .code("VALIDATION_ERROR"),
+            row(
+                "POST",
+                &format!("/projects/demo/attention/{drift_atn}/resolve"),
+                400,
+            )
+            .body(json!({"decision":"REPIN_SPEC","confirm":true,"to_rev":2,"ac_keys":["AC-008","AC-008"]}))
             .code("VALIDATION_ERROR"),
             row(
                 "POST",
@@ -3114,6 +3344,119 @@ async fn corpus_phases() {
     )
     .await;
 
+    // -- Cursor binding for attestations, attention, webhooks and outbox: --
+    // a cursor minted by another list, the same list under a different
+    // filter, or a tampered cursor is a 400; the same list with the same
+    // filters is a 200.
+    let tamper = |cursor: &str| {
+        let mut t = cursor.to_owned();
+        t.replace_range(0..1, if cursor.starts_with('A') { "B" } else { "A" });
+        t
+    };
+    let (status, _, att_page1) = corpus_call(
+        &client,
+        &base,
+        reqwest::Method::GET,
+        "/projects/demo/tasks/TASK-001/attestations?include_voided=true&limit=1",
+        None,
+    )
+    .await;
+    assert_eq!(status, 200);
+    let att_cursor = att_page1["meta"]["next_cursor"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let att_tampered = tamper(&att_cursor);
+    let (status, _, atn_page1) = corpus_call(
+        &client,
+        &base,
+        reqwest::Method::GET,
+        "/projects/demo/attention?status=RESOLVED&limit=2",
+        None,
+    )
+    .await;
+    assert_eq!(status, 200);
+    let atn_cursor = atn_page1["meta"]["next_cursor"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let atn_tampered = tamper(&atn_cursor);
+    let (status, _, wh_page1) = corpus_call(
+        &client,
+        &base,
+        reqwest::Method::GET,
+        "/projects/demo/webhooks?limit=1",
+        None,
+    )
+    .await;
+    assert_eq!(status, 200);
+    let wh_cursor = wh_page1["meta"]["next_cursor"].as_str().unwrap().to_owned();
+    let wh_tampered = tamper(&wh_cursor);
+    let (status, _, outbox_page1) = corpus_call(
+        &client,
+        &base,
+        reqwest::Method::GET,
+        "/projects/demo/webhooks/outbox?limit=2",
+        None,
+    )
+    .await;
+    assert_eq!(status, 200);
+    let outbox_cursor = outbox_page1["meta"]["next_cursor"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let outbox_tampered = tamper(&outbox_cursor);
+    let (status, _, outbox_dead_page1) = corpus_call(
+        &client,
+        &base,
+        reqwest::Method::GET,
+        "/projects/demo/webhooks/outbox?status=DEAD&limit=1",
+        None,
+    )
+    .await;
+    assert_eq!(status, 200);
+    let outbox_dead_cursor = outbox_dead_page1["meta"]["next_cursor"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let outbox_dead_tampered = tamper(&outbox_dead_cursor);
+    corpus_run(
+        &client,
+        &base,
+        vec![
+            // Attestations: another list, a different filter, tampered, valid.
+            row("GET", &format!("/projects/demo/grants?limit=1&cursor={att_cursor}"), 400).code("VALIDATION_ERROR"),
+            row("GET", &format!("/projects/demo/tasks?limit=1&cursor={att_cursor}"), 400).code("VALIDATION_ERROR"),
+            row("GET", &format!("/projects/demo/tasks/TASK-001/attestations?include_voided=false&limit=1&cursor={att_cursor}"), 400).code("VALIDATION_ERROR"),
+            row("GET", &format!("/projects/demo/tasks/TASK-001/attestations?limit=1&cursor={att_cursor}"), 400).code("VALIDATION_ERROR"),
+            row("GET", &format!("/projects/demo/tasks/TASK-001/attestations?include_voided=true&limit=1&cursor={att_tampered}"), 400).code("VALIDATION_ERROR"),
+            row("GET", &format!("/projects/demo/tasks/TASK-001/attestations?include_voided=true&limit=1&cursor={att_cursor}"), 200),
+            // Attention: another list, OPEN vs RESOLVED, tampered, valid.
+            row("GET", &format!("/projects/demo/tasks?limit=1&cursor={atn_cursor}"), 400).code("VALIDATION_ERROR"),
+            row("GET", &format!("/projects/demo/attention?status=OPEN&limit=2&cursor={atn_cursor}"), 400).code("VALIDATION_ERROR"),
+            row("GET", &format!("/projects/demo/attention?limit=2&cursor={atn_cursor}"), 400).code("VALIDATION_ERROR"),
+            row("GET", &format!("/projects/demo/attention?status=RESOLVED&limit=2&cursor={atn_tampered}"), 400).code("VALIDATION_ERROR"),
+            row("GET", &format!("/projects/demo/attention?status=RESOLVED&limit=2&cursor={atn_cursor}"), 200),
+            // Webhook list: another list, tampered, valid.
+            row("GET", &format!("/projects/demo/webhooks/outbox?limit=1&cursor={wh_cursor}"), 400).code("VALIDATION_ERROR"),
+            row("GET", &format!("/projects/demo/tasks?limit=1&cursor={wh_cursor}"), 400).code("VALIDATION_ERROR"),
+            row("GET", &format!("/projects/demo/webhooks?limit=1&cursor={wh_tampered}"), 400).code("VALIDATION_ERROR"),
+            row("GET", &format!("/projects/demo/webhooks?limit=1&cursor={wh_cursor}"), 200),
+            // Outbox (unfiltered): another list, a status filter, tampered, valid.
+            row("GET", &format!("/projects/demo/webhooks?limit=2&cursor={outbox_cursor}"), 400).code("VALIDATION_ERROR"),
+            row("GET", &format!("/projects/demo/webhooks/outbox?status=PENDING&limit=2&cursor={outbox_cursor}"), 400).code("VALIDATION_ERROR"),
+            row("GET", &format!("/projects/demo/webhooks/outbox?status=DEAD&limit=2&cursor={outbox_cursor}"), 400).code("VALIDATION_ERROR"),
+            row("GET", &format!("/projects/demo/webhooks/outbox?limit=2&cursor={outbox_tampered}"), 400).code("VALIDATION_ERROR"),
+            row("GET", &format!("/projects/demo/webhooks/outbox?limit=2&cursor={outbox_cursor}"), 200),
+            // Outbox (status filter): changed filter, tampered, valid.
+            row("GET", &format!("/projects/demo/webhooks/outbox?status=PENDING&limit=1&cursor={outbox_dead_cursor}"), 400).code("VALIDATION_ERROR"),
+            row("GET", &format!("/projects/demo/webhooks/outbox?limit=1&cursor={outbox_dead_cursor}"), 400).code("VALIDATION_ERROR"),
+            row("GET", &format!("/projects/demo/webhooks/outbox?status=DEAD&limit=1&cursor={outbox_dead_tampered}"), 400).code("VALIDATION_ERROR"),
+            row("GET", &format!("/projects/demo/webhooks/outbox?status=DEAD&limit=1&cursor={outbox_dead_cursor}"), 200),
+        ],
+    )
+    .await;
+
     // -- HTTP reads equal direct store reads ----------------------------------
     let (status, _, http_task) = corpus_call(
         &client,
@@ -3234,7 +3577,203 @@ async fn corpus_phases() {
     assert_eq!(http_outbox["data"], direct_outbox["data"]);
     assert_eq!(http_outbox["meta"], direct_outbox["meta"]);
 
-    // -- Whole-route inventory (03 §3): every (method, template) present,
+    // -- Generic unknown-query table: one valid-shaped request per route --
+    // in the 03 \u00a73 inventory, each with `?bogus=1`, must be a 400
+    // VALIDATION_ERROR. A future handler that forgets `ensure_only`
+    // fails here (and per-handler rows above pin the nine Phase B
+    // handlers individually). All probes are shaped so that, without
+    // the unknown-query check, the handler would answer something
+    // other than this 400, and none of them changes state with it.
+    let before_bogus_table = counters(&reader);
+    let bogus_table: Vec<(&'static str, String, Option<Value>)> = vec![
+        ("GET", "/doctor?bogus=1".to_owned(), None),
+        ("GET", "/projects?bogus=1".to_owned(), None),
+        (
+            "POST",
+            "/projects?bogus=1".to_owned(),
+            Some(json!({"slug":"bogus-table-proj","name":"Bogus Table"})),
+        ),
+        ("GET", "/projects/demo?bogus=1".to_owned(), None),
+        (
+            "POST",
+            "/projects/proj-b/archive?bogus=1".to_owned(),
+            Some(json!({"confirm":false})),
+        ),
+        ("GET", "/projects/demo/refs?bogus=1".to_owned(), None),
+        (
+            "POST",
+            "/projects/demo/refs?bogus=1".to_owned(),
+            Some(json!({"title":"Bogus Table Ref","version":"1","sha256":A64})),
+        ),
+        (
+            "GET",
+            "/projects/demo/refs/REF-001?bogus=1".to_owned(),
+            None,
+        ),
+        ("GET", "/projects/demo/specs?bogus=1".to_owned(), None),
+        (
+            "POST",
+            "/projects/demo/specs?bogus=1".to_owned(),
+            Some(json!({"title":"Bogus Table Spec","content":"Bogus table content"})),
+        ),
+        (
+            "GET",
+            "/projects/demo/specs/SPEC-001?bogus=1".to_owned(),
+            None,
+        ),
+        (
+            "POST",
+            "/projects/demo/specs/SPEC-001/revisions?bogus=1".to_owned(),
+            Some(json!({"content":"Bogus table draft"})),
+        ),
+        (
+            "POST",
+            "/projects/demo/specs/SPEC-001/revisions/2/approve?bogus=1".to_owned(),
+            Some(json!({"confirm":false})),
+        ),
+        (
+            "POST",
+            "/projects/demo/specs/SPEC-001/revisions/2/reqs?bogus=1".to_owned(),
+            Some(json!({"title":"Bogus table req","body":"Bogus table body"})),
+        ),
+        (
+            "DELETE",
+            "/projects/demo/specs/SPEC-001/revisions/2/reqs/REQ-004?bogus=1".to_owned(),
+            Some(json!({"confirm":false})),
+        ),
+        (
+            "PUT",
+            "/projects/demo/reqs/REQ-004/criteria?bogus=1".to_owned(),
+            Some(json!({"mode":"append","criteria":[{"kind":"SPEC","description":"x"}]})),
+        ),
+        ("GET", "/projects/demo/tasks?bogus=1".to_owned(), None),
+        (
+            "POST",
+            "/projects/demo/tasks?bogus=1".to_owned(),
+            Some(
+                json!({"spec_key":"SPEC-003","rev":1,"tasks":[{"title":"Bogus table task","risk":"low","ac_keys":["AC-005"]}]}),
+            ),
+        ),
+        (
+            "POST",
+            "/projects/demo/tasks/dispatch?bogus=1".to_owned(),
+            Some(json!({"task_keys":["TASK-006"]})),
+        ),
+        (
+            "GET",
+            "/projects/demo/tasks/TASK-001?bogus=1".to_owned(),
+            None,
+        ),
+        (
+            "POST",
+            "/projects/demo/tasks/TASK-001/ready?bogus=1".to_owned(),
+            None,
+        ),
+        (
+            "POST",
+            "/projects/demo/tasks/TASK-001/claim?bogus=1".to_owned(),
+            Some(json!({"agent_name":"writer"})),
+        ),
+        (
+            "POST",
+            "/projects/demo/tasks/TASK-001/artifact?bogus=1".to_owned(),
+            Some(json!({"artifact_uri":"https://example.invalid/build/9","artifact_hash":A64})),
+        ),
+        (
+            "POST",
+            "/projects/demo/tasks/TASK-005/ambiguity?bogus=1".to_owned(),
+            Some(json!({"reason":"unclear requirement"})),
+        ),
+        (
+            "POST",
+            "/projects/demo/tasks/TASK-001/evaluate?bogus=1".to_owned(),
+            None,
+        ),
+        (
+            "POST",
+            "/projects/demo/tasks/TASK-005/cancel?bogus=1".to_owned(),
+            Some(json!({"reason":"stop","confirm":false})),
+        ),
+        (
+            "GET",
+            "/projects/demo/tasks/TASK-001/attestations?bogus=1".to_owned(),
+            None,
+        ),
+        (
+            "POST",
+            "/projects/demo/tasks/TASK-001/attestations?bogus=1".to_owned(),
+            Some(json!({"ac_key":"AC-005","artifact_hash":A64,"status":"PASS"})),
+        ),
+        ("GET", "/projects/demo/attention?bogus=1".to_owned(), None),
+        (
+            "GET",
+            "/projects/demo/attention/ATN-001?bogus=1".to_owned(),
+            None,
+        ),
+        (
+            "POST",
+            "/projects/demo/attention/ATN-001/resolve?bogus=1".to_owned(),
+            Some(json!({"decision":"APPROVE","confirm":false})),
+        ),
+        ("GET", "/projects/demo/grants?bogus=1".to_owned(), None),
+        (
+            "POST",
+            "/projects/demo/grants/verify?bogus=1".to_owned(),
+            Some(json!({})),
+        ),
+        (
+            "GET",
+            "/projects/demo/grants/GRT-001?bogus=1".to_owned(),
+            None,
+        ),
+        ("GET", "/projects/demo/events?bogus=1".to_owned(), None),
+        (
+            "GET",
+            "/projects/demo/export/markdown?bogus=1".to_owned(),
+            None,
+        ),
+        ("GET", "/projects/demo/webhooks?bogus=1".to_owned(), None),
+        (
+            "POST",
+            "/projects/demo/webhooks?bogus=1".to_owned(),
+            Some(
+                json!({"url":"https://example.invalid/hook","events":["*"],"secret_ref":"env:DELIVER_TEST_SECRET"}),
+            ),
+        ),
+        (
+            "GET",
+            "/projects/demo/webhooks/outbox?bogus=1".to_owned(),
+            None,
+        ),
+        (
+            "POST",
+            "/projects/demo/webhooks/flush?bogus=1".to_owned(),
+            Some(json!({})),
+        ),
+        (
+            "DELETE",
+            "/projects/demo/webhooks/WH-002?bogus=1".to_owned(),
+            Some(json!({"confirm":false})),
+        ),
+    ];
+    let bogus_rows: Vec<Row> = bogus_table
+        .into_iter()
+        .map(|(method, path, body)| {
+            let r = row(method, &path, 400).code("VALIDATION_ERROR");
+            match body {
+                Some(value) => r.body(value),
+                None => r,
+            }
+        })
+        .collect();
+    corpus_run(&client, &base, bogus_rows).await;
+    assert_eq!(
+        counters(&reader),
+        before_bogus_table,
+        "bogus table changes no state"
+    );
+
+    // -- Whole-route inventory (03 \u00a73): every (method, template) present,
     // and no extras. Technique: probe each route with a malformed key
     // or an unknown query/body field, which only a matched handler can
     // answer 400/403 (the router fallback is always the 404 NOT_FOUND
@@ -3420,4 +3959,466 @@ async fn corpus_phases() {
     head_error(plain.head(format!("{base2}/projects")), 404, "NOT_FOUND").await;
     head_error(plain.head(format!("{base2}/health")), 404, "NOT_FOUND").await;
     server2.abort();
+}
+
+// ---------------------------------------------------------------------------
+// Busy contention (TASK-018 phase B rework): parallel writes must
+// serialize through the server's Busy retry, never surface a 500.
+// A barrier releases every competing request together; assertions are
+// on counts, never on order, so the test cannot flake on scheduling.
+// ---------------------------------------------------------------------------
+#[tokio::test(flavor = "current_thread")]
+async fn ac_dlv_019_busy_contention() {
+    timeout(Duration::from_secs(60), busy_contention_phases())
+        .await
+        .unwrap();
+}
+
+async fn busy_contention_phases() {
+    let _busy_log_guard = tracing::subscriber::set_default(
+        tracing_subscriber::fmt::Subscriber::builder()
+            .with_writer(std::io::sink)
+            .with_max_level(tracing::Level::INFO)
+            .finish(),
+    );
+    const A64: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let client = Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("busy.db");
+    let store = Arc::new(Store::open(&path).unwrap());
+    let reader = Connection::open(&path).unwrap();
+    let (base, server) = corpus_spawn(store.clone(), Some(TOKEN)).await;
+    // Fresh approved spec with AC-001 (SPEC) and AC-002 (DETERMINISTIC).
+    corpus_run(
+        &client,
+        &base,
+        vec![
+            row("POST", "/projects", 200).body(json!({"slug":"busy-proj","name":"Busy Project"})),
+            row("POST", "/projects/busy-proj/specs", 200)
+                .body(json!({"title":"Busy Spec","content":"Busy spec body"}))
+                .data(json!({"spec_key":"SPEC-001","rev":1})),
+            row(
+                "POST",
+                "/projects/busy-proj/specs/SPEC-001/revisions/1/reqs",
+                200,
+            )
+            .body(json!({"title":"Busy req","body":"Do busy work"})),
+            row("PUT", "/projects/busy-proj/reqs/REQ-001/criteria", 200)
+                .body(json!({"mode":"append","criteria":[
+                    {"kind":"SPEC","description":"spec gate"},
+                    {"kind":"DETERMINISTIC","description":"det gate"}]}))
+                .data(json!({"ac_keys":["AC-001","AC-002"]})),
+            row(
+                "POST",
+                "/projects/busy-proj/specs/SPEC-001/revisions/1/approve",
+                200,
+            )
+            .body(json!({"confirm":true})),
+        ],
+    )
+    .await;
+    let busy_count = |sql: &str| -> i64 { reader.query_row(sql, [], |r| r.get(0)).unwrap() };
+    let tasks_sql = "SELECT count(*) FROM tasks t JOIN projects p ON p.id=t.project_id WHERE p.slug='busy-proj'";
+    let created_sql = "SELECT count(*) FROM events e JOIN projects p ON p.id=e.project_id WHERE p.slug='busy-proj' AND e.type='task.created'";
+    // Spawn `n` identical-shaped requests behind one barrier and collect
+    // (status, replay_header, body) for each, in spawn order.
+    async fn race(
+        client: &Client,
+        base: &str,
+        n: usize,
+        make: impl Fn(
+            usize,
+            &Client,
+            &str,
+            std::sync::Arc<tokio::sync::Barrier>,
+        ) -> tokio::task::JoinHandle<(u16, bool, Value)>,
+    ) -> Vec<(u16, bool, Value)> {
+        let barrier = std::sync::Arc::new(tokio::sync::Barrier::new(n));
+        let mut handles = Vec::new();
+        for i in 0..n {
+            handles.push(make(i, client, base, barrier.clone()));
+        }
+        let mut out = Vec::new();
+        for h in handles {
+            out.push(h.await.unwrap());
+        }
+        out
+    }
+    // (b) 8 parallel identical batch creates, one Idempotency-Key: all
+    // 200, exactly one original, seven replays, one created effect.
+    let plan_body = json!({"spec_key":"SPEC-001","rev":1,"tasks":[{"title":"Parallel batch","risk":"low","ac_keys":["AC-001","AC-002"]}]});
+    let results = race(&client, &base, 8, |i, client, base, barrier| {
+        let _ = i;
+        let client = client.clone();
+        let base = base.to_owned();
+        let body = plan_body.clone();
+        tokio::spawn(async move {
+            barrier.wait().await;
+            let res = corpus_req(
+                &client,
+                &base,
+                reqwest::Method::POST,
+                "/projects/busy-proj/tasks",
+                Some(&body),
+            )
+            .header("idempotency-key", "busy-plan-1")
+            .send()
+            .await
+            .unwrap();
+            let status = res.status().as_u16();
+            let replayed = res.headers().get("x-idempotent-replay").is_some();
+            let value: Value = res.json().await.unwrap();
+            (status, replayed, value)
+        })
+    })
+    .await;
+    assert!(
+        results.iter().all(|(s, _, _)| *s == 200),
+        "batch race: {results:?}"
+    );
+    assert_eq!(
+        results.iter().filter(|(_, r, _)| !*r).count(),
+        1,
+        "exactly one original batch create"
+    );
+    assert_eq!(
+        results.iter().filter(|(_, r, _)| *r).count(),
+        7,
+        "seven replays"
+    );
+    for (_, _, body) in &results {
+        assert_eq!(
+            body["data"],
+            json!({"task_keys":["TASK-001"],"state":"DRAFT"})
+        );
+    }
+    assert_eq!(busy_count(tasks_sql), 1, "exactly one task created");
+    assert_eq!(
+        busy_count(created_sql),
+        1,
+        "exactly one task.created effect"
+    );
+    // Ready + dispatch TASK-001 for the claim race.
+    corpus_run(
+        &client,
+        &base,
+        vec![
+            row("POST", "/projects/busy-proj/tasks/TASK-001/ready", 200),
+            row("POST", "/projects/busy-proj/tasks/dispatch", 200)
+                .body(json!({"task_keys":["TASK-001"]})),
+        ],
+    )
+    .await;
+    let claimed_sql = "SELECT count(*) FROM events e JOIN projects p ON p.id=e.project_id WHERE p.slug='busy-proj' AND e.type='task.claimed' AND e.entity_key='TASK-001'";
+    // (a) 8 parallel claims, separate Idempotency-Keys: one 200, seven
+    // 409 CONFLICT, zero 500, one claim event, task claimed once.
+    let results = race(&client, &base, 8, |i, client, base, barrier| {
+        let client = client.clone();
+        let base = base.to_owned();
+        tokio::spawn(async move {
+            barrier.wait().await;
+            let res = corpus_req(
+                &client,
+                &base,
+                reqwest::Method::POST,
+                "/projects/busy-proj/tasks/TASK-001/claim",
+                Some(&json!({"agent_name":"writer"})),
+            )
+            .header("idempotency-key", format!("busy-claim-{i}"))
+            .send()
+            .await
+            .unwrap();
+            let status = res.status().as_u16();
+            let replayed = res.headers().get("x-idempotent-replay").is_some();
+            let value: Value = res.json().await.unwrap();
+            (status, replayed, value)
+        })
+    })
+    .await;
+    let statuses: Vec<u16> = results.iter().map(|(s, _, _)| *s).collect();
+    assert_eq!(
+        statuses.iter().filter(|s| **s == 200).count(),
+        1,
+        "one claim wins: {statuses:?}"
+    );
+    assert_eq!(
+        statuses.iter().filter(|s| **s == 409).count(),
+        7,
+        "seven claims conflict: {statuses:?}"
+    );
+    assert_eq!(
+        statuses.iter().filter(|s| **s == 500).count(),
+        0,
+        "no claim may 500: {statuses:?}"
+    );
+    for (status, _, body) in &results {
+        if *status == 409 {
+            assert_eq!(body["error"]["code"], "CONFLICT");
+        }
+    }
+    assert_eq!(busy_count(claimed_sql), 1, "exactly one claim event");
+    let (status, _, shown) = corpus_call(
+        &client,
+        &base,
+        reqwest::Method::GET,
+        "/projects/busy-proj/tasks/TASK-001",
+        None,
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(shown["data"]["state"], "IN_PROGRESS");
+    // Second task for the unkeyed claim race.
+    corpus_run(
+        &client,
+        &base,
+        vec![
+            row("POST", "/projects/busy-proj/tasks", 200)
+                .body(json!({"spec_key":"SPEC-001","rev":1,"tasks":[{"title":"Second claim","risk":"low","ac_keys":["AC-001","AC-002"]}]}))
+                .data(json!({"task_keys":["TASK-002"]})),
+            row("POST", "/projects/busy-proj/tasks/TASK-002/ready", 200),
+            row("POST", "/projects/busy-proj/tasks/dispatch", 200)
+                .body(json!({"task_keys":["TASK-002"]})),
+        ],
+    )
+    .await;
+    let claimed2_sql = "SELECT count(*) FROM events e JOIN projects p ON p.id=e.project_id WHERE p.slug='busy-proj' AND e.type='task.claimed' AND e.entity_key='TASK-002'";
+    // (a) variant without Idempotency-Keys: same outcome.
+    let results = race(&client, &base, 8, |_i, client, base, barrier| {
+        let client = client.clone();
+        let base = base.to_owned();
+        tokio::spawn(async move {
+            barrier.wait().await;
+            let res = corpus_req(
+                &client,
+                &base,
+                reqwest::Method::POST,
+                "/projects/busy-proj/tasks/TASK-002/claim",
+                Some(&json!({"agent_name":"writer"})),
+            )
+            .send()
+            .await
+            .unwrap();
+            let status = res.status().as_u16();
+            let replayed = res.headers().get("x-idempotent-replay").is_some();
+            let value: Value = res.json().await.unwrap();
+            (status, replayed, value)
+        })
+    })
+    .await;
+    let statuses: Vec<u16> = results.iter().map(|(s, _, _)| *s).collect();
+    assert_eq!(
+        statuses.iter().filter(|s| **s == 200).count(),
+        1,
+        "one unkeyed claim wins: {statuses:?}"
+    );
+    assert_eq!(
+        statuses.iter().filter(|s| **s == 409).count(),
+        7,
+        "seven unkeyed claims conflict: {statuses:?}"
+    );
+    assert_eq!(
+        statuses.iter().filter(|s| **s == 500).count(),
+        0,
+        "no unkeyed claim may 500: {statuses:?}"
+    );
+    assert_eq!(
+        busy_count(claimed2_sql),
+        1,
+        "exactly one claim event for TASK-002"
+    );
+    // (c) parallel attest/evaluate on TASK-002: submit, attest AC-001,
+    // then race the completing attest against explicit evaluates.
+    corpus_run(
+        &client,
+        &base,
+        vec![
+            row("POST", "/projects/busy-proj/tasks/TASK-002/artifact", 200)
+                .body(json!({"artifact_uri":"https://example.invalid/busy/1","artifact_hash":A64})),
+            row(
+                "POST",
+                "/projects/busy-proj/tasks/TASK-002/attestations",
+                200,
+            )
+            .body(json!({"ac_key":"AC-001","artifact_hash":A64,"status":"PASS"})),
+        ],
+    )
+    .await;
+    // Race the completing attest on its own: one wins, three 409.
+    let attest_results = race(&client, &base, 4, |_i, client, base, barrier| {
+        let client = client.clone();
+        let base = base.to_owned();
+        tokio::spawn(async move {
+            barrier.wait().await;
+            let res = corpus_req(
+                &client,
+                &base,
+                reqwest::Method::POST,
+                "/projects/busy-proj/tasks/TASK-002/attestations",
+                Some(&json!({"ac_key":"AC-002","artifact_hash":A64,"status":"PASS"})),
+            )
+            .send()
+            .await
+            .unwrap();
+            let status = res.status().as_u16();
+            let replayed = res.headers().get("x-idempotent-replay").is_some();
+            let value: Value = res.json().await.unwrap();
+            (status, replayed, value)
+        })
+    })
+    .await;
+    let attest_statuses: Vec<u16> = attest_results.iter().map(|(s, _, _)| *s).collect();
+    assert_eq!(
+        attest_statuses.iter().filter(|s| **s == 200).count(),
+        1,
+        "one completing attest wins: {attest_statuses:?}"
+    );
+    assert_eq!(
+        attest_statuses.iter().filter(|s| **s == 409).count(),
+        3,
+        "three attests conflict: {attest_statuses:?}"
+    );
+    assert_eq!(
+        attest_statuses.iter().filter(|s| **s == 500).count(),
+        0,
+        "no attest may 500: {attest_statuses:?}"
+    );
+    let (status, _, shown) = corpus_call(
+        &client,
+        &base,
+        reqwest::Method::GET,
+        "/projects/busy-proj/tasks/TASK-002",
+        None,
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(shown["data"]["state"], "DELIVERED");
+    // Race explicit evaluates on a submitted task with no receipts:
+    // the first triages it, the rest conflict, none may 500.
+    corpus_run(
+        &client,
+        &base,
+        vec![
+            row("POST", "/projects/busy-proj/tasks", 200)
+                .body(json!({"spec_key":"SPEC-001","rev":1,"tasks":[{"title":"Evaluate race","risk":"low","ac_keys":["AC-001"]}]}))
+                .data(json!({"task_keys":["TASK-003"]})),
+            row("POST", "/projects/busy-proj/tasks/TASK-003/ready", 200),
+            row("POST", "/projects/busy-proj/tasks/dispatch", 200)
+                .body(json!({"task_keys":["TASK-003"]})),
+            row("POST", "/projects/busy-proj/tasks/TASK-003/claim", 200)
+                .body(json!({"agent_name":"writer"})),
+            row("POST", "/projects/busy-proj/tasks/TASK-003/artifact", 200)
+                .body(json!({"artifact_uri":"https://example.invalid/busy/2","artifact_hash":A64})),
+        ],
+    )
+    .await;
+    let evaluate_results = race(&client, &base, 4, |_i, client, base, barrier| {
+        let client = client.clone();
+        let base = base.to_owned();
+        tokio::spawn(async move {
+            barrier.wait().await;
+            let res = corpus_req(
+                &client,
+                &base,
+                reqwest::Method::POST,
+                "/projects/busy-proj/tasks/TASK-003/evaluate",
+                None,
+            )
+            .send()
+            .await
+            .unwrap();
+            let status = res.status().as_u16();
+            let replayed = res.headers().get("x-idempotent-replay").is_some();
+            let value: Value = res.json().await.unwrap();
+            (status, replayed, value)
+        })
+    })
+    .await;
+    let evaluate_statuses: Vec<u16> = evaluate_results.iter().map(|(s, _, _)| *s).collect();
+    assert_eq!(
+        evaluate_statuses.iter().filter(|s| **s == 500).count(),
+        0,
+        "no evaluate may 500: {evaluate_statuses:?}"
+    );
+    assert!(
+        evaluate_statuses.iter().all(|s| *s == 200 || *s == 409),
+        "evaluate race statuses: {evaluate_statuses:?}"
+    );
+    assert_eq!(
+        evaluate_statuses.iter().filter(|s| **s == 200).count(),
+        1,
+        "one evaluate wins: {evaluate_statuses:?}"
+    );
+    // (c) parallel attention resolve: flag ambiguity on a third task,
+    // then race eight resolves: one wins, seven 409, zero 500.
+    corpus_run(
+        &client,
+        &base,
+        vec![
+            row("POST", "/projects/busy-proj/tasks", 200)
+                .body(json!({"spec_key":"SPEC-001","rev":1,"tasks":[{"title":"Attention race","risk":"low","ac_keys":["AC-001"]}]}))
+                .data(json!({"task_keys":["TASK-004"]})),
+            row("POST", "/projects/busy-proj/tasks/TASK-004/ready", 200),
+            row("POST", "/projects/busy-proj/tasks/dispatch", 200)
+                .body(json!({"task_keys":["TASK-004"]})),
+            row("POST", "/projects/busy-proj/tasks/TASK-004/claim", 200)
+                .body(json!({"agent_name":"writer"})),
+            row("POST", "/projects/busy-proj/tasks/TASK-004/ambiguity", 200)
+                .body(json!({"reason":"busy ambiguity"}))
+                .data(json!({"task_key":"TASK-004","state":"NEEDS_ATTENTION","attention_key":"ATN-002"})),
+        ],
+    )
+    .await;
+    let results = race(&client, &base, 8, |_i, client, base, barrier| {
+        let client = client.clone();
+        let base = base.to_owned();
+        tokio::spawn(async move {
+            barrier.wait().await;
+            let res = corpus_req(
+                &client,
+                &base,
+                reqwest::Method::POST,
+                "/projects/busy-proj/attention/ATN-002/resolve",
+                Some(&json!({"decision":"REQUEST_REVISION","confirm":true})),
+            )
+            .send()
+            .await
+            .unwrap();
+            let status = res.status().as_u16();
+            let replayed = res.headers().get("x-idempotent-replay").is_some();
+            let value: Value = res.json().await.unwrap();
+            (status, replayed, value)
+        })
+    })
+    .await;
+    let statuses: Vec<u16> = results.iter().map(|(s, _, _)| *s).collect();
+    assert_eq!(
+        statuses.iter().filter(|s| **s == 200).count(),
+        1,
+        "one resolve wins: {statuses:?}"
+    );
+    assert_eq!(
+        statuses.iter().filter(|s| **s == 409).count(),
+        7,
+        "seven resolves conflict: {statuses:?}"
+    );
+    assert_eq!(
+        statuses.iter().filter(|s| **s == 500).count(),
+        0,
+        "no resolve may 500: {statuses:?}"
+    );
+    let (status, _, shown) = corpus_call(
+        &client,
+        &base,
+        reqwest::Method::GET,
+        "/projects/busy-proj/attention/ATN-002",
+        None,
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(shown["data"]["status"], "RESOLVED");
+    server.abort();
 }

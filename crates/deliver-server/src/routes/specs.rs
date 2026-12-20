@@ -1,7 +1,8 @@
 //! §3.4 specs, requirements, and acceptance criteria.
 use super::{
-    AppState, AuditLabels, ConfirmBody, ConfirmJson, JsonPath, QueryParams, blocking, check_key,
-    check_slug, detail_response, list_response, parse_rev, write_response,
+    AppState, AuditLabels, ConfirmBody, ConfirmJson, JsonPath, QueryParams, blocking, check_array,
+    check_key, check_opt_array, check_slug, check_unique, detail_response, list_response,
+    parse_rev, write_response,
 };
 use crate::wire::{ApiError, StrictJson};
 use axum::{extract::State, response::Response as HttpResponse};
@@ -38,7 +39,7 @@ pub(crate) struct UpsertRequirement {
     ref_keys: Option<Vec<String>>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CriterionBody {
     ac_key: Option<String>,
@@ -184,6 +185,7 @@ pub(crate) async fn upsert_requirement(
     if let Some(key) = &input.req_key {
         check_key::<ReqKey>(key)?;
     }
+    check_opt_array(&input.ref_keys)?;
     if let Some(keys) = &input.ref_keys {
         for key in keys {
             check_key::<RefKey>(key)?;
@@ -241,6 +243,13 @@ pub(crate) async fn set_criteria(
     query.ensure_only(&[])?;
     check_slug(&slug)?;
     check_key::<ReqKey>(&req_key)?;
+    check_array(&input.criteria)?;
+    let present_ac_keys: Vec<String> = input
+        .criteria
+        .iter()
+        .filter_map(|criterion| criterion.ac_key.clone())
+        .collect();
+    check_unique(&present_ac_keys)?;
     for criterion in &input.criteria {
         if let Some(key) = &criterion.ac_key {
             check_key::<AcKey>(key)?;
