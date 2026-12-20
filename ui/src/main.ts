@@ -701,21 +701,39 @@ async function refreshVisible(): Promise<void> {
   if (slug === null || sync === null) return;
   state.refreshInFlight = true;
   try {
+    // Revalidation and the visible-route refresh run concurrently
+    // (TASK-034, AC-DLV-025): each request is authorized by the
+    // server on its own, so overlapping them keeps the
+    // SSE-to-row-paint budget instead of serialising two round
+    // trips. Live is still earned only after BOTH succeed: the
+    // authorized dispatch happens below, after both settle, so
+    // writes stay disabled while either is in flight or held.
+    const bufferedBefore = sync.getState().bufferedEventIds.length;
+    // Standalone signal, NOT nextAbort(): the concurrent render
+    // calls nextAbort() for its own fetches, which would abort
+    // this GET. Switch safety is the slug/sync check after settle.
+    const signal = new AbortController().signal;
+    const projectPromise = apiGet(`/api/v1/projects/${encodeURIComponent(slug)}`, signal);
+    const renderPromise = renderRoute();
     try {
-      const signal = nextAbort();
-      await apiGet(`/api/v1/projects/${encodeURIComponent(slug)}`, signal);
+      await projectPromise;
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") return;
       if (error instanceof HttpError && error.status === 401) {
         await handleUnauthorized();
       }
+      void renderPromise.catch(() => undefined);
       return;
     }
+    await renderPromise;
     if (state.sync !== sync || state.projectSlug !== slug) return;
     sync.dispatch({ type: "authorized", generation: sync.getState().generation });
-    const bufferedBefore = sync.getState().bufferedEventIds.length;
-    await renderRoute();
-    if (bufferedBefore > 0 && state.projectSlug === slug && state.sync === sync) {
+    // Events buffered at refresh start OR arriving while the
+    // project GET was in flight (the held-revalidation replay
+    // case) need one more render so rows match the replay.
+    const bufferedReplay =
+      bufferedBefore > 0 || sync.getState().bufferedEventIds.length > 0;
+    if (bufferedReplay && state.projectSlug === slug && state.sync === sync) {
       // Events arrived during the reads and were just replayed:
       // fetch the visible detail once more so rows match the replay.
       await renderRoute();

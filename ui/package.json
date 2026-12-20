@@ -5,12 +5,13 @@
   "scripts": {
     "build": "node build.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "node --test tests/reducer.test.ts tests/review.test.ts tests/budgets.test.mjs",
+    "test": "node --test tests/reducer.test.ts tests/review.test.ts tests/budgets.test.mjs tests/perf.test.mjs",
     "check:budgets": "node scripts/check-budgets.mjs",
     "test:e2e": "playwright test"
   },
   "devDependencies": {
     "@playwright/test": "1.66.1",
+    "axe-core": "4.14.1",
     "esbuild": "0.28.2",
     "typescript": "7.1.2"
   }

@@ -250,10 +250,13 @@ export async function apiGetText(
   return { status: response.status, text: await response.text() };
 }
 
-// Fetch every cursor page of a collection endpoint.
+// Fetch every cursor page of a collection endpoint. The page size
+// is the server cap (200, TASK-034): the design's first-50-rows
+// budget then costs one request instead of a serial page chain,
+// and later pages still follow cursors via fetchAllPages.
 export async function fetchAll(ctx: HostContext, path: string): Promise<unknown[]> {
   const separator = path.includes("?") ? "&" : "?";
-  const withLimit = path.includes("limit=") ? path : `${path}${separator}limit=50`;
+  const withLimit = path.includes("limit=") ? path : `${path}${separator}limit=200`;
   const sep2 = withLimit.includes("?") ? "&" : "?";
   return fetchAllPages(async (cursor) => {
     const url = cursor === null ? withLimit : `${withLimit}${sep2}cursor=${encodeURIComponent(cursor)}`;
@@ -484,6 +487,52 @@ export interface ReviewDialogOptions {
   readonly confirmLabel?: string;
 }
 
+// Focus trap/restore for modal review dialogs (TASK-034,
+// AC-DLV-026): Tab cycles inside the panel, and closing returns
+// focus to the invoking control when it is still mounted, enabled
+// and visible. Pure DOM helpers over the live panel.
+function dialogFocusables(panel: HTMLElement): HTMLElement[] {
+  const found = panel.querySelectorAll<HTMLElement>(
+    "button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex='-1'])",
+  );
+  return [...found].filter((el) => el.getClientRects().length > 0);
+}
+
+function trapDialogTab(event: KeyboardEvent, panel: HTMLElement): void {
+  if (event.key !== "Tab") return;
+  const items = dialogFocusables(panel);
+  if (items.length === 0) {
+    event.preventDefault();
+    return;
+  }
+  const first = items[0] as HTMLElement;
+  const last = items[items.length - 1] as HTMLElement;
+  const active = document.activeElement as HTMLElement | null;
+  if (event.shiftKey) {
+    if (active === first || active === null || !panel.contains(active)) {
+      event.preventDefault();
+      last.focus();
+    }
+  } else if (active === last || active === null || !panel.contains(active)) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
+function restoreInvokerFocus(invoker: HTMLElement | null): void {
+  if (invoker === null) return;
+  const button = invoker as HTMLButtonElement;
+  if (!document.contains(invoker)) return;
+  if (typeof button.disabled === "boolean" && button.disabled) return;
+  if (invoker.getClientRects().length === 0) return;
+  invoker.focus();
+}
+
+function activeInvoker(): HTMLElement | null {
+  const active = document.activeElement;
+  return active instanceof HTMLElement && active !== document.body ? active : null;
+}
+
 export function openReviewDialog(ctx: HostContext, opts: ReviewDialogOptions): boolean {
   const state = ctx.syncState();
   if (!canSendWrite(state)) {
@@ -491,6 +540,7 @@ export function openReviewDialog(ctx: HostContext, opts: ReviewDialogOptions): b
     return false;
   }
   dismissAllDialogs();
+  const invoker = opts.trigger ?? activeInvoker();
   const overlay = h("div", "review-overlay");
   const panel = h("div", "review-dialog");
   panel.setAttribute("role", "dialog");
@@ -526,6 +576,7 @@ export function openReviewDialog(ctx: HostContext, opts: ReviewDialogOptions): b
       openDialogs.delete(dialog);
       overlay.remove();
       if (opts.trigger !== undefined) opts.trigger.disabled = false;
+      restoreInvokerFocus(invoker);
     },
   };
   let fields: DialogFieldHandle | null = null;
@@ -543,6 +594,7 @@ export function openReviewDialog(ctx: HostContext, opts: ReviewDialogOptions): b
   });
   overlay.addEventListener("keydown", (event) => {
     const ev = event as KeyboardEvent;
+    trapDialogTab(ev, panel);
     if (ev.key === "Escape" && !dialog.inFlight) dialog.close();
   });
   confirm.addEventListener("click", () => {
@@ -590,6 +642,7 @@ export function openReviewDialog(ctx: HostContext, opts: ReviewDialogOptions): b
 // confirmation button.
 export function openMessageDialog(title: string, body: Node[]): void {
   dismissAllDialogs();
+  const invoker = activeInvoker();
   const overlay = h("div", "review-overlay");
   const panel = h("div", "review-dialog");
   panel.setAttribute("role", "dialog");
@@ -612,12 +665,15 @@ export function openMessageDialog(title: string, body: Node[]): void {
     close: () => {
       openDialogs.delete(dialog);
       overlay.remove();
+      restoreInvokerFocus(invoker);
     },
   };
   openDialogs.add(dialog);
   closeBtn.addEventListener("click", () => dialog.close());
   overlay.addEventListener("keydown", (event) => {
-    if ((event as KeyboardEvent).key === "Escape") dialog.close();
+    const ev = event as KeyboardEvent;
+    trapDialogTab(ev, panel);
+    if (ev.key === "Escape") dialog.close();
   });
   closeBtn.focus();
 }

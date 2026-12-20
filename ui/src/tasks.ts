@@ -53,6 +53,9 @@ export function resetTasks(): void {
   detailSuppressed = false;
   selectedTaskKey = null;
   detailSeq += 1;
+  keyedTaskList = null;
+  keyedTaskRows.clear();
+  activeSyncStart = undefined;
 }
 
 // Desktop master/detail (TASK-030): at >=1024px the task list stays
@@ -62,6 +65,16 @@ export function resetTasks(): void {
 let detailSuppressed = false;
 let selectedTaskKey: string | null = null;
 let detailSeq = 0;
+
+// Keyed row reuse across list refreshes (TASK-034, AC-DLV-025):
+// rebuilding every row DOM node on each SSE refresh put the
+// receipt-to-paint budget at risk under the 4x CPU profile and
+// dropped focus when a focused row was re-appended. Rows are now
+// keyed by task key, updated in place, and appended only when out
+// of place (the attention list's pattern).
+let keyedTaskList: HTMLElement | null = null;
+const keyedTaskRows = new Map<string, HTMLLIElement>();
+let activeSyncStart: (() => void) | undefined = undefined;
 
 function isDesktopWidth(): boolean {
   return typeof window !== "undefined" &&
@@ -290,49 +303,80 @@ async function refreshList(
   // starts and the showDetail generation guard could never engage
   // (round-2 stale-guard test).
   detailSeq += 1;
-  host.replaceChildren();
+  if (syncStart !== undefined) activeSyncStart = syncStart;
   let rows: TaskRow[];
   try {
     rows = await loadTasks(ctx);
   } catch (error) {
     if (guardUnauthorized(ctx, error)) return [];
+    host.replaceChildren();
     host.append(h("p", "form-error", "Could not load tasks."));
     return [];
   }
-  const list = h("ul", "view-list", "");
-  list.setAttribute("aria-label", "Tasks");
-  for (const row of rows) {
-    const li = document.createElement("li");
-    const wrap = h("div", "view-row-wrap", "");
-    if (row.state === "READY") {
-      const label = h("label", "select-cell", "");
-      const box = h("input", "", "");
-      box.type = "checkbox";
-      box.setAttribute("aria-label", `Select ${row.taskKey}`);
-      box.checked = state.selected.has(row.taskKey);
-      box.addEventListener("change", () => {
-        if (box.checked) state.selected.add(row.taskKey);
-        else state.selected.delete(row.taskKey);
-        if (syncStart !== undefined) syncStart();
-      });
-      label.append(box);
-      wrap.append(label);
-    }
-    const btn = h("button", "view-row", "");
-    btn.type = "button";
-    btn.dataset["taskKey"] = row.taskKey;
-    if (row.taskKey === selectedTaskKey) btn.classList.add("is-selected");
-    btn.append(
-      h("span", "row-title", row.title ?? row.taskKey),
-      h("span", "row-keys mono", `${row.taskKey} · ${row.state ?? ""} · ${row.risk ?? ""}`),
-    );
-    btn.addEventListener("click", () => ctx.navigate(`#/tasks/${encodeURIComponent(row.taskKey)}`));
-    wrap.append(btn);
-    li.append(wrap);
-    list.append(li);
+  if (keyedTaskList === null) {
+    keyedTaskList = h("ul", "view-list", "");
+    keyedTaskList.setAttribute("aria-label", "Tasks");
   }
-  host.append(list);
-  if (rows.length === 0) host.append(h("p", "empty-copy", "No tasks match."));
+  const list = keyedTaskList;
+  const seen = new Set<string>();
+  rows.forEach((row, index) => {
+    seen.add(row.taskKey);
+    let li = keyedTaskRows.get(row.taskKey);
+    if (li === undefined) {
+      li = document.createElement("li");
+      const wrap = h("div", "view-row-wrap", "");
+      const btn = h("button", "view-row", "");
+      btn.type = "button";
+      btn.dataset["taskKey"] = row.taskKey;
+      const captured = row.taskKey;
+      btn.addEventListener("click", () => ctx.navigate(`#/tasks/${encodeURIComponent(captured)}`));
+      btn.append(h("span", "row-title", ""), h("span", "row-keys mono", ""));
+      wrap.append(btn);
+      li.append(wrap);
+      keyedTaskRows.set(row.taskKey, li);
+    }
+    const wrap = li.firstElementChild as HTMLElement;
+    let cell = wrap.querySelector(".select-cell");
+    const btn = wrap.querySelector("button.view-row") as HTMLButtonElement;
+    if (row.state === "READY") {
+      if (cell === null) {
+        const label = h("label", "select-cell", "");
+        const box = h("input", "", "");
+        box.type = "checkbox";
+        box.setAttribute("aria-label", `Select ${row.taskKey}`);
+        box.addEventListener("change", () => {
+          if (box.checked) state.selected.add(row.taskKey);
+          else state.selected.delete(row.taskKey);
+          if (activeSyncStart !== undefined) activeSyncStart();
+        });
+        label.append(box);
+        wrap.prepend(label);
+        cell = label;
+      }
+      const box = cell.querySelector("input") as HTMLInputElement;
+      box.checked = state.selected.has(row.taskKey);
+    } else if (cell !== null) {
+      cell.remove();
+    }
+    btn.classList.toggle("is-selected", row.taskKey === selectedTaskKey);
+    const titleEl = btn.querySelector(".row-title");
+    if (titleEl !== null) titleEl.textContent = row.title ?? row.taskKey;
+    const keysEl = btn.querySelector(".row-keys");
+    if (keysEl !== null) keysEl.textContent = `${row.taskKey} · ${row.state ?? ""} · ${row.risk ?? ""}`;
+    if (list.children[index] !== li) list.append(li);
+  });
+  for (const [key, li] of keyedTaskRows) {
+    if (!seen.has(key)) {
+      li.remove();
+      keyedTaskRows.delete(key);
+    }
+  }
+  if (rows.length === 0) {
+    const empty = h("p", "empty-copy", "No tasks match.");
+    host.replaceChildren(list, empty);
+  } else {
+    host.replaceChildren(list);
+  }
   if (onRows !== undefined) onRows(rows);
   if (syncStart !== undefined) syncStart();
   return rows;
