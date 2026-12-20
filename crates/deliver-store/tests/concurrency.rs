@@ -1087,3 +1087,860 @@ fn ac_dlv_008_one_claim() {
         Err(StoreError::Archived)
     ));
 }
+
+use deliver_core::types::AttentionDecision::{self, *};
+use deliver_store::ResolveRequest;
+
+const BUILD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const ATN: &str = "ATN-001";
+
+fn decision(decision: AttentionDecision) -> ResolveRequest<'static> {
+    ResolveRequest {
+        decision,
+        confirm: true,
+        override_flag: None,
+        comment: None,
+        to_rev: None,
+        ac_keys: None,
+    }
+}
+
+fn review_fixture() -> (tempfile::TempDir, Store, Connection) {
+    let (dir, db, c) = fixture();
+    let db = at(db, 1700000000);
+    db.create_spec(CLI, "one", "Review", "intent").unwrap();
+    db.upsert_requirement(CLI, "one", "SPEC-001", 1, None, "R", "B", None)
+        .unwrap();
+    db.set_criteria(
+        CLI,
+        "one",
+        "REQ-001",
+        "append",
+        &[
+            json!({"kind":"SPEC","description":"spec"}),
+            json!({"kind":"DETERMINISTIC","description":"test"}),
+            json!({"kind":"EVAL","description":"quality","threshold":0.9,"borderline_min":0.8}),
+            json!({"kind":"HUMAN","description":"inspect"}),
+        ],
+    )
+    .unwrap();
+    db.approve_spec(CLI, "one", "SPEC-001", 1, true, None)
+        .unwrap();
+    db.add_webhook(
+        CLI,
+        "one",
+        DEST,
+        &["attention.resolved", "grant.issued", "task.delivered"],
+        "env:DUMMY",
+    )
+    .unwrap();
+    (dir, db, c)
+}
+
+fn review_task(db: &Store, acs: &[&str]) -> String {
+    let plan = db
+        .plan_tasks(CLI, "one", "SPEC-001", 1, &[planned(acs, &[])])
+        .unwrap();
+    let key = plan.body["data"]["task_keys"][0].as_str().unwrap();
+    db.ready_task(CLI, "one", key).unwrap();
+    db.dispatch_tasks(CLI, "one", &[key]).unwrap();
+    db.claim_task(CLI, "one", key, None).unwrap();
+    key.to_owned()
+}
+
+fn submit_build(db: &Store, key: &str, hash: &str) {
+    db.submit_artifact(
+        CLI,
+        "one",
+        key,
+        &json!({"artifact_uri":"urn:build","artifact_hash":hash}),
+    )
+    .unwrap();
+}
+
+fn borderline(db: &Store) {
+    let key = review_task(db, &["AC-001", "AC-003"]);
+    submit_build(db, &key, BUILD);
+    db.attest(
+        CLI,
+        "one",
+        &key,
+        &json!({"ac_key":"AC-001","status":"PASS","artifact_hash":BUILD}),
+    )
+    .unwrap();
+    let result = db
+        .attest(
+            CLI,
+            "one",
+            &key,
+            &json!({"ac_key":"AC-003","status":"BORDERLINE","score":0.87,"artifact_hash":BUILD}),
+        )
+        .unwrap();
+    assert_eq!(result.body["data"]["task_state"], "NEEDS_ATTENTION");
+}
+
+fn resolve_race(choices: &[AttentionDecision]) {
+    let (dir, db, c) = review_fixture();
+    borderline(&db);
+    let gate = std::sync::Barrier::new(choices.len());
+    let stores: Vec<_> = choices
+        .iter()
+        .map(|_| at(Store::open(dir.path().join("test.db")).unwrap(), 1700000001))
+        .collect();
+    let winners = thread::scope(|scope| {
+        let workers: Vec<_> = stores
+            .iter()
+            .zip(choices)
+            .map(|(store, &choice)| {
+                let gate = &gate;
+                scope.spawn(move || {
+                    gate.wait();
+                    (
+                        choice,
+                        store.resolve_attention(CLI, "one", ATN, decision(choice)),
+                    )
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .filter_map(|h| match h.join().unwrap() {
+                (choice, Ok(_)) => Some(choice),
+                (_, Err(StoreError::Conflict)) => None,
+                other => panic!("unexpected resolution: {other:?}"),
+            })
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(winners.len(), 1);
+    let delivered = usize::from(winners[0] == Approve);
+    assert_eq!(
+        scalar(
+            &c,
+            "SELECT decision FROM attention_items WHERE status='RESOLVED'"
+        ),
+        winners[0].to_string()
+    );
+    assert_eq!(
+        scalar(
+            &c,
+            "SELECT json_array((SELECT count(*) FROM delivery_grants),sum(type='attention.resolved'),sum(type='grant.issued'),sum(type='task.delivered')) FROM events"
+        ),
+        json!([delivered, 1, delivered, delivered]).to_string()
+    );
+    assert_eq!(db.verify_grants("one", None).unwrap(), Ok(delivered));
+}
+
+#[test]
+fn ac_dlv_012_resolve_once() {
+    let (tx, rx) = mpsc::channel();
+    let handle = thread::spawn(move || {
+        tx.send(std::panic::catch_unwind(|| {
+            resolve_race(&[Approve; 4]);
+            resolve_race(&[Approve, Reject, Cancel]);
+            lifecycle();
+            drift_resolution();
+            machine_blockers();
+            override_snapshot();
+            commit_boundary();
+        }))
+        .unwrap();
+    });
+    if let Err(e) = rx
+        .recv_timeout(Duration::from_secs(20))
+        .expect("resolution watchdog")
+    {
+        std::panic::resume_unwind(e);
+    }
+    handle.join().unwrap();
+}
+
+fn exception() -> ResolveRequest<'static> {
+    ResolveRequest {
+        override_flag: Some(true),
+        comment: Some("accepted risk"),
+        ..decision(Approve)
+    }
+}
+
+fn lifecycle() {
+    let (_dir, db, c) = review_fixture();
+    let task = review_task(&db, &["AC-004"]);
+    db.flag_ambiguity(CLI, "one", &task, "unclear").unwrap();
+    let before = state(&c);
+    let resolve = |req| db.resolve_attention(keyed_audit("choice"), "one", ATN, req);
+    assert!(matches!(
+        db.resolve_attention(CLI, "two", ATN, decision(Cancel)),
+        Err(StoreError::NotFound)
+    ));
+    assert!(matches!(
+        db.resolve_attention(CLI, "one", "ATN-099", decision(Cancel)),
+        Err(StoreError::NotFound)
+    ));
+    for req in [decision(Approve), exception()] {
+        assert!(matches!(resolve(req), Err(StoreError::InvalidTransition)));
+    }
+    for flag in [true, false] {
+        assert!(matches!(
+            resolve(ResolveRequest {
+                override_flag: Some(flag),
+                ..decision(Reject)
+            }),
+            Err(StoreError::Validation)
+        ));
+    }
+    assert_eq!(state(&c), before);
+    assert_eq!(
+        resolve(decision(RequestRevision)).unwrap().body["data"]["task_state"],
+        "IN_PROGRESS"
+    );
+    assert_eq!(
+        scalar(
+            &c,
+            "SELECT state FROM tasks WHERE ambiguity_flag=0 AND ambiguity_note IS NULL AND claimed_by IS NOT NULL"
+        ),
+        "IN_PROGRESS"
+    );
+    submit_build(&db, &task, BUILD);
+    db.flag_ambiguity(CLI, "one", &task, "scope unclear")
+        .unwrap();
+    let before = state(&c);
+    assert!(matches!(
+        db.resolve_attention(CLI, "one", "ATN-002", decision(Approve)),
+        Err(StoreError::InvalidTransition)
+    ));
+    assert_eq!(state(&c), before);
+    db.resolve_attention(CLI, "one", "ATN-002", exception())
+        .unwrap();
+    assert_eq!(
+        scalar(&c, "SELECT attestation_ids FROM delivery_grants"),
+        "[]"
+    );
+    assert_eq!(
+        scalar(&c, "SELECT override_reasons_json FROM delivery_grants"),
+        json!([
+            {"code":"AMBIGUITY_FLAGGED","detail":"scope unclear"},
+            {"code":"HUMAN_CRITERION","detail":"A criterion requires human review"},
+            {"code":"LOW_RISK_REQUIRED","detail":"Automatic delivery requires low risk"}
+        ])
+        .to_string()
+    );
+    assert_eq!(db.verify_grants("one", None).unwrap(), Ok(1));
+    for (atn, choice, target, kind) in [
+        ("ATN-003", Reject, "REJECTED", "task.rejected"),
+        ("ATN-004", Cancel, "CANCELED", "task.canceled"),
+    ] {
+        let key = review_task(&db, &["AC-001"]);
+        db.flag_ambiguity(CLI, "one", &key, "unclear").unwrap();
+        db.resolve_attention(CLI, "one", atn, decision(choice))
+            .unwrap();
+        let actual: String = c
+            .query_row(
+                "SELECT state FROM tasks t JOIN attention_items a ON a.task_id=t.id
+             JOIN events e ON e.entity_key=t.task_key WHERE a.atn_key=? AND a.status='RESOLVED'
+             AND a.decision=? AND e.type=?",
+                [atn, &choice.to_string(), kind],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(actual, target);
+    }
+    assert_eq!(
+        scalar(&c, "SELECT json_array(count(*)) FROM delivery_grants"),
+        "[1]"
+    );
+}
+
+fn drift_resolution() {
+    let (_dir, db, c) = review_fixture();
+    borderline(&db);
+    db.draft_spec(CLI, "one", "SPEC-001", "changed").unwrap();
+    db.approve_spec(CLI, "one", "SPEC-001", 2, true, None)
+        .unwrap();
+    let before = state(&c);
+    for req in [
+        decision(Approve),
+        exception(),
+        decision(RequestRevision),
+        decision(Reject),
+    ] {
+        assert!(matches!(
+            db.resolve_attention(CLI, "one", ATN, req),
+            Err(StoreError::InvalidTransition)
+        ));
+    }
+    assert_eq!(state(&c), before);
+    let repin = ResolveRequest {
+        to_rev: Some(2),
+        ac_keys: Some(&["AC-005", "AC-007"]),
+        ..decision(RepinSpec)
+    };
+    assert_eq!(
+        db.resolve_attention(CLI, "one", ATN, repin).unwrap().body["data"]["task_state"],
+        "DRAFT"
+    );
+    assert_eq!(
+        scalar(
+            &c,
+            "SELECT state FROM tasks WHERE spec_drift_flag=0 AND artifact_hash IS NULL AND NOT EXISTS (SELECT 1 FROM delivery_grants)"
+        ),
+        "DRAFT"
+    );
+}
+
+fn machine_blockers() {
+    for reason in ["MISSING_EVIDENCE", "STALE_EVIDENCE", "GATE_FAILED"] {
+        let (_dir, db, c) = review_fixture();
+        let key = review_task(&db, &["AC-001", "AC-002"]);
+        if reason == "STALE_EVIDENCE" {
+            let old = "b".repeat(64);
+            submit_build(&db, &key, &old);
+            db.attest(
+                CLI,
+                "one",
+                &key,
+                &json!({"ac_key":"AC-002","status":"PASS","artifact_hash":old}),
+            )
+            .unwrap();
+        }
+        submit_build(&db, &key, BUILD);
+        db.attest(
+            CLI,
+            "one",
+            &key,
+            &json!({"ac_key":"AC-001","status":"PASS","artifact_hash":BUILD}),
+        )
+        .unwrap();
+        if reason == "GATE_FAILED" {
+            db.attest(
+                CLI,
+                "one",
+                &key,
+                &json!({"ac_key":"AC-002","status":"FAIL","artifact_hash":BUILD}),
+            )
+            .unwrap();
+        } else {
+            db.evaluate_task(CLI, "one", &key).unwrap();
+        }
+        assert_eq!(
+            scalar(&c, "SELECT reasons_json->>'$[0].code' FROM attention_items"),
+            reason
+        );
+        let before = state(&c);
+        assert!(matches!(
+            db.resolve_attention(CLI, "one", ATN, decision(Approve)),
+            Err(StoreError::InvalidTransition)
+        ));
+        assert_eq!(state(&c), before);
+        assert_eq!(
+            scalar(
+                &c,
+                "SELECT status FROM attention_items WHERE NOT EXISTS(SELECT 1 FROM delivery_grants)"
+            ),
+            "OPEN"
+        );
+    }
+}
+
+fn override_snapshot() {
+    let (_dir, db, c) = review_fixture();
+    let key = review_task(&db, &["AC-001", "AC-002", "AC-003", "AC-004"]);
+    let old = "b".repeat(64);
+    submit_build(&db, &key, &old);
+    db.attest(
+        CLI,
+        "one",
+        &key,
+        &json!({"ac_key":"AC-001","status":"PASS","artifact_hash":old}),
+    )
+    .unwrap();
+    submit_build(&db, &key, BUILD);
+    db.attest(
+        CLI,
+        "one",
+        &key,
+        &json!({"ac_key":"AC-002","status":"FAIL","artifact_hash":BUILD}),
+    )
+    .unwrap();
+    let before = state(&c);
+    let resolve = |req| db.resolve_attention(keyed_audit("approve"), "one", ATN, req);
+    assert!(matches!(
+        resolve(decision(Approve)),
+        Err(StoreError::InvalidTransition)
+    ));
+    assert!(matches!(
+        resolve(ResolveRequest {
+            confirm: false,
+            ..exception()
+        }),
+        Err(StoreError::ConfirmRequired)
+    ));
+    assert!(matches!(
+        resolve(ResolveRequest {
+            comment: Some("  "),
+            ..exception()
+        }),
+        Err(StoreError::Validation)
+    ));
+    assert_eq!(state(&c), before);
+    let approved = resolve(exception()).unwrap();
+    assert_eq!(approved.body["data"]["grant_mode"], "HUMAN_OVERRIDE");
+    let after = state(&c);
+    let replay = resolve(exception()).unwrap();
+    assert!(replay.replayed);
+    assert_eq!(approved.body, replay.body);
+    assert!(matches!(
+        resolve(decision(Reject)),
+        Err(StoreError::IdempotencyConflict)
+    ));
+    assert_eq!(state(&c), after);
+    assert_eq!(
+        scalar(
+            &c,
+            "SELECT comment FROM attention_items WHERE status='RESOLVED' AND decision='APPROVE'"
+        ),
+        "accepted risk"
+    );
+    let reasons = json!([
+        {"code":"STALE_EVIDENCE","detail":"Only voided receipts remain","ac_key":"AC-001"},
+        {"code":"GATE_FAILED","detail":"The active receipt reports failure","ac_key":"AC-002"},
+        {"code":"MISSING_EVIDENCE","detail":"No receipt submitted","ac_key":"AC-003"},
+        {"code":"HUMAN_CRITERION","detail":"A criterion requires human review"},
+        {"code":"LOW_RISK_REQUIRED","detail":"Automatic delivery requires low risk"}
+    ]);
+    assert_eq!(
+        scalar(
+            &c,
+            "SELECT json_array(count(*),sum(voided_at IS NULL)) FROM attestations"
+        ),
+        "[2,1]"
+    );
+    assert_eq!(
+        scalar(&c, "SELECT attestation_ids FROM delivery_grants"),
+        scalar(
+            &c,
+            "SELECT json_array(id) FROM attestations WHERE att_key='ATT-002'"
+        )
+    );
+    check_delivery(&c, "HUMAN_OVERRIDE", reasons);
+    assert_eq!(db.verify_grants("one", None).unwrap(), Ok(1));
+}
+
+fn check_delivery(c: &Connection, mode: &str, reasons: Value) {
+    use deliver_core::grant::{Grant, grant_hash};
+    let grant = c
+        .query_row(
+            "SELECT * FROM delivery_grants WHERE grant_key='GRT-001'",
+            [],
+            |r| {
+                let field = |name: &str| r.get::<_, String>(name).unwrap();
+                Ok(Grant {
+                    id: field("id").parse().unwrap(),
+                    project_id: field("project_id").parse().unwrap(),
+                    grant_key: field("grant_key").parse().unwrap(),
+                    task_id: field("task_id").parse().unwrap(),
+                    spec_rev_id: field("spec_rev_id").parse().unwrap(),
+                    artifact_uri: field("artifact_uri"),
+                    artifact_hash: field("artifact_hash").parse().unwrap(),
+                    attestation_ids: serde_json::from_str(&field("attestation_ids")).unwrap(),
+                    mode: field("mode").parse().unwrap(),
+                    override_reasons: r
+                        .get::<_, Option<String>>("override_reasons_json")?
+                        .map(|raw| serde_json::from_str(&raw).unwrap()),
+                    approved_by: r.get("approved_by")?,
+                    prev_hash: field("prev_hash"),
+                    grant_hash: field("grant_hash").parse().unwrap(),
+                    issued_at: field("issued_at").parse().unwrap(),
+                })
+            },
+        )
+        .unwrap();
+    assert_eq!(grant_hash(&grant).unwrap(), grant.grant_hash);
+    assert_eq!(grant.mode.to_string(), mode);
+    assert_eq!(grant.artifact_uri, "urn:build");
+    assert_eq!(grant.artifact_hash.to_string(), BUILD);
+    assert_eq!(grant.prev_hash, "GENESIS");
+    assert_eq!(grant.approved_by.as_deref(), Some(CLI.actor));
+    assert_eq!(json!(grant.override_reasons), reasons);
+    assert_eq!(
+        scalar(c, "SELECT json_array(count(*)) FROM webhook_outbox"),
+        "[3]"
+    );
+    for kind in ["task.delivered", "grant.issued", "attention.resolved"] {
+        let payload: String = c
+            .query_row(
+                "SELECT payload FROM events JOIN webhook_outbox ON event_id=events.id WHERE type=?",
+                [kind],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let expected = if kind == "attention.resolved" {
+            json!({"task_key":"TASK-001","attention_key":ATN,"decision":"APPROVE","override":mode=="HUMAN_OVERRIDE"})
+        } else {
+            json!({"task_key":"TASK-001","grant_key":"GRT-001","artifact_hash":BUILD,"mode":mode,"override_reasons_json":reasons})
+        };
+        assert_eq!(serde_json::from_str::<Value>(&payload).unwrap(), expected);
+    }
+}
+
+fn commit_boundary() {
+    let (dir, db, c) = review_fixture();
+    borderline(&db);
+    c.execute_batch(
+        "CREATE TRIGGER abort_delivery BEFORE INSERT ON events
+        WHEN NEW.type='task.delivered' AND EXISTS(SELECT 1 FROM delivery_grants)
+        BEGIN SELECT RAISE(ABORT,'after grant'); END;",
+    )
+    .unwrap();
+    let before = state(&c);
+    let resolve = || db.resolve_attention(keyed_audit("commit"), "one", ATN, decision(Approve));
+    assert!(resolve().unwrap_err().to_string().contains("after grant"));
+    assert_eq!(state(&c), before);
+    assert_eq!(
+        scalar(
+            &c,
+            "SELECT state FROM tasks WHERE NOT EXISTS(SELECT 1 FROM delivery_grants) AND EXISTS(SELECT 1 FROM attention_items WHERE status='OPEN')"
+        ),
+        "NEEDS_ATTENTION"
+    );
+    c.execute_batch("DROP TRIGGER abort_delivery").unwrap();
+    resolve().unwrap();
+    drop(db);
+    drop(c);
+    let path = dir.path().join("test.db");
+    let reopened = at(Store::open(&path).unwrap(), 1700000001);
+    let c = Connection::open(&path).unwrap();
+    assert_eq!(
+        scalar(
+            &c,
+            "SELECT state FROM tasks WHERE EXISTS(SELECT 1 FROM attention_items WHERE status='RESOLVED' AND decision='APPROVE')"
+        ),
+        "DELIVERED"
+    );
+    check_delivery(&c, "HUMAN_APPROVED", Value::Null);
+    assert_eq!(
+        scalar(&c, "SELECT attestation_ids FROM delivery_grants"),
+        scalar(
+            &c,
+            "SELECT json_group_array(id) FROM (SELECT id FROM attestations ORDER BY id)"
+        )
+    );
+    assert_eq!(reopened.verify_grants("one", None).unwrap(), Ok(1));
+    borderline(&reopened);
+    reopened
+        .resolve_attention(CLI, "one", "ATN-002", exception())
+        .unwrap();
+    assert_eq!(scalar(&c,"SELECT override_reasons_json FROM delivery_grants WHERE grant_key='GRT-002'"),json!([
+        {"code":"EVAL_BORDERLINE","ac_key":"AC-003","detail":"The score is in the borderline band"},
+        {"code":"LOW_RISK_REQUIRED","detail":"Automatic delivery requires low risk"}
+    ]).to_string());
+    drop(reopened);
+    drop(c);
+    for (file, sql, broken) in [
+        (
+            "digest.db",
+            "DROP TRIGGER delivery_grants_no_UPDATE; UPDATE delivery_grants SET grant_hash=artifact_hash WHERE grant_key='GRT-001'",
+            "GRT-001",
+        ),
+        (
+            "link.db",
+            "DROP TRIGGER delivery_grants_no_UPDATE; UPDATE delivery_grants SET prev_hash=artifact_hash WHERE grant_key='GRT-002'",
+            "GRT-002",
+        ),
+        (
+            "binding.db",
+            "DROP TRIGGER attestations_no_UPDATE; UPDATE attestations SET artifact_hash='invalid' WHERE att_key='ATT-003'",
+            "GRT-002",
+        ),
+    ] {
+        let copy = dir.path().join(file);
+        fs::copy(&path, &copy).unwrap();
+        Connection::open(&copy).unwrap().execute_batch(sql).unwrap();
+        assert_eq!(
+            Store::open(copy)
+                .unwrap()
+                .verify_grants("one", None)
+                .unwrap(),
+            Err(broken.to_owned())
+        );
+    }
+    assert_eq!(
+        Store::open(path)
+            .unwrap()
+            .verify_grants("one", None)
+            .unwrap(),
+        Ok(2)
+    );
+}
+
+// --- Rework round 1 additions (ADD only; existing test bodies untouched). ---
+
+fn guarded_run(body: fn()) {
+    let (tx, rx) = mpsc::channel();
+    let handle = thread::spawn(move || {
+        tx.send(std::panic::catch_unwind(body)).unwrap();
+    });
+    if let Err(e) = rx
+        .recv_timeout(Duration::from_secs(20))
+        .expect("resolution watchdog")
+    {
+        std::panic::resume_unwind(e);
+    }
+    handle.join().unwrap();
+}
+
+fn planned_risk(risk: &str, acs: &[&str]) -> Value {
+    json!({"title":"unit","risk":risk,"ac_keys":acs,"depends_on":[],
+        "description":"scope","target_uri":"urn:test"})
+}
+
+fn review_task_risk(db: &Store, risk: &str, acs: &[&str]) -> String {
+    let plan = db
+        .plan_tasks(CLI, "one", "SPEC-001", 1, &[planned_risk(risk, acs)])
+        .unwrap();
+    let key = plan.body["data"]["task_keys"][0].as_str().unwrap();
+    db.ready_task(CLI, "one", key).unwrap();
+    db.dispatch_tasks(CLI, "one", &[key]).unwrap();
+    db.claim_task(CLI, "one", key, None).unwrap();
+    key.to_owned()
+}
+
+fn normal_approval_low_risk_required() {
+    let (_dir, db, c) = review_fixture();
+    let key = review_task(&db, &["AC-002"]);
+    submit_build(&db, &key, BUILD);
+    let attested = db
+        .attest(
+            CLI,
+            "one",
+            &key,
+            &json!({"ac_key":"AC-002","status":"PASS","artifact_hash":BUILD}),
+        )
+        .unwrap();
+    assert_eq!(attested.body["data"]["task_state"], "NEEDS_ATTENTION");
+    assert_eq!(
+        scalar(
+            &c,
+            "SELECT reasons_json FROM attention_items WHERE atn_key='ATN-001'"
+        ),
+        json!([{"code":"LOW_RISK_REQUIRED","detail":"Automatic delivery requires low risk"}])
+            .to_string()
+    );
+    let resolved = db
+        .resolve_attention(CLI, "one", ATN, decision(Approve))
+        .unwrap();
+    assert_eq!(resolved.body["data"]["task_state"], "DELIVERED");
+    assert_eq!(resolved.body["data"]["grant_mode"], "HUMAN_APPROVED");
+    assert_eq!(
+        scalar(&c, "SELECT state FROM tasks WHERE task_key='TASK-001'"),
+        "DELIVERED"
+    );
+    assert_eq!(
+        scalar(
+            &c,
+            "SELECT mode FROM delivery_grants WHERE grant_key='GRT-001'"
+        ),
+        "HUMAN_APPROVED"
+    );
+    assert_eq!(db.verify_grants("one", None).unwrap(), Ok(1));
+    // (e) Event order on the winning human delivery, by ascending event id.
+    assert_eq!(
+        scalar(
+            &c,
+            "SELECT group_concat(type,',' ORDER BY id) FROM events WHERE type IN ('attention.resolved','grant.issued','task.delivered')"
+        ),
+        "attention.resolved,grant.issued,task.delivered"
+    );
+}
+
+#[test]
+fn normal_approval_low_risk_required_event_order() {
+    guarded_run(normal_approval_low_risk_required);
+}
+
+fn normal_approval_human_criterion() {
+    let (_dir, db, c) = review_fixture();
+    let key = review_task_risk(&db, "low", &["AC-004"]);
+    submit_build(&db, &key, BUILD);
+    let evaluated = db.evaluate_task(CLI, "one", &key).unwrap();
+    assert_eq!(evaluated.body["data"]["task_state"], "NEEDS_ATTENTION");
+    assert_eq!(
+        scalar(
+            &c,
+            "SELECT reasons_json FROM attention_items WHERE atn_key='ATN-001'"
+        ),
+        json!([{"code":"HUMAN_CRITERION","detail":"A criterion requires human review"}])
+            .to_string()
+    );
+    let resolved = db
+        .resolve_attention(CLI, "one", ATN, decision(Approve))
+        .unwrap();
+    assert_eq!(resolved.body["data"]["task_state"], "DELIVERED");
+    assert_eq!(resolved.body["data"]["grant_mode"], "HUMAN_APPROVED");
+    assert_eq!(
+        scalar(&c, "SELECT state FROM tasks WHERE task_key='TASK-001'"),
+        "DELIVERED"
+    );
+    assert_eq!(
+        scalar(&c, "SELECT attestation_ids FROM delivery_grants"),
+        "[]"
+    );
+    assert_eq!(db.verify_grants("one", None).unwrap(), Ok(1));
+}
+
+#[test]
+fn normal_approval_human_criterion_low_risk() {
+    guarded_run(normal_approval_human_criterion);
+}
+
+fn drift_cancel_allowed() {
+    let (_dir, db, c) = review_fixture();
+    borderline(&db);
+    db.draft_spec(CLI, "one", "SPEC-001", "changed").unwrap();
+    db.approve_spec(CLI, "one", "SPEC-001", 2, true, None)
+        .unwrap();
+    assert_eq!(
+        scalar(
+            &c,
+            "SELECT reasons_json->>'$[0].code' FROM attention_items WHERE atn_key='ATN-001'"
+        ),
+        "SPEC_DRIFT"
+    );
+    let resolved = db
+        .resolve_attention(CLI, "one", ATN, decision(Cancel))
+        .unwrap();
+    assert_eq!(resolved.body["data"]["task_state"], "CANCELED");
+    assert_eq!(
+        scalar(&c, "SELECT state FROM tasks WHERE task_key='TASK-001'"),
+        "CANCELED"
+    );
+    assert_eq!(
+        scalar(
+            &c,
+            "SELECT status||':'||decision FROM attention_items WHERE atn_key='ATN-001'"
+        ),
+        "RESOLVED:CANCEL"
+    );
+    assert_eq!(
+        scalar(
+            &c,
+            "SELECT json_array(count(*)) FROM events WHERE type='attention.resolved'"
+        ),
+        "[1]"
+    );
+    assert_eq!(
+        scalar(&c, "SELECT json_array(count(*)) FROM delivery_grants"),
+        "[0]"
+    );
+    assert_eq!(db.verify_grants("one", None).unwrap(), Ok(0));
+}
+
+#[test]
+fn drift_cancel_allowed_no_grant() {
+    guarded_run(drift_cancel_allowed);
+}
+
+fn comment_length_boundaries() {
+    // Override approval: 2001 chars rejected (nothing written), 2000 accepted.
+    let (_dir, db, c) = review_fixture();
+    borderline(&db);
+    let too_long = "\u{e9}".repeat(2001);
+    assert_eq!(too_long.chars().count(), 2001);
+    // Confirm stays first: absent confirm is ConfirmRequired even when long.
+    assert!(matches!(
+        db.resolve_attention(
+            keyed_audit("no-confirm"),
+            "one",
+            ATN,
+            ResolveRequest {
+                confirm: false,
+                comment: Some(&too_long),
+                ..exception()
+            },
+        ),
+        Err(StoreError::ConfirmRequired)
+    ));
+    let before = event_tip(&c);
+    let override_with = |comment: &str| {
+        db.resolve_attention(
+            keyed_audit("long-comment"),
+            "one",
+            ATN,
+            ResolveRequest {
+                comment: Some(comment),
+                ..exception()
+            },
+        )
+    };
+    assert!(matches!(
+        override_with(&too_long),
+        Err(StoreError::Validation)
+    ));
+    assert_eq!(event_tip(&c), before);
+    assert_eq!(
+        scalar(
+            &c,
+            "SELECT status FROM attention_items WHERE atn_key='ATN-001'"
+        ),
+        "OPEN"
+    );
+    let exact = "\u{e9}".repeat(2000);
+    assert_eq!(exact.chars().count(), 2000);
+    let approved = override_with(&exact).unwrap();
+    assert_eq!(approved.body["data"]["grant_mode"], "HUMAN_OVERRIDE");
+    assert_eq!(
+        scalar(
+            &c,
+            "SELECT json_array(length(comment)) FROM attention_items WHERE atn_key='ATN-001'"
+        ),
+        "[2000]"
+    );
+    assert_eq!(db.verify_grants("one", None).unwrap(), Ok(1));
+    // Non-APPROVE decision: 2001-char REJECT comment rejected, nothing written.
+    let (_dir, db, c) = review_fixture();
+    borderline(&db);
+    let too_long = "\u{e9}".repeat(2001);
+    let before = event_tip(&c);
+    let reject_with = |comment: &str| {
+        db.resolve_attention(
+            keyed_audit("reject-long"),
+            "one",
+            ATN,
+            ResolveRequest {
+                comment: Some(comment),
+                ..decision(Reject)
+            },
+        )
+    };
+    assert!(matches!(
+        reject_with(&too_long),
+        Err(StoreError::Validation)
+    ));
+    assert_eq!(event_tip(&c), before);
+    assert_eq!(
+        scalar(
+            &c,
+            "SELECT status FROM attention_items WHERE atn_key='ATN-001'"
+        ),
+        "OPEN"
+    );
+    let exact = "\u{e9}".repeat(2000);
+    let rejected = reject_with(&exact).unwrap();
+    assert_eq!(rejected.body["data"]["task_state"], "REJECTED");
+    assert_eq!(
+        scalar(
+            &c,
+            "SELECT json_array(length(comment)) FROM attention_items WHERE atn_key='ATN-001'"
+        ),
+        "[2000]"
+    );
+    assert_eq!(
+        scalar(&c, "SELECT json_array(count(*)) FROM delivery_grants"),
+        "[0]"
+    );
+    assert_eq!(db.verify_grants("one", None).unwrap(), Ok(0));
+}
+
+#[test]
+fn resolve_comment_length_boundaries() {
+    guarded_run(comment_length_boundaries);
+}

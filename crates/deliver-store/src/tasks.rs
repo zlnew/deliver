@@ -234,32 +234,18 @@ impl Store {
             task.check(Action::Cancel { confirmed: confirm })
                 .map_err(|_| Error::InvalidTransition)?;
             w.set_task_state(&task.id, TaskState::Canceled)?;
-            w.event(
-                "task.canceled",
-                key,
-                &json!({"task_key":key,"reason":reason}),
+            w.canceled_event(key,Some(reason))?;
+            let attention = w.resolve_open(
+                &task.id,
+                None,
+                deliver_core::types::AttentionDecision::Cancel,
+                Some(reason),
             )?;
-            let attention: Option<String> =
-                w.db.query_row(
-                    "UPDATE attention_items SET status='RESOLVED',decision='CANCEL',comment=?,
-                 resolved_by=?,resolved_src=?,resolved_at=?
-                 WHERE project_id=? AND task_id=? AND status='OPEN' RETURNING atn_key",
-                    params![
-                        reason,
-                        audit.actor,
-                        audit.source.to_string(),
-                        w.now,
-                        w.project_id,
-                        task.id
-                    ],
-                    |r| r.get(0),
-                )
-                .optional()?;
             if let Some(atn) = attention {
                 w.event(
                     "attention.resolved",
                     &atn,
-                    &json!({"task_key":key,"decision":"CANCEL","override":false}),
+                    &json!({"task_key":key,"attention_key":atn,"decision":"CANCEL","override":false}),
                 )?;
             }
             Ok(json!({"task_key":key,"state":"CANCELED"}))
@@ -405,7 +391,16 @@ impl Write<'_> {
         Ok(())
     }
 
-    fn set_task_state(&self, id: &str, to: TaskState) -> Result<(), Error> {
+    pub(crate) fn canceled_event(&self, key: &str, reason: Option<&str>) -> Result<(), Error> {
+        let mut payload = json!({"task_key":key});
+        if let Some(reason) = reason {
+            payload["reason"] = json!(reason);
+        }
+        self.event("task.canceled", key, &payload)?;
+        Ok(())
+    }
+
+    pub(crate) fn set_task_state(&self, id: &str, to: TaskState) -> Result<(), Error> {
         if self.db.execute(
             "UPDATE tasks SET state=?,updated_at=? WHERE project_id=? AND id=?",
             params![to.to_string(), self.now, self.project_id, id],

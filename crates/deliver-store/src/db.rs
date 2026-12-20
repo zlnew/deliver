@@ -30,6 +30,8 @@ pub enum StoreError {
     NotFound,
     #[error("INVALID_TRANSITION")]
     InvalidTransition,
+    #[error("ARTIFACT_HASH_MISMATCH")]
+    ArtifactHashMismatch,
     #[error("CONFLICT")]
     Conflict,
     #[error("project archived")]
