@@ -766,3 +766,256 @@ fn disable() {
         "webhook.added,webhook.removed,webhook.flushed"
     );
 }
+
+fn planned(acs: &[&str], deps: &[&str]) -> Value {
+    json!({"title":"unit","risk":"medium","ac_keys":acs,"depends_on":deps,
+        "description":"scope","target_uri":"urn:test"})
+}
+
+fn event_tip(c: &Connection) -> String {
+    scalar(c, "SELECT json_array(count(*),max(id)) FROM events")
+}
+
+fn keyed_audit(key: &str) -> Audit<'_> {
+    Audit {
+        key: Some(key),
+        ..CLI
+    }
+}
+
+#[test]
+fn ac_dlv_008_one_claim() {
+    let (dir, db, c) = fixture();
+    let db = at(db, 1700000000);
+    let spec = "SPEC-001";
+    for (slug, s, req, n) in [
+        ("one", spec, "REQ-001", 1),
+        ("one", "SPEC-002", "REQ-002", 1),
+        ("two", spec, "REQ-001", 4),
+    ] {
+        db.create_spec(CLI, slug, s, "intent").unwrap();
+        db.upsert_requirement(CLI, slug, s, 1, None, "R", "B", None)
+            .unwrap();
+        db.set_criteria(
+            CLI,
+            slug,
+            req,
+            "append",
+            &(0..n)
+                .map(|i| json!({"kind":"DETERMINISTIC","description":format!("test {i}")}))
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+        db.approve_spec(CLI, slug, s, 1, true, None).unwrap();
+    }
+    let root = planned(&["AC-001"], &[]);
+    let foreign = db.plan_tasks(CLI, "two", spec, 1, std::slice::from_ref(&root));
+    assert!(foreign.is_ok(), "valid DRAFT: {foreign:?}");
+    db.plan_tasks(
+        CLI,
+        "two",
+        spec,
+        1,
+        &[root.clone(), root.clone(), root.clone()],
+    )
+    .unwrap();
+    db.draft_spec(CLI, "one", spec, "intent").unwrap();
+    let plan = |rev, items: &[Value]| db.plan_tasks(CLI, "one", spec, rev, items);
+    assert!(matches!(
+        plan(2, &[planned(&["AC-003"], &[])]),
+        Err(StoreError::InvalidTransition)
+    ));
+    assert!(matches!(
+        plan(3, std::slice::from_ref(&root)),
+        Err(StoreError::NotFound)
+    ));
+    let before = state(&c);
+    let dep = |key: &str| planned(&["AC-001"], &[key]);
+    for items in [
+        vec![planned(&[], &[])],
+        vec![planned(&["AC-001", "AC-001"], &[])],
+        vec![planned(&["AC-002"], &[])],
+        vec![planned(&["AC-003"], &[])],
+        vec![planned(&["AC-004"], &[])],
+        vec![root.clone(), planned(&["AC-999"], &[])],
+        vec![dep("TASK-004")],
+        vec![dep("TASK-001")],
+        vec![dep("TASK-002"), dep("TASK-003"), dep("TASK-001")],
+    ] {
+        assert!(
+            matches!(plan(1, &items), Err(StoreError::Validation)),
+            "{items:?}"
+        );
+    }
+    assert_eq!(state(&c), before);
+    let batch = [
+        dep("TASK-002"),
+        root.clone(),
+        dep("TASK-007"),
+        root.clone(),
+        root.clone(),
+        root.clone(),
+        root.clone(),
+    ];
+    let create = || {
+        db.plan_tasks(keyed_audit("plan"), "one", spec, 1, &batch)
+            .unwrap()
+    };
+    let first = create();
+    assert_eq!(
+        first.body["data"],
+        json!({"state":"DRAFT","task_keys":["TASK-001","TASK-002","TASK-003","TASK-004","TASK-005","TASK-006","TASK-007"]})
+    );
+    let tip = event_tip(&c);
+    let replay = create();
+    assert!(replay.replayed);
+    assert_eq!(first.body, replay.body);
+    assert_eq!(event_tip(&c), tip);
+    assert!(dir.path().join("test.db").exists());
+    db.approve_spec(CLI, "one", spec, 2, true, None).unwrap();
+    assert!(matches!(
+        plan(1, std::slice::from_ref(&root)),
+        Err(StoreError::InvalidTransition)
+    ));
+    let ready = |k| db.ready_task(CLI, "one", k);
+    assert!(matches!(
+        ready("TASK-001"),
+        Err(StoreError::InvalidTransition)
+    ));
+    // TASK-014 owns delivery. Seed it and adversarial stale READY rows directly;
+    // valid writes can never ready a task with unmet dependencies or drift.
+    c.execute_batch("UPDATE tasks SET state='DELIVERED' WHERE task_key='TASK-002' AND project_id=(SELECT id FROM projects WHERE slug='one');
+        UPDATE tasks SET state='READY' WHERE task_key='TASK-003' AND project_id=(SELECT id FROM projects WHERE slug='one');
+        UPDATE tasks SET state='READY',spec_drift_flag=1 WHERE task_key='TASK-004' AND project_id=(SELECT id FROM projects WHERE slug='one')").unwrap();
+    for key in ["TASK-001", "TASK-005", "TASK-006"] {
+        assert_eq!(ready(key).unwrap().body["data"]["state"], "READY");
+        assert!(matches!(ready(key), Err(StoreError::InvalidTransition)));
+    }
+    let dispatch = || {
+        db.dispatch_tasks(
+            keyed_audit("dispatch"),
+            "one",
+            &[
+                "TASK-006", "TASK-003", "TASK-007", "TASK-999", "TASK-006", "TASK-004", "TASK-001",
+                "TASK-005", "TASK-003",
+            ],
+        )
+        .unwrap()
+    };
+    let sent = dispatch();
+    assert_eq!(
+        sent.body["data"],
+        json!({"dispatched":["TASK-006","TASK-001","TASK-005"],"blocked":[
+            {"task_key":"TASK-003","reason":"DEPENDENCY_UNMET"},
+            {"task_key":"TASK-007","reason":"INVALID_TRANSITION"},
+            {"task_key":"TASK-999","reason":"NOT_FOUND"},
+            {"task_key":"TASK-004","reason":"SPEC_NOT_APPROVED"}
+        ]})
+    );
+    let tip = event_tip(&c);
+    let replay = dispatch();
+    assert!(replay.replayed);
+    assert_eq!(sent.body, replay.body);
+    assert_eq!(event_tip(&c), tip);
+    let events = |kind: &str| {
+        c.query_row("SELECT group_concat(entity_key,',' ORDER BY id) FROM events WHERE type=? AND project_id=(SELECT id FROM projects WHERE slug='one')",[kind],|r|r.get::<_,String>(0)).unwrap()
+    };
+    assert_eq!(
+        events("task.created"),
+        "TASK-001,TASK-002,TASK-003,TASK-004,TASK-005,TASK-006,TASK-007"
+    );
+    assert_eq!(events("task.ready"), "TASK-001,TASK-005,TASK-006");
+    assert_eq!(events("task.dispatched"), "TASK-006,TASK-001,TASK-005");
+    assert_eq!(
+        scalar(
+            &c,
+            "SELECT group_concat(state,',' ORDER BY id) FROM tasks WHERE project_id=(SELECT id FROM projects WHERE slug='one')"
+        ),
+        "DISPATCHED,DELIVERED,READY,READY,DISPATCHED,DISPATCHED,DRAFT"
+    );
+    c.execute_batch("UPDATE tasks SET state='DISPATCHED' WHERE task_key IN ('TASK-003','TASK-004') AND project_id=(SELECT id FROM projects WHERE slug='one')").unwrap();
+    for key in ["TASK-003", "TASK-004"] {
+        assert!(matches!(
+            db.claim_task(CLI, "one", key, None),
+            Err(StoreError::InvalidTransition)
+        ));
+    }
+    for key in ["TASK-001", "TASK-005", "TASK-006"] {
+        use std::sync::{Arc, Barrier};
+        let barrier = Arc::new(Barrier::new(2));
+        let (tx, rx) = mpsc::channel();
+        let mut handles = Vec::new();
+        for agent in ["bot-a", "bot-b"] {
+            let competitor = at(Store::open(dir.path().join("test.db")).unwrap(), 1700000000);
+            let gate = barrier.clone();
+            let tx = tx.clone();
+            handles.push(thread::spawn(move || {
+                gate.wait();
+                let result = competitor.claim_task(
+                    keyed_audit(&format!("{key}-{agent}")),
+                    "one",
+                    key,
+                    Some(agent),
+                );
+                drop(competitor);
+                tx.send((agent, result)).unwrap();
+            }));
+        }
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut winner = None;
+        for _ in 0..2 {
+            let (agent, result) = rx
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .unwrap();
+            match result {
+                Ok(r) => assert!(winner.replace((agent, r)).is_none()),
+                Err(StoreError::Conflict) => (),
+                other => panic!("{other:?}"),
+            }
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+        let (agent, won) = winner.unwrap();
+        assert_eq!(
+            won.body["data"],
+            json!({"task_key":key,"state":"IN_PROGRESS","pinned_criteria":["AC-001"]})
+        );
+        assert_eq!(c.query_row("SELECT claimed_by FROM tasks WHERE task_key=? AND project_id=(SELECT id FROM projects WHERE slug='one')",[key],|r|r.get::<_,String>(0)).unwrap(),agent);
+        let tip = event_tip(&c);
+        let replay = db
+            .claim_task(
+                keyed_audit(&format!("{key}-{agent}")),
+                "one",
+                key,
+                Some(agent),
+            )
+            .unwrap();
+        assert!(replay.replayed);
+        assert_eq!(won.body, replay.body);
+        assert_eq!(event_tip(&c), tip);
+    }
+    assert_eq!(events("task.claimed"), "TASK-001,TASK-005,TASK-006");
+    db.draft_spec(CLI, "one", spec, "changed").unwrap();
+    db.approve_spec(CLI, "one", spec, 3, true, None).unwrap();
+    let cancel = |yes| db.cancel_task(CLI, "one", "TASK-001", "stop", yes);
+    let tip = event_tip(&c);
+    assert!(matches!(cancel(false), Err(StoreError::ConfirmRequired)));
+    assert_eq!(event_tip(&c), tip);
+    assert_eq!(cancel(true).unwrap().body["data"]["state"], "CANCELED");
+    assert!(matches!(cancel(true), Err(StoreError::InvalidTransition)));
+    assert_eq!(events("task.canceled"), "TASK-001");
+    assert_eq!(events("attention.resolved"), "ATN-001");
+    assert_eq!(
+        scalar(
+            &c,
+            "SELECT status||':'||decision||':'||comment FROM attention_items WHERE atn_key='ATN-001'"
+        ),
+        "RESOLVED:CANCEL:stop"
+    );
+    db.archive_project(CLI, "one", true).unwrap();
+    assert!(matches!(
+        plan(3, &[planned(&["AC-004"], &[])]),
+        Err(StoreError::Archived)
+    ));
+}
