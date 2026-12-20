@@ -175,6 +175,9 @@ impl Store {
         if !req.confirm {
             return Err(Error::ConfirmRequired);
         }
+        if req.comment.is_some_and(|c| c.chars().count() > 2000) {
+            return Err(Error::Validation);
+        }
         if req.override_flag.is_some() && req.decision != AttentionDecision::Approve {
             return Err(Error::Validation);
         }

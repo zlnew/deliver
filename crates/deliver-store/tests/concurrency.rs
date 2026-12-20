@@ -1671,3 +1671,276 @@ fn commit_boundary() {
         Ok(2)
     );
 }
+
+// --- Rework round 1 additions (ADD only; existing test bodies untouched). ---
+
+fn guarded_run(body: fn()) {
+    let (tx, rx) = mpsc::channel();
+    let handle = thread::spawn(move || {
+        tx.send(std::panic::catch_unwind(body)).unwrap();
+    });
+    if let Err(e) = rx
+        .recv_timeout(Duration::from_secs(20))
+        .expect("resolution watchdog")
+    {
+        std::panic::resume_unwind(e);
+    }
+    handle.join().unwrap();
+}
+
+fn planned_risk(risk: &str, acs: &[&str]) -> Value {
+    json!({"title":"unit","risk":risk,"ac_keys":acs,"depends_on":[],
+        "description":"scope","target_uri":"urn:test"})
+}
+
+fn review_task_risk(db: &Store, risk: &str, acs: &[&str]) -> String {
+    let plan = db
+        .plan_tasks(CLI, "one", "SPEC-001", 1, &[planned_risk(risk, acs)])
+        .unwrap();
+    let key = plan.body["data"]["task_keys"][0].as_str().unwrap();
+    db.ready_task(CLI, "one", key).unwrap();
+    db.dispatch_tasks(CLI, "one", &[key]).unwrap();
+    db.claim_task(CLI, "one", key, None).unwrap();
+    key.to_owned()
+}
+
+fn normal_approval_low_risk_required() {
+    let (_dir, db, c) = review_fixture();
+    let key = review_task(&db, &["AC-002"]);
+    submit_build(&db, &key, BUILD);
+    let attested = db
+        .attest(
+            CLI,
+            "one",
+            &key,
+            &json!({"ac_key":"AC-002","status":"PASS","artifact_hash":BUILD}),
+        )
+        .unwrap();
+    assert_eq!(attested.body["data"]["task_state"], "NEEDS_ATTENTION");
+    assert_eq!(
+        scalar(
+            &c,
+            "SELECT reasons_json FROM attention_items WHERE atn_key='ATN-001'"
+        ),
+        json!([{"code":"LOW_RISK_REQUIRED","detail":"Automatic delivery requires low risk"}])
+            .to_string()
+    );
+    let resolved = db
+        .resolve_attention(CLI, "one", ATN, decision(Approve))
+        .unwrap();
+    assert_eq!(resolved.body["data"]["task_state"], "DELIVERED");
+    assert_eq!(resolved.body["data"]["grant_mode"], "HUMAN_APPROVED");
+    assert_eq!(
+        scalar(&c, "SELECT state FROM tasks WHERE task_key='TASK-001'"),
+        "DELIVERED"
+    );
+    assert_eq!(
+        scalar(
+            &c,
+            "SELECT mode FROM delivery_grants WHERE grant_key='GRT-001'"
+        ),
+        "HUMAN_APPROVED"
+    );
+    assert_eq!(db.verify_grants("one", None).unwrap(), Ok(1));
+    // (e) Event order on the winning human delivery, by ascending event id.
+    assert_eq!(
+        scalar(
+            &c,
+            "SELECT group_concat(type,',' ORDER BY id) FROM events WHERE type IN ('attention.resolved','grant.issued','task.delivered')"
+        ),
+        "attention.resolved,grant.issued,task.delivered"
+    );
+}
+
+#[test]
+fn normal_approval_low_risk_required_event_order() {
+    guarded_run(normal_approval_low_risk_required);
+}
+
+fn normal_approval_human_criterion() {
+    let (_dir, db, c) = review_fixture();
+    let key = review_task_risk(&db, "low", &["AC-004"]);
+    submit_build(&db, &key, BUILD);
+    let evaluated = db.evaluate_task(CLI, "one", &key).unwrap();
+    assert_eq!(evaluated.body["data"]["task_state"], "NEEDS_ATTENTION");
+    assert_eq!(
+        scalar(
+            &c,
+            "SELECT reasons_json FROM attention_items WHERE atn_key='ATN-001'"
+        ),
+        json!([{"code":"HUMAN_CRITERION","detail":"A criterion requires human review"}])
+            .to_string()
+    );
+    let resolved = db
+        .resolve_attention(CLI, "one", ATN, decision(Approve))
+        .unwrap();
+    assert_eq!(resolved.body["data"]["task_state"], "DELIVERED");
+    assert_eq!(resolved.body["data"]["grant_mode"], "HUMAN_APPROVED");
+    assert_eq!(
+        scalar(&c, "SELECT state FROM tasks WHERE task_key='TASK-001'"),
+        "DELIVERED"
+    );
+    assert_eq!(
+        scalar(&c, "SELECT attestation_ids FROM delivery_grants"),
+        "[]"
+    );
+    assert_eq!(db.verify_grants("one", None).unwrap(), Ok(1));
+}
+
+#[test]
+fn normal_approval_human_criterion_low_risk() {
+    guarded_run(normal_approval_human_criterion);
+}
+
+fn drift_cancel_allowed() {
+    let (_dir, db, c) = review_fixture();
+    borderline(&db);
+    db.draft_spec(CLI, "one", "SPEC-001", "changed").unwrap();
+    db.approve_spec(CLI, "one", "SPEC-001", 2, true, None)
+        .unwrap();
+    assert_eq!(
+        scalar(
+            &c,
+            "SELECT reasons_json->>'$[0].code' FROM attention_items WHERE atn_key='ATN-001'"
+        ),
+        "SPEC_DRIFT"
+    );
+    let resolved = db
+        .resolve_attention(CLI, "one", ATN, decision(Cancel))
+        .unwrap();
+    assert_eq!(resolved.body["data"]["task_state"], "CANCELED");
+    assert_eq!(
+        scalar(&c, "SELECT state FROM tasks WHERE task_key='TASK-001'"),
+        "CANCELED"
+    );
+    assert_eq!(
+        scalar(
+            &c,
+            "SELECT status||':'||decision FROM attention_items WHERE atn_key='ATN-001'"
+        ),
+        "RESOLVED:CANCEL"
+    );
+    assert_eq!(
+        scalar(
+            &c,
+            "SELECT json_array(count(*)) FROM events WHERE type='attention.resolved'"
+        ),
+        "[1]"
+    );
+    assert_eq!(
+        scalar(&c, "SELECT json_array(count(*)) FROM delivery_grants"),
+        "[0]"
+    );
+    assert_eq!(db.verify_grants("one", None).unwrap(), Ok(0));
+}
+
+#[test]
+fn drift_cancel_allowed_no_grant() {
+    guarded_run(drift_cancel_allowed);
+}
+
+fn comment_length_boundaries() {
+    // Override approval: 2001 chars rejected (nothing written), 2000 accepted.
+    let (_dir, db, c) = review_fixture();
+    borderline(&db);
+    let too_long = "\u{e9}".repeat(2001);
+    assert_eq!(too_long.chars().count(), 2001);
+    // Confirm stays first: absent confirm is ConfirmRequired even when long.
+    assert!(matches!(
+        db.resolve_attention(
+            keyed_audit("no-confirm"),
+            "one",
+            ATN,
+            ResolveRequest {
+                confirm: false,
+                comment: Some(&too_long),
+                ..exception()
+            },
+        ),
+        Err(StoreError::ConfirmRequired)
+    ));
+    let before = event_tip(&c);
+    let override_with = |comment: &str| {
+        db.resolve_attention(
+            keyed_audit("long-comment"),
+            "one",
+            ATN,
+            ResolveRequest {
+                comment: Some(comment),
+                ..exception()
+            },
+        )
+    };
+    assert!(matches!(
+        override_with(&too_long),
+        Err(StoreError::Validation)
+    ));
+    assert_eq!(event_tip(&c), before);
+    assert_eq!(
+        scalar(
+            &c,
+            "SELECT status FROM attention_items WHERE atn_key='ATN-001'"
+        ),
+        "OPEN"
+    );
+    let exact = "\u{e9}".repeat(2000);
+    assert_eq!(exact.chars().count(), 2000);
+    let approved = override_with(&exact).unwrap();
+    assert_eq!(approved.body["data"]["grant_mode"], "HUMAN_OVERRIDE");
+    assert_eq!(
+        scalar(
+            &c,
+            "SELECT json_array(length(comment)) FROM attention_items WHERE atn_key='ATN-001'"
+        ),
+        "[2000]"
+    );
+    assert_eq!(db.verify_grants("one", None).unwrap(), Ok(1));
+    // Non-APPROVE decision: 2001-char REJECT comment rejected, nothing written.
+    let (_dir, db, c) = review_fixture();
+    borderline(&db);
+    let too_long = "\u{e9}".repeat(2001);
+    let before = event_tip(&c);
+    let reject_with = |comment: &str| {
+        db.resolve_attention(
+            keyed_audit("reject-long"),
+            "one",
+            ATN,
+            ResolveRequest {
+                comment: Some(comment),
+                ..decision(Reject)
+            },
+        )
+    };
+    assert!(matches!(
+        reject_with(&too_long),
+        Err(StoreError::Validation)
+    ));
+    assert_eq!(event_tip(&c), before);
+    assert_eq!(
+        scalar(
+            &c,
+            "SELECT status FROM attention_items WHERE atn_key='ATN-001'"
+        ),
+        "OPEN"
+    );
+    let exact = "\u{e9}".repeat(2000);
+    let rejected = reject_with(&exact).unwrap();
+    assert_eq!(rejected.body["data"]["task_state"], "REJECTED");
+    assert_eq!(
+        scalar(
+            &c,
+            "SELECT json_array(length(comment)) FROM attention_items WHERE atn_key='ATN-001'"
+        ),
+        "[2000]"
+    );
+    assert_eq!(
+        scalar(&c, "SELECT json_array(count(*)) FROM delivery_grants"),
+        "[0]"
+    );
+    assert_eq!(db.verify_grants("one", None).unwrap(), Ok(0));
+}
+
+#[test]
+fn resolve_comment_length_boundaries() {
+    guarded_run(comment_length_boundaries);
+}
