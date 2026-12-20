@@ -324,7 +324,7 @@
         { "req": "REQ-DLV-015", "ac": "AC-DLV-015" }
       ],
       "proofs": [
-        { "kind": "DETERMINISTIC", "name": "projections::ac_dlv_015_markdown", "status": "planned" }
+        { "kind": "DETERMINISTIC", "name": "projections::ac_dlv_015_markdown", "status": "available" }
       ]
     },
     {
