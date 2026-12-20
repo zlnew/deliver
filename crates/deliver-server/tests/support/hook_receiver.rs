@@ -25,6 +25,8 @@ pub enum Reply {
     Redirect(u16, String),
     Drip,
     DripBody,
+    Marker(&'static str),
+    Endless(Arc<Notify>),
     Hold(Arc<Notify>),
 }
 pub struct Receiver {
@@ -112,6 +114,31 @@ async fn serve(
         Reply::Hold(gate) => {
             gate.notified().await;
             204
+        }
+        Reply::Marker(marker) => {
+            stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{marker}",marker.len()).as_bytes()).await?;
+            return stream.shutdown().await;
+        }
+        Reply::Endless(closed) => {
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n")
+                .await?;
+            // Never send the terminal chunk. A successful write isn't evidence
+            // of client consumption; observe the peer closing the socket.
+            let mut byte = [0];
+            loop {
+                tokio::select! {
+                    result = stream.read(&mut byte) => {
+                        assert!(!matches!(result, Ok(1)));
+                        break;
+                    }
+                    _ = sleep(Duration::from_millis(20)) => {
+                        if stream.write_all(b"1\r\nx\r\n").await.is_err() || stream.flush().await.is_err() {break}
+                    }
+                }
+            }
+            closed.notify_one();
+            return Ok(());
         }
         Reply::DripBody => {
             stream

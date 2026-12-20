@@ -611,3 +611,67 @@ async fn no_partial_grant_and_archived_project_wakeup() {
     .await
     .unwrap()
 }
+
+#[tokio::test]
+async fn drops_unbounded_response_after_headers() {
+    timeout(LIMIT, async {
+        let closed = Arc::new(tokio::sync::Notify::new());
+        let rx = Receiver::start(vec![
+            Reply::Endless(closed.clone()),
+            Reply::Marker("ignored"),
+        ])
+        .await;
+        let cfg = config(&rx);
+        let client = build_webhook_client(&cfg).unwrap();
+        let f = Fixture::single(&rx);
+        let result = timeout(Duration::from_secs(2), f.attempt(&client, &cfg)).await;
+        assert!(result.is_ok(), "drain waited for the response body");
+        assert_eq!(result.unwrap().sent, 1);
+        assert!(
+            timeout(Duration::from_secs(2), closed.notified())
+                .await
+                .is_ok(),
+            "response socket remained open"
+        );
+        assert_eq!(Fixture::single(&rx).attempt(&client, &cfg).await.sent, 1);
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn stale_completion_is_skipped_not_sent() {
+    timeout(LIMIT, async {
+        let gate = Arc::new(tokio::sync::Notify::new());
+        let mut rx = Receiver::start(vec![Reply::Hold(gate.clone()), Reply::Status(200)]).await;
+        let cfg = config(&rx);
+        let client = build_webhook_client(&cfg).unwrap();
+        let f = Fixture::single(&rx);
+        let mut first = std::pin::pin!(f.attempt(&client, &cfg));
+        let original = tokio::select! {
+            hit=rx.hits.recv()=>hit.unwrap(),
+            _=&mut first=>panic!("first send completed before release"),
+        };
+        assert_eq!(f.rows()[0]["status"], "DELIVERING");
+        f.advance(60);
+        let winner = f.attempt(&client, &cfg).await;
+        assert_eq!((winner.sent, winner.skipped), (1, 0));
+        let replay = rx.hits.try_recv().unwrap();
+        assert_eq!(
+            original.headers["x-deliver-delivery"],
+            replay.headers["x-deliver-delivery"]
+        );
+        let committed = f.rows();
+        assert_eq!(committed.len(), 1);
+        assert_eq!(committed[0]["status"], "SENT");
+        assert_eq!(committed[0]["attempts"], 2);
+        assert_eq!(committed[0]["id"], original.headers["x-deliver-delivery"]);
+        gate.notify_one();
+        let stale = first.await;
+        assert_eq!((stale.skipped, stale.sent, stale.failed), (1, 0, 0));
+        assert_eq!(rx.connections(), 2);
+        assert_eq!(f.rows(), committed);
+    })
+    .await
+    .unwrap()
+}
