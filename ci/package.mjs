@@ -1,4 +1,5 @@
-// Gate 4: package <built executable> <native linkage report> <smoke report>.
+// Gate 4: package <built executable> <native linkage report> <expected UI>.
+// Never execute the candidate or consume behavioral results here.
 // Only the named executable is public; retain the reports privately.
 import {createHash} from 'node:crypto';
 import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
@@ -85,7 +86,7 @@ export function scan(bytes,canaries = []) {
   }
   // /src/{deliver,cargo,rust}/ are portable remaps. Do not strip them:
   // a host prefix inside (or immediately preceding) a remap is still a leak.
-  const host = /\/(?:(?:home|Users)\/[a-z0-9_.-]+|root)(?=$|[^a-z0-9_.-])|[a-z]:\/Users\/|\.worktrees\/|\/__w\/|\/workspace\/|\/www\/personal\/|\/src\/(?:workspace|runner)\//i;
+  const host = /\/(?:(?:home|Users)\/[a-z0-9_.-]+|root)(?=$|[^a-z0-9_.-])|[a-z]:\/(?:Users|a)\/|\.worktrees\/|\/__w\/|\/workspace\/|\/www\/personal\/|\/src\/(?:workspace|runner)\//i;
   for (const text of [bytes.toString('latin1'),bytes.toString('utf16le'),bytes.subarray(1).toString('utf16le')])
     check(!host.test(text.replaceAll('\\','/')),'host path detected');
 }
@@ -126,11 +127,12 @@ export function uiBlobs(expected,ui) {
   return blobs;
 }
 
-export function checkSmoke(proof,ui) {
+export function checkSmoke(proof,ui,binaryDigest) {
   check(typeof proof === 'string','missing smoke proof');
   const lines = proof.trimEnd().split(/\r?\n/);
-  check(lines.length === 5 && lines[3] === 'verified grant and crash recovery' &&
+  check(lines.length === 6 && lines[3] === 'verified grant and crash recovery' &&
     lines[4] === 'embedded '+ui,'incomplete smoke proof');
+  check(lines[5] === 'binary '+binaryDigest,'smoke digest mismatch');
   for (const [i,limit] of [61440,5120,184320].entries()) {
     const match = /^(shell|inline|precache): measured=(\d+) limit=(\d+) margin=(\d+)$/.exec(lines[i]);
     check(match && match[1] === ['shell','inline','precache'][i] && Number(match[3]) === limit &&
@@ -139,23 +141,19 @@ export function checkSmoke(proof,ui) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [exe,listing,smoke,inputs] = process.argv.slice(2);
-  const {TARGET:target,TAG:tag,SHA:sha,GITHUB_RUN_ID:runId} = process.env;
+  const [exe,listing,inputs] = process.argv.slice(2);
+  const {TARGET:target,TAG:tag,GITHUB_RUN_ID:runId} = process.env;
   const {context} = JSON.parse(process.env.FACTS);
-  check(runId === context.runId,'wrong rehearsal run');
+  check(runId === context.runId,'wrong packaging run');
   const name = binaryName(tag,target), bytes = readFileSync(exe);
   scan(bytes,[process.env.GITHUB_WORKSPACE,process.env.RUNNER_TEMP]);
-  const {ui,time,toolchain} = context;
+  const {ui,toolchain} = context;
   const report = target.endsWith('musl') ? '' : readFileSync(listing,'utf8');
   const embedded = uiBlobs(JSON.parse(readFileSync(inputs)),ui);
   const kind = inspect(bytes,target,report,embedded);
-  const proof = readFileSync(smoke,'utf8');
-  checkSmoke(proof,ui);
   const file = {target,name,size:bytes.length,digest:digest(bytes),toolchain,linkage:kind,ui,
-    report,reportSha256:digest(report),proof,
-    evidence:{sha,tag,runId,time,id:digest(proof),status:'pass'}};
+    report,reportSha256:digest(report)};
   mkdirSync('stage');
   writeFileSync('stage/'+name,bytes);
   writeFileSync('stage/'+target+'.json',JSON.stringify(file));
-  writeFileSync('stage/'+target+'.log',proof);
 }

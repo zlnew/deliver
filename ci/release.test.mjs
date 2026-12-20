@@ -37,7 +37,7 @@ function synthetic(tag = beta) {
     const report = target.endsWith('musl') ? '' : target.endsWith('darwin') ?
       'deliver:\n\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0)\n' : 'KERNEL32.dll\n';
     const proof = 'shell: measured=1 limit=61440 margin=61439\ninline: measured=1 limit=5120 margin=5119\n'+
-      'precache: measured=1 limit=184320 margin=184319\nverified grant and crash recovery\nembedded '+context.ui+'\n';
+      'precache: measured=1 limit=184320 margin=184319\nverified grant and crash recovery\nembedded '+context.ui+'\nbinary '+digest(artifacts[i].bytes)+'\n';
     return {
     target, name:artifacts[i].name, size:artifacts[i].bytes.length, digest:digest(artifacts[i].bytes),
     toolchain:'1.100.1', linkage:linkage(target), ui:context.ui,
@@ -215,16 +215,22 @@ test('AC-DLV-015 synthetic seal, approved run validation, relay and draft compar
     put('expected.json',JSON.stringify(expected));
     facts.context.time = Date.now()-1000;
     const run_started_at = new Date(facts.context.time).toISOString();
+    const proofs = {};
     for (const file of manifest.files) {
       file.evidence.time = facts.context.time;
-      put('bundle/'+file.target+'.json',JSON.stringify(file));
-      put('bundle/'+file.target+'.log',file.proof);
+      const {proof,evidence,...metadata} = file;
+      put('bundle/'+file.target+'.json',JSON.stringify(metadata));
+      proofs[file.target] = Buffer.from(proof).toString('base64');
     }
+    env.SMOKE_PROOFS = JSON.stringify(proofs);
     for (const {name,bytes} of artifacts) put('bundle/'+name,bytes);
     const promotion = {...facts};
     const record = {...approval,manifestSha256:digest(JSON.stringify(manifest))};
     Object.assign(facts,{event:'workflow_dispatch',created:false,tagSha:null,ref:'refs/heads/main',dryRun:true});
     Object.assign(approval,{kind:'stage',manifestSha256:null,runId:null,notesSha256:null});
+    env.SMOKE_PROOFS = JSON.stringify({...proofs,[targets[0]]:proofs[targets[1]]});
+    run('seal','blocked',/smoke digest/);
+    env.SMOKE_PROOFS = JSON.stringify(proofs);
     run('seal');
     assert.equal(readFileSync(join(dir,'bundle/manifest.json'),'utf8'),JSON.stringify(manifest));
     Object.assign(facts,promotion);
@@ -241,6 +247,8 @@ test('AC-DLV-015 synthetic seal, approved run validation, relay and draft compar
     invalid.writeUInt32LE(3,120);
     const forgedManifest = structuredClone(manifest);
     forgedManifest.files[0].digest = digest(invalid);
+    forgedManifest.files[0].proof = manifest.files[0].proof.replace(manifest.files[0].digest,digest(invalid));
+    forgedManifest.files[0].evidence.id = digest(forgedManifest.files[0].proof);
     const swap = (m,bytes) => {
       approval.manifestSha256 = digest(JSON.stringify(m));
       env.MANIFEST = JSON.stringify(m);
@@ -250,6 +258,7 @@ test('AC-DLV-015 synthetic seal, approved run validation, relay and draft compar
     const staged = m => {
       put('bundle/manifest.json',JSON.stringify(m));
       put('bundle/'+targets[0]+'.json',JSON.stringify(m.files[0]));
+      put('bundle/'+targets[0]+'.log',m.files[0].proof);
     };
     swap(forgedManifest,invalid);
     staged(forgedManifest);
@@ -288,6 +297,7 @@ function forged(i,change,reason) {
     const f = d.manifest.files[i], artifact = d.artifacts[i];
     change(artifact,f,d);
     f.size = artifact.bytes.length;
+    f.proof = f.proof.replace(f.digest,digest(artifact.bytes));
     f.digest = digest(artifact.bytes);
     f.reportSha256 = digest(f.report);
     f.evidence.id = digest(f.proof);
@@ -331,6 +341,63 @@ test('AC-DLV-015 trusted run time, identity and compiler provenance', () => {
   forged(0,(_,f,d) => d.context.toolchain = 'other',/toolchain/);
 });
 
+test('AC-DLV-015 native report digest independently pinned', () => {
+  reject((d,a) => {
+    d.manifest.files[4].report = 'bcrypt.dll\n';
+    a.manifestSha256 = digest(JSON.stringify(d.manifest));
+  },/linkage report mismatch/);
+});
+test('AC-DLV-015 wrong ELF e_machine', () => {
+  forged(0,a => a.bytes = fixture(targets[1]),/invalid ELF/);
+});
+test('AC-DLV-015 wrong Mach-O cputype', () => {
+  forged(2,a => a.bytes = fixture(targets[3]),/invalid Mach-O/);
+});
+test('AC-DLV-015 wrong PE machine', () => {
+  forged(4,a => a.bytes.writeUInt16LE(0xaa64,132),/invalid PE/);
+});
+test('AC-DLV-027 Windows runner root in either separator and encoding', () => {
+  for (const path of ['D:/a/','D:\\a\\repo','x:/a/work']) {
+    for (const encoding of ['utf8','utf16le']) assert.throws(() => scan(Buffer.from(path,encoding)),/host/);
+  }
+  scan(Buffer.from('D:/assets/portable'));
+});
+test('AC-DLV-015 package CLI freezes bytes and report without running candidate', () => {
+  const dir = mkdtempSync(join(tmpdir(),'deliver-native-'));
+  try {
+    const {data:{manifest,context,artifacts}} = synthetic();
+    const {proof,evidence,...record} = manifest.files[2];
+    writeFileSync(join(dir,'raw'),artifacts[2].bytes);
+    writeFileSync(join(dir,'linkage.txt'),record.report);
+    writeFileSync(join(dir,'expected.json'),JSON.stringify(expected));
+    const result = spawnSync(process.execPath,[resolve('ci/package.mjs'),'raw','linkage.txt','expected.json'],
+      {cwd:dir,encoding:'utf8',env:{TARGET:record.target,TAG:manifest.tag,GITHUB_RUN_ID:context.runId,
+        FACTS:JSON.stringify({context}),GITHUB_WORKSPACE:dir,RUNNER_TEMP:dir}});
+    assert.equal(result.status,0,result.stderr);
+    assert.deepEqual(JSON.parse(readFileSync(join(dir,'stage',record.target+'.json'))),record);
+    assert.deepEqual(readFileSync(join(dir,'stage',record.name)),artifacts[2].bytes);
+  } finally { rmSync(dir,{recursive:true}); }
+});
+test('AC-DLV-015 smoke digest mismatch stops before execution', () => {
+  const dir = mkdtempSync(join(tmpdir(),'deliver-precheck-'));
+  try {
+    const {data} = synthetic();
+    const metadata = data.manifest.files[0];
+    writeFileSync(join(dir,'expected.json'),JSON.stringify(expected));
+    writeFileSync(join(dir,'package.json'),JSON.stringify(metadata));
+    // An invalid executable cannot print a version. Require a pre-exec
+    // digest rejection, not a spawn, version or permission failure.
+    writeFileSync(join(dir,metadata.name),Buffer.alloc(metadata.size));
+    const result = spawnSync(process.execPath,[resolve('ci/smoke.mjs'),metadata.name,beta,
+      'expected.json','--verify-digest','package.json'],{cwd:dir,encoding:'utf8',env:{TARGET:targets[0]}});
+    assert.equal(result.status,1);
+    assert.match(result.stderr,/package digest mismatch/);
+  } finally { rmSync(dir,{recursive:true}); }
+});
+test('AC-DLV-015 promotion rejects a proof for other bytes', () => {
+  forged(0,(_,f,d) => f.proof = d.manifest.files[1].proof,/smoke digest/);
+});
+
 function workflowPolicy(source) {
   assert.match(source,/^on:\n  workflow_dispatch:\n/m);
   assert.match(source,/^  push:\n    tags: \['v\*-beta\.\*', 'v\*'\]$/m);
@@ -350,18 +417,28 @@ function workflowPolicy(source) {
   assert.match(jobs.publish,/node trusted\/ci\/release.mjs plan[\s\S]+node trusted\/ci\/release.mjs assets[\s\S]+--input publish.json/);
   for (const target of targets) {
     assert.ok(jobs.build.includes('target: '+target));
-    assert.ok(jobs.rehearse.includes('target: '+target));
+    assert.ok(jobs.package.includes('target: '+target));
+    assert.ok(jobs.smoke.includes('target: '+target));
   }
   assert.match(jobs.build,/cargo build --release --locked -p deliver-cli --target "\$TARGET"/);
-  assert.match(jobs['release-ready'],/needs: \[preflight, build, rehearse\]/);
-  assert.match(jobs.rehearse,/needs: \[preflight, build\]/);
-  assert.match(jobs.rehearse,/ref: \$\{\{ needs.preflight.outputs.base \}\}\n +fetch-depth: 0\n +path: trusted/);
-  assert.match(jobs.rehearse,/node trusted\/ci\/smoke.mjs "\$exe" "\$TAG" expected.json/);
-  assert.match(jobs.rehearse,/node trusted\/ci\/package.mjs /);
-  for (const job of [jobs.build,jobs.rehearse,jobs.validate,jobs.publish]) {
+  assert.match(jobs['release-ready'],/needs: \[preflight, ui, build, package, smoke\]/);
+  assert.match(jobs.package,/needs: \[preflight, build\]/);
+  assert.match(jobs.smoke,/needs: \[preflight, package\]/);
+  for (const job of [jobs.package,jobs.smoke])
+    assert.match(job,/ref: \$\{\{ needs.preflight.outputs.base \}\}\n +fetch-depth: 0\n +path: trusted/);
+  assert.match(jobs.smoke,/node trusted\/ci\/smoke.mjs "\$exe" "\$TAG" expected.json --verify-digest "native\/\$TARGET.json"/);
+  assert.match(jobs.package,/node trusted\/ci\/package.mjs /);
+  assert.doesNotMatch(jobs.package,/smoke\.mjs|chmod|(?:^|\n)\s*(?:- run: )?(?:["']?\$exe|\.?\/?raw\/deliver|\.?\/?stage\/deliver)/);
+  assert.doesNotMatch(jobs.smoke,/upload-artifact|overwrite:|actions: write|package\.mjs|github\.token|native-\$/);
+  for (const job of [jobs.smoke,jobs['release-ready']])
+    assert.match(job,/PACKAGE_IDS: \$\{\{ toJSON\(needs.package.outputs\) \}\}[\s\S]*artifact-ids:/);
+  assert.match(jobs.smoke,/artifact-ids: \$\{\{ needs.package.outputs\[matrix.target\] \}\}/);
+  assert.match(jobs['release-ready'],/artifact-ids: \$\{\{ join\(needs.package.outputs.\*, ','\) \}\}/);
+  assert.match(jobs['release-ready'],/SMOKE_PROOFS: \$\{\{ toJSON\(needs.smoke.outputs\) \}\}/);
+  for (const job of [jobs.build,jobs.package,jobs.smoke,jobs.validate,jobs.publish]) {
     assert.doesNotMatch(job,/\bnode (?!trusted\/)(?:\S*\/)?ci\/|ui\/dist\/manifest\.json/);
   }
-  for (const job of [jobs.rehearse,jobs['release-ready'],jobs.validate,jobs.publish])
+  for (const job of [jobs.package,jobs.smoke,jobs['release-ready'],jobs.validate,jobs.publish])
     assert.match(job,/node trusted\/ci\/release.mjs inputs/);
   for (const job of [jobs['release-ready'],jobs.validate])
     assert.ok(job.includes('run-id: $'+'{{ needs.preflight.outputs.run }}\n'));
@@ -382,6 +459,10 @@ test('REQ-DLV-015/027 protected workflow and broken copies', () => {
   for (const [before,after] of [
     [/@[a-f0-9]{40}/,'@v4'],['  build:\n','  build:\n    permissions:\n      contents: write\n'],
     ["publish:\n    if: github.event_name == 'push'","publish:\n    if: github.event_name == 'workflow_dispatch'"],
+    ['node trusted/ci/package.mjs','"$exe" --version\n          node trusted/ci/package.mjs'],
+    [' --verify-digest "native/$TARGET.json"',''],
+    ['  smoke:\n','  smoke:\n    permissions:\n      actions: write\n'],
+    ['needs: [preflight, ui, build, package, smoke]','needs: [preflight, ui, build, package]'],
     ['node trusted/ci/package.mjs','node ci/package.mjs'],['node trusted/ci/smoke.mjs','node ci/smoke.mjs'],
     ['node trusted/ci/release.mjs plan','node ci/release.mjs plan'],
     ['test "$(git rev-parse HEAD)"','test "$(cat ui/dist/manifest.json)"'],

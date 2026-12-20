@@ -146,11 +146,17 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # A fresh runner: candidate Cargo/build scripts cannot overwrite the
-  # trusted rehearsal scripts, native tools or expected Git objects.
-  rehearse:
+  # No candidate execution here. Native reports and binaries are fixed
+  # together in immutable artifacts before any smoke runner starts.
+  package:
     if: github.event_name == 'workflow_dispatch' && inputs.dry_run
     needs: [preflight, build]
+    outputs:
+      x86_64-unknown-linux-musl: ${{ steps.record.outputs['x86_64-unknown-linux-musl'] }}
+      aarch64-unknown-linux-musl: ${{ steps.record.outputs['aarch64-unknown-linux-musl'] }}
+      aarch64-apple-darwin: ${{ steps.record.outputs['aarch64-apple-darwin'] }}
+      x86_64-apple-darwin: ${{ steps.record.outputs['x86_64-apple-darwin'] }}
+      x86_64-pc-windows-msvc: ${{ steps.record.outputs['x86_64-pc-windows-msvc'] }}
     strategy:
       fail-fast: false
       matrix:
@@ -197,17 +203,78 @@ jobs:
           exe="raw/deliver"
           if [[ "$TARGET" == *msvc ]]; then exe="$exe.exe"; fi
           if [[ "$TARGET" == *darwin ]]; then otool -L "$exe" > linkage.txt; fi
-          node trusted/ci/smoke.mjs "$exe" "$TAG" expected.json | tee smoke.log
-          node trusted/ci/package.mjs "$exe" linkage.txt smoke.log expected.json
+          node trusted/ci/package.mjs "$exe" linkage.txt expected.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        id: native
         with:
           name: native-${{ matrix.target }}
           path: stage/
           if-no-files-found: error
           retention-days: 7
+      - id: record
+        shell: bash
+        env:
+          ARTIFACT_ID: ${{ steps.native.outputs.artifact-id }}
+        run: |
+          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+          echo "$TARGET=$ARTIFACT_ID" >> "$GITHUB_OUTPUT"
+
+  # Treat this runner as untrusted after execution. A malicious candidate
+  # can forge its own behavioral result, not the package job's immutable
+  # bytes or the fresh seal/validation runners' scripts and byte checks.
+  smoke:
+    if: github.event_name == 'workflow_dispatch' && inputs.dry_run
+    needs: [preflight, package]
+    outputs:
+      x86_64-unknown-linux-musl: ${{ matrix.target == 'x86_64-unknown-linux-musl' && steps.behavior.outputs['x86_64-unknown-linux-musl'] || '' }}
+      aarch64-unknown-linux-musl: ${{ matrix.target == 'aarch64-unknown-linux-musl' && steps.behavior.outputs['aarch64-unknown-linux-musl'] || '' }}
+      aarch64-apple-darwin: ${{ matrix.target == 'aarch64-apple-darwin' && steps.behavior.outputs['aarch64-apple-darwin'] || '' }}
+      x86_64-apple-darwin: ${{ matrix.target == 'x86_64-apple-darwin' && steps.behavior.outputs['x86_64-apple-darwin'] || '' }}
+      x86_64-pc-windows-msvc: ${{ matrix.target == 'x86_64-pc-windows-msvc' && steps.behavior.outputs['x86_64-pc-windows-msvc'] || '' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-24.04
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-24.04-arm
+          - target: aarch64-apple-darwin
+            os: macos-14
+          - target: x86_64-apple-darwin
+            os: macos-15-intel
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+    runs-on: ${{ matrix.os }}
+    env:
+      TARGET: ${{ matrix.target }}
+      FACTS: ${{ needs.preflight.outputs.facts }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          ref: ${{ needs.preflight.outputs.base }}
+          fetch-depth: 0
+          path: trusted
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24.21.0
+      - run: node trusted/ci/release.mjs inputs
+        env:
+          PACKAGE_IDS: ${{ toJSON(needs.package.outputs) }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.package.outputs[matrix.target] }}
+          merge-multiple: true
+          path: native
+      - id: behavior
+        shell: bash
+        run: |
+          exe="native/deliver-$TAG-$TARGET"
+          node trusted/ci/smoke.mjs "$exe" "$TAG" expected.json --verify-digest "native/$TARGET.json"
 
   release-ready:
-    needs: [preflight, build, rehearse]
+    needs: [preflight, ui, build, package, smoke]
     if: github.event_name == 'workflow_dispatch' && inputs.dry_run
     runs-on: ubuntu-24.04
     permissions:
@@ -225,16 +292,18 @@ jobs:
           node-version: 24.21.0
       - env:
           FACTS: ${{ needs.preflight.outputs.facts }}
+          PACKAGE_IDS: ${{ toJSON(needs.package.outputs) }}
         run: node trusted/ci/release.mjs inputs
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           run-id: ${{ needs.preflight.outputs.run }}
           github-token: ${{ github.token }}
-          pattern: native-*
+          artifact-ids: ${{ join(needs.package.outputs.*, ',') }}
           merge-multiple: true
           path: bundle
       - id: seal
         env:
+          SMOKE_PROOFS: ${{ toJSON(needs.smoke.outputs) }}
           RELEASE_APPROVAL: ${{ vars.RELEASE_APPROVAL }}
           FACTS: ${{ needs.preflight.outputs.facts }}
         run: node trusted/ci/release.mjs seal

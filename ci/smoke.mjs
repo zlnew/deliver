@@ -2,15 +2,15 @@
 import {execFileSync,spawn} from 'node:child_process';
 import {randomBytes} from 'node:crypto';
 import {once} from 'node:events';
-import {mkdtempSync,readFileSync,rmSync,copyFileSync,chmodSync,writeFileSync} from 'node:fs';
+import {appendFileSync,mkdtempSync,readFileSync,rmSync,copyFileSync,chmodSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createInterface} from 'node:readline';
-import {check,digest} from './package.mjs';
+import {binaryName,check,digest} from './package.mjs';
 
 async function smoke(dir) {
-  const [, ,path,expected,inputs] = process.argv;
+  const [, ,path,expected,inputs,flag,metadata] = process.argv;
   check(path && expected,'expected executable and version');
   const manifest = inputs ? Buffer.from(JSON.parse(readFileSync(inputs))[0],'base64') :
     readFileSync(new URL('../ui/dist/manifest.json',import.meta.url));
@@ -19,7 +19,15 @@ async function smoke(dir) {
   const exe = join(dir,process.platform === 'win32' ? 'deliver.exe' : 'deliver');
   copyFileSync(resolve(path),exe);
   chmodSync(exe,0o700);
-  const original = digest(readFileSync(exe));
+  const bytes = readFileSync(exe);
+  const original = digest(bytes);
+  const target = process.env.TARGET;
+  if (inputs) {
+    check(flag === '--verify-digest' && metadata,'package manifest required');
+    const record = JSON.parse(readFileSync(metadata));
+    check(record.name === binaryName(expected,target) && record.target === target &&
+      record.size === bytes.length && record.digest === original,'package digest mismatch');
+  }
   const env = {HOME:dir,TMPDIR:dir,TEMP:dir,TMP:dir, SystemRoot:process.env.SystemRoot};
   const options = {cwd:dir,env,encoding:'utf8',timeout:60000,killSignal:'SIGKILL',stdio:['ignore','pipe','pipe']};
   const args = ['--db',join(dir,'fresh.db')];
@@ -51,7 +59,7 @@ async function smoke(dir) {
   const child = spawn(exe,[...args,'serve','--bind','127.0.0.1:0','--no-webhooks'],
     {...options,env:{...env,DELIVER_TOKEN:token}});
   const closed = once(child,'close');
-  let committed;
+  let committed, budgets;
   try {
     let base;
     for await (const line of createInterface({input:child.stderr})) {
@@ -73,7 +81,8 @@ async function smoke(dir) {
       check((await request(route,{headers:{'if-none-match':etag}})).status === 304,'ETag revalidation');
     }
     const budget = fileURLToPath(new URL('../ui/scripts/check-budgets.mjs',import.meta.url));
-    process.stdout.write(execFileSync(process.execPath,[budget],{...options,env:{...env,BASE_URL:base,CHECK_BUDGETS_MANIFEST:manifestPath}}));
+    budgets = execFileSync(process.execPath,[budget],{...options,
+      env:{...env,BASE_URL:base,CHECK_BUDGETS_MANIFEST:manifestPath}});
 
     // Interrupt the actual database writer during a burst, after its first
     // acknowledged commit. No assumption about which other writes landed.
@@ -96,8 +105,12 @@ async function smoke(dir) {
   check(cli('doctor').grant_chain_ok && cli('project','show',committed).slug === committed,'reopen failed');
   verify();
   check(digest(readFileSync(resolve(path))) === original,'staged binary changed');
-  console.log('verified grant and crash recovery');
-  console.log('embedded '+digest(manifest));
+  const proof = budgets.trimEnd()+'\nverified grant and crash recovery\nembedded '+digest(manifest)+
+    '\nbinary '+original+'\n';
+  process.stdout.write(proof);
+  // The only handoff from the execution runner is this untrusted data.
+  if (inputs && process.env.GITHUB_OUTPUT)
+    appendFileSync(process.env.GITHUB_OUTPUT,target+'='+Buffer.from(proof).toString('base64')+'\n');
 }
 
 const dir = mkdtempSync(join(tmpdir(),'deliver-smoke-'));

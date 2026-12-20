@@ -75,7 +75,7 @@ function verifyBundle(d,runId) {
       digest(artifact.bytes) === file.digest,'artifact digest mismatch');
     check(digest(file.report) === file.reportSha256,'linkage report mismatch');
     check(inspect(artifact.bytes,target,file.report,embedded) === file.linkage,'linkage mismatch');
-    checkSmoke(file.proof,context.ui);
+    checkSmoke(file.proof,context.ui,file.digest);
   }
   check(d.sums === sums(m.files),'checksum mismatch');
 }
@@ -123,6 +123,13 @@ function dist(sha,path) {
 // No script or symlink from the candidate checkout is evaluated. Git blobs
 // stay binary and never become command names, filesystem paths or shell text.
 function inputs() {
+  // Empty selectors can mean "download everything". Fail before download.
+  if (process.env.PACKAGE_IDS !== undefined) {
+    const ids = JSON.parse(process.env.PACKAGE_IDS);
+    fields(ids,targets.join(' '));
+    check(Object.values(ids).every(id) && new Set(Object.values(ids)).size === targets.length,
+      'missing or duplicate package artifact ID');
+  }
   const {sha,context} = JSON.parse(process.env.FACTS);
   const index = dist(sha,'manifest.json');
   const expected = [index,...JSON.parse(index).files.map(f => dist(sha,f.path))].map(b => b.toString('base64'));
@@ -167,12 +174,25 @@ function bundle(d,a,stage) {
   const dir = 'bundle/';
   const runId = stage ? process.env.GITHUB_RUN_ID : a.runId;
   const names = targets.map(t => binaryName(d.tag,t));
-  const expected = [...names,...targets.flatMap(t => [t+'.json',t+'.log'])];
-  if (!stage) expected.push('manifest.json','SHA256SUMS.txt');
+  const expected = [...names,...targets.map(t => t+'.json')];
+  if (!stage) expected.push('manifest.json','SHA256SUMS.txt',...targets.map(t => t+'.log'));
+  // Only the package job supplies files. Never merge a directory from
+  // the execution runner into this download or into the trusted checkout.
+  const proofs = stage && JSON.parse(process.env.SMOKE_PROOFS);
+  if (stage) fields(proofs,targets.join(' '));
   check(exact(readdirSync(dir),expected),'unexpected target files');
   const files = targets.map(t => {
     const file = json(dir+t+'.json');
-    check(file.target === t && digest(readFileSync(dir+t+'.log')) === file.evidence.id,'report mismatch');
+    check(file.target === t,'target mismatch');
+    if (stage) {
+      fields(file,'target name size digest toolchain linkage ui report reportSha256');
+      check(typeof proofs[t] === 'string' && proofs[t].length <= 2048,'invalid smoke output');
+      const proof = Buffer.from(proofs[t],'base64').toString('utf8');
+      check(Buffer.from(proof).toString('base64') === proofs[t],'invalid smoke encoding');
+      checkSmoke(proof,d.context.ui,file.digest);
+      return {...file,proof,evidence:{sha:d.sha,tag:d.tag,runId,time:d.context.time,id:digest(proof),status:'pass'}};
+    }
+    check(digest(readFileSync(dir+t+'.log')) === file.evidence.id,'report mismatch');
     return file;
   });
   const manifest = {sha:d.sha,tag:d.tag,runId,gateRun:d.gateRun,files,notes:plan(d.tag).draft.body};
@@ -181,6 +201,10 @@ function bundle(d,a,stage) {
   if (stage) {
     validate(d,a);
     verifyBundle({...d,manifest,artifacts,expected:json('expected.json'),sums:sums(files)},runId);
+    for (const file of files) {
+      writeFileSync(dir+file.target+'.json',JSON.stringify(file));
+      writeFileSync(dir+file.target+'.log',file.proof);
+    }
     writeFileSync(dir+'manifest.json',encoded);
     writeFileSync(dir+'SHA256SUMS.txt',sums(files));
     output('manifest',digest(encoded));

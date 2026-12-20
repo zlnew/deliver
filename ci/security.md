@@ -252,10 +252,17 @@ the operator, and configure the `release` environment for protected tags
 with required independent reviewers. On tag push the workflow YAML comes
 from the tagged commit; trusted main scripts cannot enforce those settings.
 
-Only binaries cross from compilation to fresh native rehearsal runners.
-Trusted smoke checks the served routes against the approved Git manifest
-and runs the trusted budget checker. Seal, validation and the protected
-writer independently check exact Git manifest and asset bytes in every
+Fresh native package runners inspect but **never execute** the binaries.
+They freeze bytes, digests and native reports in immutable artifacts.
+Separate smoke runners check the downloaded copy against that package's
+digest before executing it, then check served routes and budgets. A malicious
+binary can tamper with its smoke runner and forge its own behavioral result.
+That result is data, not integrity proof. It cannot change the packaging
+runner's outputs, the trusted scripts on other runners or their byte-derived
+linkage, scan, UI or provenance verdicts. Seal takes only digest-bound smoke
+text and downloads the original package IDs, never files from smoke.
+Seal, validation and the protected writer independently check exact Git
+manifest and asset bytes in every
 binary, host paths/canaries, ELF linkage and native headers. For macOS and
 Windows they reparse digest-bound native tool reports, not the import tables
 themselves. Byte presence alone does not prove serving behavior. Run ID and
