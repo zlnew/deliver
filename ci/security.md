@@ -243,6 +243,53 @@ absent" explicitly so the parity is contractual, not incidental.
   privileged trigger. The mutable-tag pinning is the one hardening item,
   tracked by TASK-037. No workflow file was edited by this audit.
 
+## Release workflow (TASK-038, staged only)
+
+No settings or approvals are implied. Before enabling, owners must protect
+main (including required CI), require CODEOWNERS review of
+`.github/workflows/**` and `ci/**`, restrict immutable release tags to
+the operator, and configure the `release` environment for protected tags
+with required independent reviewers. On tag push the workflow YAML comes
+from the tagged commit; trusted main scripts cannot enforce those settings.
+
+Fresh native package runners inspect but **never execute** the binaries.
+They freeze bytes, digests and native reports in immutable artifacts.
+Separate smoke runners check the downloaded copy against that package's
+digest before executing it, then check served routes and budgets. A malicious
+binary can tamper with its smoke runner and forge its own behavioral result.
+That result is data, not integrity proof. It cannot change the packaging
+runner's outputs, the trusted scripts on other runners or their byte-derived
+linkage, scan, UI or provenance verdicts. Smoke fetches its unique package
+by name. Seal lists the run's artifacts via the read-only Actions API, not
+matrix outputs. It requires one unexpired package and one smoke artifact
+per target, downloads by listed ID into separate directories and accepts only
+a bounded smoke log bound to the binary digest. On tag push preflight pins
+the approved run's sealed artifact ID and archive digest; validation checks
+a fresh listing against that pin. Local tests use synthetic inventories,
+not a live Actions rehearsal.
+
+Seal, validation and the protected writer independently check exact Git
+manifest and asset bytes in every binary, host paths/canaries, ELF linkage
+and native headers. For macOS and
+Windows they reparse digest-bound native tool reports, not the import tables
+themselves. Byte presence alone does not prove serving behavior. Run ID and
+start time come from Actions, and the pinned compiler version is checked
+with `rustc -V`; neither the timestamp nor compiler is inferred from bytes.
+
+Owner-controlled repository variables: pin Noble `MUSL_VERSION` and supply
+`RELEASE_APPROVAL` JSON separately from candidate files. Fields: `kind`
+(stage or promote), reviewed `sha`, `tag`, all five `targets`, successful
+main CI `gateRun` (decimal string), and `runId`, `manifestSha256`,
+`notesSha256` (null for stage; for promotion the approved dispatch ID
+as a string and lowercase SHA-256 of exact manifest bytes and reviewed
+full generated draft body including warning, respectively). Never put
+secrets in variables. Independently review private artifacts and logs
+before changing visibility. Missing evidence or reports older than seven
+days block. Only read-only jobs access other runs; the protected writer
+rehashes an immutable handoff of just the approved assets before writing
+and before publishing. A mismatch leaves any draft for human recovery;
+never replace an existing version.
+
 ## Still needs a human
 
 Nothing in this document is, or claims to be, human approval. The card's
