@@ -470,7 +470,7 @@
         { "req": "REQ-DLV-018", "ac": "AC-DLV-018" }
       ],
       "proofs": [
-        { "kind": "DETERMINISTIC", "name": "contract::ac_dlv_015_modes", "status": "planned" }
+        { "kind": "DETERMINISTIC", "name": "contract::ac_dlv_015_modes", "status": "available" }
       ]
     },
     {

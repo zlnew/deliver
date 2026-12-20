@@ -1,1 +1,330 @@
-fn main() {}
+//! `deliver` binary: thin shell over fallible clap parsing, runtime
+//! selection, and the init/serve/doctor commands. Never panics; every
+//! failure is mapped to the 01-contract envelope + exit code.
+mod args;
+mod backend;
+
+use args::{CliError, CommandKind, Globals};
+use backend::Backend;
+use deliver_server::auth::ServerConfig;
+use deliver_server::client::{Args as ClientArgs, Operation};
+use deliver_server::routes::AppState;
+use deliver_server::webhooks::{WebhookConfig, WebhookMode, WebhookWorker};
+use deliver_server::{SseConfig, UiMode, serve_router};
+use serde_json::{Value, json};
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+/// The single stdout emission point for intended payloads.
+fn emit_stdout(text: &str) {
+    use std::io::Write as _;
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(text.trim_end().as_bytes());
+    let _ = out.write_all(b"\n");
+    let _ = out.flush();
+}
+
+/// The single stderr emission point (diagnostics and human errors).
+fn emit_stderr(text: &str) {
+    eprintln!("{}", text.trim_end());
+}
+
+fn success_envelope(g: &Globals, data: Value) -> String {
+    let project = match &g.project {
+        Some(p) => json!(p),
+        None => Value::Null,
+    };
+    match serde_json::to_string(&json!({
+        "ok": true,
+        "data": data,
+        "meta": {"project": project, "next_cursor": null},
+    })) {
+        Ok(s) => s,
+        Err(_) => "{\"ok\":false,\"error\":{\"code\":\"INTERNAL_ERROR\",\"message\":\"internal error\",\"details\":{}}}".to_string(),
+    }
+}
+
+fn error_envelope(err: &CliError) -> String {
+    match serde_json::to_string(&json!({
+        "ok": false,
+        "error": {"code": err.code, "message": err.message, "details": {}},
+    })) {
+        Ok(s) => s,
+        Err(_) => "{\"ok\":false,\"error\":{\"code\":\"INTERNAL_ERROR\",\"message\":\"internal error\",\"details\":{}}}".to_string(),
+    }
+}
+
+fn emit_error(json_mode: bool, err: &CliError) -> u8 {
+    if json_mode {
+        emit_stdout(&error_envelope(err));
+    } else {
+        emit_stderr(&format!("error[{}]: {}", err.code, err.message));
+    }
+    err.exit
+}
+
+fn emit_success(g: &Globals, data: Value, human: Option<String>) -> u8 {
+    if g.json {
+        emit_stdout(&success_envelope(g, data));
+    } else if !g.quiet
+        && let Some(h) = human
+    {
+        emit_stdout(&h);
+    }
+    0
+}
+
+fn cmd_init(g: &Globals) -> Result<u8, CliError> {
+    let path = g.db_path.clone();
+    backend::ensure_parent_dir(&path)?;
+    let store = backend::open_store(&path)?;
+    let schema_version = match store.doctor() {
+        Ok(v) => match v.get("schema_version") {
+            Some(s) => s.clone(),
+            None => Value::Null,
+        },
+        Err(e) => return Err(CliError::from_store(&e)),
+    };
+    drop(store);
+    let data = json!({
+        "db": path.display().to_string(),
+        "initialized": true,
+        "schema_version": schema_version,
+        "actor": g.actor,
+    });
+    let human = format!("Initialized {}", path.display());
+    Ok(emit_success(g, data, Some(human)))
+}
+
+fn doctor_human(data: &Value) -> String {
+    let scalar = |key: &str| -> String {
+        match data.get(key) {
+            Some(Value::String(s)) => s.clone(),
+            Some(Value::Bool(b)) => b.to_string(),
+            Some(Value::Number(n)) => n.to_string(),
+            Some(Value::Array(items)) => items
+                .iter()
+                .filter_map(|i| i.as_str().map(str::to_string))
+                .collect::<Vec<_>>()
+                .join(", "),
+            _ => "unknown".to_string(),
+        }
+    };
+    let mut lines = vec![
+        format!("schema_version: {}", scalar("schema_version")),
+        format!("quick_check: {}", scalar("quick_check")),
+    ];
+    if let Some(wal) = data.get("wal") {
+        for key in [
+            "journal_mode",
+            "page_count",
+            "freelist_count",
+            "page_size",
+            "wal_autocheckpoint",
+            "wal_bytes",
+        ] {
+            let v = match wal.get(key) {
+                Some(Value::String(s)) => s.clone(),
+                Some(Value::Number(n)) => n.to_string(),
+                Some(Value::Bool(b)) => b.to_string(),
+                _ => "unknown".to_string(),
+            };
+            lines.push(format!("{key}: {v}"));
+        }
+    }
+    lines.push(format!("grant_chain_ok: {}", scalar("grant_chain_ok")));
+    if let Some(key) = data.get("first_broken_grant_key").and_then(Value::as_str) {
+        lines.push(format!("first_broken_grant_key: {key}"));
+    }
+    if let Some(proj) = data.get("first_broken_project").and_then(Value::as_str) {
+        lines.push(format!("first_broken_project: {proj}"));
+    }
+    if let Some(outbox) = data.get("outbox") {
+        for key in ["PENDING", "DELIVERING", "SENT", "DEAD"] {
+            let v = match outbox.get(key) {
+                Some(Value::Number(n)) => n.to_string(),
+                _ => "0".to_string(),
+            };
+            lines.push(format!("outbox {key}: {v}"));
+        }
+    }
+    lines.join("\n")
+}
+
+async fn cmd_doctor(g: &Globals) -> Result<u8, CliError> {
+    let data = match backend::select_backend(g)? {
+        Backend::Proxy(client) => {
+            let reply = client
+                .call(Operation::Doctor, ClientArgs::default())
+                .await
+                .map_err(|e| CliError::from_client(&e))?;
+            match reply {
+                deliver_server::client::Reply::Json { data, .. } => data,
+                deliver_server::client::Reply::Markdown(_) => {
+                    return Err(CliError::internal("invalid daemon response"));
+                }
+            }
+        }
+        Backend::Direct(path) => {
+            // No directory creation on doctor; Store::open applies any
+            // pending migrations idempotently.
+            let store = backend::open_store(&path)?;
+            match store.doctor() {
+                Ok(v) => v,
+                Err(e) => return Err(CliError::from_store(&e)),
+            }
+        }
+    };
+    let human = doctor_human(&data);
+    Ok(emit_success(g, data, Some(human)))
+}
+
+#[cfg(unix)]
+async fn wait_for_shutdown_signal() {
+    use tokio::signal::unix::{SignalKind, signal};
+    match (
+        signal(SignalKind::interrupt()),
+        signal(SignalKind::terminate()),
+    ) {
+        (Ok(mut intr), Ok(mut term)) => {
+            tokio::select! {
+                _ = intr.recv() => {}
+                _ = term.recv() => {}
+            }
+        }
+        _ => {
+            let _ = tokio::signal::ctrl_c().await;
+        }
+    }
+}
+
+#[cfg(not(unix))]
+async fn wait_for_shutdown_signal() {
+    let _ = tokio::signal::ctrl_c().await;
+}
+
+async fn cmd_serve(
+    g: &Globals,
+    bind: Option<String>,
+    no_ui: bool,
+    no_webhooks: bool,
+) -> Result<u8, CliError> {
+    let bind_text: &str = match bind.as_deref() {
+        Some(b) => b,
+        None => "127.0.0.1:7420",
+    };
+    let requested: SocketAddr = match bind_text.parse() {
+        Ok(a) => a,
+        Err(_) => return Err(CliError::validation("invalid bind address")),
+    };
+    // Refuse non-loopback binds without a token (and empty tokens)
+    // before touching the database or the port.
+    if ServerConfig::new(requested, g.token.clone()).is_err() {
+        return Err(CliError::validation(
+            "a non-empty token is required for non-loopback bind",
+        ));
+    }
+    backend::ensure_parent_dir(&g.db_path)?;
+    let store = Arc::new(backend::open_store(&g.db_path)?);
+
+    let listener = match tokio::net::TcpListener::bind(requested).await {
+        Ok(l) => l,
+        Err(_) => return Err(CliError::internal("failed to start server")),
+    };
+    let actual = match listener.local_addr() {
+        Ok(a) => a,
+        Err(_) => return Err(CliError::internal("failed to start server")),
+    };
+    let config = match ServerConfig::new(actual, g.token.clone()) {
+        Ok(c) => c,
+        Err(_) => {
+            return Err(CliError::validation(
+                "a non-empty token is required for non-loopback bind",
+            ));
+        }
+    };
+
+    let mode = if no_webhooks {
+        WebhookMode::Disabled
+    } else {
+        WebhookMode::Enabled
+    };
+    let worker = match WebhookWorker::spawn(store.clone(), WebhookConfig::default(), mode) {
+        Ok(w) => w,
+        Err(_) => return Err(CliError::internal("failed to start server")),
+    };
+    let mut state = AppState::new(store);
+    if let Some(handle) = &worker {
+        state = state.with_webhook_signal(handle.notifier());
+    }
+    let ui = if no_ui {
+        UiMode::Disabled
+    } else {
+        UiMode::Enabled
+    };
+    let router = serve_router(config, state, SseConfig::default(), ui);
+    emit_stderr(&format!("listening on http://{actual}"));
+    let result = axum::serve(listener, router)
+        .with_graceful_shutdown(wait_for_shutdown_signal())
+        .await;
+    if let Some(handle) = worker {
+        let _ = handle.shutdown().await;
+    }
+    match result {
+        Ok(()) => Ok(0),
+        Err(_) => Err(CliError::internal("server error")),
+    }
+}
+
+async fn run() -> u8 {
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .with_ansi(false)
+        .with_max_level(tracing_subscriber::filter::LevelFilter::WARN)
+        .init();
+    let argv: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    let matches = match args::build_cli().try_get_matches_from(argv.clone()) {
+        Ok(m) => m,
+        Err(e) => {
+            if args::is_help_or_version(&e) {
+                emit_stdout(&e.render().to_string());
+                return 0;
+            }
+            let err = CliError::validation("invalid arguments");
+            if args::json_requested(&argv) {
+                return emit_error(true, &err);
+            }
+            emit_stderr(&e.render().to_string());
+            return 2;
+        }
+    };
+    let json_fallback = args::json_requested(&argv);
+    let (globals, command) = match args::resolve(&matches) {
+        Ok(pair) => pair,
+        Err(e) => {
+            let json_mode = json_fallback || e.code == "VALIDATION_ERROR" && json_fallback;
+            return emit_error(json_mode, &e);
+        }
+    };
+    let result: Result<u8, CliError> = match &command {
+        CommandKind::Init => cmd_init(&globals),
+        CommandKind::Doctor => cmd_doctor(&globals).await,
+        CommandKind::Serve {
+            bind,
+            no_ui,
+            no_webhooks,
+        } => cmd_serve(&globals, bind.clone(), *no_ui, *no_webhooks).await,
+    };
+    match result {
+        Ok(code) => code,
+        Err(e) => emit_error(globals.json, &e),
+    }
+}
+
+#[tokio::main(flavor = "multi_thread")]
+async fn main() -> std::process::ExitCode {
+    match run().await {
+        0 => std::process::ExitCode::SUCCESS,
+        code => std::process::ExitCode::from(code),
+    }
+}
