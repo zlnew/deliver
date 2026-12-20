@@ -1,0 +1,234 @@
+//! Shared HTTP envelopes and boundary. Release builds abort on panic by
+//! design; this boundary maps returned errors only and does not catch panics.
+use crate::auth::{self, ServerConfig};
+use axum::{
+    Json, Router,
+    body::to_bytes,
+    extract::{DefaultBodyLimit, FromRequest, MatchedPath, Request},
+    http::{HeaderName, StatusCode, header},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::get,
+};
+use deliver_core::canonical::parse_strict;
+use deliver_store::StoreError;
+use serde::{Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+use std::time::Instant;
+use tower_http::sensitive_headers::SetSensitiveRequestHeadersLayer;
+use tracing_subscriber::prelude::*;
+
+const LIMIT: usize = 1024 * 1024;
+const TARGET: &str = "deliver_server::request";
+
+pub fn success(data: Value, project: Option<&str>, next_cursor: Option<&str>) -> Json<Value> {
+    Json(json!({"ok":true,"data":data,"meta":{"project":project,"next_cursor":next_cursor}}))
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ApiCode {
+    ValidationError,
+    Unauthorized,
+    ConfirmRequired,
+    NotFound,
+    Conflict,
+    InvalidTransition,
+    ArtifactHashMismatch,
+    IdempotencyConflict,
+    SpecNotApproved,
+    DependencyUnmet,
+    InternalError,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ApiError {
+    code: ApiCode,
+    status: StatusCode,
+    message: &'static str,
+}
+
+impl ApiError {
+    pub(crate) fn forbidden() -> Self {
+        Self {
+            status: StatusCode::FORBIDDEN,
+            ..ApiCode::Unauthorized.into()
+        }
+    }
+}
+
+impl From<ApiCode> for ApiError {
+    fn from(code: ApiCode) -> Self {
+        use ApiCode::*;
+        let (status, message) = match code {
+            ValidationError => (StatusCode::BAD_REQUEST, "Invalid request"),
+            Unauthorized => (StatusCode::UNAUTHORIZED, "Unauthorized"),
+            ConfirmRequired => (StatusCode::FORBIDDEN, "Confirmation required"),
+            NotFound => (StatusCode::NOT_FOUND, "Not found"),
+            Conflict => (StatusCode::CONFLICT, "Conflict"),
+            InvalidTransition => (StatusCode::CONFLICT, "Invalid transition"),
+            ArtifactHashMismatch => (StatusCode::CONFLICT, "Artifact hash mismatch"),
+            IdempotencyConflict => (StatusCode::CONFLICT, "Idempotency conflict"),
+            SpecNotApproved => (StatusCode::UNPROCESSABLE_ENTITY, "Spec not approved"),
+            DependencyUnmet => (StatusCode::UNPROCESSABLE_ENTITY, "Dependency unmet"),
+            InternalError => (StatusCode::INTERNAL_SERVER_ERROR, "Internal server error"),
+        };
+        Self {
+            code,
+            status,
+            message,
+        }
+    }
+}
+
+/// Archived projects conflict with writes (409). Busy and infrastructure
+/// failures return a generic 500, never the underlying diagnostic.
+impl From<StoreError> for ApiError {
+    fn from(error: StoreError) -> Self {
+        use StoreError::*;
+        match error {
+            Validation => ApiCode::ValidationError,
+            ConfirmRequired => ApiCode::ConfirmRequired,
+            NotFound => ApiCode::NotFound,
+            Conflict | Archived => ApiCode::Conflict,
+            InvalidTransition => ApiCode::InvalidTransition,
+            ArtifactHashMismatch => ApiCode::ArtifactHashMismatch,
+            IdempotencyConflict => ApiCode::IdempotencyConflict,
+            Busy
+            | LockPoisoned
+            | Sqlite(_)
+            | InvalidData
+            | ReaderRequiresPath
+            | ChecksumMismatch { .. }
+            | NewerVersion { .. }
+            | UnsupportedSqlite(_) => ApiCode::InternalError,
+        }
+        .into()
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (
+            self.status,
+            Json(json!({"ok":false,"error":{"code":self.code,"message":self.message}})),
+        )
+            .into_response()
+    }
+}
+
+/// Request DTOs (including nested structs) must use serde deny_unknown_fields.
+pub struct StrictJson<T>(pub T);
+
+fn json_type(value: &str) -> bool {
+    let mut parts = value.split(';').map(str::trim);
+    if !parts
+        .next()
+        .is_some_and(|v| v.eq_ignore_ascii_case("application/json"))
+    {
+        return false;
+    }
+    match parts.next() {
+        None => true,
+        Some(param) => {
+            parts.next().is_none()
+                && param.split_once('=').is_some_and(|(k, v)| {
+                    k.trim().eq_ignore_ascii_case("charset")
+                        && v.trim().eq_ignore_ascii_case("utf-8")
+                })
+        }
+    }
+}
+
+impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for StrictJson<T> {
+    type Rejection = ApiError;
+    async fn from_request(req: Request, _: &S) -> Result<Self, ApiError> {
+        let invalid = ApiCode::ValidationError;
+        if !auth::single(req.headers(), "content-type")
+            .map_err(|_| invalid)?
+            .is_some_and(json_type)
+        {
+            return Err(invalid.into());
+        }
+        let bytes = to_bytes(req.into_body(), LIMIT)
+            .await
+            .map_err(|_| invalid)?;
+        let value = parse_strict(&bytes).map_err(|_| invalid)?;
+        serde_json::from_value(value)
+            .map(Self)
+            .map_err(|_| invalid.into())
+    }
+}
+
+/// Install only the boundary's request events, never dependency diagnostics.
+pub fn install_stderr() -> Result<(), tracing_subscriber::util::TryInitError> {
+    tracing_subscriber::registry()
+        .with(
+            tracing_subscriber::fmt::layer()
+                .with_writer(std::io::stderr)
+                .without_time()
+                .with_target(false)
+                .with_level(false)
+                .with_ansi(false)
+                .with_filter(tracing_subscriber::filter::filter_fn(|meta| {
+                    meta.target() == TARGET && meta.is_event()
+                })),
+        )
+        .try_init()
+}
+
+async fn trace(req: Request, next: Next) -> Response {
+    let start = Instant::now();
+    // Extension methods are arbitrary caller-controlled strings.
+    let method = match req.method().as_str() {
+        "GET" => "GET",
+        "POST" => "POST",
+        "PUT" => "PUT",
+        "DELETE" => "DELETE",
+        "PATCH" => "PATCH",
+        "HEAD" => "HEAD",
+        "OPTIONS" => "OPTIONS",
+        "TRACE" => "TRACE",
+        "CONNECT" => "CONNECT",
+        _ => "OTHER",
+    };
+    let route = req.extensions().get::<MatchedPath>().cloned();
+    let response = next.run(req).await;
+    tracing::info!(
+        target: TARGET,
+        method,
+        route = route.as_ref().map_or("unmatched", MatchedPath::as_str),
+        status = response.status().as_u16(),
+        latency_us = start.elapsed().as_micros() as u64,
+    );
+    response
+}
+
+/// Supply application routes without fallbacks or a health route.
+/// Sensitive headers and template-only tracing wrap Host → Origin → bearer
+/// → key validation → handler (including any store lookup or replay).
+/// The wire contract has no 405, so unknown paths and wrong methods both
+/// return the same 404 NOT_FOUND envelope. No CORS or preflight layer.
+pub fn boundary_router(config: ServerConfig, inner: Router) -> Router {
+    let missing = || async { ApiError::from(ApiCode::NotFound) };
+    inner
+        .route(
+            auth::HEALTH,
+            get(|| async { success(json!({"ok":true}), None, None) }),
+        )
+        .fallback(missing)
+        .method_not_allowed_fallback(missing)
+        .layer(DefaultBodyLimit::max(LIMIT))
+        .layer(middleware::from_fn(auth::validate_key))
+        .layer(middleware::from_fn_with_state(
+            std::sync::Arc::new(config),
+            auth::guard,
+        ))
+        .layer(middleware::from_fn(trace))
+        .layer(SetSensitiveRequestHeadersLayer::new([
+            header::AUTHORIZATION,
+            header::COOKIE,
+            header::PROXY_AUTHORIZATION,
+            HeaderName::from_static("idempotency-key"),
+        ]))
+}
