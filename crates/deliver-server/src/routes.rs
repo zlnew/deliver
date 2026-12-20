@@ -30,6 +30,20 @@ mod system;
 mod tasks;
 mod webhooks;
 
+// Share only request shapes with the client, never handler logic.
+pub(crate) use {
+    attention::ResolveWire,
+    grants::VerifyBody,
+    projects::CreateProject,
+    refs::CreateRef,
+    specs::{ApproveRevision, CreateSpec, DraftRevision, SetCriteria, UpsertRequirement},
+    tasks::{
+        AmbiguityBody, ArtifactBody, AttestBody, CancelBody, ClaimBody, DispatchBody, EmptyBody,
+        PlanTasks,
+    },
+    webhooks::{FlushBody, RegisterWebhook},
+};
+
 /// Shared handler state. `Store` is not `Clone`, so it is shared by `Arc`.
 #[derive(Clone)]
 pub struct AppState {
@@ -263,16 +277,48 @@ where
 /// duplicate entry is a 400 VALIDATION_ERROR at the route layer,
 /// before the store is called. The store's own leniency (silent
 /// dedupe) stays in the store; the HTTP layer is stricter.
-pub(crate) fn check_array<T: PartialEq>(values: &[T]) -> Result<(), ApiError> {
+pub(crate) fn check_array<T: ArrayEntry>(values: &[T]) -> Result<(), ApiError> {
     if values.is_empty() {
         return Err(validation());
     }
-    check_unique(values)
+    T::unique(values)
+}
+
+pub(crate) trait ArrayEntry: Sized {
+    fn unique(values: &[Self]) -> Result<(), ApiError>;
+}
+
+impl ArrayEntry for String {
+    fn unique(values: &[Self]) -> Result<(), ApiError> {
+        check_unique(values)
+    }
+}
+
+impl ArrayEntry for tasks::TaskItem {
+    fn unique(values: &[Self]) -> Result<(), ApiError> {
+        check_unique_eq(values)
+    }
+}
+
+impl ArrayEntry for specs::CriterionBody {
+    fn unique(values: &[Self]) -> Result<(), ApiError> {
+        check_unique_eq(values)
+    }
 }
 
 /// Duplicate-entry check for a list whose emptiness is governed
 /// elsewhere (e.g. the `ac_key`s already present inside a criteria list).
-pub(crate) fn check_unique<T: PartialEq>(values: &[T]) -> Result<(), ApiError> {
+pub(crate) fn check_unique<T: Eq + std::hash::Hash>(values: &[T]) -> Result<(), ApiError> {
+    let mut seen = std::collections::HashSet::with_capacity(values.len());
+    if values.iter().any(|value| !seen.insert(value)) {
+        return Err(validation());
+    }
+    Ok(())
+}
+
+/// Only the two PartialEq-only DTOs use this O(n²) path (bounded by
+/// the 1 MiB body limit). CriterionBody includes floating-point thresholds.
+fn check_unique_eq<T: PartialEq>(values: &[T]) -> Result<(), ApiError> {
     if values
         .iter()
         .enumerate()
@@ -285,7 +331,7 @@ pub(crate) fn check_unique<T: PartialEq>(values: &[T]) -> Result<(), ApiError> {
 
 /// Present-but-empty or duplicate-containing optional arrays reject;
 /// an omitted array is untouched.
-pub(crate) fn check_opt_array<T: PartialEq>(values: &Option<Vec<T>>) -> Result<(), ApiError> {
+pub(crate) fn check_opt_array<T: ArrayEntry>(values: &Option<Vec<T>>) -> Result<(), ApiError> {
     match values {
         Some(values) => check_array(values),
         None => Ok(()),
@@ -499,10 +545,10 @@ const BUSY_MAX_DELAY: std::time::Duration = std::time::Duration::from_millis(50)
 
 /// Retry `work` while it answers [`StoreError::Busy`], with bounded
 /// exponential backoff (2 ms doubling to a 50 ms cap) inside a total
-/// wait budget. Retrying is safe because Busy means the store's
-/// writer was contended *before* the closure ran: no part of the
-/// attempted write took effect, so re-running the whole command can
-/// neither double-apply nor resurrect. Only Busy is retried; every
+/// wait budget. Busy can mean writer lock contention before the closure
+/// runs or SQLITE_BUSY/SQLITE_LOCKED during the transaction. In the latter
+/// case the transaction rolls back. Nothing committed in either case,
+/// so retrying is safe. Only Busy is retried; every
 /// other error returns immediately after exactly one call. On budget
 /// exhaustion the last Busy is returned (mapped to the generic 500
 /// by [`blocking`]). Sleeps happen on the blocking thread, never on
@@ -664,6 +710,14 @@ mod tests {
 
     #[test]
     fn array_inputs_must_be_nonempty_without_duplicates() {
+        let task = serde_json::json!({"title":"x","risk":"low","ac_keys":["AC-001"]});
+        let tasks: Vec<tasks::TaskItem> =
+            serde_json::from_value(serde_json::json!([task, task])).unwrap();
+        assert!(check_array(&tasks).is_err());
+        let criterion = serde_json::json!({"kind":"EVAL","description":"x","threshold":0.5});
+        let criteria: Vec<specs::CriterionBody> =
+            serde_json::from_value(serde_json::json!([criterion, criterion])).unwrap();
+        assert!(check_array(&criteria).is_err());
         assert!(check_array(&["a".to_owned()]).is_ok());
         assert!(check_array::<String>(&[]).is_err());
         assert!(check_array(&["a".to_owned(), "a".to_owned()]).is_err());

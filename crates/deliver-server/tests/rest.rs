@@ -787,6 +787,9 @@ async fn ac_dlv_019_route_corpus() {
         .unwrap();
 }
 
+#[path = "rest/parity.rs"]
+mod parity;
+
 async fn corpus_phases() {
     // Pin the shared request-trace callsite interest to enabled with a sink
     // subscriber: without it, this test's requests can cache the callsite
@@ -798,6 +801,7 @@ async fn corpus_phases() {
             .with_max_level(tracing::Level::INFO)
             .finish(),
     );
+    parity::run().await;
     const A64: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     const B64: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
     const C64: &str = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
@@ -1825,6 +1829,10 @@ async fn corpus_phases() {
     )
     .await;
     assert_eq!(status, 200);
+    assert_eq!(
+        archived["meta"],
+        json!({"project":"proj-e","next_cursor":null})
+    );
     assert_eq!(archived["data"]["slug"], "proj-e");
     assert!(archived["data"]["archived_at"].as_str().is_some());
     corpus_run(
@@ -2384,6 +2392,10 @@ async fn corpus_phases() {
     )
     .await;
     assert_eq!(status, 200);
+    assert_eq!(
+        evaluated["meta"],
+        json!({"project":"demo","next_cursor":null})
+    );
     let keys: Vec<&str> = evaluated["data"]
         .as_object()
         .unwrap()
@@ -2947,6 +2959,10 @@ async fn corpus_phases() {
     )
     .await;
     assert_eq!(status, 200);
+    assert_eq!(
+        flushed["meta"],
+        json!({"project":"demo","next_cursor":null})
+    );
     let flush_keys: Vec<&str> = flushed["data"]
         .as_object()
         .unwrap()
