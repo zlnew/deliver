@@ -860,12 +860,11 @@ test("AC-DLV-024 retry of a pending decision is refused while Syncing, then reus
 test("AC-DLV-023 leftover snapshot generic rows are pruned on the next live attention render (REQ-DLV-023)", async ({ page }) => {
   await openApp(page);
   await expect(page.getByRole("listitem")).toHaveCount(7);
-  // Let any queued initial refresh settle so the injected row is
-  // only removed by the event-driven render below.
-  await page.waitForTimeout(1000);
   // Equivalent of the cold-offline snapshot path: generic rows left
   // in #rows by showColdOffline (main.ts) before reconnecting Live.
-  await page.evaluate(() => {
+  // Injection and the count check happen in one evaluate, so no
+  // async render can interleave and remove the row first.
+  const injected = await page.evaluate(() => {
     const list = document.getElementById("rows");
     if (list === null) throw new Error("rows missing");
     const li = document.createElement("li");
@@ -880,8 +879,9 @@ test("AC-DLV-023 leftover snapshot generic rows are pruned on the next live atte
     wrap.append(title, meta);
     li.append(wrap);
     list.append(li);
+    return document.querySelectorAll("#rows .generic-row").length;
   });
-  await expect(page.locator("#rows .generic-row")).toHaveCount(1);
+  expect(injected).toBe(1);
   // Reconnecting Live replays an event and re-renders the queue.
   server.sse.push({ event_id: "evt-stale-prune-1", project: "billing", type: "attention.updated", entity_key: "TASK-101",
     actor: "fixture", source: "fixture", payload: { task_key: "TASK-101" }, created_at: "2026-12-19T10:00:00.000Z" });
@@ -889,4 +889,72 @@ test("AC-DLV-023 leftover snapshot generic rows are pruned on the next live atte
   await expect(page.getByRole("listitem")).toHaveCount(7);
   await expect(page.locator("#rows")).not.toContainText("Snapshot stale row");
   await expect(page.locator("#rows")).toContainText("ATN-001");
+});
+
+test("AC-DLV-012 approve recomputes eligibility from the fresh slip and sends nothing when it turned ineligible (REQ-DLV-012)", async ({ page }) => {
+  await openApp(page);
+  await openSlip(page, "ATN-001");
+  // Dock snapshot: evidence complete, APPROVE enabled.
+  await expect(page.getByRole("button", { name: "Approve and finish" })).toBeEnabled();
+  // The fresh slip now has a FAILED machine check. No SSE event is
+  // delivered, so the dock stays stale; only the re-fetch inside
+  // the decision flow can see this.
+  const atts = db.attestationsByTask["TASK-101"] ?? [];
+  const target = atts.find((a) => a["ac_key"] === "AC-002");
+  if (target) target["status"] = "FAIL";
+  await page.getByRole("button", { name: "Approve and finish" }).click();
+  await expect(page.locator("#view-status")).toContainText(/Approval unavailable/);
+  await expect(page.locator("#view-status")).toContainText(/AC-002/);
+  await expect(dialog(page)).toBeHidden();
+  expect(db.writes.filter((w) => w.path.includes("/resolve"))).toHaveLength(0);
+  expect(db.attention.find((a) => a["attention_key"] === "ATN-001")?.["status"]).toBe("OPEN");
+});
+
+test("AC-DLV-013 override dialog lists exactly the fresh sealed reasons, once (REQ-DLV-013)", async ({ page }) => {
+  await openApp(page);
+  await openSlip(page, "ATN-002");
+  // Fresh slip reasons differ entirely from the dock snapshot.
+  const item = db.attention.find((a) => a["attention_key"] === "ATN-002");
+  if (item) {
+    item["reasons"] = [
+      { code: "GATE_FAILED", ac_key: "AC-002", detail: "Fresh sealed detail: quota exceeded" },
+      { code: "MISSING_EVIDENCE", ac_key: "AC-001", detail: "Fresh sealed detail: proof missing" },
+    ];
+  }
+  await page.getByRole("button", { name: "Approve with override" }).click();
+  const d = dialog(page);
+  await expect(d).toBeVisible({ timeout: 10_000 });
+  await expect(d).toContainText("Fresh sealed detail: quota exceeded");
+  await expect(d).toContainText("Fresh sealed detail: proof missing");
+  await expect(d).not.toContainText("AC-002 deterministic check failed");
+  await expect(d).not.toContainText("Tone score 74 within band");
+  const sealedCount = await d.evaluate((node) => (node.textContent?.match(/Sealed reason:/g) ?? []).length);
+  expect(sealedCount).toBe(2);
+  await d.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(d).toBeHidden();
+  expect(db.writes.filter((w) => w.path.includes("/resolve"))).toHaveLength(0);
+});
+
+test("AC-DLV-006 repin dialog is staled by spec.approved for its spec, not by unrelated events (REQ-DLV-006)", async ({ page }) => {
+  await openApp(page);
+  await openSlip(page, "ATN-003");
+  await page.getByRole("button", { name: "Update to latest spec" }).click();
+  const d = dialog(page);
+  await expect(d).toBeVisible({ timeout: 10_000 });
+  await expect(d).toContainText("Latest approved revision: rev 3");
+
+  // Unrelated spec event: processed (slip re-renders with the new
+  // hash) but the repin dialog must stay open.
+  const task = db.tasks.find((t) => t["task_key"] === "TASK-103");
+  if (task) task["artifact_hash"] = HASH_E;
+  server.sse.push({ event_id: "evt-repin-unrelated-1", project: "billing", type: "spec.approved", entity_key: "SPEC-999",
+    actor: "fixture", source: "fixture", payload: { rev: 9 }, created_at: "2026-12-19T10:00:00.000Z" });
+  await expect(page.getByTestId("decision-slip")).toContainText(HASH_E, { timeout: 10_000 });
+  await expect(d).toBeVisible();
+
+  // The pinned spec's approval stales the dialog; nothing is sent.
+  server.sse.push({ event_id: "evt-repin-spec-1", project: "billing", type: "spec.approved", entity_key: "SPEC-001",
+    actor: "fixture", source: "fixture", payload: { rev: 3 }, created_at: "2026-12-19T10:01:00.000Z" });
+  await expect(d).toBeHidden({ timeout: 10_000 });
+  expect(db.writes.filter((w) => w.path.includes("/resolve"))).toHaveLength(0);
 });

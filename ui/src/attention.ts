@@ -716,17 +716,17 @@ function buildDock(ctx: HostContext, slip: SlipData): void {
   }
   dock.append(approveBtn);
   const overrideBtn = mkButton("Approve with override", (btn) => {
-    const sealed = slip.reasons.map((r) => `Sealed reason: ${r.code}${r.acKey ? ` ${r.acKey}` : ""} — ${r.detail ?? ""}`);
+    // Sealed lines are computed once, from the freshly re-fetched
+    // slip inside openDecision — never from this dock snapshot.
     openDecision({
       decision: "APPROVE", title: "Approve with override",
       extraFields: "override-comment",
       consequences: [
         "Issues a HUMAN_OVERRIDE receipt with every reason below sealed in the grant hash.",
         "An override never waives the bound artifact hash or unresolved spec drift.",
-        ...sealed,
       ],
       buildRequest: (values) => ({ decision: "APPROVE", override: true, comment: String(values["comment"] ?? "") }),
-    }, btn, sealed);
+    }, btn);
   }, !overrideBase.eligible);
   dock.append(overrideBtn);
   if (!overrideBase.eligible) {

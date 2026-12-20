@@ -150,3 +150,16 @@ test("isRelevantToDialog: same-entity events stale a dialog, unrelated do not (R
   assert.equal(isRelevantToDialog("TASK-101", "TASK-999"), false);
   assert.equal(isRelevantToDialog(null, "TASK-999"), true);
 });
+
+test("isRelevantToDialog: related keys stale a dialog, unrelated keys do not (REQ-DLV-006)", () => {
+  // Repin dialog: keyed by task, related to its pinned spec.
+  assert.equal(isRelevantToDialog("TASK-103", "SPEC-001", ["SPEC-001"]), true);
+  assert.equal(isRelevantToDialog("TASK-103", "SPEC-999", ["SPEC-001"]), false);
+  assert.equal(isRelevantToDialog("TASK-103", "TASK-999", ["SPEC-001"]), false);
+  // Two-argument behaviour is unchanged: no related keys, no match.
+  assert.equal(isRelevantToDialog("TASK-103", "SPEC-001"), false);
+  assert.equal(isRelevantToDialog("TASK-103", "SPEC-001", []), false);
+  // Direct entity match and null-dialog behaviour are unchanged.
+  assert.equal(isRelevantToDialog("TASK-103", "TASK-103", ["SPEC-001"]), true);
+  assert.equal(isRelevantToDialog(null, "SPEC-001", ["SPEC-001"]), true);
+});
