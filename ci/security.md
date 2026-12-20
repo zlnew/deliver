@@ -293,7 +293,7 @@ never replace an existing version.
 ## Still needs a human
 
 Nothing in this document is, or claims to be, human approval. The card's
-HUMAN criterion expects a human trust-boundary audit sign-off by Maul;
+HUMAN criterion expects a human trust-boundary audit sign-off by the repository owner;
 this audit is the evidence pack for that decision, not the decision.
 Items specifically reserved for a human/owner decision:
 
