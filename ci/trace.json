@@ -584,7 +584,7 @@
         { "req": "REQ-DLV-023", "ac": "AC-DLV-023" }
       ],
       "proofs": [
-        { "kind": "DETERMINISTIC", "name": "layout.spec.ts", "status": "planned" }
+        { "kind": "DETERMINISTIC", "name": "layout.spec.ts", "status": "available" }
       ]
     },
     {

@@ -59,6 +59,69 @@ let cachedItems: AttentionSummary[] = [];
 let keyedRows = new Map<string, HTMLLIElement>();
 let toolbarEl: HTMLElement | null = null;
 
+// Desktop master/detail (TASK-030): at >=1024px the list stays
+// visible beside the decision slip and the first filtered match is
+// shown without a click. Explicitly returning via Back or a
+// resolved decision suppresses the auto-detail (sticky until the
+// user leaves Attention context via reset or picks a row) so the
+// list-only return the mobile flow promises is preserved.
+let selectedKey: string | null = null;
+let autoSuppressed = false;
+let suspendAuto = false;
+let slipSeq = 0;
+
+export function suppressAttentionAutoDetail(): void {
+  autoSuppressed = true;
+}
+
+function isDesktopWidth(): boolean {
+  return typeof window !== "undefined" &&
+    window.matchMedia("(min-width: 1024px)").matches;
+}
+
+function setSplit(on: boolean): void {
+  el("main").classList.toggle("layout-split", on);
+}
+
+function hideSlipPane(): void {
+  el("decision-slip").hidden = true;
+  selectedKey = null;
+  setSplit(false);
+  markSelectedRows();
+}
+
+function markSelectedRows(): void {
+  for (const btn of el("rows").querySelectorAll(
+    "button[data-attention-key]",
+  )) {
+    const on = btn.getAttribute("data-attention-key") === selectedKey;
+    btn.classList.toggle("is-selected", on);
+    if (on) btn.setAttribute("aria-current", "true");
+    else btn.removeAttribute("aria-current");
+  }
+}
+
+function hashSlipKey(): string | null {
+  const m = /^#\/attention\/([^/?]+)/.exec(window.location.hash);
+  if (m === null) return null;
+  try { return decodeURIComponent(m[1] as string); } catch { return m[1] as string; }
+}
+
+function maybeAutoDetail(ctx: HostContext): void {
+  if (suspendAuto || autoSuppressed || !isDesktopWidth()) return;
+  const items = filteredItems();
+  if (items.length === 0) { hideSlipPane(); return; }
+  const fromHash = hashSlipKey();
+  const wanted = fromHash !== null && items.some((i) => i.attentionKey === fromHash)
+    ? fromHash
+    : (items[0] as AttentionSummary).attentionKey;
+  if (wanted === selectedKey && !el("decision-slip").hidden) {
+    markSelectedRows();
+    return;
+  }
+  void renderSlip(ctx, wanted, { keepList: true, silent: true });
+}
+
 export function resetAttention(): void {
   filters.search = "";
   filters.status = "OPEN";
@@ -66,6 +129,11 @@ export function resetAttention(): void {
   filters.toolbarOpen = false;
   cachedItems = [];
   keyedRows = new Map();
+  selectedKey = null;
+  autoSuppressed = false;
+  suspendAuto = false;
+  slipSeq += 1;
+  setSplit(false);
   if (toolbarEl !== null) {
     toolbarEl.remove();
     toolbarEl = null;
@@ -250,6 +318,10 @@ function renderRows(ctx: HostContext): void {
     const button = li.querySelector("button");
     if (button !== null) {
       button.dataset["attentionKey"] = item.attentionKey;
+      const isSel = item.attentionKey === selectedKey;
+      button.classList.toggle("is-selected", isSel);
+      if (isSel) button.setAttribute("aria-current", "true");
+      else button.removeAttribute("aria-current");
       const title = button.querySelector('[data-role="title"]');
       if (title !== null) title.textContent = item.title ?? item.taskKey;
       const reason = button.querySelector('[data-role="reason"]');
@@ -311,6 +383,7 @@ function renderRows(ctx: HostContext): void {
   } else {
     empty.hidden = true;
   }
+  maybeAutoDetail(ctx);
 }
 
 async function loadAndRender(ctx: HostContext): Promise<boolean> {
@@ -489,29 +562,85 @@ interface DecisionSpec {
 }
 
 export async function renderAttention(ctx: HostContext, slipKey: string | null): Promise<boolean> {
-  if (slipKey !== null) return renderSlip(ctx, slipKey);
-  el("decision-slip").hidden = true;
-  return loadAndRender(ctx);
+  if (!isDesktopWidth()) {
+    selectedKey = null;
+    setSplit(false);
+    if (slipKey !== null) return renderSlip(ctx, slipKey);
+    el("decision-slip").hidden = true;
+    return loadAndRender(ctx);
+  }
+  // Desktop: list master stays mounted; the slip is the detail
+  // pane beside it. Auto-select the first filtered match unless
+  // the user explicitly returned to the list (Back / resolved).
+  suspendAuto = true;
+  const ok = await loadAndRender(ctx);
+  suspendAuto = false;
+  if (!ok) return false;
+  if (slipKey !== null) {
+    autoSuppressed = false;
+    return renderSlip(ctx, slipKey, { keepList: true });
+  }
+  if (autoSuppressed) {
+    selectedKey = null;
+    el("decision-slip").hidden = true;
+    setSplit(false);
+    markSelectedRows();
+    return true;
+  }
+  const first = filteredItems()[0];
+  if (first !== undefined) {
+    await renderSlip(ctx, first.attentionKey, { keepList: true, silent: true });
+  } else {
+    // Zero items / zero filter matches after a refresh (e.g. an SSE
+    // event emptied the queue while suspendAuto suppressed the
+    // in-render auto-detail): never leave a stale slip beside the
+    // empty state (round-2 critical). Matches hideSlipPane/hideDetail.
+    hideSlipPane();
+  }
+  return true;
 }
 
-async function renderSlip(ctx: HostContext, attentionKey: string): Promise<boolean> {
+interface SlipRenderOpts {
+  readonly keepList?: boolean;
+  readonly silent?: boolean;
+}
+
+async function renderSlip(
+  ctx: HostContext,
+  attentionKey: string,
+  opts: SlipRenderOpts = {},
+): Promise<boolean> {
+  const mySeq = ++slipSeq;
   ctx.clearLoadError();
   let slip: SlipData | null = null;
   try {
     slip = await fetchSlip(ctx, attentionKey);
   } catch (error) {
     if (guardUnauthorized(ctx, error)) return false;
+    if (opts.silent) { hideSlipPane(); return false; }
+    // Explicit desktop key whose item disappeared: the list was
+    // just re-rendered beside the pane, so a stale slip must not
+    // remain visible next to it (round-2 audit).
+    if (opts.keepList) hideSlipPane();
     ctx.showLoadError("Could not load this decision. Retry.");
     return false;
   }
+  if (mySeq !== slipSeq) return false;
   if (slip === null) {
+    if (opts.silent) { hideSlipPane(); return false; }
+    if (opts.keepList) hideSlipPane();
     ctx.showLoadError("Could not load this decision. Retry.");
     return false;
   }
-  el("rows").replaceChildren();
-  keyedRows = new Map();
+  if (!opts.keepList) {
+    el("rows").replaceChildren();
+    keyedRows = new Map();
+    if (toolbarEl !== null) toolbarEl.hidden = true;
+    setSplit(false);
+  } else if (toolbarEl !== null) {
+    toolbarEl.hidden = false;
+  }
   el("empty-state").hidden = true;
-  if (toolbarEl !== null) toolbarEl.hidden = true;
   const slipEl = el("decision-slip");
   slipEl.hidden = false;
   el("slip-title").textContent = slip.title ?? slip.taskKey;
@@ -574,6 +703,9 @@ async function renderSlip(ctx: HostContext, attentionKey: string): Promise<boole
   well.append(detailBlock("Technical details", slip.reasons.map((r) => r.code)));
 
   buildDock(ctx, slip);
+  selectedKey = slip.attentionKey;
+  markSelectedRows();
+  if (opts.keepList) setSplit(true);
   ctx.setStatus("");
   ctx.noteDetailRefreshed();
   return true;
@@ -604,7 +736,12 @@ function buildDock(ctx: HostContext, slip: SlipData): void {
   });
 
   const base = projectBase(ctx);
-  const backToList = (): void => ctx.navigate("#/attention");
+  const backToList = (): void => {
+    // Returning from a decision (or its resolution) is an explicit
+    // list-only return on desktop: do not auto-reopen a detail.
+    autoSuppressed = true;
+    ctx.navigate("#/attention");
+  };
 
   const openDecision = (spec: DecisionSpec, trigger: HTMLButtonElement, extraSummary: readonly string[] = []): void => {
     void (async () => {

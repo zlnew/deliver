@@ -1,0 +1,43 @@
+/* Tablet layout 768-1023px (TASK-030, REQ-DLV-023 / AC-DLV-023):
+   20px gutters, same breadcrumb and bottom destinations, two-column
+   lists, full-page detail slip (the mobile detail behaviour). No
+   nested vertical scrolling is introduced here. */
+@media (min-width: 768px) and (max-width: 1023.98px) {
+  main {
+    padding-left: 20px;
+    padding-right: 20px;
+  }
+
+  /* Two-column lists. Cards align to the start of their row track,
+     never stretched to equal height. */
+  #rows.attention-list,
+  .view-list {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--space-3);
+    align-items: start;
+  }
+  #rows.attention-list {
+    background: transparent;
+    border: 0;
+  }
+  #rows.attention-list > li,
+  .view-list > li {
+    background: var(--panel-opaque);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+    min-width: 0;
+  }
+  @supports (backdrop-filter: blur(1px)) {
+    #rows.attention-list > li,
+    .view-list > li { background: var(--panel); }
+  }
+  #rows.attention-list > li + li,
+  .view-list > li + li { border-top: 1px solid var(--border); }
+  #rows .attention-row,
+  .view-list .view-row { height: 100%; }
+  .view-list .view-row-wrap { height: 100%; }
+
+  .tile-grid { align-items: start; }
+}
