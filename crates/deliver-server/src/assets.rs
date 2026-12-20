@@ -46,9 +46,9 @@ struct AssetDef {
     cache: CachePolicy,
 }
 
-const JS_FILE: &str = "assets/ab1bf7a6b6004ecbdaecf2836884cf649568a93eb76b410b245b8ccbab55c7fc.js";
+const JS_FILE: &str = "assets/7214dbfa37b95b6537b7652073d63f71c969b3f9bb72849a8aa4f0792f31b951.js";
 const CSS_FILE: &str =
-    "assets/4aabadc0eda99216180324f6e6b0447e4b1ae8b1d7d9a720e81331a26afb20cd.css";
+    "assets/369f3ef8f50f80138a5f4d3965b07456d8bb74a70ac636c0d396457f2a88f699.css";
 
 const MANIFEST: &[AssetDef] = &[
     AssetDef {
@@ -70,25 +70,25 @@ const MANIFEST: &[AssetDef] = &[
         cache: CachePolicy::Revalidated,
     },
     AssetDef {
-        route: "/icons/192.v1.png",
-        file: "icons/192.v1.png",
+        route: "/icons/192.v2.png",
+        file: "icons/192.v2.png",
         content_type: "image/png",
         cache: CachePolicy::Immutable,
     },
     AssetDef {
-        route: "/icons/512.v1.png",
-        file: "icons/512.v1.png",
+        route: "/icons/512.v2.png",
+        file: "icons/512.v2.png",
         content_type: "image/png",
         cache: CachePolicy::Immutable,
     },
     AssetDef {
-        route: "/assets/ab1bf7a6b6004ecbdaecf2836884cf649568a93eb76b410b245b8ccbab55c7fc.js",
+        route: "/assets/7214dbfa37b95b6537b7652073d63f71c969b3f9bb72849a8aa4f0792f31b951.js",
         file: JS_FILE,
         content_type: "text/javascript",
         cache: CachePolicy::Immutable,
     },
     AssetDef {
-        route: "/assets/4aabadc0eda99216180324f6e6b0447e4b1ae8b1d7d9a720e81331a26afb20cd.css",
+        route: "/assets/369f3ef8f50f80138a5f4d3965b07456d8bb74a70ac636c0d396457f2a88f699.css",
         file: CSS_FILE,
         content_type: "text/css; charset=utf-8",
         cache: CachePolicy::Immutable,
@@ -175,8 +175,8 @@ pub fn assets_router(mode: UiMode) -> Router {
         .route("/", get(asset_handler))
         .route("/manifest.webmanifest", get(asset_handler))
         .route("/sw.js", get(asset_handler))
-        .route("/icons/192.v1.png", get(asset_handler))
-        .route("/icons/512.v1.png", get(asset_handler))
+        .route("/icons/192.v2.png", get(asset_handler))
+        .route("/icons/512.v2.png", get(asset_handler))
         .route("/assets/{file}", get(asset_handler))
         .with_state(mode)
 }
