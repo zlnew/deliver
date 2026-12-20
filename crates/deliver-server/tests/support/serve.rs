@@ -44,7 +44,7 @@ pub async fn launch_with(store: Arc<Store>, sse: SseConfig, ui: UiMode) -> (Laun
     let addr = listener.local_addr().unwrap();
     let path = store.path().map(PathBuf::from).unwrap_or_default();
     let config = ServerConfig::new(addr, Some(TOKEN.into())).unwrap();
-    let router = serve_router(config, AppState { store }, sse, ui);
+    let router = serve_router(config, AppState::new(store), sse, ui);
     let handle = tokio::spawn(async move {
         axum::serve(listener, router).await.unwrap();
     });
