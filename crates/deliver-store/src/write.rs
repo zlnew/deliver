@@ -55,6 +55,7 @@ pub(crate) enum IdTable {
     Criteria,
     Webhooks,
     Outbox,
+    Tasks,
     AttentionItems,
 }
 
@@ -70,6 +71,7 @@ impl IdTable {
             Self::Criteria => "SELECT max(id) FROM criteria",
             Self::Webhooks => "SELECT max(id) FROM webhooks",
             Self::Outbox => "SELECT max(id) FROM webhook_outbox",
+            Self::Tasks => "SELECT max(id) FROM tasks",
             Self::AttentionItems => "SELECT max(id) FROM attention_items",
         }
     }
