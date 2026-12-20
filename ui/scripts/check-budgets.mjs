@@ -43,7 +43,18 @@
 // honoured only for the exact value "1" ("0", "" or anything else
 // keeps the default cross-check). CHECK_BUDGETS_MANIFEST=<path>
 // overrides the manifest location (used by tests with fixtures);
-// the fallback switch wins when both are set.
+// the fallback switch wins when both are set. The override value is
+// trimmed; empty after trimming means unset (default manifest).
+//
+// Manifest loading FAILS CLOSED: whenever a manifest path is in force
+// (explicit override or the default), a missing, unreadable, invalid-
+// JSON or row-less manifest fails the run with exit 1 and a
+// `FAIL manifest:<missing|unreadable|invalid-json|invalid-rows>` line
+// — it never degrades to the fallback contract. Fallback mode is
+// reachable only via CHECK_BUDGETS_NO_DIST_MANIFEST=1 (exact "1") or,
+// in the library API, an explicit manifestPath: null. In the library,
+// manifestPath undefined means the default path (which must load), a
+// non-empty string is trimmed and must load, and null alone opts out.
 //
 // Asset contract, both directions:
 //  * Referenced set R = routes linked from `/` (stylesheet, script,
@@ -383,22 +394,26 @@ export function defaultDistManifestPath() {
 
 // Resolve the CLI manifest override from the environment:
 // exactly "1" for CHECK_BUDGETS_NO_DIST_MANIFEST forces fallback
-// (null); otherwise a non-empty CHECK_BUDGETS_MANIFEST path wins;
-// otherwise undefined, meaning the default ui/dist/manifest.json.
+// (null); otherwise a non-empty (after trimming) CHECK_BUDGETS_MANIFEST
+// path wins; otherwise undefined, meaning the default
+// ui/dist/manifest.json. An empty/whitespace-only override is unset.
 export function manifestPathFromEnv(env = process.env) {
   if (env.CHECK_BUDGETS_NO_DIST_MANIFEST === "1") return null;
-  const path = env.CHECK_BUDGETS_MANIFEST;
+  const path = env.CHECK_BUDGETS_MANIFEST?.trim();
   return path ? path : undefined;
 }
 
 // options: { baseUrl, expectedRoutes?, distManifest?, manifestPath?,
 //   limits?, requestTimeoutMs?, overallTimeoutMs? } — manifestPath
 // defaults to the built dist manifest when neither expectedRoutes nor
-// distManifest is given; pass null to force fallback mode. Timeouts
-// default to REQUEST_TIMEOUT_MS / OVERALL_TIMEOUT_MS and must be
-// positive finite numbers (tests inject short deadlines). Returns
-// { ok, failures, budgets, routes } without ever exposing response
-// bodies. UsageError (exit 2) is thrown for bad BASE_URL values only.
+// distManifest is given; pass null to force fallback mode. A manifest
+// path in force (default or explicit) that is missing, unreadable,
+// invalid JSON or row-less fails closed with `manifest:<reason>`;
+// it never falls back. Timeouts default to REQUEST_TIMEOUT_MS /
+// OVERALL_TIMEOUT_MS and must be positive finite numbers (tests
+// inject short deadlines). Returns { ok, failures, budgets, routes }
+// without ever exposing response bodies. UsageError (exit 2) is
+// thrown for bad BASE_URL values only.
 export async function checkBudgets(options = {}) {
   const base = parseBaseUrl(options.baseUrl);
   const origin = base.origin;
@@ -417,24 +432,58 @@ export async function checkBudgets(options = {}) {
   };
 
   let expected = null;
+  let manifestFailed = false;
+  const failManifest = (reason) => {
+    manifestFailed = true;
+    fail(`manifest:${reason}`);
+  };
   if (options.expectedRoutes) {
     expected = [...options.expectedRoutes];
   } else if (options.distManifest) {
     expected = routesFromDistManifest(options.distManifest);
-    if (!expected) fail("contract:dist-manifest");
+    if (!expected || expected.length === 0) {
+      failManifest("invalid-rows");
+      expected = null;
+    }
   } else {
-    const manifestPath =
-      options.manifestPath === undefined
-        ? defaultDistManifestPath()
-        : options.manifestPath;
-    if (manifestPath && existsSync(manifestPath)) {
-      try {
-        expected = routesFromDistManifest(
-          JSON.parse(readFileSync(manifestPath, "utf8")),
-        );
-        if (!expected) fail("contract:dist-manifest");
-      } catch {
-        fail("contract:dist-manifest");
+    // undefined (or a whitespace-only string) means the default path,
+    // which is in force and must load; null alone means fallback.
+    let manifestPath;
+    if (options.manifestPath === undefined) {
+      manifestPath = defaultDistManifestPath();
+    } else if (options.manifestPath === null) {
+      manifestPath = null;
+    } else if (typeof options.manifestPath === "string") {
+      manifestPath = options.manifestPath.trim() || defaultDistManifestPath();
+    } else {
+      failManifest("invalid-rows");
+      manifestPath = null;
+    }
+    if (manifestPath !== null && !manifestFailed) {
+      if (!existsSync(manifestPath)) {
+        failManifest("missing");
+      } else {
+        let text = null;
+        try {
+          text = readFileSync(manifestPath, "utf8");
+        } catch {
+          failManifest("unreadable");
+        }
+        if (text !== null) {
+          let parsed = null;
+          try {
+            parsed = JSON.parse(text);
+          } catch {
+            failManifest("invalid-json");
+          }
+          if (parsed !== null) {
+            expected = routesFromDistManifest(parsed);
+            if (!expected || expected.length === 0) {
+              failManifest("invalid-rows");
+              expected = null;
+            }
+          }
+        }
       }
     }
   }
@@ -590,7 +639,10 @@ export async function checkBudgets(options = {}) {
         fail(`missing-reference:${route}`);
       }
     }
-  } else {
+  } else if (!manifestFailed) {
+    // Fallback contract applies only when fallback was explicitly
+    // chosen (manifestPath null / NO_DIST exactly "1"); a failed
+    // manifest load never degrades into it.
     const precacheSet = new Set(precache);
     const mustBePrecached = new Set([
       ...links.stylesheets,

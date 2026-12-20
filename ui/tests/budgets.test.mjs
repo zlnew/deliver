@@ -1219,6 +1219,109 @@ test("AC-DLV-025 CLI default dist manifest: missing manifest route exits 1 (REQ-
   }
 });
 
+function writeManifestText(text) {
+  const dir = mkdtempSync(join(tmpdir(), "deliver-budgets-"));
+  const manifestPath = join(dir, "manifest.json");
+  writeFileSync(manifestPath, text);
+  return { dir, manifestPath };
+}
+
+test("AC-DLV-025 CLI invalid CHECK_BUDGETS_MANIFEST override fails closed (REQ-DLV-025)", async () => {
+  const cases = [
+    ["nonexistent override", (dir) => join(dir, "does-not-exist.json"), /FAIL manifest:missing/],
+    ["directory override", (dir) => dir, /FAIL manifest:unreadable/],
+  ];
+  for (const [label, pick, pattern] of cases) {
+    const { dir } = writeManifestText("{}");
+    try {
+      await withServer(extraAssetBodies(), async (baseUrl) => {
+        const run = await runCli({
+          BASE_URL: baseUrl,
+          CHECK_BUDGETS_MANIFEST: pick(dir),
+          CHECK_BUDGETS_NO_DIST_MANIFEST: undefined,
+        });
+        assert.equal(run.status, 1, `${label}: ${run.stdout}${run.stderr}`);
+        assert.match(run.stderr, pattern, label);
+        assert.match(run.stdout, /^shell: measured=/m, label);
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+  const textCases = [
+    ["invalid JSON", "not json{", /FAIL manifest:invalid-json/],
+    ["zero file rows", JSON.stringify({ files: [] }), /FAIL manifest:invalid-rows/],
+    ["no files array", JSON.stringify({}), /FAIL manifest:invalid-rows/],
+  ];
+  for (const [label, text, pattern] of textCases) {
+    const { dir, manifestPath } = writeManifestText(text);
+    try {
+      await withServer(extraAssetBodies(), async (baseUrl) => {
+        const run = await runCli({
+          BASE_URL: baseUrl,
+          CHECK_BUDGETS_MANIFEST: manifestPath,
+          CHECK_BUDGETS_NO_DIST_MANIFEST: undefined,
+        });
+        assert.equal(run.status, 1, `${label}: ${run.stdout}${run.stderr}`);
+        assert.match(run.stderr, pattern, label);
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test("AC-DLV-025 library manifest path pointing nowhere fails, never fallback (REQ-DLV-025)", async () => {
+  await withServer(makeRoutes(defaultBodies()), async (baseUrl) => {
+    const missing = await checkBudgets({
+      baseUrl,
+      manifestPath: join(tmpdir(), "deliver-budgets-no-such-manifest.json"),
+    });
+    assert.equal(missing.ok, false);
+    assert.ok(
+      missing.failures.some((f) => f === "manifest:missing"),
+      missing.failures.join("; "),
+    );
+    const empty = await checkBudgets({ baseUrl, distManifest: { files: [] } });
+    assert.equal(empty.ok, false);
+    assert.ok(
+      empty.failures.some((f) => f === "manifest:invalid-rows"),
+      empty.failures.join("; "),
+    );
+    // Explicit null remains the only library route to fallback mode.
+    const fallback = await checkBudgets({ baseUrl, manifestPath: null });
+    assert.equal(fallback.ok, true, fallback.failures.join("; "));
+  });
+});
+
+test("AC-DLV-025 empty CHECK_BUDGETS_MANIFEST keeps the default cross-check (REQ-DLV-025)", async () => {
+  assert.equal(manifestPathFromEnv({ CHECK_BUDGETS_MANIFEST: "" }), undefined);
+  assert.equal(manifestPathFromEnv({ CHECK_BUDGETS_MANIFEST: "   " }), undefined);
+  assert.equal(
+    manifestPathFromEnv({ CHECK_BUDGETS_MANIFEST: "  /some/manifest.json  " }),
+    "/some/manifest.json",
+  );
+  for (const value of ["", "   "]) {
+    await withServer(extraAssetBodies(), async (baseUrl) => {
+      // Default (real committed) manifest in force: its hashed routes
+      // are not served by this fixture, so the run must fail.
+      const run = await runCli({
+        BASE_URL: baseUrl,
+        CHECK_BUDGETS_MANIFEST: value,
+        CHECK_BUDGETS_NO_DIST_MANIFEST: undefined,
+      });
+      assert.equal(run.status, 1, `value=${JSON.stringify(value)}: ${run.stdout}${run.stderr}`);
+      assert.match(run.stderr, /FAIL (missing|extra):/, `value=${JSON.stringify(value)}`);
+      const fallback = await runCli({
+        BASE_URL: baseUrl,
+        CHECK_BUDGETS_MANIFEST: value,
+        CHECK_BUDGETS_NO_DIST_MANIFEST: "1",
+      });
+      assert.equal(fallback.status, 0, `value=${JSON.stringify(value)} fallback: ${fallback.stderr}`);
+    });
+  }
+});
+
 test("AC-DLV-025 CLI refuses non-loopback BASE_URL with exit 2 (REQ-DLV-025)", () => {
   const script = join(dirname(fileURLToPath(import.meta.url)), "../scripts/check-budgets.mjs");
   for (const env of [
