@@ -7,6 +7,7 @@ pub mod client;
 #[path = "../tests/support/client.rs"]
 mod client_tests;
 pub mod events;
+pub mod mcp;
 pub mod routes;
 pub mod webhooks;
 pub mod wire;

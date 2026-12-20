@@ -433,7 +433,7 @@
         { "req": "REQ-DLV-017", "ac": "AC-DLV-017" }
       ],
       "proofs": [
-        { "kind": "DETERMINISTIC", "name": "mcp::ac_dlv_017_confirm_first", "status": "planned" }
+        { "kind": "DETERMINISTIC", "name": "mcp::ac_dlv_017_confirm_first", "status": "available" }
       ]
     },
     {
