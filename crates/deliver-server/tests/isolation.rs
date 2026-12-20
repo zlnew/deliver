@@ -169,6 +169,10 @@ fn clean_headers(headers: &axum::http::HeaderMap) {
 }
 
 const ISO027_CHILD: &str = "DELIVER_TEST_ISO027_CHILD";
+/// Printed by ac_dlv_027_body only after all of its assertions pass;
+/// the parent requires it so an early return in the child branch
+/// cannot masquerade as a passed case.
+const ISO027_SENTINEL: &str = "ISO027_BODY_COMPLETED";
 
 /// The inert-data case mutates process env (PATH shim dir, live webhook
 /// secret). Rust 2024 process-wide env writes are unsafe alongside the
@@ -183,13 +187,35 @@ async fn ac_dlv_027_inert_data() {
         ac_dlv_027_body().await;
         return;
     }
+    // Capture child output (drained on threads so a chatty failure
+    // cannot deadlock on a full pipe) and require proof the selected
+    // test actually ran: exit success alone is vacuous — a renamed,
+    // typo'd or #[ignore]d filter matches 0 tests and libtest still
+    // exits 0. The parent therefore requires `running 1 test`, a
+    // parsed `test result:` line of exactly 1 passed / 0 failed, and
+    // the body's completion sentinel (printed only after every
+    // assertion in ac_dlv_027_body has run).
     let mut child = std::process::Command::new(std::env::current_exe().unwrap())
         .env(ISO027_CHILD, "1")
         .arg("ac_dlv_027_inert_data")
         .arg("--exact")
         .arg("--nocapture")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();
+    let mut out_pipe = child.stdout.take().unwrap();
+    let mut err_pipe = child.stderr.take().unwrap();
+    let out_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = std::io::Read::read_to_end(&mut out_pipe, &mut buf);
+        buf
+    });
+    let err_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = std::io::Read::read_to_end(&mut err_pipe, &mut buf);
+        buf
+    });
     let deadline = std::time::Instant::now() + Duration::from_secs(90);
     let status = loop {
         if let Some(s) = child.try_wait().unwrap() {
@@ -202,9 +228,46 @@ async fn ac_dlv_027_inert_data() {
         }
         std::thread::sleep(Duration::from_millis(10));
     };
+    let stdout = String::from_utf8_lossy(&out_reader.join().unwrap()).into_owned();
+    let stderr = String::from_utf8_lossy(&err_reader.join().unwrap()).into_owned();
+    let captured = format!("{stdout}{stderr}");
+    let summary = captured.lines().filter_map(|line| {
+        let line = line.trim();
+        let rest = line.strip_prefix("test result:")?;
+        let mut parts = rest.split_whitespace();
+        let outcome = parts.next()?;
+        let passed: usize = parts.next()?.parse().ok()?;
+        if parts.next()? != "passed;" {
+            return None;
+        }
+        let failed: usize = parts.next()?.parse().ok()?;
+        if parts.next()? != "failed;" {
+            return None;
+        }
+        Some((outcome.to_owned(), passed, failed))
+    });
+    let summaries: Vec<(String, usize, usize)> = summary.collect();
+    let ran_one = captured.lines().any(|l| l.trim() == "running 1 test");
+    let sentinel_ran = captured.lines().any(|l| l.trim() == ISO027_SENTINEL);
+    let tail: String = captured
+        .chars()
+        .rev()
+        .take(8000)
+        .collect::<String>()
+        .chars()
+        .rev()
+        .collect();
     assert!(
-        status.is_some_and(|s| s.success()),
-        "isolated inert-data child failed or timed out"
+        status.is_some_and(|s| s.success())
+            && ran_one
+            && summaries.len() == 1
+            && summaries[0].0 == "ok."
+            && summaries[0].1 == 1
+            && summaries[0].2 == 0
+            && sentinel_ran,
+        "isolated inert-data child did not run exactly one passing test \
+         (status={status:?}, running1={ran_one}, summaries={summaries:?}, \
+         sentinel={sentinel_ran})\n--- child output (tail) ---\n{tail}"
     );
 }
 
@@ -408,7 +471,8 @@ async fn ac_dlv_027_body() {
             std::io::ErrorKind::WouldBlock
         );
     })
-    .await
+    .await;
+    println!("{ISO027_SENTINEL}");
 }
 
 async fn bounded(f: impl Future<Output = ()>) {
