@@ -1,8 +1,11 @@
 // Static server for the committed ui/dist build, mirroring the Rust
 // asset contract (REST §3.11): /, manifest, sw.js revalidated-style
 // bodies; hashed /assets/* and /icons/* with immutable cache headers;
-// 404 for everything else (no SPA fallback). API fixtures live only in
-// mobile.spec.ts via page.route; real-server E2E is TASK-032.
+// 404 for everything else (no SPA fallback). API fixtures live in the
+// spec files via page.route; this helper additionally serves a
+// controllable fixture SSE stream at /api/v1/events for
+// offline.spec.ts (mode ok|down|invalid|unauthorized, push/drop, and
+// a request log). Real-server E2E is TASK-032.
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { extname, join, normalize } from "node:path";
@@ -20,10 +23,129 @@ const types = {
 };
 
 export function startDistServer() {
+  const sseStreams = new Set();
+  const sseRequests = [];
+  const sseState = { mode: "ok" };
+  // Service-worker fixture toggles (SW fetches bypass page.route):
+  // serve the v2 worker script, or drop a precache icon.
+  const fixture = { swVersion: "v3", missingIcon: false };
+
+  const sse = {
+    requests: sseRequests,
+    setMode(mode) {
+      sseState.mode = mode;
+    },
+    clearRequests() {
+      sseRequests.length = 0;
+    },
+    activeProjects() {
+      return [...sseStreams].map((s) => s.project);
+    },
+    push(event) {
+      const frame = `id: ${event.event_id}\nevent: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
+      for (const stream of sseStreams) {
+        try {
+          stream.res.write(frame);
+        } catch {
+          // Stream closed mid-push; its close handler cleans up.
+        }
+      }
+    },
+    drop() {
+      for (const stream of [...sseStreams]) {
+        clearInterval(stream.keepalive);
+        try {
+          stream.res.end();
+        } catch {
+          // Already closed.
+        }
+        sseStreams.delete(stream);
+      }
+    },
+  };
+
   const server = createServer(async (req, res) => {
     try {
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
       let pathname = url.pathname;
+
+      if (pathname === "/api/v1/events" && req.method === "GET") {
+        const project = url.searchParams.get("project") ?? "";
+        sseRequests.push({
+          project,
+          authorization: req.headers["authorization"] ?? null,
+          lastEventId: req.headers["last-event-id"] ?? null,
+          since: url.searchParams.get("since"),
+        });
+        if (sseState.mode === "invalid") {
+          res.writeHead(400, { "content-type": "application/json", "cache-control": "no-store" });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: { code: "VALIDATION_ERROR", message: "unknown cursor" },
+            }),
+          );
+          return;
+        }
+        if (sseState.mode === "unauthorized") {
+          res.writeHead(401, { "content-type": "application/json", "cache-control": "no-store" });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: { code: "UNAUTHORIZED", message: "unauthorized" },
+            }),
+          );
+          return;
+        }
+        if (sseState.mode === "down") {
+          res.writeHead(503, { "content-type": "application/json", "cache-control": "no-store" });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: { code: "INTERNAL_ERROR", message: "fixture down" },
+            }),
+          );
+          return;
+        }
+        res.writeHead(200, {
+          "content-type": "text/event-stream",
+          "cache-control": "no-store",
+        });
+        res.flushHeaders();
+        const stream = { res, project, keepalive: null };
+        stream.keepalive = setInterval(() => {
+          try {
+            res.write(": keepalive\n\n");
+          } catch {
+            // Closed; cleanup happens on close.
+          }
+        }, 15_000);
+        sseStreams.add(stream);
+        req.on("close", () => {
+          clearInterval(stream.keepalive);
+          sseStreams.delete(stream);
+        });
+        return;
+      }
+
+      if (pathname === "/icons/192.v2.png" && fixture.missingIcon) {
+        res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
+        res.end("Not Found\n");
+        return;
+      }
+      if (pathname === "/sw.js" && fixture.swVersion === "v2") {
+        const text = (await readFile(join(distDir, "sw.js"), "utf8")).replaceAll(
+          "deliver-shell-v3",
+          "deliver-shell-v2",
+        );
+        res.writeHead(200, {
+          "content-type": "text/javascript",
+          "cache-control": "no-cache",
+        });
+        res.end(text);
+        return;
+      }
+
       if (pathname === "/") pathname = "/index.html";
       const allowed =
         pathname === "/index.html" ||
@@ -54,7 +176,18 @@ export function startDistServer() {
       const port = server.address().port;
       resolve({
         base: `http://127.0.0.1:${port}`,
-        close: () => new Promise((done) => server.close(done)),
+        sse,
+        setSwVersion(version) {
+          fixture.swVersion = version;
+        },
+        setMissingIcon(missing) {
+          fixture.missingIcon = missing;
+        },
+        close: () =>
+          new Promise((done) => {
+            sse.drop();
+            server.close(done);
+          }),
       });
     });
   });

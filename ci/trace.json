@@ -547,8 +547,8 @@
         { "req": "REQ-DLV-024", "ac": "AC-DLV-024" }
       ],
       "proofs": [
-        { "kind": "DETERMINISTIC", "name": "npm --prefix ui test", "status": "planned" },
-        { "kind": "DETERMINISTIC", "name": "offline.spec.ts", "status": "planned" }
+        { "kind": "DETERMINISTIC", "name": "npm --prefix ui test", "status": "available" },
+        { "kind": "DETERMINISTIC", "name": "offline.spec.ts", "status": "available" }
       ]
     },
     {
