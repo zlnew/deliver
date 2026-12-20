@@ -393,7 +393,7 @@ dependencies = [
 
 [[package]]
 name = "deliver-cli"
-version = "0.1.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -409,7 +409,7 @@ dependencies = [
 
 [[package]]
 name = "deliver-core"
-version = "0.1.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "base64",
  "hex",
@@ -424,7 +424,7 @@ dependencies = [
 
 [[package]]
 name = "deliver-server"
-version = "0.1.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -456,7 +456,7 @@ dependencies = [
 
 [[package]]
 name = "deliver-store"
-version = "0.1.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "deliver-core",
  "rusqlite",
