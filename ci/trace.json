@@ -362,7 +362,7 @@
         { "req": "REQ-DLV-019", "ac": "AC-DLV-019" }
       ],
       "proofs": [
-        { "kind": "DETERMINISTIC", "name": "rest::ac_dlv_019_route_corpus", "status": "planned" }
+        { "kind": "DETERMINISTIC", "name": "rest::ac_dlv_019_route_corpus", "status": "available" }
       ]
     },
     {

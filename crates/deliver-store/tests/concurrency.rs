@@ -891,7 +891,7 @@ fn ac_dlv_008_one_claim() {
     let plan = |rev, items: &[Value]| db.plan_tasks(CLI, "one", spec, rev, items);
     assert!(matches!(
         plan(2, &[planned(&["AC-003"], &[])]),
-        Err(StoreError::InvalidTransition)
+        Err(StoreError::SpecNotApproved)
     ));
     assert!(matches!(
         plan(3, std::slice::from_ref(&root)),
@@ -943,12 +943,12 @@ fn ac_dlv_008_one_claim() {
     db.approve_spec(CLI, "one", spec, 2, true, None).unwrap();
     assert!(matches!(
         plan(1, std::slice::from_ref(&root)),
-        Err(StoreError::InvalidTransition)
+        Err(StoreError::SpecNotApproved)
     ));
     let ready = |k| db.ready_task(CLI, "one", k);
     assert!(matches!(
         ready("TASK-001"),
-        Err(StoreError::InvalidTransition)
+        Err(StoreError::DependencyUnmet)
     ));
     // TASK-014 owns delivery. Seed it and adversarial stale READY rows directly;
     // valid writes can never ready a task with unmet dependencies or drift.
@@ -1002,12 +1002,15 @@ fn ac_dlv_008_one_claim() {
         "DISPATCHED,DELIVERED,READY,READY,DISPATCHED,DISPATCHED,DRAFT"
     );
     c.execute_batch("UPDATE tasks SET state='DISPATCHED' WHERE task_key IN ('TASK-003','TASK-004') AND project_id=(SELECT id FROM projects WHERE slug='one')").unwrap();
-    for key in ["TASK-003", "TASK-004"] {
-        assert!(matches!(
-            db.claim_task(CLI, "one", key, None),
-            Err(StoreError::InvalidTransition)
-        ));
-    }
+    // TASK-003's dependency (TASK-007) is undelivered; TASK-004 is drift-flagged.
+    assert!(matches!(
+        db.claim_task(CLI, "one", "TASK-003", None),
+        Err(StoreError::DependencyUnmet)
+    ));
+    assert!(matches!(
+        db.claim_task(CLI, "one", "TASK-004", None),
+        Err(StoreError::SpecNotApproved)
+    ));
     for key in ["TASK-001", "TASK-005", "TASK-006"] {
         use std::sync::{Arc, Barrier};
         let barrier = Arc::new(Barrier::new(2));

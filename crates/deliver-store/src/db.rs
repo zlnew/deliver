@@ -38,6 +38,10 @@ pub enum StoreError {
     Archived,
     #[error("IDEMPOTENCY_CONFLICT")]
     IdempotencyConflict,
+    #[error("SPEC_NOT_APPROVED")]
+    SpecNotApproved,
+    #[error("DEPENDENCY_UNMET")]
+    DependencyUnmet,
     #[error("invalid stored value")]
     InvalidData,
     #[error("writer lock poisoned")]
