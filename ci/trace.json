@@ -266,7 +266,7 @@
         { "req": "REQ-DLV-008", "ac": "AC-DLV-008" }
       ],
       "proofs": [
-        { "kind": "DETERMINISTIC", "name": "concurrency::ac_dlv_008_one_claim", "status": "planned" }
+        { "kind": "DETERMINISTIC", "name": "concurrency::ac_dlv_008_one_claim", "status": "available" }
       ]
     },
     {
