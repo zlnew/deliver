@@ -2,6 +2,10 @@
   "name": "deliver-ui",
   "private": true,
   "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
   "devDependencies": {
     "esbuild": "0.28.2",
     "typescript": "7.1.2"
