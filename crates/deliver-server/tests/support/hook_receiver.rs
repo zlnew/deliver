@@ -16,10 +16,61 @@ use tokio::{
 use tokio_rustls::TlsAcceptor;
 
 pub struct Hit {
+    header_count: usize,
     pub line: String,
     pub headers: HashMap<String, String>,
     pub body: Vec<u8>,
 }
+impl Hit {
+    /// Check the raw field count as well as the map: inserting a duplicate
+    /// field (even in a different case) would otherwise hide the first value.
+    pub fn assert_webhook_headers(&self, credentials: &[&str]) {
+        const FIELDS: [&str; 9] = [
+            "content-type",
+            "x-deliver-event",
+            "x-deliver-delivery",
+            "x-deliver-timestamp",
+            "x-deliver-signature",
+            // Observed reqwest/hyper HTTP/1.1 transport fields.
+            "host",
+            "accept",
+            "content-length",
+            "user-agent",
+        ];
+        let headers = &self.headers;
+        assert_eq!(self.header_count, headers.len(), "duplicate webhook header");
+        assert_eq!(
+            headers.len(),
+            FIELDS.len(),
+            "unexpected webhook header count"
+        );
+        for name in FIELDS {
+            let value = headers
+                .get(name)
+                .unwrap_or_else(|| panic!("missing {name}"));
+            assert!(
+                !credentials
+                    .iter()
+                    .any(|credential| value.contains(credential)),
+                "credential in {name}"
+            );
+        }
+        assert_eq!(
+            headers["user-agent"],
+            concat!("deliver-webhook/", env!("CARGO_PKG_VERSION"))
+        );
+        assert_eq!(headers["content-type"], "application/json");
+        let mac = headers["x-deliver-signature"]
+            .strip_prefix("sha256=")
+            .unwrap();
+        assert_eq!(mac.len(), 64);
+        assert!(
+            mac.bytes()
+                .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+        );
+    }
+}
+
 pub enum Reply {
     Status(u16),
     Redirect(u16, String),
@@ -81,6 +132,7 @@ async fn serve(
     let mut line = String::new();
     stream.read_line(&mut line).await?;
     let mut headers = HashMap::new();
+    let mut header_count = 0;
     loop {
         let mut s = String::new();
         if stream.read_line(&mut s).await? == 0 {
@@ -89,6 +141,7 @@ async fn serve(
         if s == "\r\n" {
             break;
         }
+        header_count += 1;
         let (k, v) = s.split_once(':').unwrap();
         headers.insert(k.to_ascii_lowercase(), v.trim().to_owned());
     }
@@ -100,6 +153,7 @@ async fn serve(
     ];
     stream.read_exact(&mut body).await?;
     let _ = tx.send(Hit {
+        header_count,
         line,
         headers,
         body,

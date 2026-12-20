@@ -278,6 +278,7 @@ async fn capture() {
     assert!(!log.to_ascii_lowercase().contains("authorization"));
     for _ in 0..8 {
         let hit = rx.hits.try_recv().unwrap();
+        hit.assert_webhook_headers(&[SECRET, ROTATED, TOKEN]);
         assert_eq!(hit.line, "POST /hook/path-marker HTTP/1.1\r\n");
         assert!(!hit.body.is_empty());
         assert!(!hit.headers.contains_key("authorization"));

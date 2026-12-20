@@ -118,6 +118,7 @@ fn config(rx: &Receiver) -> WebhookConfig {
     }
 }
 fn verify(hit: &Hit, now: i64) {
+    hit.assert_webhook_headers(&[SECRET, "test-token-0000"]);
     assert_eq!(hit.line, "POST /hook HTTP/1.1\r\n");
     let h = &hit.headers;
     assert_eq!(h["content-type"], "application/json");
