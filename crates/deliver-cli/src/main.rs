@@ -48,10 +48,11 @@ pub(crate) fn success_envelope(g: &Globals, data: Value) -> String {
     }
 }
 
-fn error_envelope(err: &CliError) -> String {
+fn error_envelope(err: &CliError, broken: Option<&deliver_core::types::GrtKey>) -> String {
+    let details = broken.map_or_else(|| json!({}), |key| json!({"grant_key":key.to_string()}));
     match serde_json::to_string(&json!({
         "ok": false,
-        "error": {"code": err.code, "message": err.message, "details": {}},
+        "error": {"code": err.code, "message": err.message, "details": details},
     })) {
         Ok(s) => s,
         Err(_) => "{\"ok\":false,\"error\":{\"code\":\"INTERNAL_ERROR\",\"message\":\"internal error\",\"details\":{}}}".to_string(),
@@ -59,8 +60,17 @@ fn error_envelope(err: &CliError) -> String {
 }
 
 fn emit_error(json_mode: bool, err: &CliError) -> u8 {
+    emit_failure(json_mode, err, None)
+}
+fn emit_failure(
+    json_mode: bool,
+    err: &CliError,
+    broken: Option<&deliver_core::types::GrtKey>,
+) -> u8 {
     if json_mode {
-        emit_stdout(&error_envelope(err));
+        emit_stdout(&error_envelope(err, broken));
+    } else if let Some(key) = broken {
+        emit_stderr(&format!("error[{}]: {} at {key}", err.code, err.message));
     } else {
         emit_stderr(&format!("error[{}]: {}", err.code, err.message));
     }
@@ -380,6 +390,7 @@ async fn run() -> u8 {
         Ok(pair) => pair,
         Err(e) => return emit_error(!stdio && args::json_requested(&argv), &e),
     };
+    let mut broken = None;
     let result: Result<u8, CliError> = match &command {
         CommandKind::Init => cmd_init(&globals),
         CommandKind::McpStdio => mcp::stdio(&globals).await,
@@ -396,13 +407,13 @@ async fn run() -> u8 {
         CommandKind::Work(cmd) => work::run(&globals, cmd)
             .await
             .map(|o| emit_outcome(&globals, &o)),
-        CommandKind::Ledger(cmd) => ledger::run(&globals, cmd)
+        CommandKind::Ledger(cmd) => ledger::run(&globals, cmd, &mut broken)
             .await
             .map(|o| emit_outcome(&globals, &o)),
     };
     match result {
         Ok(code) => code,
-        Err(e) => emit_error(!stdio && globals.json, &e),
+        Err(e) => emit_failure(!stdio && globals.json, &e, broken.as_ref()),
     }
 }
 
