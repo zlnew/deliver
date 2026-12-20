@@ -205,3 +205,9 @@ or release qualification is claimed.
 TASK-023: discovery SHA-256 `79e4893ae5d50b67eb8d528b05033e1e40a9ab3ed95e663a04a54926fb9d0525`
 (see `evals/rubric.md` for serialization). Both transports use the pinned
 SDK at runtime. Fixtures are pending review; no trials or approvals recorded.
+
+## Qualification status
+
+TASK-035 checks the frozen fixtures, executable discovery on both transports
+and deterministic grading with synthetic records. E01–E15 trial runs, spend
+authorization and human sign-off remain PENDING.
