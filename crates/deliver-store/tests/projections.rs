@@ -1,9 +1,9 @@
 //! AC-DLV-015 (TASK-016): read projections, Markdown export and doctor.
 //! Expected key sets and golden files are hand-written literals.
 
-use deliver_core::types::ActorSource;
+use deliver_core::types::{ActorSource, AttentionDecision};
 use deliver_store::db::{Connection, Store};
-use deliver_store::{Audit, StoreError};
+use deliver_store::{Audit, ResolveRequest, StoreError};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::sync::mpsc;
@@ -47,6 +47,45 @@ fn normalize_prefixes(md: &str) -> String {
         .collect::<Vec<_>>()
         .join("\n")
         + "\n"
+}
+
+/// Oracle for export grant prefixes: each raw (un-normalized) export line's
+/// 12-char token must equal the first 12 chars of that grant's stored
+/// `grant_hash` (via `show_grant`), be lowercase hex, and not be all zeros.
+/// Returns how many grant lines were checked.
+fn assert_grant_prefixes(s: &Store, slug: &str, md: &str) -> usize {
+    let mut checked = 0;
+    for line in md.lines() {
+        let Some(tail) = line.split_once(" grant_hash: ").map(|(_, t)| t) else {
+            continue;
+        };
+        let token: String = tail.chars().take_while(|c| !c.is_whitespace()).collect();
+        let grant_key = line
+            .trim_start_matches("- ")
+            .split_whitespace()
+            .next()
+            .expect("grant key token");
+        let stored = s.show_grant(slug, grant_key).unwrap()["grant_hash"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(stored.len() >= 12, "stored grant_hash for {grant_key}");
+        assert_eq!(token.len(), 12, "export prefix length: {line}");
+        assert_eq!(
+            token,
+            stored[..12],
+            "export prefix vs stored grant_hash for {grant_key}: {line}"
+        );
+        assert_ne!(token, "000000000000", "constant zero prefix: {line}");
+        assert!(
+            token
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+            "lowercase hex prefix: {line}"
+        );
+        checked += 1;
+    }
+    checked
 }
 
 fn claimed(s: &Store, slug: &str, spec: &str, rev: i64, task: Value) -> String {
@@ -325,13 +364,177 @@ const EVENT_KEYS: &[&str] = &[
     "type",
 ];
 
+/// TASK-016 gaps: a HUMAN_OVERRIDE grant exercises the decoded
+/// `override_reasons_json` array path (read.rs `json(...)` wrapper and
+/// export.rs `override_reasons:` branch), and seeded outbox rows exercise
+/// doctor's per-status counts and `wal_bytes`.
+fn override_and_outbox_projections() {
+    let (_dir, s, c, _path) = fixture();
+    // Webhook registered before the probe tasks: only `task.created`
+    // events enqueue outbox rows, keeping the row count exact.
+    s.add_webhook(
+        AUDIT,
+        "one",
+        "https://example.invalid:8443/events",
+        &["task.created"],
+        "env:DUMMY",
+    )
+    .unwrap();
+
+    // TASK-006: medium risk, complete fresh PASS -> OPEN attention whose
+    // sole stop reason is LOW_RISK_REQUIRED.
+    let t6 = claimed(
+        &s,
+        "one",
+        "SPEC-001",
+        1,
+        json!({"title": "Alpha override", "risk": "medium", "ac_keys": ["AC-001"]}),
+    );
+    assert_eq!(t6, "TASK-006");
+    bind(&s, "one", &t6, "urn:build:override", H1);
+    let stopped = attest(&s, "one", &t6, "AC-001", H1, Some("override pass"));
+    let atn = stopped["attention_key"].as_str().unwrap().to_owned();
+    assert_eq!(atn, "ATN-002");
+
+    let resolved = s
+        .resolve_attention(
+            AUDIT,
+            "one",
+            &atn,
+            ResolveRequest {
+                decision: AttentionDecision::Approve,
+                confirm: true,
+                override_flag: Some(true),
+                comment: Some("accepted risk"),
+                to_rev: None,
+                ac_keys: None,
+            },
+        )
+        .unwrap();
+    assert_eq!(resolved.body["data"]["grant_key"], "GRT-003");
+    assert_eq!(resolved.body["data"]["grant_mode"], "HUMAN_OVERRIDE");
+    assert_eq!(resolved.body["data"]["task_state"], "DELIVERED");
+
+    // Hand-written expected reasons; the raw stored column must decode to
+    // exactly this array (not a JSON string).
+    let expected_reasons = json!([
+        {"code": "LOW_RISK_REQUIRED", "detail": "Automatic delivery requires low risk"}
+    ]);
+    let raw_reasons = scalar_text(
+        &c,
+        "SELECT override_reasons_json FROM delivery_grants WHERE grant_key='GRT-003'",
+    );
+    let parsed_reasons: Value = serde_json::from_str(&raw_reasons).unwrap();
+    assert!(parsed_reasons.is_array(), "raw reasons decode to an array");
+    assert_eq!(parsed_reasons, expected_reasons);
+    let codes: Vec<&str> = parsed_reasons
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["code"].as_str().unwrap())
+        .collect();
+    assert_eq!(codes, ["LOW_RISK_REQUIRED"]);
+
+    // Grant detail and list expose the decoded array and the mode.
+    let grant = s.show_grant("one", "GRT-003").unwrap();
+    assert_eq!(key_set(&grant), keys(GRANT_KEYS), "override grant keys");
+    assert_eq!(grant["mode"], "HUMAN_OVERRIDE");
+    assert_eq!(grant["task_key"], "TASK-006");
+    assert!(grant["override_reasons_json"].is_array());
+    assert_eq!(grant["override_reasons_json"], expected_reasons);
+    let grant_page = s.list_grants("one", None, None, None).unwrap();
+    let grant_items = grant_page["data"]["grants"].as_array().unwrap().clone();
+    assert_eq!(grant_items.len(), 3);
+    let listed = grant_items
+        .iter()
+        .find(|g| g["grant_key"] == "GRT-003")
+        .unwrap();
+    assert_eq!(listed["mode"], "HUMAN_OVERRIDE");
+    assert_eq!(listed, &grant, "grant list/detail agree");
+    let t6_detail = s.show_task("one", "TASK-006").unwrap();
+    assert_eq!(t6_detail["grant"], grant);
+
+    // Markdown export: prefix oracle for every grant line, and the
+    // override line carries the exact compact JSON of the reasons.
+    let all_raw = s.export_markdown("one", None).unwrap();
+    assert_eq!(assert_grant_prefixes(&s, "one", &all_raw), 3);
+    let scoped_raw = s.export_markdown("one", Some("SPEC-001")).unwrap();
+    assert_eq!(assert_grant_prefixes(&s, "one", &scoped_raw), 2);
+    let line = all_raw
+        .lines()
+        .find(|l| l.contains("GRT-003"))
+        .unwrap()
+        .to_owned();
+    let compact = serde_json::to_string(&expected_reasons).unwrap();
+    assert!(
+        line.starts_with("- GRT-003 TASK-006 HUMAN_OVERRIDE grant_hash: "),
+        "override export line: {line}"
+    );
+    assert!(
+        line.contains(&format!(" override_reasons: {compact}")),
+        "override export line: {line}"
+    );
+
+    // Outbox: TASK-006's `task.created` row is the only PENDING row so far.
+    // Claim it and leave it DELIVERING; deliver a second task's row (SENT);
+    // a third task's row stays PENDING.
+    let delivering = s.claim_delivery("one").unwrap().unwrap();
+    assert_eq!(delivering.event["type"], "task.created");
+    assert_eq!(delivering.event["entity_key"], "TASK-006");
+    let t7 = claimed(
+        &s,
+        "one",
+        "SPEC-001",
+        1,
+        json!({"title": "Alpha outbox sent", "risk": "low", "ac_keys": ["AC-001"]}),
+    );
+    assert_eq!(t7, "TASK-007");
+    let sent = s.claim_delivery("one").unwrap().unwrap();
+    assert_eq!(sent.event["entity_key"], "TASK-007");
+    s.complete_delivery("one", &sent.id, &sent.lease_token, true)
+        .unwrap();
+    let t8 = claimed(
+        &s,
+        "one",
+        "SPEC-001",
+        1,
+        json!({"title": "Alpha outbox pending", "risk": "low", "ac_keys": ["AC-001"]}),
+    );
+    assert_eq!(t8, "TASK-008");
+    drop(delivering);
+
+    // Raw SQL oracle and doctor must agree on the exact literal counts.
+    for (status, expected) in [("PENDING", 1), ("DELIVERING", 1), ("SENT", 1), ("DEAD", 0)] {
+        assert_eq!(
+            scalar_int(
+                &c,
+                &format!("SELECT count(*) FROM webhook_outbox WHERE status='{status}'"),
+            ),
+            expected,
+            "raw outbox count {status}"
+        );
+    }
+    let doctor = s.doctor().unwrap();
+    assert_eq!(doctor["grant_chain_ok"], true);
+    assert_eq!(
+        doctor["outbox"],
+        json!({"PENDING": 1, "DELIVERING": 1, "SENT": 1, "DEAD": 0})
+    );
+    let wal_bytes = doctor["wal"]["wal_bytes"].as_u64().unwrap();
+    assert!(wal_bytes > 0, "wal_bytes after writes: {wal_bytes}");
+}
+
 fn inner() {
     let (_dir, s, c, path) = fixture();
 
     // --- (a) scoped golden exports -------------------------------------
-    let all = normalize_prefixes(&s.export_markdown("one", None).unwrap());
+    let all_raw = s.export_markdown("one", None).unwrap();
+    assert_eq!(assert_grant_prefixes(&s, "one", &all_raw), 2);
+    let all = normalize_prefixes(&all_raw);
     assert_eq!(all, include_str!("golden/export-all.md"));
-    let scoped = normalize_prefixes(&s.export_markdown("one", Some("SPEC-001")).unwrap());
+    let scoped_raw = s.export_markdown("one", Some("SPEC-001")).unwrap();
+    assert_eq!(assert_grant_prefixes(&s, "one", &scoped_raw), 1);
+    let scoped = normalize_prefixes(&scoped_raw);
     assert_eq!(scoped, include_str!("golden/export-spec-alpha.md"));
     assert!(
         !scoped.contains("SPEC-002")
@@ -802,6 +1005,9 @@ fn inner() {
     let original = Store::open(&path).unwrap();
     assert_eq!(original.doctor().unwrap()["grant_chain_ok"], true);
     assert_eq!(original.verify_grants("one", None).unwrap(), Ok(2));
+
+    // Override decoding + doctor outbox counts on their own fixture.
+    override_and_outbox_projections();
 }
 
 #[test]
