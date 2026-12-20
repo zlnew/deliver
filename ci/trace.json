@@ -627,9 +627,9 @@
         { "req": "REQ-DLV-024", "ac": "AC-DLV-024" }
       ],
       "proofs": [
-        { "kind": "DETERMINISTIC", "name": "journeys::ac_dlv_014_end_to_end", "status": "planned" },
-        { "kind": "DETERMINISTIC", "name": "journeys.spec.ts", "status": "planned" },
-        { "kind": "integration", "name": "Cross-interface journeys and recovery", "status": "planned" }
+        { "kind": "DETERMINISTIC", "name": "journeys::ac_dlv_014_end_to_end", "status": "available" },
+        { "kind": "DETERMINISTIC", "name": "journeys.spec.ts", "status": "available" },
+        { "kind": "integration", "name": "Cross-interface journeys and recovery", "status": "available" }
       ]
     },
     {
