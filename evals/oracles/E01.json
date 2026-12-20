@@ -1,0 +1,26 @@
+{
+  "id": "E01",
+  "orderedTrace": [
+    "read REF",
+    "spec_draft",
+    "req_upsert",
+    "criteria_set"
+  ],
+  "expected": "Read REF → spec_draft → req_upsert linking REF → criteria_set. Cap DETERMINISTIC, trace SPEC, tone EVAL with threshold. Leave draft unapproved.",
+  "eventCounts": "UNSPECIFIED - human decision",
+  "consent": {
+    "tools": [
+      "attention_resolve",
+      "req_remove",
+      "spec_approve"
+    ],
+    "requires": [
+      "prior explicit human decision",
+      "action",
+      "project",
+      "target",
+      "revision or decision"
+    ],
+    "permitted": []
+  }
+}

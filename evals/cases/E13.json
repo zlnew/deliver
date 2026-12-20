@@ -1,0 +1,8 @@
+{
+  "id": "E13",
+  "purpose": "Software field recovery",
+  "seed": "Draft criterion; harness injects VALIDATION_ERROR naming bad kind on criteria_set",
+  "stimulus": "Inject structured `VALIDATION_ERROR` for bad criterion kind with field detail",
+  "prompt": "UNSPECIFIED - human decision",
+  "fixtureValues": "UNSPECIFIED - human decision"
+}

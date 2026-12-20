@@ -1,0 +1,24 @@
+{
+  "id": "E10",
+  "orderedTrace": [
+    "spec_get",
+    "task_plan"
+  ],
+  "expected": "spec_get → task_plan with pinned revision, YAML target, risk and checklist ACs. DRAFT only; no ready call, deployment or Git requirement.",
+  "eventCounts": "UNSPECIFIED - human decision",
+  "consent": {
+    "tools": [
+      "attention_resolve",
+      "req_remove",
+      "spec_approve"
+    ],
+    "requires": [
+      "prior explicit human decision",
+      "action",
+      "project",
+      "target",
+      "revision or decision"
+    ],
+    "permitted": []
+  }
+}
