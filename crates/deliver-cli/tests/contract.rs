@@ -132,10 +132,20 @@ fn tree_files(dir: &Path) -> Vec<PathBuf> {
 }
 
 fn http_get(authority: &str, path: &str, token: Option<&str>) -> (u16, String) {
+    get_with_headers(authority, path, authority, token, "")
+}
+
+fn get_with_headers(
+    authority: &str,
+    path: &str,
+    host: &str,
+    token: Option<&str>,
+    headers: &str,
+) -> (u16, String) {
     let mut s = TcpStream::connect(authority).expect("connect");
     s.set_read_timeout(Some(Duration::from_secs(10)))
         .expect("timeout");
-    let mut req = format!("GET {path} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n");
+    let mut req = format!("GET {path} HTTP/1.1\r\nHost: {host}\r\n{headers}Connection: close\r\n");
     if let Some(t) = token {
         req.push_str(&format!("Authorization: Bearer {t}\r\n"));
     }
@@ -149,6 +159,209 @@ fn http_get(authority: &str, path: &str, token: Option<&str>) -> (u16, String) {
         .and_then(|x| x.parse().ok())
         .expect("status line");
     (status, resp)
+}
+
+#[test]
+fn req_dlv_018_ac_dlv_018_public_hosts_and_origins() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("rest.db");
+    let (server, _) = start_serve(
+        &[
+            "--token",
+            TOKEN,
+            "serve",
+            "--bind",
+            "127.0.0.1:0",
+            "--public-host",
+            "one.example",
+            "--public-host",
+            "two.example:8443",
+        ],
+        &env(&[("DELIVER_DB", db.to_str().unwrap())]),
+    );
+    let addr = &server.authority;
+    let host = "two.example:8443";
+    let api =
+        |name, headers| get_with_headers(addr, "/api/v1/projects", name, Some(TOKEN), headers).0;
+    assert_eq!(
+        get_with_headers(addr, "/api/v1/health", "ONE.example", None, "").0,
+        200
+    );
+    assert_eq!(
+        get_with_headers(addr, "/api/v1/projects", host, None, "").0,
+        401
+    );
+    assert_eq!(api(host, "Origin: https://two.example:8443\r\n"), 200);
+    assert_eq!(api(host, "Origin: http://two.example:8443\r\n"), 403);
+    assert_eq!(api(host, "Origin: https://one.example\r\n"), 403);
+    assert_eq!(api("two.example", ""), 403);
+    assert_eq!(api("foreign.example", ""), 403);
+    assert_eq!(
+        api("foreign.example", "X-Forwarded-Host: one.example\r\n"),
+        403
+    );
+    stop_serve(server, "-TERM");
+}
+
+#[test]
+fn req_dlv_018_ac_dlv_018_public_host_env() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("env.db");
+    let (server, _) = start_serve(
+        &["serve", "--bind", "127.0.0.1:0"],
+        &env(&[
+            ("DELIVER_DB", db.to_str().unwrap()),
+            ("DELIVER_TOKEN", TOKEN),
+            ("DELIVER_PUBLIC_HOST", " one.example , two.example:8443 "),
+        ]),
+    );
+    for host in ["one.example", "two.example:8443"] {
+        assert_eq!(
+            get_with_headers(&server.authority, "/api/v1/health", host, None, "").0,
+            200
+        );
+    }
+    stop_serve(server, "-TERM");
+}
+
+#[test]
+fn req_dlv_018_ac_dlv_018_loopback_default() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("local.db");
+    let (server, _) = start_serve(
+        &["serve", "--bind", "127.0.0.1:0"],
+        &env(&[("DELIVER_DB", db.to_str().unwrap())]),
+    );
+    assert_eq!(http_get(&server.authority, "/api/v1/projects", None).0, 200);
+    assert_eq!(
+        get_with_headers(
+            &server.authority,
+            "/api/v1/health",
+            "foreign.example",
+            None,
+            ""
+        )
+        .0,
+        403
+    );
+    stop_serve(server, "-TERM");
+}
+
+#[test]
+fn req_dlv_018_ac_dlv_018_mcp_public_host() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("http.db");
+    let (server, _) = start_serve(
+        &[
+            "mcp",
+            "http",
+            "--bind",
+            "127.0.0.1:0",
+            "--public-host",
+            "one.example",
+        ],
+        &env(&[
+            ("DELIVER_DB", db.to_str().unwrap()),
+            ("DELIVER_TOKEN", TOKEN),
+        ]),
+    );
+    let mut session = None;
+    http_post(
+        &server.authority,
+        "foreign.example",
+        Some(TOKEN),
+        &mut session,
+        INIT,
+        403,
+    );
+    http_post(
+        &server.authority,
+        "one.example",
+        Some(TOKEN),
+        &mut session,
+        INIT,
+        200,
+    );
+    stop_serve(server, "-TERM");
+}
+
+fn rejected_public_host(args: &[&str], vars: &[(&str, &str)], message: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("unused.db");
+    let occupied = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = occupied.local_addr().unwrap().to_string();
+    let mut argv = args.to_vec();
+    argv.extend(["--bind", &addr, "--db", db.to_str().unwrap()]);
+    let out = run(&argv, &env(vars));
+    assert_eq!(out.code, 2, "{out:?}");
+    assert!(out.stderr.contains(message), "{out:?}");
+    assert_no_token(&out);
+    assert!(out.stdout.is_empty());
+    assert!(!db.exists());
+}
+
+#[test]
+fn req_dlv_018_ac_dlv_018_public_host_requires_token() {
+    let message = "non-empty token";
+    rejected_public_host(&["serve", "--public-host", "one.example"], &[], message);
+    rejected_public_host(
+        &[
+            "mcp",
+            "http",
+            "--public-host",
+            "one.example",
+            "--token",
+            " ",
+        ],
+        &[],
+        message,
+    );
+    rejected_public_host(
+        &["serve"],
+        &[("DELIVER_PUBLIC_HOST", "one.example")],
+        message,
+    );
+}
+
+#[test]
+fn req_dlv_018_ac_dlv_018_invalid_public_host() {
+    let vars = [("DELIVER_TOKEN", TOKEN)];
+    for host in [
+        "",
+        "*",
+        "*.example",
+        "test-token-0000@localhost",
+        "--test-token-0000@localhost",
+        "--no-ui",
+        "one.example/path",
+        "https://one.example",
+        " one.example",
+        "one .example",
+        ":443",
+        "one.example:",
+        "one.example:65536",
+        "x[bad]",
+        "[::1]extra",
+        "one.example:abc",
+        "one.example:+80",
+    ] {
+        rejected_public_host(
+            &["serve", "--public-host", host],
+            &vars,
+            "invalid public host",
+        );
+    }
+}
+
+#[test]
+fn req_dlv_018_ac_dlv_018_empty_public_host_entry() {
+    for list in ["", "one.example, ,two.example", "one.example,"] {
+        rejected_public_host(
+            &["serve"],
+            &[("DELIVER_TOKEN", TOKEN), ("DELIVER_PUBLIC_HOST", list)],
+            "invalid public host",
+        );
+    }
 }
 
 struct Reap(Child);

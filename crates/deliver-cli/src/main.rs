@@ -262,10 +262,15 @@ struct HttpServer {
 
 async fn http_server(
     g: &Globals,
-    bind: Option<&str>,
+    http: &args::HttpOptions,
     default: SocketAddr,
 ) -> Result<HttpServer, CliError> {
-    let requested = match bind {
+    if !http.public_hosts.is_empty() && g.token.as_ref().is_none_or(|t| t.trim().is_empty()) {
+        return Err(CliError::validation(
+            "a non-empty token is required for --public-host",
+        ));
+    }
+    let requested = match http.bind.as_deref() {
         Some(addr) => addr
             .parse()
             .map_err(|_| CliError::validation("invalid bind address"))?,
@@ -289,7 +294,7 @@ async fn http_server(
         Ok(a) => a,
         Err(_) => return Err(CliError::internal("failed to start server")),
     };
-    let config = match ServerConfig::new(actual, g.token.clone()) {
+    let mut config = match ServerConfig::new(actual, g.token.clone()) {
         Ok(c) => c,
         Err(_) => {
             return Err(CliError::validation(
@@ -298,6 +303,9 @@ async fn http_server(
         }
     };
 
+    for host in &http.public_hosts {
+        config = config.with_authority(host.clone());
+    }
     Ok(HttpServer {
         listener,
         config,
@@ -308,7 +316,7 @@ async fn http_server(
 
 async fn cmd_serve(
     g: &Globals,
-    bind: Option<String>,
+    http: &args::HttpOptions,
     no_ui: bool,
     no_webhooks: bool,
 ) -> Result<u8, CliError> {
@@ -317,7 +325,7 @@ async fn cmd_serve(
         config,
         store,
         actual,
-    } = http_server(g, bind.as_deref(), SocketAddr::from(([127, 0, 0, 1], 7420))).await?;
+    } = http_server(g, http, SocketAddr::from(([127, 0, 0, 1], 7420))).await?;
     let mode = if no_webhooks {
         WebhookMode::Disabled
     } else {
@@ -394,13 +402,13 @@ async fn run() -> u8 {
     let result: Result<u8, CliError> = match &command {
         CommandKind::Init => cmd_init(&globals),
         CommandKind::McpStdio => mcp::stdio(&globals).await,
-        CommandKind::McpHttp { bind } => mcp::http(&globals, bind.as_deref()).await,
+        CommandKind::McpHttp(http) => mcp::http(&globals, http).await,
         CommandKind::Doctor => cmd_doctor(&globals).await,
         CommandKind::Serve {
-            bind,
+            http,
             no_ui,
             no_webhooks,
-        } => cmd_serve(&globals, bind.clone(), *no_ui, *no_webhooks).await,
+        } => cmd_serve(&globals, http, *no_ui, *no_webhooks).await,
         CommandKind::Intent(cmd) => intent::run(&globals, cmd)
             .await
             .map(|o| emit_outcome(&globals, &o)),
