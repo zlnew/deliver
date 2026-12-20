@@ -1,14 +1,14 @@
 {
   "files": [
     {
-      "path": "assets/369f3ef8f50f80138a5f4d3965b07456d8bb74a70ac636c0d396457f2a88f699.css",
-      "sha256": "369f3ef8f50f80138a5f4d3965b07456d8bb74a70ac636c0d396457f2a88f699",
-      "size": 9173
+      "path": "assets/4a6a4aff931daff40e4bea260f2fda88d926d938138a059565b6bf8d07803d98.css",
+      "sha256": "4a6a4aff931daff40e4bea260f2fda88d926d938138a059565b6bf8d07803d98",
+      "size": 9878
     },
     {
-      "path": "assets/7214dbfa37b95b6537b7652073d63f71c969b3f9bb72849a8aa4f0792f31b951.js",
-      "sha256": "7214dbfa37b95b6537b7652073d63f71c969b3f9bb72849a8aa4f0792f31b951",
-      "size": 11850
+      "path": "assets/4d43f13d04fcbf7e9e732190f2197f40832ac64cd8c76f6afb85c0009ffc965b.js",
+      "sha256": "4d43f13d04fcbf7e9e732190f2197f40832ac64cd8c76f6afb85c0009ffc965b",
+      "size": 36363
     },
     {
       "path": "icons/192.v2.png",
@@ -22,7 +22,7 @@
     },
     {
       "path": "index.html",
-      "sha256": "017b16e3287c8dc63a7ac2d82913834b065e30414419b70dd99c17fd07545c0e",
+      "sha256": "3133d1108872f38f8ed46525a98bfba3c26223b19d24eef882c699bd4f1c90ef",
       "size": 3733
     },
     {
@@ -32,13 +32,13 @@
     },
     {
       "path": "sw.js",
-      "sha256": "026a639abf33a59ffde70cb88766ce72afd9d1494edfc02065db8ff9ad17b9f8",
-      "size": 1088
+      "sha256": "ba201a99601e735f0e34ab0dd5423df810d75ac2a24ebf4bc8b2d5ca6f46fd43",
+      "size": 2052
     }
   ],
   "budgets": {
-    "shell_gzip_bytes": 8074,
+    "shell_gzip_bytes": 14867,
     "inline_critical_css_gzip_bytes": 0,
-    "precache_gzip_bytes": 10154
+    "precache_gzip_bytes": 17421
   }
 }
