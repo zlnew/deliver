@@ -43,6 +43,10 @@ impl Store {
         if spec.parse::<SpecKey>().is_err() || rev < 1 || tasks.is_empty() {
             return Err(Error::Validation);
         }
+        let inputs = tasks
+            .iter()
+            .map(validate_task)
+            .collect::<Result<Vec<_>, _>>()?;
         let r = request(
             audit,
             slug,
@@ -65,18 +69,14 @@ impl Store {
                 return Err(Error::InvalidTransition);
             }
             let mut rows = Vec::with_capacity(tasks.len());
-            for item in tasks {
+            for item in &inputs {
                 let key = w.allocate("TASK")?;
                 let id = w.insert_task(&key, &sid, &pin, item)?;
                 rows.push((key, id));
             }
             let mut keys = Vec::with_capacity(tasks.len());
-            for ((key, id), item) in rows.into_iter().zip(tasks) {
-                if let Some(deps) = item.get("depends_on") {
-                    let deps: Vec<TaskKey> =
-                        serde_json::from_value(deps.clone()).map_err(|_| Error::Validation)?;
-                    w.link_dependencies(&id, &deps)?;
-                }
+            for ((key, id), item) in rows.into_iter().zip(inputs) {
+                w.link_dependencies(&id, &item.deps)?;
                 w.event(
                     "task.created",
                     &key,
@@ -169,10 +169,11 @@ impl Store {
         );
         self.write(r, |w| {
             let task = w.task(key)?;
-            if task.snapshot.state == TaskState::Dispatched {
-                task.check(Action::Claim)
-                    .map_err(|_| Error::InvalidTransition)?;
+            if task.snapshot.state == TaskState::InProgress {
+                return Err(Error::Conflict);
             }
+            task.check(Action::Claim)
+                .map_err(|_| Error::InvalidTransition)?;
             let changed = w.db.execute(
                 "UPDATE tasks SET state='IN_PROGRESS',claimed_by=?,updated_at=?
                  WHERE id=? AND project_id=? AND state='DISPATCHED'",
@@ -284,23 +285,64 @@ impl Task {
     }
 }
 
+struct TaskInput<'a> {
+    title: &'a str,
+    risk: RiskLevel,
+    acs: AcSet,
+    description: &'a str,
+    target: Option<&'a str>,
+    deps: Vec<TaskKey>,
+}
+
+fn validate_task(item: &Value) -> Result<TaskInput<'_>, Error> {
+    let fields = item.as_object().ok_or(Error::Validation)?;
+    for name in fields.keys() {
+        if !matches!(
+            name.as_str(),
+            "title" | "risk" | "ac_keys" | "description" | "target_uri" | "depends_on"
+        ) {
+            return Err(Error::Validation);
+        }
+    }
+    let title = item["title"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+        .ok_or(Error::Validation)?;
+    let risk: RiskLevel =
+        serde_json::from_value(item["risk"].clone()).map_err(|_| Error::Validation)?;
+    let acs: AcSet =
+        serde_json::from_value(item["ac_keys"].clone()).map_err(|_| Error::Validation)?;
+    let optional = |field: &str| {
+        item.get(field)
+            .map(|v| v.as_str().ok_or(Error::Validation))
+            .transpose()
+    };
+    let description = optional("description")?.unwrap_or_default();
+    let target = optional("target_uri")?;
+    let deps = item
+        .get("depends_on")
+        .map(|v| serde_json::from_value(v.clone()))
+        .transpose()
+        .map_err(|_| Error::Validation)?
+        .unwrap_or_default();
+    Ok(TaskInput {
+        title,
+        risk,
+        acs,
+        description,
+        target,
+        deps,
+    })
+}
+
 impl Write<'_> {
-    fn insert_task(&self, key: &str, sid: &str, pin: &str, item: &Value) -> Result<String, Error> {
-        let title = item["title"]
-            .as_str()
-            .filter(|s| !s.trim().is_empty())
-            .ok_or(Error::Validation)?;
-        let risk: RiskLevel =
-            serde_json::from_value(item["risk"].clone()).map_err(|_| Error::Validation)?;
-        let acs: AcSet =
-            serde_json::from_value(item["ac_keys"].clone()).map_err(|_| Error::Validation)?;
-        let optional = |field: &str| {
-            item.get(field)
-                .map(|v| v.as_str().ok_or(Error::Validation))
-                .transpose()
-        };
-        let description = optional("description")?.unwrap_or_default();
-        let target = optional("target_uri")?;
+    fn insert_task(
+        &self,
+        key: &str,
+        sid: &str,
+        pin: &str,
+        item: &TaskInput<'_>,
+    ) -> Result<String, Error> {
         let id = self.next_id(IdTable::Tasks)?;
         self.db.execute(
             "INSERT INTO tasks(id,project_id,task_key,spec_id,spec_rev_id,title,
@@ -312,10 +354,10 @@ impl Write<'_> {
                 key,
                 sid,
                 pin,
-                title,
-                description,
-                risk.to_string(),
-                target,
+                item.title,
+                item.description,
+                item.risk.to_string(),
+                item.target,
                 self.now,
                 self.now
             ],
@@ -326,7 +368,7 @@ impl Write<'_> {
              ON r.id=c.requirement_id AND r.project_id=c.project_id
              WHERE c.project_id=? AND c.ac_key=? AND r.spec_rev_id=?",
         )?;
-        for ac in acs.keys() {
+        for ac in item.acs.keys() {
             if link.execute(params![id, self.project_id, ac.to_string(), pin])? != 1 {
                 return Err(Error::Validation);
             }

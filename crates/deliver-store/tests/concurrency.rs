@@ -784,6 +784,74 @@ fn keyed_audit(key: &str) -> Audit<'_> {
 }
 
 #[test]
+fn task_claim_error_codes_and_closed_items() {
+    let (_dir, db, c) = fixture();
+    let db = at(db, 1700000000);
+    let spec = "SPEC-001";
+    db.create_spec(CLI, "one", spec, "intent").unwrap();
+    db.upsert_requirement(CLI, "one", spec, 1, None, "R", "B", None)
+        .unwrap();
+    db.set_criteria(
+        CLI,
+        "one",
+        "REQ-001",
+        "append",
+        &[json!({"kind":"DETERMINISTIC","description":"test"})],
+    )
+    .unwrap();
+    db.approve_spec(CLI, "one", spec, 1, true, None).unwrap();
+
+    let plan = |items: &[Value]| db.plan_tasks(CLI, "one", spec, 1, items);
+    let valid = planned(&["AC-001"], &[]);
+    let key = "TASK-001";
+    assert_eq!(
+        plan(std::slice::from_ref(&valid)).unwrap().body["data"]["task_keys"],
+        json!(["TASK-001"])
+    );
+    let claim = |k| db.claim_task(CLI, "one", k, None);
+    assert!(matches!(claim("TASK-999"), Err(StoreError::NotFound)));
+    assert!(matches!(claim(key), Err(StoreError::InvalidTransition)));
+    db.ready_task(CLI, "one", key).unwrap();
+    assert!(matches!(claim(key), Err(StoreError::InvalidTransition)));
+    db.dispatch_tasks(CLI, "one", &[key]).unwrap();
+    assert_eq!(claim(key).unwrap().body["data"]["state"], "IN_PROGRESS");
+    assert!(matches!(claim(key), Err(StoreError::Conflict)));
+    db.cancel_task(CLI, "one", key, "stop", true).unwrap();
+    assert!(matches!(claim(key), Err(StoreError::InvalidTransition)));
+
+    let tip = event_tip(&c);
+    let mut invalid = vec![json!("not an object")];
+    for (field, value) in [
+        ("depend_on", json!([key])),
+        ("depends-on", json!([key])),
+        ("bogus", json!(1)),
+        ("state", json!("DELIVERED")),
+        ("depends_on", json!(key)),
+        ("depends_on", json!([1])),
+        ("ac_keys", json!("AC-001")),
+        ("ac_keys", json!([1])),
+        ("description", json!(null)),
+        ("target_uri", json!(false)),
+    ] {
+        let mut item = valid.clone();
+        item[field] = value;
+        invalid.push(item);
+    }
+    for item in invalid {
+        let batch = [valid.clone(), item];
+        assert!(
+            matches!(plan(&batch), Err(StoreError::Validation)),
+            "{batch:?}"
+        );
+    }
+    assert_eq!(event_tip(&c), tip);
+    assert_eq!(
+        plan(&[valid]).unwrap().body["data"]["task_keys"],
+        json!(["TASK-002"])
+    );
+}
+
+#[test]
 fn ac_dlv_008_one_claim() {
     let (dir, db, c) = fixture();
     let db = at(db, 1700000000);
