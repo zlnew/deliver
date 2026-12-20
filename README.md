@@ -5,18 +5,31 @@ a particular revision meets the approved acceptance criteria. External runners
 execute tests and evaluations; Deliver records the results and human decisions.
 For example, a passing test for one revision is not proof for a changed revision.
 
-**Private, pre-beta source.** The core and SQLite store are under development.
-The full CLI, daemon and web review flow are not ready for use. Interfaces and
-data migrations are experimental. Use disposable projects or verified backups;
-do not rely on stability or production support. In v1, trust-on-submit means
-that a matching digest cannot prove that a runner reported truthfully.
+## Status: first public beta (source-only)
+
+**v0.1.0-beta.1 is the first public beta, published as source only. There are
+no prebuilt binaries; build from source as shown below.** This is a beta:
+interfaces and data migrations are experimental and may change without notice.
+Use disposable projects or verified backups; do not rely on stability or
+production support.
 
 ## Build and test from source
 
 From the repository root, use Rust 1.88 or newer with Cargo, a C toolchain for
-bundled SQLite, and Node.js 22 or newer for repository checks. The current
-[CI definition](.github/workflows/ci.yml) runs Rust builds on Ubuntu.
-This is not a release support matrix.
+bundled SQLite, and Node.js 22 or newer to rebuild the web UI or run the
+repository checks. The web UI build output in `ui/dist` is committed to the
+repository and embedded by the server at compile time, so building the CLI
+does not require running the UI build first.
+
+```sh
+cargo build --locked -p deliver-cli
+```
+
+This compiles the `deliver` binary to `target/debug/deliver`.
+
+The current [CI definition](.github/workflows/ci.yml) runs Rust builds on
+Ubuntu. The workflows in `.github/workflows` have never run remotely, so CI
+is unverified there. This is not a release support matrix.
 
 ```sh
 cargo build --locked --workspace
@@ -24,6 +37,89 @@ cargo test --locked --workspace
 node --test ci/*.test.mjs
 node ci/trace.mjs
 ```
+
+## Quick start
+
+From the repository root, after building:
+
+```sh
+./target/debug/deliver --version
+export DELIVER_DB="./deliver-example.db"
+./target/debug/deliver init
+./target/debug/deliver doctor
+./target/debug/deliver project create example --name "Example"
+./target/debug/deliver project list
+```
+
+- `--version` prints `deliver 0.1.0-beta.1`.
+- `init` creates or migrates the SQLite database and prints `Initialized`
+  followed by the database path. It is idempotent: running it again migrates
+  to the current schema rather than failing.
+- `doctor` prints the schema version, the SQLite `quick_check` result
+  (`ok` for a healthy database), the grant-chain check, and the webhook
+  outbox counts.
+- `project create` prints the new project's id, slug and name; `project list`
+  then prints the slug (`example`) on its own line.
+- Setting `DELIVER_DB` (or passing `--db <path>`) instead of the default
+  location keeps the example database in a file you can delete afterwards.
+
+### Serve the API and web review flow
+
+```sh
+./target/debug/deliver serve
+```
+
+This prints `listening on http://127.0.0.1:7420` on stderr and serves until
+you stop it. The default bind is loopback only (`127.0.0.1:7420`). While it
+runs, open <http://127.0.0.1:7420/> in a browser for the embedded web review
+flow, and check liveness from another terminal with:
+
+```sh
+curl http://127.0.0.1:7420/api/v1/health
+```
+
+That prints a JSON envelope whose data is `{"ok": true}`. A non-loopback
+`--bind` address is refused unless a token is set with `--token` (or the
+`DELIVER_TOKEN` environment variable); commands then pass the same token
+with `--server`:
+
+```sh
+./target/debug/deliver --token <token> serve --bind <address>
+./target/debug/deliver --server http://127.0.0.1:7420 --token <token> project list
+```
+
+With a token configured on the loopback bind above, API requests without it
+are rejected as unauthorized; the public shell and the health probe above do
+not need one.
+
+### MCP entrypoints
+
+```sh
+./target/debug/deliver mcp stdio
+./target/debug/deliver mcp http
+```
+
+- `mcp stdio` serves the Model Context Protocol over stdin and stdout for a
+  local MCP client; stdout is reserved for protocol messages, so configure
+  the client to run this command. Passing `--project <slug>` restricts it to
+  that project.
+- `mcp http` prints `listening on http://127.0.0.1:7421` and serves `/mcp`
+  over Streamable HTTP on loopback by default, under the same bind and
+  token rule as `serve`.
+
+## Known limits of this beta
+
+- The GitHub Actions workflows in `.github/workflows` have never run
+  remotely; CI there is unverified.
+- The release workflow is staged but unexercised, and no binaries are
+  published for this beta.
+- The human screen-reader walkthrough (AC-DLV-026) has not been performed.
+- The first external agent evaluation baseline (E01-E15) has not been
+  performed.
+- Only locally built Linux binaries have been exercised; Windows, macOS and
+  musl builds are unverified, and there is no published support matrix.
+- Trust-on-submit: a matching digest cannot prove that a runner reported
+  truthfully. Deliver records external results; it does not verify them.
 
 ## Project guide
 
