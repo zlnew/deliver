@@ -707,7 +707,7 @@
         { "req": "REQ-DLV-027", "ac": "AC-DLV-027" }
       ],
       "proofs": [
-        { "kind": "DETERMINISTIC", "name": "node --test ci/community.test.mjs", "status": "planned" }
+        { "kind": "DETERMINISTIC", "name": "node --test ci/community.test.mjs", "status": "available" }
       ]
     },
     {
