@@ -211,3 +211,28 @@ SDK at runtime. Fixtures are pending review; no trials or approvals recorded.
 TASK-035 checks the frozen fixtures, executable discovery on both transports
 and deterministic grading with synthetic records. E01–E15 trial runs, spend
 authorization and human sign-off remain PENDING.
+
+## CI gates (TASK-037)
+
+After static/security, trace review and deterministic tests, compare
+`node ci/fingerprint.mjs [revision]` at the event base and tested SHA.
+The SHA-256 covers the frozen discovery digest and sorted path/content
+digests: Cargo inputs, production crates (including migrations, shared
+errors and both transports), MCP/discovery snapshots, eval data and
+policy outside tests, this plan and prompt/guide files. Shared code can
+change results without changing discovery. UI-only bytes are excluded.
+
+`node ci/gate.mjs [input.json]` reads a trusted envelope (stdin by default).
+Supply gates 0–3, tested sha, base and candidate (fingerprint) digests,
+baseline (SHA-256 of baseline.json), prior qualification and release
+booleans independently of evidence. Bind reviewed-na or suite evidence
+to sha, fingerprint and baseline. Suite records use the independently
+frozen plan in the envelope, not runner cutoffs. Release also requires a
+passing walkthrough bound to sha and a private record digest. These are
+validation inputs, not authorization: never take approvals from PR files.
+
+The Actions adapter has no authorized evidence source: it conservatively
+requires the first suite and walkthrough. The main-only reporter has no
+repository access or credentials; missing results and skipped jobs block.
+Independent review of unlisted behavior, protected settings, runner
+authorization and spend remain owner decisions.
