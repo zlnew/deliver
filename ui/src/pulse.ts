@@ -43,8 +43,10 @@ async function safeGet(ctx: HostContext, path: string): Promise<Record<string, u
   try {
     return dataOf(await apiGetBody(ctx, path));
   } catch (error) {
-    if (guardUnauthorized(ctx, error)) throw error;
-    return null;
+    // Any failure (401/abort already handled by guardUnauthorized)
+    // propagates so the caller can mark the render failed.
+    void guardUnauthorized(ctx, error);
+    throw error;
   }
 }
 
@@ -61,6 +63,7 @@ export async function renderPulse(ctx: HostContext): Promise<boolean> {
   let outbox: Record<string, unknown>[] = [];
   let openAttention: { attentionKey: string; taskKey: string }[] = [];
   let drafts: { specKey: string; rev: number | null }[] = [];
+  let loadFailed = false;
   try {
     // Sequential: the host abort signal supersedes the previous
     // request, so parallel reads would abort each other.
@@ -68,18 +71,21 @@ export async function renderPulse(ctx: HostContext): Promise<boolean> {
     doctor = await safeGet(ctx, "/api/v1/doctor");
   } catch (error) {
     if (guardUnauthorized(ctx, error)) return false;
+    loadFailed = true;
   }
   try {
     const raw = await fetchAll(ctx, `${base}/grants`);
     grants = raw.filter(isRecord);
   } catch (error) {
     if (guardUnauthorized(ctx, error)) return false;
+    loadFailed = true;
   }
   try {
     const ob = dataOf(await apiGetBody(ctx, `${base}/webhooks/outbox`));
     outbox = ob !== null ? firstArray(ob).filter(isRecord) : [];
   } catch (error) {
     if (guardUnauthorized(ctx, error)) return false;
+    loadFailed = true;
   }
   try {
     const raw = await fetchAll(ctx, `${base}/attention?status=OPEN`);
@@ -92,6 +98,7 @@ export async function renderPulse(ctx: HostContext): Promise<boolean> {
     }
   } catch (error) {
     if (guardUnauthorized(ctx, error)) return false;
+    loadFailed = true;
   }
   try {
     const raw = await fetchAll(ctx, `${base}/specs?status=DRAFT`);
@@ -102,6 +109,7 @@ export async function renderPulse(ctx: HostContext): Promise<boolean> {
     }
   } catch (error) {
     if (guardUnauthorized(ctx, error)) return false;
+    loadFailed = true;
   }
 
   const stats = project !== null && isRecord(project["stats"]) ? project["stats"] : {};
@@ -229,6 +237,7 @@ export async function renderPulse(ctx: HostContext): Promise<boolean> {
   view.append(summary);
 
   ctx.setStatus("");
+  if (loadFailed) return false;
   ctx.noteDetailRefreshed();
   return true;
 }

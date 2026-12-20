@@ -33,6 +33,9 @@ import { renderPulse, resetPulse } from "./pulse";
 import {
   dismissAllDialogs,
   dismissDialogsForEvent,
+  gateAllowsNote,
+  refreshErrorAction,
+  type GateRenderSnapshot,
   newIdempotencyKey,
   reconcileRegistered,
   resendRegistered,
@@ -87,6 +90,16 @@ const state = {
   abort: null as AbortController | null,
 };
 
+// Live-gate sequencing (TASK-034 rework C1/W4): a monotonic count
+// of events buffered while Syncing, the buffered count at which
+// the in-flight gate render started, and the current refresh's
+// AbortController (registered so switchProject can abort it).
+let bufferedEventSeq = 0;
+let refreshAbort: AbortController | null = null;
+// Null-start gate for callers outside any renderRoute: never
+// satisfies replay/detail (F1). Renders capture their own snapshot.
+const NULL_GATE: GateRenderSnapshot = { seqStart: null, afterAuthorization: false, generation: null };
+
 const hostCtx: HostContext = {
   slug: () => state.projectSlug,
   token: () => state.token,
@@ -101,7 +114,7 @@ const hostCtx: HostContext = {
   showLoadError: (text) => showLoadError(text),
   clearLoadError: () => clearLoadError(),
   refreshVisible: () => refreshVisible(),
-  noteDetailRefreshed: () => noteVisibleDetailRefreshed(),
+  noteDetailRefreshed: () => noteForGateRender(NULL_GATE),
   navigate: (hash) => {
     if (window.location.hash !== hash) {
       window.location.hash = hash;
@@ -610,6 +623,20 @@ function ensureSync(): LiveSync {
         setStatus("Record changed — confirmation dismissed. Review the latest details.");
       }
       const current = state.sync?.getState();
+      if (current !== undefined && current.status === "Syncing") {
+        // This event was just buffered (the handler runs only on
+        // state change). The counter lets refreshVisible tell
+        // whether arrivals stale an in-flight gate render.
+        bufferedEventSeq += 1;
+        // W1 handoff: if a previous refresh exhausted its bounded
+        // retries and parked in Syncing/authorized, this buffered
+        // event re-schedules one gated refresh (never loops:
+        // refreshVisible's own in-flight guard coalesces, and it
+        // cannot flip Live by itself). No-op while a refresh runs.
+        if (current.authorized && !state.refreshInFlight) {
+          void refreshVisible();
+        }
+      }
       if (current !== undefined && current.status === "Live") {
         void refreshVisible();
       }
@@ -677,11 +704,26 @@ async function maybeSaveSnapshot(): Promise<void> {
   }
 }
 
-function noteVisibleDetailRefreshed(): void {
+function makeGateRender(): GateRenderSnapshot {
+  const sync = state.sync;
+  if (sync === null) return NULL_GATE;
+  const current = sync.getState();
+  return {
+    seqStart: bufferedEventSeq,
+    afterAuthorization: current.authorized,
+    generation: current.generation,
+  };
+}
+
+function noteForGateRender(gate: GateRenderSnapshot): void {
   const sync = state.sync;
   if (sync === null) return;
   const current = sync.getState();
-  if (current.status !== "Syncing" && current.status !== "Live") return;
+  if (!gateAllowsNote(gate, {
+    status: current.status,
+    authorized: current.authorized,
+    generation: current.generation,
+  }, bufferedEventSeq)) return;
   sync.dispatch({ type: "replayDone", generation: current.generation });
   sync.dispatch({
     type: "detailRefreshed",
@@ -699,28 +741,80 @@ async function refreshVisible(): Promise<void> {
   const slug = state.projectSlug;
   const sync = state.sync;
   if (slug === null || sync === null) return;
+  const generation = sync.getState().generation;
+  const wasLive = sync.getState().status === "Live";
+  const isCurrent = (): boolean =>
+    state.sync === sync &&
+    state.projectSlug === slug &&
+    sync.getState().generation === generation;
   state.refreshInFlight = true;
+  const controller = new AbortController();
+  refreshAbort = controller;
   try {
+    // Phase 1 (speculative paint): revalidation GET and route
+    // render overlap so rows paint inside the SSE budget. Every
+    // renderRoute captures its OWN gate snapshot at its start
+    // (makeGateRender): a render that began before authorization
+    // cannot satisfy replay/detail, whatever global state does
+    // later, and a user-initiated render that supersedes this one
+    // carries its own snapshot in its own note calls.
+    const projectPromise = apiGet(`/api/v1/projects/${encodeURIComponent(slug)}`, controller.signal);
+    const renderPromise = renderRoute();
     try {
-      const signal = nextAbort();
-      await apiGet(`/api/v1/projects/${encodeURIComponent(slug)}`, signal);
+      await projectPromise;
     } catch (error) {
-      if (error instanceof DOMException && error.name === "AbortError") return;
-      if (error instanceof HttpError && error.status === 401) {
+      // Abort and await the speculative render: never leave an
+      // orphaned render painting into a signed-out/switched shell.
+      nextAbort();
+      await renderPromise.catch(() => undefined);
+      // F3: the error decision is guarded by currency (a stale
+      // refresh's 401 must never sign out the new session).
+      const action = refreshErrorAction(
+        isCurrent(),
+        error instanceof DOMException && error.name === "AbortError",
+        error instanceof HttpError && error.status === 401,
+      );
+      if (action === "sign-out") {
         await handleUnauthorized();
       }
       return;
     }
-    if (state.sync !== sync || state.projectSlug !== slug) return;
-    sync.dispatch({ type: "authorized", generation: sync.getState().generation });
-    const bufferedBefore = sync.getState().bufferedEventIds.length;
-    await renderRoute();
-    if (bufferedBefore > 0 && state.projectSlug === slug && state.sync === sync) {
-      // Events arrived during the reads and were just replayed:
-      // fetch the visible detail once more so rows match the replay.
-      await renderRoute();
+    await renderPromise;
+    if (!isCurrent()) return;
+    sync.dispatch({ type: "authorized", generation });
+    if (wasLive) {
+      // Already Live (legitimately earned earlier): the phase-1
+      // render IS the fresh render. Events arriving during it
+      // were Live-applied and queued a follow-up refresh.
+      return;
+    }
+    // Phase 2: earn Live only from a post-authorization render
+    // that completed with no buffered arrivals since ITS start.
+    // Arrivals during a render stale it (per-render seq check)
+    // and loop a fresh one. A render aborted/failing with no
+    // arrivals gets ONE bounded retry (abort handoff: a
+    // superseding user render may have suppressed/aborted this
+    // one without earning Live itself); persistent failure then
+    // breaks out instead of spinning (next event retries). A
+    // sustained event flood keeps looping but stays gated:
+    // Live is never flipped by the loop itself.
+    let failedRetries = 0;
+    for (;;) {
+      if (!isCurrent()) return;
+      if (sync.getState().status === "Live") return;
+      const seqStart = bufferedEventSeq;
+      const ok = await renderRoute();
+      if (!isCurrent()) return;
+      if (sync.getState().status === "Live") return;
+      if (bufferedEventSeq !== seqStart) continue;
+      if (ok === false && failedRetries === 0) {
+        failedRetries += 1;
+        continue;
+      }
+      return;
     }
   } finally {
+    if (refreshAbort === controller) refreshAbort = null;
     state.refreshInFlight = false;
     if (state.refreshQueued) {
       state.refreshQueued = false;
@@ -1077,6 +1171,7 @@ async function switchProject(slug: string): Promise<void> {
   state.bootAttempt += 1;
   state.offlineCold = false;
   if (state.abort !== null) state.abort.abort();
+  if (refreshAbort !== null) refreshAbort.abort();
   state.token = "";
   state.projectSlug = slug;
   state.slipKey = null;
@@ -1139,6 +1234,15 @@ function parseHash(): RouteInfo {
 }
 
 async function renderRoute(): Promise<boolean> {
+  // Per-render gate (F1): this invocation captures its own
+  // snapshot and carries it in its own ctx.noteDetailRefreshed,
+  // so overlapping/superseding renders cannot borrow each
+  // other's completion signals.
+  const gate = makeGateRender();
+  const renderCtx: HostContext = {
+    ...hostCtx,
+    noteDetailRefreshed: () => noteForGateRender(gate),
+  };
   const route = parseHash();
   state.destination = route.destination;
   state.slipKey = route.slipKey;
@@ -1158,7 +1262,7 @@ async function renderRoute(): Promise<boolean> {
       viewBody.hidden = true;
       viewBody.replaceChildren();
       el("rows").hidden = false;
-      ok = await renderAttention(hostCtx, route.slipKey);
+      ok = await renderAttention(renderCtx, route.slipKey);
     } else {
       el("rows").hidden = true;
       el("decision-slip").hidden = true;
@@ -1166,13 +1270,13 @@ async function renderRoute(): Promise<boolean> {
       el("empty-state").hidden = true;
       viewBody.hidden = false;
       if (route.destination === "specs") {
-        ok = await renderSpecs(hostCtx, route.detailKey, route.rev);
+        ok = await renderSpecs(renderCtx, route.detailKey, route.rev);
       } else if (route.destination === "tasks") {
-        ok = await renderTasks(hostCtx, route.detailKey, route.statePreset);
+        ok = await renderTasks(renderCtx, route.detailKey, route.statePreset);
       } else if (route.destination === "ledger") {
-        ok = await renderLedger(hostCtx, route.segmentPreset, route.taskPreset);
+        ok = await renderLedger(renderCtx, route.segmentPreset, route.taskPreset);
       } else {
-        ok = await renderPulse(hostCtx);
+        ok = await renderPulse(renderCtx);
       }
     }
   } catch {

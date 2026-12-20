@@ -250,10 +250,13 @@ export async function apiGetText(
   return { status: response.status, text: await response.text() };
 }
 
-// Fetch every cursor page of a collection endpoint.
+// Fetch every cursor page of a collection endpoint. The page size
+// is the server cap (200, TASK-034): the design's first-50-rows
+// budget then costs one request instead of a serial page chain,
+// and later pages still follow cursors via fetchAllPages.
 export async function fetchAll(ctx: HostContext, path: string): Promise<unknown[]> {
   const separator = path.includes("?") ? "&" : "?";
-  const withLimit = path.includes("limit=") ? path : `${path}${separator}limit=50`;
+  const withLimit = path.includes("limit=") ? path : `${path}${separator}limit=200`;
   const sep2 = withLimit.includes("?") ? "&" : "?";
   return fetchAllPages(async (cursor) => {
     const url = cursor === null ? withLimit : `${withLimit}${sep2}cursor=${encodeURIComponent(cursor)}`;
@@ -270,6 +273,65 @@ export function guardUnauthorized(ctx: HostContext, error: unknown): boolean {
   }
   if (error instanceof DOMException && error.name === "AbortError") return true;
   return false;
+}
+
+// Per-render Live gate (TASK-034 rework F1): a render may satisfy
+// replayDone/detailRefreshed only if IT began after authorization
+// (same sync generation) and no event was buffered since ITS own
+// start. A render with no captured start (null) never satisfies
+// the gate. Pure decision extracted for unit tests.
+export interface GateRenderSnapshot {
+  readonly seqStart: number | null;
+  readonly afterAuthorization: boolean;
+  readonly generation: number | null;
+}
+export interface GateCurrentState {
+  readonly status: string;
+  readonly authorized: boolean;
+  readonly generation: number;
+}
+export function gateAllowsNote(
+  gate: GateRenderSnapshot,
+  current: GateCurrentState,
+  bufferedSeq: number,
+): boolean {
+  if (current.status !== "Syncing" && current.status !== "Live") return false;
+  if (gate.seqStart === null) return false;
+  if (gate.generation === null || gate.generation !== current.generation) return false;
+  if (!gate.afterAuthorization) return false;
+  if (bufferedSeq !== gate.seqStart) return false;
+  return true;
+}
+
+// Refresh revalidation error decision (W4/F3): a superseded
+// refresh (project switch / generation change) must never act on
+// its error; aborts are ignored; only a current 401 signs out.
+export type RefreshErrorAction = "ignore" | "sign-out" | "report";
+export function refreshErrorAction(
+  current: boolean,
+  aborted: boolean,
+  unauthorized: boolean,
+): RefreshErrorAction {
+  if (!current || aborted) return "ignore";
+  if (unauthorized) return "sign-out";
+  return "report";
+}
+
+// Place a keyed row at its desired index without corrupting order
+// on removals/reorders (TASK-034 rework W2): insertBefore at the
+// target index, never append-if-moved (appending out-of-place rows
+// reverses survivors after a removal). A row already in place is
+// not touched, so focus on it is never disturbed; if a focused row
+// must move, focus is restored to the same descendant afterwards.
+export function placeKeyedRow(list: HTMLElement, node: HTMLElement, index: number): void {
+  const ref = list.children[index] ?? null;
+  if (ref === node) return;
+  const active = document.activeElement;
+  const hadFocus = active instanceof HTMLElement && node.contains(active) ? active : null;
+  list.insertBefore(node, ref);
+  if (hadFocus !== null && document.activeElement !== hadFocus && document.contains(hadFocus)) {
+    hadFocus.focus();
+  }
 }
 
 // --- Write execution with pending-write registry ---
@@ -484,6 +546,52 @@ export interface ReviewDialogOptions {
   readonly confirmLabel?: string;
 }
 
+// Focus trap/restore for modal review dialogs (TASK-034,
+// AC-DLV-026): Tab cycles inside the panel, and closing returns
+// focus to the invoking control when it is still mounted, enabled
+// and visible. Pure DOM helpers over the live panel.
+function dialogFocusables(panel: HTMLElement): HTMLElement[] {
+  const found = panel.querySelectorAll<HTMLElement>(
+    "button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex='-1'])",
+  );
+  return [...found].filter((el) => el.getClientRects().length > 0);
+}
+
+function trapDialogTab(event: KeyboardEvent, panel: HTMLElement): void {
+  if (event.key !== "Tab") return;
+  const items = dialogFocusables(panel);
+  if (items.length === 0) {
+    event.preventDefault();
+    return;
+  }
+  const first = items[0] as HTMLElement;
+  const last = items[items.length - 1] as HTMLElement;
+  const active = document.activeElement as HTMLElement | null;
+  if (event.shiftKey) {
+    if (active === first || active === null || !panel.contains(active)) {
+      event.preventDefault();
+      last.focus();
+    }
+  } else if (active === last || active === null || !panel.contains(active)) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
+function restoreInvokerFocus(invoker: HTMLElement | null): void {
+  if (invoker === null) return;
+  const button = invoker as HTMLButtonElement;
+  if (!document.contains(invoker)) return;
+  if (typeof button.disabled === "boolean" && button.disabled) return;
+  if (invoker.getClientRects().length === 0) return;
+  invoker.focus();
+}
+
+function activeInvoker(): HTMLElement | null {
+  const active = document.activeElement;
+  return active instanceof HTMLElement && active !== document.body ? active : null;
+}
+
 export function openReviewDialog(ctx: HostContext, opts: ReviewDialogOptions): boolean {
   const state = ctx.syncState();
   if (!canSendWrite(state)) {
@@ -491,6 +599,7 @@ export function openReviewDialog(ctx: HostContext, opts: ReviewDialogOptions): b
     return false;
   }
   dismissAllDialogs();
+  const invoker = opts.trigger ?? activeInvoker();
   const overlay = h("div", "review-overlay");
   const panel = h("div", "review-dialog");
   panel.setAttribute("role", "dialog");
@@ -526,6 +635,7 @@ export function openReviewDialog(ctx: HostContext, opts: ReviewDialogOptions): b
       openDialogs.delete(dialog);
       overlay.remove();
       if (opts.trigger !== undefined) opts.trigger.disabled = false;
+      restoreInvokerFocus(invoker);
     },
   };
   let fields: DialogFieldHandle | null = null;
@@ -543,6 +653,7 @@ export function openReviewDialog(ctx: HostContext, opts: ReviewDialogOptions): b
   });
   overlay.addEventListener("keydown", (event) => {
     const ev = event as KeyboardEvent;
+    trapDialogTab(ev, panel);
     if (ev.key === "Escape" && !dialog.inFlight) dialog.close();
   });
   confirm.addEventListener("click", () => {
@@ -590,6 +701,7 @@ export function openReviewDialog(ctx: HostContext, opts: ReviewDialogOptions): b
 // confirmation button.
 export function openMessageDialog(title: string, body: Node[]): void {
   dismissAllDialogs();
+  const invoker = activeInvoker();
   const overlay = h("div", "review-overlay");
   const panel = h("div", "review-dialog");
   panel.setAttribute("role", "dialog");
@@ -612,12 +724,15 @@ export function openMessageDialog(title: string, body: Node[]): void {
     close: () => {
       openDialogs.delete(dialog);
       overlay.remove();
+      restoreInvokerFocus(invoker);
     },
   };
   openDialogs.add(dialog);
   closeBtn.addEventListener("click", () => dialog.close());
   overlay.addEventListener("keydown", (event) => {
-    if ((event as KeyboardEvent).key === "Escape") dialog.close();
+    const ev = event as KeyboardEvent;
+    trapDialogTab(ev, panel);
+    if (ev.key === "Escape") dialog.close();
   });
   closeBtn.focus();
 }

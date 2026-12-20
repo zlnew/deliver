@@ -668,8 +668,8 @@
         { "req": "REQ-DLV-026", "ac": "AC-DLV-026" }
       ],
       "proofs": [
-        { "kind": "DETERMINISTIC", "name": "node ui/scripts/perf.mjs", "status": "planned" },
-        { "kind": "DETERMINISTIC", "name": "accessibility.spec.ts", "status": "planned" },
+        { "kind": "DETERMINISTIC", "name": "node ui/scripts/perf.mjs", "status": "available" },
+        { "kind": "DETERMINISTIC", "name": "accessibility.spec.ts", "status": "available" },
         { "kind": "HUMAN", "name": "perf/a11y walkthrough", "status": "planned" }
       ]
     },
