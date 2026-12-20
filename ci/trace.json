@@ -650,8 +650,8 @@
         { "req": "REQ-DLV-027", "ac": "AC-DLV-027" }
       ],
       "proofs": [
-        { "kind": "DETERMINISTIC", "name": "isolation::ac_dlv_027_inert_data", "status": "planned" },
-        { "kind": "DETERMINISTIC", "name": "isolation.spec.ts", "status": "planned" }
+        { "kind": "DETERMINISTIC", "name": "isolation::ac_dlv_027_inert_data", "status": "available" },
+        { "kind": "DETERMINISTIC", "name": "isolation.spec.ts", "status": "available" }
       ]
     },
     {
