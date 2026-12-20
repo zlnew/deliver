@@ -57,14 +57,19 @@ jobs:
           curl -fsS -H "Authorization: Bearer $READ_TOKEN" "$api/branches/main" > main.json
           curl -fsS -H "Authorization: Bearer $READ_TOKEN" "$api/actions/runs/$gate" > gate.json
           curl -fsS -H "Authorization: Bearer $READ_TOKEN" "$api/releases?per_page=100" > releases.json
+          run="$GITHUB_RUN_ID"
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            run=$(jq -er '.runId | strings | select(test("^[1-9][0-9]*$"))' <<< "$RELEASE_APPROVAL")
+          fi
+          curl -fsS -H "Authorization: Bearer $READ_TOKEN" "$api/actions/runs/$run" > run.json
+          rustup toolchain install 1.100.1 --profile minimal
+          export COMPILER="$(rustc +1.100.1 -V | cut -d' ' -f2)"
           node trusted/ci/release.mjs preflight
 
   ui:
     if: github.event_name == 'workflow_dispatch' && inputs.dry_run
     needs: [preflight]
     runs-on: ubuntu-24.04
-    outputs:
-      digest: ${{ steps.dist.outputs.digest }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -77,12 +82,10 @@ jobs:
         working-directory: ui
       - run: npm --prefix ui run typecheck
       - run: npm --prefix ui run build
-      - id: dist
-        shell: bash
+      - shell: bash
         run: |
           git diff --exit-code ui/dist
           test -z "$(git status --porcelain ui/dist)"
-          echo "digest=$(sha256sum ui/dist/manifest.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
   build:
     if: github.event_name == 'workflow_dispatch' && inputs.dry_run
@@ -104,7 +107,6 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       TARGET: ${{ matrix.target }}
-      UI_DIGEST: ${{ needs.ui.outputs.digest }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -127,30 +129,76 @@ jobs:
       - shell: bash
         run: |
           test "$(git rev-parse HEAD)" = "$SHA"
-          test "$(node -p "require('crypto').hash('sha256',require('fs').readFileSync('ui/dist/manifest.json'))")" = "$UI_DIGEST"
           rustup toolchain install 1.100.1 --profile minimal --target "$TARGET"
-          test "$(rustc --version | cut -d' ' -f2)" = 1.100.1
+          test "$(rustc +1.100.1 -V | cut -d' ' -f2)" = 1.100.1
           home=$(node -p "require('os').homedir()")
           export RUSTFLAGS="--remap-path-prefix=$GITHUB_WORKSPACE=/src/deliver --remap-path-prefix=$home=/src/cargo"
           if [[ "$TARGET" == *musl ]]; then export RUSTFLAGS="$RUSTFLAGS -C linker=musl-gcc"; fi
           if [[ "$TARGET" == *msvc ]]; then export RUSTFLAGS="$RUSTFLAGS -C target-feature=+crt-static"; fi
           export DELIVER_RELEASE_CANARY=DELIVER_RELEASE_CANARY
-          cargo build --release --locked -p deliver-cli --target "$TARGET"
+          rustup run 1.100.1 cargo build --release --locked -p deliver-cli --target "$TARGET"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: raw-${{ matrix.target }}
+          path: |
+            target/${{ matrix.target }}/release/deliver
+            target/${{ matrix.target }}/release/deliver.exe
+          if-no-files-found: error
+          retention-days: 1
+
+  # A fresh runner: candidate Cargo/build scripts cannot overwrite the
+  # trusted rehearsal scripts, native tools or expected Git objects.
+  rehearse:
+    if: github.event_name == 'workflow_dispatch' && inputs.dry_run
+    needs: [preflight, build]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-24.04
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-24.04-arm
+          - target: aarch64-apple-darwin
+            os: macos-14
+          - target: x86_64-apple-darwin
+            os: macos-15-intel
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+    runs-on: ${{ matrix.os }}
+    env:
+      TARGET: ${{ matrix.target }}
+      FACTS: ${{ needs.preflight.outputs.facts }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          ref: ${{ needs.preflight.outputs.base }}
+          fetch-depth: 0
+          path: trusted
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24.21.0
+      - run: node trusted/ci/release.mjs inputs
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: raw-${{ matrix.target }}
+          path: raw
       - if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
           $dump = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Sort-Object FullName -Descending | Select-Object -First 1
-          $lines = & $dump.FullName /dependents "target\$env:TARGET\release\deliver.exe"
+          $lines = & $dump.FullName /dependents "raw\deliver.exe"
           if ($LASTEXITCODE -ne 0) { throw 'dumpbin failed' }
           $lines | Where-Object { $_ -match '\.dll\s*$' } | ForEach-Object { $_.Trim() } | Set-Content linkage.txt -Encoding utf8NoBOM
       - shell: bash
         run: |
-          exe="target/$TARGET/release/deliver"
+          exe="raw/deliver"
           if [[ "$TARGET" == *msvc ]]; then exe="$exe.exe"; fi
           if [[ "$TARGET" == *darwin ]]; then otool -L "$exe" > linkage.txt; fi
-          node ci/smoke.mjs "$exe" "$TAG" | tee smoke.log
-          node ci/package.mjs "$exe" linkage.txt smoke.log
+          node trusted/ci/smoke.mjs "$exe" "$TAG" expected.json | tee smoke.log
+          node trusted/ci/package.mjs "$exe" linkage.txt smoke.log expected.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: native-${{ matrix.target }}
@@ -159,7 +207,7 @@ jobs:
           retention-days: 7
 
   release-ready:
-    needs: [preflight, build]
+    needs: [preflight, build, rehearse]
     if: github.event_name == 'workflow_dispatch' && inputs.dry_run
     runs-on: ubuntu-24.04
     permissions:
@@ -170,10 +218,14 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ needs.preflight.outputs.base }}
+          fetch-depth: 0
           path: trusted
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24.21.0
+      - env:
+          FACTS: ${{ needs.preflight.outputs.facts }}
+        run: node trusted/ci/release.mjs inputs
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           run-id: ${{ needs.preflight.outputs.run }}
@@ -213,10 +265,14 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ needs.preflight.outputs.base }}
+          fetch-depth: 0
           path: trusted
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24.21.0
+      - env:
+          FACTS: ${{ needs.preflight.outputs.facts }}
+        run: node trusted/ci/release.mjs inputs
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           run-id: ${{ needs.preflight.outputs.run }}
@@ -259,10 +315,14 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ needs.preflight.outputs.base }}
+          fetch-depth: 0
           path: trusted
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24.21.0
+      - env:
+          FACTS: ${{ needs.preflight.outputs.facts }}
+        run: node trusted/ci/release.mjs inputs
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           artifact-ids: ${{ needs.validate.outputs.relay }}

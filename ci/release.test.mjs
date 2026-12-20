@@ -10,19 +10,46 @@ import {decide, plan, verifyAssets} from './release.mjs';
 import {targets, binaryName, sums, digest, elf, mac, windows, scan, linkage} from './package.mjs';
 
 const beta = 'v0.1.0-beta.1';
+const asset = Buffer.from('synthetic shell');
+const index = JSON.stringify({files:[{path:'index.html',size:asset.length,sha256:digest(asset)}]});
+const expected = [Buffer.from(index),asset].map(b => b.toString('base64'));
+function fixture(target) {
+  const b = Buffer.alloc(208);
+  if (target.endsWith('musl')) {
+    b.set([127,69,76,70,2,1,1]); b.writeUInt16LE(3,16);
+    b.writeUInt16LE(target === targets[0] ? 62 : 183,18);
+    b.writeUInt32LE(1,20); b.writeUInt16LE(64,52);
+    b.writeBigUInt64LE(64n,32); b.writeUInt16LE(56,54); b.writeUInt16LE(2,56);
+    b.writeUInt32LE(1,64); b.writeBigUInt64LE(208n,96); b.writeBigUInt64LE(208n,104);
+    b.writeUInt32LE(2,120); b.writeBigUInt64LE(176n,128); b.writeBigUInt64LE(32n,152);
+  } else if (target.endsWith('darwin')) {
+    b.writeUInt32LE(0xfeedfacf); b.writeUInt32LE(target.startsWith('aarch64') ? 0x100000c : 0x1000007,4);
+  } else {
+    b.write('MZ'); b.writeUInt32LE(128,60); b.write('PE\0\0',128); b.writeUInt16LE(0x8664,132);
+  }
+  return Buffer.concat([b,Buffer.from(index),asset]);
+}
 function synthetic(tag = beta) {
   const sha = 'a'.repeat(40), now = 1800000000000, runId = '123';
-  const artifacts = targets.map(target => ({name:binaryName(tag,target), bytes:Buffer.from(target)}));
-  const files = targets.map((target,i) => ({
+  const artifacts = targets.map(target => ({name:binaryName(tag,target), bytes:fixture(target)}));
+  const context = {runId,time:now-100,toolchain:'1.100.1',ui:digest(index)};
+  const files = targets.map((target,i) => {
+    const report = target.endsWith('musl') ? '' : target.endsWith('darwin') ?
+      'deliver:\n\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0)\n' : 'KERNEL32.dll\n';
+    const proof = 'shell: measured=1 limit=61440 margin=61439\ninline: measured=1 limit=5120 margin=5119\n'+
+      'precache: measured=1 limit=184320 margin=184319\nverified grant and crash recovery\nembedded '+context.ui+'\n';
+    return {
     target, name:artifacts[i].name, size:artifacts[i].bytes.length, digest:digest(artifacts[i].bytes),
-    toolchain:'1.100.1', linkage:linkage(target), ui:'b'.repeat(64),
-    evidence:{sha,tag,runId,time:now-100,id:String(i+1),status:'pass'}
-  }));
+    toolchain:'1.100.1', linkage:linkage(target), ui:context.ui,
+    report,reportSha256:digest(report),proof,
+    evidence:{sha,tag,runId,time:context.time,id:digest(proof),status:'pass'}
+    };
+  });
   const manifest = {sha,tag,runId,gateRun:'345',files,notes:plan(tag).draft.body};
   const approval = {kind:'promote',sha,tag,targets:[...targets],gateRun:'345',runId,
     notesSha256:digest(manifest.notes+'\nSynthetic generated notes'),manifestSha256:digest(JSON.stringify(manifest))};
   const data = {event:'push',ref:'refs/tags/'+tag,tag,sha,packageVersion:tag.slice(1),tagSha:sha,
-    ancestor:true,created:true,gateRun:'345',tags:[],releases:[],now,manifest,artifacts,sums:sums(files)};
+    ancestor:true,created:true,gateRun:'345',tags:[],releases:[],now,context,expected,manifest,artifacts,sums:sums(files)};
   return {data,approval};
 }
 function reject(change, reason) {
@@ -81,6 +108,9 @@ test('AC-DLV-015 substituted bytes, name or checksums', () => {
   reject(d => d.sums = d.sums.replace(d.manifest.files[0].digest,d.manifest.files[1].digest),/checksum/);
 });
 test('AC-DLV-015 expired or misbound evidence', () => {
+  // Age the whole qualified run, not just a single claim: time equality
+  // with the run is necessary but must never replace the freshness check.
+  reject(d => { d.now += 8*24*60*60*1000; },/evidence/);
   for (const bad of [{time:1},{time:1800000000001},{sha:'d'.repeat(40)},{tag:'bad'},{runId:'99'},{status:'fail'}])
     reject((d,a) => {
       Object.assign(d.manifest.files[0].evidence,bad); a.manifestSha256 = digest(JSON.stringify(d.manifest));
@@ -96,7 +126,7 @@ test('AC-DLV-027 separate approval, authorized dry-run only; closed inputs', () 
   reject(d => delete d.now,/fields/);
   reject((d,a) => a.source = 'candidate',/fields/);
   reject(d => d.manifest.files[0].evidence.extra = true,/fields/);
-  const {manifest,artifacts,sums:_,...dispatch} = data;
+  const {manifest,artifacts,expected:_,sums:unused,...dispatch} = data;
   Object.assign(dispatch,{event:'workflow_dispatch',created:false,tagSha:null,ref:'refs/heads/main',dryRun:true});
   Object.assign(approval,{kind:'stage',manifestSha256:null,runId:null,notesSha256:null});
   assert.equal(decide(dispatch,approval).status,'allow');
@@ -137,8 +167,10 @@ test('AC-DLV-015 independent sorted two-space SHA256SUMS and sha256sum -c', () =
 test('AC-DLV-015 static ELF rejects PT_INTERP and DT_NEEDED', () => {
   const b = Buffer.alloc(208);
   b.set([127,69,76,70,2,1,1]); b.writeUInt16LE(3,16); b.writeUInt16LE(62,18);
+  b.writeUInt32LE(1,20); b.writeUInt16LE(64,52);
   b.writeBigUInt64LE(64n,32); b.writeUInt16LE(56,54); b.writeUInt16LE(2,56);
-  b.writeUInt32LE(1,64); b.writeUInt32LE(2,120);
+  b.writeUInt32LE(1,64); b.writeBigUInt64LE(208n,96); b.writeBigUInt64LE(208n,104);
+  b.writeUInt32LE(2,120);
   b.writeBigUInt64LE(176n,128); b.writeBigUInt64LE(32n,152);
   elf(b,targets[0]);
   b.writeUInt32LE(3,120); assert.throws(() => elf(b,targets[0]),/INTERP/);
@@ -169,21 +201,24 @@ test('AC-DLV-015 synthetic seal, approved run validation, relay and draft compar
   const dir = mkdtempSync(join(tmpdir(),'deliver-policy-'));
   try {
     const {data,approval} = synthetic();
-    const {manifest,artifacts,sums:checksums,...facts} = data;
+    const {manifest,artifacts,expected,sums:checksums,...facts} = data;
     const env = {GITHUB_RUN_ID:approval.runId,GITHUB_OUTPUT:join(dir,'outputs')};
     const put = (path,bytes) => writeFileSync(join(dir,path),bytes);
-    const run = (mode,expected = 'allow') => {
+    const run = (mode,expected = 'allow',reason) => {
       const result = spawnSync(process.execPath,[resolve('ci/release.mjs'),mode],{cwd:dir,
         env:{...env,RELEASE_APPROVAL:JSON.stringify(approval),FACTS:JSON.stringify(facts)},encoding:'utf8'});
       assert.equal(JSON.parse(result.stdout).status,expected,result.stdout+result.stderr);
       assert.equal(result.status,expected === 'allow' ? 0 : 1);
+      if (reason) assert.match(JSON.parse(result.stdout).reasons.join(),reason);
     };
     mkdirSync(join(dir,'bundle'));
+    put('expected.json',JSON.stringify(expected));
+    facts.context.time = Date.now()-1000;
+    const run_started_at = new Date(facts.context.time).toISOString();
     for (const file of manifest.files) {
-      file.evidence.time = Date.now();
-      file.evidence.id = digest('synthetic report');
+      file.evidence.time = facts.context.time;
       put('bundle/'+file.target+'.json',JSON.stringify(file));
-      put('bundle/'+file.target+'.log','synthetic report');
+      put('bundle/'+file.target+'.log',file.proof);
     }
     for (const {name,bytes} of artifacts) put('bundle/'+name,bytes);
     const promotion = {...facts};
@@ -199,7 +234,28 @@ test('AC-DLV-015 synthetic seal, approved run validation, relay and draft compar
       head_branch:'main',conclusion:'failure'}));
     run('validate','blocked');
     put('run.json',JSON.stringify({id:Number(approval.runId),event:'workflow_dispatch',path:'.github/workflows/release.yml',
-      head_branch:'main',conclusion:'success'}));
+      head_branch:'main',run_started_at,conclusion:'success'}));
+    // Substitute an interpreter, updating even the approved digest. Both
+    // the read-only validator and the writer must reopen the bytes.
+    const invalid = Buffer.from(artifacts[0].bytes);
+    invalid.writeUInt32LE(3,120);
+    const forgedManifest = structuredClone(manifest);
+    forgedManifest.files[0].digest = digest(invalid);
+    const swap = (m,bytes) => {
+      approval.manifestSha256 = digest(JSON.stringify(m));
+      env.MANIFEST = JSON.stringify(m);
+      put('bundle/'+artifacts[0].name,bytes);
+      put('bundle/SHA256SUMS.txt',sums(m.files));
+    };
+    const staged = m => {
+      put('bundle/manifest.json',JSON.stringify(m));
+      put('bundle/'+targets[0]+'.json',JSON.stringify(m.files[0]));
+    };
+    swap(forgedManifest,invalid);
+    staged(forgedManifest);
+    run('validate','blocked',/INTERP/);
+    swap(manifest,artifacts[0].bytes);
+    staged(manifest);
     run('validate');
     env.MANIFEST = JSON.stringify(manifest);
     rmSync(join(dir,'bundle/manifest.json'));
@@ -208,6 +264,9 @@ test('AC-DLV-015 synthetic seal, approved run validation, relay and draft compar
       rmSync(join(dir,'bundle/'+target+'.log'));
     }
     put('inventory.json','[]');
+    swap(forgedManifest,invalid);
+    run('plan','blocked',/INTERP/);
+    swap(manifest,artifacts[0].bytes);
     run('plan');
     const draft = JSON.parse(readFileSync(join(dir,'draft.json')));
     const assets = [...manifest.files,{name:'SHA256SUMS.txt',size:checksums.length,digest:digest(checksums)}]
@@ -220,6 +279,56 @@ test('AC-DLV-015 synthetic seal, approved run validation, relay and draft compar
     put('bundle/'+artifacts[0].name,'changed');
     run('plan','blocked');
   } finally { rmSync(dir,{recursive:true}); }
+});
+
+// Re-sign the synthetic claims and checksums: only independent observation
+// can reject these fixtures, not a stale approval or a stale digest.
+function forged(i,change,reason) {
+  reject((d,a) => {
+    const f = d.manifest.files[i], artifact = d.artifacts[i];
+    change(artifact,f,d);
+    f.size = artifact.bytes.length;
+    f.digest = digest(artifact.bytes);
+    f.reportSha256 = digest(f.report);
+    f.evidence.id = digest(f.proof);
+    d.sums = sums(d.manifest.files);
+    a.manifestSha256 = digest(JSON.stringify(d.manifest));
+  },reason);
+}
+test('AC-DLV-015 independent ELF verification rejects forged static claims', () => {
+  forged(0,a => a.bytes = Buffer.from('not an ELF dynamic libc.so /'+'home'+'/runner/x'),/ELF|host/);
+  forged(0,a => a.bytes.writeUInt32LE(3,120),/INTERP/);
+  forged(0,a => a.bytes.writeBigUInt64LE(0xffffn,72),/segment/);
+  forged(1,a => a.bytes.writeBigUInt64LE(1n,176),/NEEDED/);
+});
+test('AC-DLV-015 trusted native report parsing and smoke proof', () => {
+  forged(2,(_,f) => f.linkage = 'static',/linkage/);
+  forged(2,(_,f) => f.report = f.report.replace('/usr/lib','/opt'),/macOS/);
+  forged(4,(_,f) => f.report = 'private.dll',/Windows/);
+  forged(0,(_,f) => f.proof = 'embedded '+f.ui+'\n',/smoke/);
+});
+test('AC-DLV-027 independent host and canary scan, bare and nested paths', () => {
+  for (const marker of ['/'+'home'+'/runner','/'+'Users'+'/runner','/root','/root/',
+    'C:\\Users\\runner','/src/deliver/'+'home'+'/runner','DELIVER_RELEASE_CANARY']) {
+    forged(0,a => a.bytes = Buffer.concat([a.bytes,Buffer.from(marker)]),/host|canary/);
+    for (const encoding of ['utf8','utf16le'])
+      assert.throws(() => scan(Buffer.from(marker,encoding),['DELIVER_RELEASE_CANARY']));
+  }
+  scan(Buffer.from('/src/cargo/registry/src/lib.rs /src/deliver/crates /rooted'));
+});
+test('AC-DLV-025 approved embedded UI present, not merely a matching field', () => {
+  for (const i of [0,2,4]) forged(i,a => a.bytes[a.bytes.length-1] ^= 1,/embedded/);
+  forged(1,a => a.bytes[208] ^= 1,/embedded/);
+});
+test('AC-DLV-015 trusted run time, identity and compiler provenance', () => {
+  for (const time of [NaN,'1799999999900',1800000000001,1799999999899])
+    forged(0,(_,f) => f.evidence.time = time,/evidence/);
+  forged(0,(_,f,d) => {
+    d.context.time = d.now+1;
+    for (const file of d.manifest.files) file.evidence.time = d.context.time;
+  },/evidence/);
+  forged(0,(_,f,d) => d.context.runId = '999',/run|evidence/);
+  forged(0,(_,f,d) => d.context.toolchain = 'other',/toolchain/);
 });
 
 function workflowPolicy(source) {
@@ -239,9 +348,21 @@ function workflowPolicy(source) {
   assert.match(jobs.publish,/^    if: github.event_name == 'push' && github.ref_type == 'tag'$/m);
   assert.match(jobs.publish,/needs: \[preflight, validate\]/);
   assert.match(jobs.publish,/node trusted\/ci\/release.mjs plan[\s\S]+node trusted\/ci\/release.mjs assets[\s\S]+--input publish.json/);
-  for (const target of targets) assert.ok(jobs.build.includes('target: '+target));
+  for (const target of targets) {
+    assert.ok(jobs.build.includes('target: '+target));
+    assert.ok(jobs.rehearse.includes('target: '+target));
+  }
   assert.match(jobs.build,/cargo build --release --locked -p deliver-cli --target "\$TARGET"/);
-  assert.match(jobs['release-ready'],/needs: \[preflight, build\]/);
+  assert.match(jobs['release-ready'],/needs: \[preflight, build, rehearse\]/);
+  assert.match(jobs.rehearse,/needs: \[preflight, build\]/);
+  assert.match(jobs.rehearse,/ref: \$\{\{ needs.preflight.outputs.base \}\}\n +fetch-depth: 0\n +path: trusted/);
+  assert.match(jobs.rehearse,/node trusted\/ci\/smoke.mjs "\$exe" "\$TAG" expected.json/);
+  assert.match(jobs.rehearse,/node trusted\/ci\/package.mjs /);
+  for (const job of [jobs.build,jobs.rehearse,jobs.validate,jobs.publish]) {
+    assert.doesNotMatch(job,/\bnode (?!trusted\/)(?:\S*\/)?ci\/|ui\/dist\/manifest\.json/);
+  }
+  for (const job of [jobs.rehearse,jobs['release-ready'],jobs.validate,jobs.publish])
+    assert.match(job,/node trusted\/ci\/release.mjs inputs/);
   for (const job of [jobs['release-ready'],jobs.validate])
     assert.ok(job.includes('run-id: $'+'{{ needs.preflight.outputs.run }}\n'));
   for (const job of [jobs.preflight,jobs.validate,jobs.publish,jobs['release-ready']]) {
@@ -261,6 +382,9 @@ test('REQ-DLV-015/027 protected workflow and broken copies', () => {
   for (const [before,after] of [
     [/@[a-f0-9]{40}/,'@v4'],['  build:\n','  build:\n    permissions:\n      contents: write\n'],
     ["publish:\n    if: github.event_name == 'push'","publish:\n    if: github.event_name == 'workflow_dispatch'"],
+    ['node trusted/ci/package.mjs','node ci/package.mjs'],['node trusted/ci/smoke.mjs','node ci/smoke.mjs'],
+    ['node trusted/ci/release.mjs plan','node ci/release.mjs plan'],
+    ['test "$(git rev-parse HEAD)"','test "$(cat ui/dist/manifest.json)"'],
     ['environment: release',''],['target: '+targets[4],'target: other'],
     [/run-id: .*/,'run-id: latest'],['node trusted/ci/release.mjs validate','node candidate/ci/release.mjs validate'],
     ['  push:','  pull_request:\n  push:'],['persist-credentials: false','persist-credentials: true']

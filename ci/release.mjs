@@ -3,7 +3,7 @@
 import {execFileSync} from 'node:child_process';
 import {readFileSync,readdirSync,writeFileSync,appendFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
-import {binaryName,check,digest,linkage,sums,targets,validateTag} from './package.mjs';
+import {binaryName,check,digest,inspect,uiBlobs,checkSmoke,sums,targets,validateTag} from './package.mjs';
 
 const maxAge = 7*24*60*60*1000;
 const duplicate = 'resume the identical unpublished draft under human control or abandon and issue a new version';
@@ -49,34 +49,42 @@ function authorize(d,a) {
 }
 
 function verifyBundle(d,runId) {
-  const {manifest:m,artifacts,sha,tag,now} = d;
+  const {manifest:m,artifacts,sha,tag,now,context} = d;
+  fields(context,'runId time toolchain ui');
+  check(context.runId === runId && Number.isSafeInteger(context.time) && context.time > 0,
+    'wrong run evidence');
+  check(context.toolchain === '1.100.1','unexpected toolchain');
+  const embedded = uiBlobs(d.expected,context.ui);
   fields(m,'sha tag runId gateRun files notes');
   check(m.sha === sha && m.tag === tag && m.gateRun === d.gateRun && id(runId) && m.runId === runId,'manifest mismatch');
   check(m.notes === plan(tag).draft.body,'notes mismatch');
   check(exact(m.files.map(f => f.target),targets) &&
     exact(artifacts.map(f => f.name),targets.map(t => binaryName(tag,t))),'incomplete target set');
   for (const file of m.files) {
-    fields(file,'target name size digest toolchain linkage ui evidence');
+    fields(file,'target name size digest toolchain linkage ui report reportSha256 proof evidence');
     const {target,name,evidence:e} = file;
-    check(name === binaryName(tag,target) && file.linkage === linkage(target) &&
-      file.toolchain === '1.100.1','target or toolchain mismatch');
-    check(hash(file.ui) && file.ui === m.files[0].ui,'embedded mismatch');
+    check(name === binaryName(tag,target) && file.toolchain === context.toolchain,'target or toolchain mismatch');
+    check(file.ui === context.ui,'embedded mismatch');
     fields(e,'sha tag runId time id status');
     check(e.sha === sha && e.tag === tag && e.runId === runId && e.status === 'pass' &&
-      typeof e.id === 'string' && /^[a-zA-Z0-9-]+$/.test(e.id) && Number.isSafeInteger(e.time) &&
+      hash(e.id) && e.id === digest(file.proof) && Number.isSafeInteger(e.time) && e.time === context.time &&
       e.time <= now && now-e.time <= maxAge,'expired or misbound evidence');
     const artifact = artifacts.find(item => item.name === name);
     fields(artifact,'name bytes');
     check(Buffer.isBuffer(artifact.bytes) && file.size > 0 && file.size === artifact.bytes.length &&
       digest(artifact.bytes) === file.digest,'artifact digest mismatch');
+    check(digest(file.report) === file.reportSha256,'linkage report mismatch');
+    check(inspect(artifact.bytes,target,file.report,embedded) === file.linkage,'linkage mismatch');
+    checkSmoke(file.proof,context.ui);
   }
   check(d.sums === sums(m.files),'checksum mismatch');
 }
-const common = 'event ref tag sha packageVersion tagSha ancestor created gateRun tags releases now';
+const common = 'event ref tag sha packageVersion tagSha ancestor created gateRun tags releases now context';
 function validate(d,a) {
   const push = d.event === 'push';
   check(push || d.event === 'workflow_dispatch','unknown event');
-  fields(d,common+(push ? ' manifest artifacts sums' : ' dryRun'));
+  fields(d,common+(push ? ' manifest artifacts sums expected' : ' dryRun'));
+  fields(d.context,'runId time toolchain ui');
   authorize(d,a);
   if (push) {
     verifyBundle(d,a.runId);
@@ -106,6 +114,22 @@ export function verifyAssets(assets,manifest) {
 const json = path => JSON.parse(readFileSync(path,'utf8'));
 const output = (key,value) => appendFileSync(process.env.GITHUB_OUTPUT,key+'='+value+'\n');
 const git = (...args) => execFileSync('git',['-C','trusted',...args],{encoding:'utf8'}).trim();
+function dist(sha,path) {
+  check(typeof sha === 'string' && /^[a-f0-9]{40}$/.test(sha) &&
+    typeof path === 'string' && /^[a-zA-Z0-9_.\/-]+$/.test(path) && !path.includes('..'),'invalid UI path');
+  return execFileSync('git',['-C','trusted','cat-file','blob',sha+':ui/dist/'+path]);
+}
+
+// No script or symlink from the candidate checkout is evaluated. Git blobs
+// stay binary and never become command names, filesystem paths or shell text.
+function inputs() {
+  const {sha,context} = JSON.parse(process.env.FACTS);
+  const index = dist(sha,'manifest.json');
+  const expected = [index,...JSON.parse(index).files.map(f => dist(sha,f.path))].map(b => b.toString('base64'));
+  uiBlobs(expected,context.ui);
+  writeFileSync('expected.json',JSON.stringify(expected));
+}
+
 function preflight(a) {
   const {GITHUB_EVENT_NAME:event,GITHUB_REF:ref,GITHUB_SHA:head,SHA:sha,TAG:tag,DRY_RUN} = process.env;
   const push = event === 'push';
@@ -119,7 +143,13 @@ function preflight(a) {
     gate.head_sha === sha && gate.conclusion === 'success','CI gates not passed');
   const releases = json('releases.json');
   check(releases.length < 100,'inventory requires manual pagination');
-  const facts = {event,ref,tag,sha,gateRun:String(gate.id),now:Date.now(),
+  const run = json('run.json');
+  const context = {runId:String(run.id),time:Date.parse(run.run_started_at),
+    toolchain:process.env.COMPILER,ui:digest(dist(sha,'manifest.json'))};
+  check(context.runId === (push ? a.runId : process.env.GITHUB_RUN_ID) && id(context.runId) &&
+    Number.isSafeInteger(context.time) && context.time <= Date.now() && context.toolchain === '1.100.1',
+    'missing or inconsistent trusted run metadata');
+  const facts = {event,ref,tag,sha,context,gateRun:String(gate.id),now:Date.now(),
     ancestor:git('merge-base',sha,'HEAD') === sha,
     packageVersion:git('cat-file','blob',sha+':Cargo.toml').match(/^\[workspace\.package\]\s+version = "([^"]+)"/m)?.[1],
     tagSha:push ? git('rev-parse','--verify','refs/tags/'+tag+'^{commit}') : null,
@@ -150,13 +180,13 @@ function bundle(d,a,stage) {
   const artifacts = names.map(name => ({name,bytes:readFileSync(dir+name)}));
   if (stage) {
     validate(d,a);
-    verifyBundle({...d,manifest,artifacts,sums:sums(files)},runId);
+    verifyBundle({...d,manifest,artifacts,expected:json('expected.json'),sums:sums(files)},runId);
     writeFileSync(dir+'manifest.json',encoded);
     writeFileSync(dir+'SHA256SUMS.txt',sums(files));
     output('manifest',digest(encoded));
   } else {
     check(readFileSync(dir+'manifest.json').equals(Buffer.from(encoded)),'manifest bytes mismatch');
-    validate({...d,manifest,artifacts,sums:readFileSync(dir+'SHA256SUMS.txt','utf8')},a);
+    validate({...d,manifest,artifacts,expected:json('expected.json'),sums:readFileSync(dir+'SHA256SUMS.txt','utf8')},a);
   }
   return manifest;
 }
@@ -168,12 +198,14 @@ function cli(mode) {
     return validate(d,a);
   }
   if (mode === 'preflight') return preflight(a);
+  if (mode === 'inputs') return inputs();
   const facts = {...JSON.parse(process.env.FACTS),now:Date.now()};
   if (mode === 'seal') return bundle(facts,a,true);
   check(facts.event === 'push','promotion requires tag');
   if (mode === 'validate') {
     const run = json('run.json');
-    check(String(run.id) === a.runId && run.event === 'workflow_dispatch' && run.head_branch === 'main' &&
+    check(String(run.id) === a.runId && Date.parse(run.run_started_at) === facts.context.time &&
+      run.event === 'workflow_dispatch' && run.head_branch === 'main' &&
       run.path === '.github/workflows/release.yml' && run.conclusion === 'success','unqualified staging run');
     output('manifest',JSON.stringify(bundle(facts,a,false)));
     return;
@@ -184,7 +216,7 @@ function cli(mode) {
   const names = targets.map(t => binaryName(facts.tag,t));
   check(exact(readdirSync('bundle'),[...names,'SHA256SUMS.txt']),'unexpected relay files');
   const artifacts = names.map(name => ({name,bytes:readFileSync('bundle/'+name)}));
-  validate({...facts,manifest,artifacts,sums:readFileSync('bundle/SHA256SUMS.txt','utf8')},a);
+  validate({...facts,manifest,artifacts,expected:json('expected.json'),sums:readFileSync('bundle/SHA256SUMS.txt','utf8')},a);
   const {draft,publish} = plan(facts.tag);
   if (mode === 'plan') {
     check(!json('inventory.json').flat().some(r => r.tag_name === facts.tag),duplicate);

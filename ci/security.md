@@ -249,8 +249,18 @@ No settings or approvals are implied. Before enabling, owners must protect
 main (including required CI), require CODEOWNERS review of
 `.github/workflows/**` and `ci/**`, restrict immutable release tags to
 the operator, and configure the `release` environment for protected tags
-with required independent reviewers. The event supplies workflow YAML;
-a trusted main checkout alone cannot enforce those controls.
+with required independent reviewers. On tag push the workflow YAML comes
+from the tagged commit; trusted main scripts cannot enforce those settings.
+
+Only binaries cross from compilation to fresh native rehearsal runners.
+Trusted smoke checks the served routes against the approved Git manifest
+and runs the trusted budget checker. Seal, validation and the protected
+writer independently check exact Git manifest and asset bytes in every
+binary, host paths/canaries, ELF linkage and native headers. For macOS and
+Windows they reparse digest-bound native tool reports, not the import tables
+themselves. Byte presence alone does not prove serving behavior. Run ID and
+start time come from Actions, and the pinned compiler version is checked
+with `rustc -V`; neither the timestamp nor compiler is inferred from bytes.
 
 Owner-controlled repository variables: pin Noble `MUSL_VERSION` and supply
 `RELEASE_APPROVAL` JSON separately from candidate files. Fields: `kind`
