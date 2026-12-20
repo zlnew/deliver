@@ -342,7 +342,7 @@
         { "req": "REQ-DLV-027", "ac": "AC-DLV-027" }
       ],
       "proofs": [
-        { "kind": "DETERMINISTIC", "name": "rest::ac_dlv_018_boundary", "status": "planned" }
+        { "kind": "DETERMINISTIC", "name": "rest::ac_dlv_018_boundary", "status": "available" }
       ]
     },
     {

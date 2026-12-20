@@ -421,16 +421,19 @@ dependencies = [
  "hmac",
  "include_dir",
  "reqwest",
+ "rusqlite",
  "serde",
  "serde_json",
  "sha2",
  "subtle",
+ "tempfile",
  "time",
  "tokio",
  "tokio-stream",
  "tower",
  "tower-http 0.7.1",
  "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
