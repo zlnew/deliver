@@ -110,5 +110,8 @@ pub(crate) async fn flush_webhooks(
     let store = state.store.clone();
     let response =
         blocking(move || store.flush_webhooks(labels.audit(), &slug, retry_dead)).await?;
+    if let Some(signal) = state.webhook_signal {
+        signal.notify_one();
+    }
     Ok(write_response(response))
 }
