@@ -1,5 +1,6 @@
 //! TASK-024 / REQ-DLV-015/AC-DLV-015, REQ-DLV-018/AC-DLV-018:
 //! black-box process tests for the deliver CLI shell.
+#![recursion_limit = "256"]
 use serde_json::Value;
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -796,5 +797,1607 @@ fn ac_dlv_015_no_webhooks_differential() {
     let (_, attempts, pending) = outbox_attempts(&store_b);
     assert_eq!(attempts, 0, "--no-webhooks must not attempt delivery");
     assert!(pending, "row must remain PENDING when worker disabled");
+    stop_serve(served, "-TERM");
+}
+
+// ---------------------------------------------------------------------------
+// TASK-025 / REQ-DLV-002,008,009,015,019,021 / AC-DLV-015: all data verbs
+// and exports, direct and proxy, must produce the same envelopes.
+// Expected values below are HAND-WRITTEN literals from 01-cli-contract
+// sections 2-4 and 03-rest-sse-contract sections 2-4, never computed by
+// the production CLI. File digests are the well-known SHA-256 of the
+// literal fixture bytes used here ("refund-policy-bytes\n" and 64 x 'b'
+// supplied text; the spec fixture digest is asserted only via keys).
+// ---------------------------------------------------------------------------
+
+#[derive(Clone)]
+enum Mode {
+    Direct(String),
+    Proxy(String),
+}
+
+fn mode_run(
+    mode: &Mode,
+    json: bool,
+    quiet: bool,
+    project: Option<&str>,
+    args: &[&str],
+    extra_env: &[(&str, &str)],
+) -> Out {
+    let mut argv: Vec<String> = Vec::new();
+    if json {
+        argv.push("--json".to_string());
+    }
+    if quiet {
+        argv.push("-q".to_string());
+    }
+    match mode {
+        Mode::Direct(db) => {
+            argv.push("--db".to_string());
+            argv.push(db.clone());
+        }
+        Mode::Proxy(url) => {
+            argv.push("--server".to_string());
+            argv.push(url.clone());
+            argv.push("--token".to_string());
+            argv.push(TOKEN.to_string());
+        }
+    }
+    argv.push("--actor".to_string());
+    argv.push("tester".to_string());
+    if let Some(p) = project {
+        argv.push("--project".to_string());
+        argv.push(p.to_string());
+    }
+    argv.extend(args.iter().map(|s| s.to_string()));
+    let (code, stdout, stderr) = drain(spawn(&argv, &env(extra_env)));
+    Out {
+        code,
+        stdout,
+        stderr,
+    }
+}
+
+fn okv(out: &Out) -> Value {
+    assert_eq!(out.code, 0, "expected exit 0: {out:?}");
+    let v = parse_envelope(&out.stdout);
+    assert_eq!(v["ok"], true, "envelope ok: {out:?}");
+    v
+}
+
+fn errv(out: &Out, code: i32, ecode: &str) -> Value {
+    assert_eq!(out.code, code, "expected exit {code}: {out:?}");
+    let v = parse_envelope(&out.stdout);
+    assert_eq!(v["ok"], false, "envelope not ok: {out:?}");
+    assert_eq!(v["error"]["code"], ecode, "error code: {out:?}");
+    v
+}
+
+fn pick(v: &Value, keys: &[&str]) -> Value {
+    let mut m = serde_json::Map::new();
+    for k in keys {
+        m.insert((*k).to_string(), v.get(*k).cloned().unwrap_or(Value::Null));
+    }
+    Value::Object(m)
+}
+
+fn keylist(data: &Value, arr: &str, field: &str) -> Vec<String> {
+    data[arr]
+        .as_array()
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|r| r[field].as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+const REF_BYTES_SHA256: &str = "2318b28a75477da0ad174812a5d752d0c596696346a9b0155635e0b32b63914e";
+const HASH_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const HASH_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const HASH_C: &str = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+const HASH_ZERO: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+
+fn exercise(mode: &Mode, dir: &Path) -> Value {
+    let mut s = serde_json::Map::new();
+    // Fixture files (client-side hashing inputs).
+    std::fs::create_dir_all(dir).expect("fixture dir");
+    let ref_file = dir.join("refund policy (v1).pdf");
+    std::fs::write(&ref_file, b"refund-policy-bytes\n").expect("ref fixture");
+    let ref_text = dir.join("refund-policy.txt");
+    std::fs::write(&ref_text, b"Refund procedures for billing guards.").expect("text fixture");
+    let spec_file = dir.join("billing-spec.md");
+    std::fs::write(&spec_file, b"# Billing spec\n\nRefund rules.\n").expect("spec fixture");
+    let big_text = dir.join("big.txt");
+    std::fs::write(&big_text, "x".repeat(300_000)).expect("big fixture");
+    let ref_s = ref_file.to_str().unwrap();
+    let ref_t = ref_text.to_str().unwrap();
+    let spec_s = spec_file.to_str().unwrap();
+    let big_s = big_text.to_str().unwrap();
+    let proj_out = dir.join("exports");
+    std::fs::create_dir_all(&proj_out).expect("export dir");
+
+    let j = |mode: &Mode, args: &[&str]| mode_run(mode, true, false, None, args, &[]);
+    let jp = |mode: &Mode, args: &[&str]| mode_run(mode, true, false, Some("billing"), args, &[]);
+    // NOTE: --project is a global flag and is spelled before the verb in
+    // mode_run, matching every existing shell test.
+
+    // Projects: create two, page through them (cursor round-trip).
+    let v = okv(&j(
+        mode,
+        &["project", "create", "zeta", "--name", "Zeta One"],
+    ));
+    s.insert("project_zeta".into(), pick(&v["data"], &["slug", "name"]));
+    let v = okv(&j(
+        mode,
+        &[
+            "project",
+            "create",
+            "billing",
+            "--name",
+            "Billing Guardrails",
+            "--description",
+            "Refund guardrails",
+        ],
+    ));
+    s.insert(
+        "project_billing".into(),
+        pick(&v["data"], &["slug", "name"]),
+    );
+    assert_eq!(v["meta"]["project"], Value::Null, "create meta: {v}");
+    let out = j(mode, &["project", "create", "Bad_Slug", "--name", "Nope"]);
+    let _ = errv(&out, 2, "VALIDATION_ERROR");
+    s.insert(
+        "project_bad_slug".into(),
+        serde_json::json!([2, "VALIDATION_ERROR"]),
+    );
+    let v = okv(&j(mode, &["project", "list", "--limit", "1"]));
+    let cursor = v["meta"]["next_cursor"]
+        .as_str()
+        .expect("page1 cursor")
+        .to_string();
+    s.insert("project_page1".into(), serde_json::json!({"slugs": keylist(&v["data"], "projects", "slug"), "has_cursor": !cursor.is_empty()}));
+    let v = okv(&j(
+        mode,
+        &["project", "list", "--limit", "1", "--cursor", &cursor],
+    ));
+    s.insert("project_page2".into(), serde_json::json!({"slugs": keylist(&v["data"], "projects", "slug"), "next_cursor": v["meta"]["next_cursor"]}));
+    let v = okv(&j(mode, &["project", "show", "billing"]));
+    s.insert("project_show".into(), pick(&v["data"], &["slug", "name"]));
+    assert_eq!(v["meta"]["project"], "billing");
+
+    // References: local hashing, URI encoding, digest mismatch, truncation.
+    let v = okv(&jp(
+        mode,
+        &[
+            "ref",
+            "add",
+            "--title",
+            "Refund Policy",
+            "--version",
+            "v1.0",
+            "--file",
+            ref_s,
+            "--text-file",
+            ref_t,
+        ],
+    ));
+    s.insert(
+        "ref_add".into(),
+        pick(&v["data"], &["ref_key", "sha256", "uri", "created"]),
+    );
+    let out = jp(
+        mode,
+        &[
+            "ref",
+            "add",
+            "--title",
+            "Wrong Digest",
+            "--version",
+            "v2",
+            "--file",
+            ref_s,
+            "--sha256",
+            HASH_ZERO,
+        ],
+    );
+    let _ = errv(&out, 6, "ARTIFACT_HASH_MISMATCH");
+    s.insert(
+        "ref_digest_mismatch".into(),
+        serde_json::json!([6, "ARTIFACT_HASH_MISMATCH"]),
+    );
+    let out = jp(
+        mode,
+        &["ref", "add", "--title", "No Digest", "--version", "v1"],
+    );
+    let _ = errv(&out, 2, "VALIDATION_ERROR");
+    s.insert(
+        "ref_no_digest".into(),
+        serde_json::json!([2, "VALIDATION_ERROR"]),
+    );
+    let out = jp(
+        mode,
+        &[
+            "ref",
+            "add",
+            "--title",
+            "Big",
+            "--version",
+            "v1",
+            "--sha256",
+            HASH_B,
+            "--text-file",
+            big_s,
+        ],
+    );
+    let _ = errv(&out, 2, "VALIDATION_ERROR");
+    s.insert(
+        "ref_big_rejected".into(),
+        serde_json::json!([2, "VALIDATION_ERROR"]),
+    );
+    let v = okv(&jp(
+        mode,
+        &[
+            "ref",
+            "add",
+            "--title",
+            "Big",
+            "--version",
+            "v1",
+            "--sha256",
+            HASH_B,
+            "--text-file",
+            big_s,
+            "--truncate",
+        ],
+    ));
+    let excerpt_len = v["data"]["text_excerpt"].as_str().map(str::len);
+    s.insert(
+        "ref_big_truncated".into(),
+        serde_json::json!({"ref_key": v["data"]["ref_key"], "text_excerpt_len": excerpt_len}),
+    );
+    let v = okv(&jp(mode, &["ref", "list", "--query", "refund"]));
+    s.insert(
+        "ref_query".into(),
+        serde_json::json!(keylist(&v["data"], "refs", "ref_key")),
+    );
+    let v = okv(&jp(mode, &["ref", "list", "--limit", "1"]));
+    let rcursor = v["meta"]["next_cursor"]
+        .as_str()
+        .expect("ref cursor")
+        .to_string();
+    let page1 = keylist(&v["data"], "refs", "ref_key");
+    let v = okv(&jp(
+        mode,
+        &["ref", "list", "--limit", "1", "--cursor", &rcursor],
+    ));
+    s.insert(
+        "ref_pages".into(),
+        serde_json::json!({"page1": page1, "page2": keylist(&v["data"], "refs", "ref_key")}),
+    );
+    let v = okv(&jp(mode, &["ref", "show", "REF-002"]));
+    s.insert("ref_show2".into(), serde_json::json!({"ref_key": v["data"]["ref_key"], "sha256": v["data"]["sha256"], "text_len": v["data"]["text_excerpt"].as_str().map(str::len)}));
+
+    // Specs / reqs / ACs.
+    let v = okv(&jp(
+        mode,
+        &[
+            "spec",
+            "create",
+            "--title",
+            "Billing Spec",
+            "--content-file",
+            spec_s,
+        ],
+    ));
+    s.insert(
+        "spec_create".into(),
+        pick(&v["data"], &["spec_key", "rev", "status"]),
+    );
+    let out = jp(
+        mode,
+        &[
+            "spec",
+            "draft-rev",
+            "SPEC-001",
+            "--content",
+            "# Billing spec v2\n",
+        ],
+    );
+    let _ = errv(&out, 6, "CONFLICT");
+    s.insert(
+        "spec_draft_over_draft".into(),
+        serde_json::json!([6, "CONFLICT"]),
+    );
+    let out = jp(
+        mode,
+        &[
+            "req",
+            "add",
+            "SPEC-001",
+            "--rev",
+            "1",
+            "--title",
+            "Refund rule",
+            "--body",
+            "Refunds within 30 days.",
+            "--refs",
+            "REF-001",
+        ],
+    );
+    let _ = okv(&out);
+    s.insert("req_add_ok".into(), serde_json::json!(true));
+    let v = okv(&jp(mode, &["req", "list", "SPEC-001"]));
+    s.insert(
+        "req_list".into(),
+        serde_json::json!(keylist(&v["data"], "reqs", "req_key")),
+    );
+    let v = okv(&jp(
+        mode,
+        &[
+            "ac",
+            "add",
+            "REQ-001",
+            "--kind",
+            "DETERMINISTIC",
+            "--description",
+            "Refund tests pass",
+        ],
+    ));
+    s.insert(
+        "ac_add_det".into(),
+        serde_json::json!({"ac_keys": v["data"]["ac_keys"]}),
+    );
+    let v = okv(&jp(
+        mode,
+        &[
+            "ac",
+            "add",
+            "REQ-001",
+            "--kind",
+            "EVAL",
+            "--description",
+            "Refund quality",
+            "--threshold",
+            "0.8",
+            "--borderline-min",
+            "0.5",
+        ],
+    ));
+    s.insert(
+        "ac_add_eval".into(),
+        serde_json::json!({"ac_keys": v["data"]["ac_keys"]}),
+    );
+    let v = okv(&jp(mode, &["ac", "list", "--spec", "SPEC-001"]));
+    s.insert(
+        "ac_list".into(),
+        serde_json::json!(keylist(&v["data"], "criteria", "ac_key")),
+    );
+    let v = okv(&jp(
+        mode,
+        &["ac", "list", "--spec", "SPEC-001", "--req", "REQ-001"],
+    ));
+    s.insert(
+        "ac_list_req".into(),
+        serde_json::json!(keylist(&v["data"], "criteria", "ac_key")),
+    );
+    let out = jp(mode, &["spec", "approve", "SPEC-001", "--rev", "1"]);
+    let _ = errv(&out, 4, "CONFIRM_REQUIRED");
+    s.insert(
+        "spec_approve_needs_confirm".into(),
+        serde_json::json!([4, "CONFIRM_REQUIRED"]),
+    );
+    let out = jp(
+        mode,
+        &[
+            "spec",
+            "approve",
+            "SPEC-001",
+            "--rev",
+            "1",
+            "--confirm",
+            "--note",
+            "looks good",
+        ],
+    );
+    let _ = okv(&out);
+    s.insert("spec_approve_ok".into(), serde_json::json!(true));
+    let v = okv(&jp(mode, &["spec", "show", "SPEC-001"]));
+    s.insert("spec_show".into(), serde_json::json!({"spec_key": v["data"]["spec_key"], "rev": v["data"]["rev"], "status": v["data"]["status"], "reqs": keylist(&v["data"], "reqs", "req_key")}));
+    let v = okv(&jp(mode, &["spec", "list", "--status", "APPROVED"]));
+    s.insert(
+        "spec_list_approved".into(),
+        serde_json::json!(keylist(&v["data"], "specs", "spec_key")),
+    );
+    // Approved trees are immutable for req removal.
+    let out = jp(
+        mode,
+        &[
+            "req",
+            "remove",
+            "SPEC-001",
+            "--rev",
+            "1",
+            "REQ-001",
+            "--confirm",
+        ],
+    );
+    let _ = errv(&out, 6, "INVALID_TRANSITION");
+    s.insert(
+        "req_remove_approved".into(),
+        serde_json::json!([6, "INVALID_TRANSITION"]),
+    );
+    // Draft req removal succeeds with confirmation.
+    let out = jp(
+        mode,
+        &[
+            "spec",
+            "create",
+            "--title",
+            "Scratch Spec",
+            "--content",
+            "# Scratch\n",
+        ],
+    );
+    let _ = okv(&out);
+    let out = jp(
+        mode,
+        &[
+            "req",
+            "add",
+            "SPEC-002",
+            "--rev",
+            "1",
+            "--title",
+            "Scratch req",
+            "--body",
+            "To be removed.",
+        ],
+    );
+    let _ = okv(&out);
+    let out = jp(
+        mode,
+        &["req", "remove", "SPEC-002", "--rev", "1", "REQ-002"],
+    );
+    let _ = errv(&out, 4, "CONFIRM_REQUIRED");
+    s.insert(
+        "req_remove_needs_confirm".into(),
+        serde_json::json!([4, "CONFIRM_REQUIRED"]),
+    );
+    let out = jp(
+        mode,
+        &[
+            "req",
+            "remove",
+            "SPEC-002",
+            "--rev",
+            "1",
+            "REQ-002",
+            "--confirm",
+        ],
+    );
+    let _ = okv(&out);
+    let v = okv(&jp(mode, &["req", "list", "SPEC-002"]));
+    s.insert(
+        "req_list_after_remove".into(),
+        serde_json::json!(keylist(&v["data"], "reqs", "req_key")),
+    );
+
+    // Tasks: plan, dispatch (alias + verb), claim, submit, attest, evaluate.
+    let v = okv(&jp(
+        mode,
+        &[
+            "task",
+            "create",
+            "--spec",
+            "SPEC-001",
+            "--rev",
+            "1",
+            "--title",
+            "Implement refunds",
+            "--risk",
+            "low",
+            "--criteria",
+            "AC-001",
+        ],
+    ));
+    s.insert(
+        "task_create1".into(),
+        serde_json::json!({"task_keys": v["data"]["task_keys"]}),
+    );
+    let v = okv(&jp(
+        mode,
+        &[
+            "task",
+            "create",
+            "--spec",
+            "SPEC-001",
+            "--rev",
+            "1",
+            "--title",
+            "Second refund task",
+            "--risk",
+            "medium",
+            "--criteria",
+            "AC-001,AC-002",
+        ],
+    ));
+    s.insert(
+        "task_create2".into(),
+        serde_json::json!({"task_keys": v["data"]["task_keys"]}),
+    );
+    let v = okv(&jp(mode, &["task", "list", "--limit", "1"]));
+    let tcursor = v["meta"]["next_cursor"]
+        .as_str()
+        .expect("task cursor")
+        .to_string();
+    let tpage1 = keylist(&v["data"], "tasks", "task_key");
+    let v = okv(&jp(
+        mode,
+        &["task", "list", "--limit", "1", "--cursor", &tcursor],
+    ));
+    s.insert(
+        "task_pages".into(),
+        serde_json::json!({"page1": tpage1, "page2": keylist(&v["data"], "tasks", "task_key")}),
+    );
+    let v = okv(&jp(mode, &["task", "show", "TASK-001"]));
+    s.insert(
+        "task_show1".into(),
+        pick(&v["data"], &["task_key", "state"]),
+    );
+    let v = okv(&jp(mode, &["task", "ready", "TASK-001"]));
+    s.insert(
+        "task_ready1".into(),
+        pick(&v["data"], &["task_key", "state"]),
+    );
+    let v = okv(&jp(mode, &["task", "ready", "TASK-002"]));
+    s.insert(
+        "task_ready2".into(),
+        pick(&v["data"], &["task_key", "state"]),
+    );
+    let v = okv(&jp(mode, &["dispatch", "TASK-001"]));
+    s.insert(
+        "dispatch_alias".into(),
+        pick(&v["data"], &["dispatched", "blocked"]),
+    );
+    let v = okv(&jp(mode, &["task", "dispatch", "TASK-002"]));
+    s.insert(
+        "task_dispatch".into(),
+        pick(&v["data"], &["dispatched", "blocked"]),
+    );
+    let v = okv(&jp(
+        mode,
+        &["task", "claim", "TASK-001", "--agent", "tester"],
+    ));
+    s.insert(
+        "task_claim1".into(),
+        pick(&v["data"], &["task_key", "state"]),
+    );
+    let v = okv(&jp(mode, &["task", "claim", "TASK-002"]));
+    s.insert(
+        "task_claim2".into(),
+        pick(&v["data"], &["task_key", "state"]),
+    );
+    let v = okv(&jp(
+        mode,
+        &[
+            "task",
+            "submit",
+            "TASK-001",
+            "--artifact-uri",
+            "file:///artifacts/refunds-1",
+            "--artifact-hash",
+            HASH_A,
+        ],
+    ));
+    s.insert(
+        "task_submit1".into(),
+        pick(&v["data"], &["task_key", "state"]),
+    );
+    let out = jp(
+        mode,
+        &[
+            "attest",
+            "TASK-001",
+            "--criterion",
+            "AC-001",
+            "--artifact-hash",
+            HASH_B,
+            "--status",
+            "PASS",
+        ],
+    );
+    let _ = errv(&out, 6, "ARTIFACT_HASH_MISMATCH");
+    s.insert(
+        "attest_hash_mismatch".into(),
+        serde_json::json!([6, "ARTIFACT_HASH_MISMATCH"]),
+    );
+    let v = okv(&jp(
+        mode,
+        &[
+            "attest",
+            "TASK-001",
+            "--criterion",
+            "AC-001",
+            "--artifact-hash",
+            HASH_A,
+            "--status",
+            "PASS",
+            "--summary",
+            "green",
+        ],
+    ));
+    s.insert("attest_pass".into(), serde_json::json!({"att_key": v["data"]["att_key"], "task_state": v["data"]["task_state"], "grant_key": v["data"]["grant_key"], "missing_gates": v["data"]["missing_gates"], "shaped_keys": sorted_keys(&v["data"])}));
+    let v = okv(&jp(mode, &["attest", "list", "TASK-001"]));
+    s.insert(
+        "attest_list1".into(),
+        serde_json::json!(keylist(&v["data"], "attestations", "att_key")),
+    );
+    let v = okv(&jp(
+        mode,
+        &[
+            "task",
+            "submit",
+            "TASK-002",
+            "--artifact-uri",
+            "file:///artifacts/refunds-2",
+            "--artifact-hash",
+            HASH_C,
+        ],
+    ));
+    s.insert(
+        "task_submit2".into(),
+        pick(&v["data"], &["task_key", "state"]),
+    );
+    let v = okv(&jp(mode, &["task", "evaluate", "TASK-002"]));
+    let reason_codes: Vec<String> = v["data"]["reasons"]
+        .as_array()
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|r| r["code"].as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    s.insert("task_evaluate2".into(), serde_json::json!({"task_state": v["data"]["task_state"], "decision": v["data"]["decision"], "has_low_risk": reason_codes.iter().any(|c| c == "LOW_RISK_REQUIRED"), "shaped_keys": sorted_keys(&v["data"])}));
+    let out = jp(mode, &["task", "show", "TASK-999"]);
+    let _ = errv(&out, 5, "NOT_FOUND");
+    s.insert("task_not_found".into(), serde_json::json!([5, "NOT_FOUND"]));
+
+    // Attention queue.
+    let v = okv(&jp(mode, &["attention", "list", "--status", "OPEN"]));
+    s.insert(
+        "attention_list".into(),
+        serde_json::json!(keylist(&v["data"], "items", "attention_key")),
+    );
+    let v = okv(&jp(mode, &["attention", "show", "ATN-001"]));
+    s.insert("attention_show".into(), serde_json::json!({"attention_key": v["data"]["attention_key"], "status": v["data"]["status"]}));
+    let out = jp(
+        mode,
+        &[
+            "attention",
+            "resolve",
+            "ATN-001",
+            "--decision",
+            "REQUEST_REVISION",
+        ],
+    );
+    let _ = errv(&out, 4, "CONFIRM_REQUIRED");
+    s.insert(
+        "attention_needs_confirm".into(),
+        serde_json::json!([4, "CONFIRM_REQUIRED"]),
+    );
+    let out = jp(
+        mode,
+        &[
+            "attention",
+            "resolve",
+            "ATN-001",
+            "--decision",
+            "REQUEST_REVISION",
+            "--comment",
+            "please rework",
+            "--confirm",
+        ],
+    );
+    let _ = okv(&out);
+    s.insert("attention_resolve_ok".into(), serde_json::json!(true));
+    let v = okv(&jp(mode, &["attention", "show", "ATN-001"]));
+    s.insert(
+        "attention_after".into(),
+        serde_json::json!({"status": v["data"]["status"]}),
+    );
+    let v = okv(&jp(mode, &["task", "show", "TASK-002"]));
+    s.insert(
+        "task2_after_resolve".into(),
+        pick(&v["data"], &["task_key", "state"]),
+    );
+
+    // Grants.
+    let v = okv(&jp(mode, &["grant", "list"]));
+    s.insert(
+        "grant_list".into(),
+        serde_json::json!(keylist(&v["data"], "grants", "grant_key")),
+    );
+    let v = okv(&jp(mode, &["grant", "show", "GRT-001"]));
+    s.insert(
+        "grant_show".into(),
+        pick(&v["data"], &["grant_key", "task_key", "mode"]),
+    );
+    let v = okv(&jp(mode, &["grant", "verify", "--all"]));
+    s.insert("grant_verify_all".into(), pick(&v["data"], &["verified"]));
+    let v = okv(&jp(mode, &["grant", "verify"]));
+    s.insert(
+        "grant_verify_default".into(),
+        pick(&v["data"], &["verified"]),
+    );
+
+    // Webhooks (registration only here; flush paths are separate below).
+    let v = okv(&mode_run(
+        mode,
+        true,
+        false,
+        Some("billing"),
+        &[
+            "webhook",
+            "add",
+            "--url",
+            "https://127.0.0.1:9/hook",
+            "--events",
+            "task.delivered",
+            "--secret",
+            "env:DLV_TEST_HOOK_SECRET",
+        ],
+        &[("DLV_TEST_HOOK_SECRET", "hook-secret-sentinel")],
+    ));
+    s.insert(
+        "webhook_add".into(),
+        pick(&v["data"], &["wh_key", "secret_ref"]),
+    );
+    assert!(
+        !v.to_string().contains("hook-secret-sentinel"),
+        "secret leaked: {v}"
+    );
+    let v = okv(&jp(mode, &["webhook", "list"]));
+    s.insert(
+        "webhook_list".into(),
+        serde_json::json!(keylist(&v["data"], "webhooks", "wh_key")),
+    );
+
+    // Events (historical).
+    let v = okv(&jp(mode, &["events", "--limit", "1"]));
+    s.insert("events_first".into(), serde_json::json!({"count": v["data"]["events"].as_array().map(|a| a.len()), "type": v["data"]["events"][0]["type"]}));
+    let v = okv(&jp(mode, &["events", "--limit", "200"]));
+    let all_events = v["data"]["events"]
+        .as_array()
+        .expect("events array")
+        .clone();
+    let last_id = all_events
+        .last()
+        .and_then(|e| e["event_id"].as_str())
+        .expect("last event id")
+        .to_string();
+    let v = okv(&jp(mode, &["events", "--since", &last_id]));
+    s.insert(
+        "events_since_last".into(),
+        serde_json::json!({"count": v["data"]["events"].as_array().map(|a| a.len())}),
+    );
+
+    // Export: stdout human, --json wrap, directory file.
+    let out = mode_run(
+        mode,
+        false,
+        false,
+        Some("billing"),
+        &["export", "--format", "markdown"],
+        &[],
+    );
+    assert_eq!(out.code, 0, "export human: {out:?}");
+    let human_md = out.stdout.clone();
+    s.insert("export_human".into(), serde_json::json!({"starts_header": human_md.starts_with("# Deliver export: billing"), "mentions_spec": human_md.contains("SPEC-001")}));
+    let v = okv(&jp(mode, &["export", "--format", "markdown"]));
+    let md = v["data"]["markdown"]
+        .as_str()
+        .expect("markdown string")
+        .to_string();
+    s.insert(
+        "export_json".into(),
+        serde_json::json!({"starts_header": md.starts_with("# Deliver export: billing")}),
+    );
+    let out_dir_s = proj_out.to_str().unwrap();
+    let v = okv(&jp(
+        mode,
+        &["export", "--format", "markdown", "--out", out_dir_s],
+    ));
+    let written = std::fs::read_to_string(proj_out.join("billing.md")).expect("export file");
+    s.insert("export_out".into(), serde_json::json!({"data": v["data"], "file_matches_stdout": written.trim_end() == md.trim_end()}));
+    let out = jp(
+        mode,
+        &["export", "--format", "markdown", "--spec", "SPEC-999"],
+    );
+    let _ = errv(&out, 5, "NOT_FOUND");
+    s.insert(
+        "export_not_found".into(),
+        serde_json::json!([5, "NOT_FOUND"]),
+    );
+
+    // Missing project scope and confirmation-gated archive/cancel.
+    let out = mode_run(mode, true, false, None, &["spec", "list"], &[]);
+    let _ = errv(&out, 2, "VALIDATION_ERROR");
+    s.insert(
+        "missing_project".into(),
+        serde_json::json!([2, "VALIDATION_ERROR"]),
+    );
+    let out = jp(
+        mode,
+        &["task", "cancel", "TASK-002", "--reason", "no longer needed"],
+    );
+    let _ = errv(&out, 4, "CONFIRM_REQUIRED");
+    s.insert(
+        "task_cancel_needs_confirm".into(),
+        serde_json::json!([4, "CONFIRM_REQUIRED"]),
+    );
+    let v = okv(&jp(
+        mode,
+        &[
+            "task",
+            "cancel",
+            "TASK-002",
+            "--reason",
+            "no longer needed",
+            "--confirm",
+        ],
+    ));
+    s.insert(
+        "task_cancel".into(),
+        pick(&v["data"], &["task_key", "state"]),
+    );
+    // Human + quiet spot checks.
+    let out = mode_run(
+        mode,
+        false,
+        false,
+        None,
+        &["project", "show", "billing"],
+        &[],
+    );
+    s.insert(
+        "human_show".into(),
+        serde_json::json!({"code": out.code, "mentions_slug": out.stdout.contains("billing")}),
+    );
+    let out = mode_run(
+        mode,
+        false,
+        true,
+        None,
+        &["project", "show", "billing"],
+        &[],
+    );
+    s.insert(
+        "quiet_show".into(),
+        serde_json::json!({"code": out.code, "stdout_empty": out.stdout.is_empty()}),
+    );
+    let out = j(mode, &["project", "archive", "billing"]);
+    let _ = errv(&out, 4, "CONFIRM_REQUIRED");
+    s.insert(
+        "archive_needs_confirm".into(),
+        serde_json::json!([4, "CONFIRM_REQUIRED"]),
+    );
+    let v = okv(&j(mode, &["project", "archive", "billing", "--confirm"]));
+    s.insert("archive_ok".into(), serde_json::json!({"slug": v["data"]["slug"], "archived": !v["data"]["archived_at"].is_null()}));
+    Value::Object(s)
+}
+
+fn sorted_keys(v: &Value) -> Vec<String> {
+    let mut keys: Vec<String> = v
+        .as_object()
+        .map(|m| m.keys().cloned().collect())
+        .unwrap_or_default();
+    keys.sort();
+    keys
+}
+
+fn expected_exercise_summary() -> Value {
+    serde_json::json!({
+        "project_zeta": {"slug": "zeta", "name": "Zeta One"},
+        "project_billing": {"slug": "billing", "name": "Billing Guardrails"},
+        "project_bad_slug": [2, "VALIDATION_ERROR"],
+        "project_page1": {"slugs": ["zeta"], "has_cursor": true},
+        "project_page2": {"slugs": ["billing"], "next_cursor": null},
+        "project_show": {"slug": "billing", "name": "Billing Guardrails"},
+        "ref_add": {"ref_key": "REF-001", "sha256": REF_BYTES_SHA256, "uri": "refund%20policy%20%28v1%29.pdf", "created": true},
+        "ref_digest_mismatch": [6, "ARTIFACT_HASH_MISMATCH"],
+        "ref_no_digest": [2, "VALIDATION_ERROR"],
+        "ref_big_rejected": [2, "VALIDATION_ERROR"],
+        "ref_big_truncated": {"ref_key": "REF-002", "text_excerpt_len": 262144},
+        "ref_query": ["REF-001"],
+        "ref_pages": {"page1": ["REF-001"], "page2": ["REF-002"]},
+        "ref_show2": {"ref_key": "REF-002", "sha256": HASH_B, "text_len": 262144},
+        "spec_create": {"spec_key": "SPEC-001", "rev": 1, "status": "DRAFT"},
+        "spec_draft_over_draft": [6, "CONFLICT"],
+        "req_add_ok": true,
+        "req_list": ["REQ-001"],
+        "ac_add_det": {"ac_keys": ["AC-001"]},
+        "ac_add_eval": {"ac_keys": ["AC-002"]},
+        "ac_list": ["AC-001", "AC-002"],
+        "ac_list_req": ["AC-001", "AC-002"],
+        "spec_approve_needs_confirm": [4, "CONFIRM_REQUIRED"],
+        "spec_approve_ok": true,
+        "spec_show": {"spec_key": "SPEC-001", "rev": 1, "status": "APPROVED", "reqs": ["REQ-001"]},
+        "spec_list_approved": ["SPEC-001"],
+        "req_remove_approved": [6, "INVALID_TRANSITION"],
+        "req_remove_needs_confirm": [4, "CONFIRM_REQUIRED"],
+        "req_list_after_remove": [],
+        "task_create1": {"task_keys": ["TASK-001"]},
+        "task_create2": {"task_keys": ["TASK-002"]},
+        "task_pages": {"page1": ["TASK-001"], "page2": ["TASK-002"]},
+        "task_show1": {"task_key": "TASK-001", "state": "DRAFT"},
+        "task_ready1": {"task_key": "TASK-001", "state": "READY"},
+        "task_ready2": {"task_key": "TASK-002", "state": "READY"},
+        "dispatch_alias": {"dispatched": ["TASK-001"], "blocked": []},
+        "task_dispatch": {"dispatched": ["TASK-002"], "blocked": []},
+        "task_claim1": {"task_key": "TASK-001", "state": "IN_PROGRESS"},
+        "task_claim2": {"task_key": "TASK-002", "state": "IN_PROGRESS"},
+        "task_submit1": {"task_key": "TASK-001", "state": "SUBMITTED"},
+        "attest_hash_mismatch": [6, "ARTIFACT_HASH_MISMATCH"],
+        "attest_pass": {"att_key": "ATT-001", "task_state": "DELIVERED", "grant_key": "GRT-001", "missing_gates": [], "shaped_keys": ["att_key", "grant_key", "missing_gates", "task_state"]},
+        "attest_list1": ["ATT-001"],
+        "task_submit2": {"task_key": "TASK-002", "state": "SUBMITTED"},
+        "task_evaluate2": {"task_state": "NEEDS_ATTENTION", "decision": "NEEDS_ATTENTION", "has_low_risk": true, "shaped_keys": ["decision", "reasons", "task_state"]},
+        "task_not_found": [5, "NOT_FOUND"],
+        "attention_list": ["ATN-001"],
+        "attention_show": {"attention_key": "ATN-001", "status": "OPEN"},
+        "attention_needs_confirm": [4, "CONFIRM_REQUIRED"],
+        "attention_resolve_ok": true,
+        "attention_after": {"status": "RESOLVED"},
+        "task2_after_resolve": {"task_key": "TASK-002", "state": "IN_PROGRESS"},
+        "grant_list": ["GRT-001"],
+        "grant_show": {"grant_key": "GRT-001", "task_key": "TASK-001", "mode": "AUTO"},
+        "grant_verify_all": {"verified": 1},
+        "grant_verify_default": {"verified": 1},
+        "webhook_add": {"wh_key": "WH-001", "secret_ref": "env:DLV_TEST_HOOK_SECRET"},
+        "webhook_list": ["WH-001"],
+        "events_first": {"count": 1, "type": "project.created"},
+        "events_since_last": {"count": 0},
+        "export_human": {"starts_header": true, "mentions_spec": true},
+        "export_json": {"starts_header": true},
+        "export_out": {"data": {"file": "billing.md"}, "file_matches_stdout": true},
+        "export_not_found": [5, "NOT_FOUND"],
+        "missing_project": [2, "VALIDATION_ERROR"],
+        "task_cancel_needs_confirm": [4, "CONFIRM_REQUIRED"],
+        "task_cancel": {"task_key": "TASK-002", "state": "CANCELED"},
+        "human_show": {"code": 0, "mentions_slug": true},
+        "quiet_show": {"code": 0, "stdout_empty": true},
+        "archive_needs_confirm": [4, "CONFIRM_REQUIRED"],
+        "archive_ok": {"slug": "billing", "archived": true}
+    })
+}
+
+const HELP_PATHS: &[&[&str]] = &[
+    &[],
+    &["init"],
+    &["doctor"],
+    &["serve"],
+    &["project"],
+    &["project", "create"],
+    &["project", "list"],
+    &["project", "show"],
+    &["project", "archive"],
+    &["ref"],
+    &["ref", "add"],
+    &["ref", "list"],
+    &["ref", "show"],
+    &["spec"],
+    &["spec", "create"],
+    &["spec", "draft-rev"],
+    &["spec", "list"],
+    &["spec", "show"],
+    &["spec", "approve"],
+    &["req"],
+    &["req", "add"],
+    &["req", "remove"],
+    &["req", "list"],
+    &["ac"],
+    &["ac", "add"],
+    &["ac", "list"],
+    &["task"],
+    &["task", "create"],
+    &["task", "list"],
+    &["task", "show"],
+    &["task", "ready"],
+    &["task", "dispatch"],
+    &["task", "claim"],
+    &["task", "submit"],
+    &["task", "flag-ambiguity"],
+    &["task", "evaluate"],
+    &["task", "cancel"],
+    &["dispatch"],
+    &["attest"],
+    &["attest", "list"],
+    &["attention"],
+    &["attention", "list"],
+    &["attention", "show"],
+    &["attention", "resolve"],
+    &["grant"],
+    &["grant", "list"],
+    &["grant", "show"],
+    &["grant", "verify"],
+    &["webhook"],
+    &["webhook", "add"],
+    &["webhook", "list"],
+    &["webhook", "remove"],
+    &["webhook", "outbox"],
+    &["webhook", "flush"],
+    &["events"],
+    &["export"],
+];
+
+fn snapshot_name(path: &[&str]) -> String {
+    if path.is_empty() {
+        "root".to_string()
+    } else {
+        path.join("-")
+    }
+}
+
+struct FollowProc {
+    child: Child,
+    lines: std::sync::mpsc::Receiver<String>,
+    all_lines: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+fn spawn_follow(args: &[String], envs: &HashMap<String, String>) -> FollowProc {
+    let mut child = spawn(args, envs);
+    let mut pipe = child.stdout.take().expect("follow stdout");
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    let all = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let all2 = all.clone();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        let mut buf = [0u8; 1];
+        loop {
+            match pipe.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {
+                    if buf[0] == b'\n' {
+                        if let Ok(mut g) = all2.lock() {
+                            g.push(line.clone());
+                        }
+                        let _ = tx.send(std::mem::take(&mut line));
+                    } else {
+                        line.push(buf[0] as char);
+                    }
+                }
+            }
+        }
+        if !line.is_empty() {
+            if let Ok(mut g) = all2.lock() {
+                g.push(line.clone());
+            }
+            let _ = tx.send(line);
+        }
+    });
+    FollowProc {
+        child,
+        lines: rx,
+        all_lines: all,
+    }
+}
+
+fn follow_until(proc: &FollowProc, needle_type: &str) -> Vec<Value> {
+    let mut seen: Vec<Value> = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        assert!(
+            !remaining.is_zero(),
+            "follow: {needle_type} not seen within 20s; saw {seen:?}"
+        );
+        match proc
+            .lines
+            .recv_timeout(remaining.min(Duration::from_secs(2)))
+        {
+            Ok(line) => {
+                assert!(!line.starts_with("id:"), "raw SSE id leaked: {line:?}");
+                assert!(
+                    !line.starts_with("event:"),
+                    "raw SSE event leaked: {line:?}"
+                );
+                assert!(
+                    !line.trim_start().starts_with(':'),
+                    "keepalive leaked: {line:?}"
+                );
+                let v: Value =
+                    serde_json::from_str(line.trim()).expect("follow line is JSON envelope");
+                assert_eq!(v["ok"], true, "follow envelope: {v}");
+                let done = v["data"]["type"].as_str() == Some(needle_type);
+                seen.push(v);
+                if done {
+                    return seen;
+                }
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                panic!("follow stream closed before {needle_type}; saw {seen:?}");
+            }
+        }
+    }
+}
+
+fn stop_follow(mut proc: FollowProc) -> Vec<String> {
+    let pid = proc.child.id().to_string();
+    let st = Command::new("kill")
+        .args(["-TERM", &pid])
+        .status()
+        .expect("kill follow");
+    assert!(st.success(), "kill follow failed");
+    let deadline = Instant::now() + WATCHDOG;
+    let status = loop {
+        match proc.child.try_wait().expect("try_wait follow") {
+            Some(s) => break s,
+            None => {
+                assert!(Instant::now() < deadline, "follow hung after SIGTERM");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    };
+    assert!(
+        status.success(),
+        "follow must exit 0 on SIGTERM, got {status:?}"
+    );
+    std::thread::sleep(Duration::from_millis(100));
+    proc.all_lines.lock().map(|g| g.clone()).unwrap_or_default()
+}
+
+#[test]
+fn ac_dlv_015_all_verbs() {
+    // Help snapshots: byte-for-byte against committed expected text.
+    let snap_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("snapshots");
+    for path in HELP_PATHS {
+        let mut args: Vec<String> = path.iter().map(|s| s.to_string()).collect();
+        args.push("--help".to_string());
+        let out = run(
+            &args.iter().map(String::as_str).collect::<Vec<_>>(),
+            &env(&[]),
+        );
+        assert_eq!(out.code, 0, "help {path:?}: {out:?}");
+        let snap_path = snap_dir.join(format!("{}.txt", snapshot_name(path)));
+        assert!(
+            snap_path.is_file(),
+            "missing snapshot {}",
+            snap_path.display()
+        );
+        let expected = std::fs::read_to_string(&snap_path).expect("snapshot readable");
+        assert!(
+            !expected.is_empty() && expected.len() < 20_000,
+            "snapshot size: {snap_path:?}"
+        );
+        assert_eq!(
+            out.stdout,
+            expected,
+            "help mismatch for {path:?} (snapshot {})",
+            snap_path.display()
+        );
+    }
+
+    let dir = tempfile::tempdir().expect("tempdir");
+
+    // Direct mode: full exercise, then internal-error exit 1 shape.
+    let direct_db = dir.path().join("direct.db");
+    let direct = Mode::Direct(direct_db.to_str().unwrap().to_string());
+    let direct_summary = exercise(&direct, &dir.path().join("direct-fixtures"));
+    assert_eq!(
+        direct_summary,
+        expected_exercise_summary(),
+        "direct summary"
+    );
+    // --db pointing at a directory: sqlite cannot open it -> exit 1.
+    let out = run(
+        &["--json", "--db", dir.path().to_str().unwrap(), "doctor"],
+        &env(&[]),
+    );
+    let _ = errv(&out, 1, "INTERNAL_ERROR");
+
+    // Proxy mode against a served daemon (--no-webhooks: flush signal is
+    // covered separately below with the worker enabled).
+    let serve_db = dir.path().join("proxy.db");
+    let (served, _rx) = start_serve(
+        &[
+            "--db",
+            serve_db.to_str().unwrap(),
+            "--token",
+            TOKEN,
+            "serve",
+            "--bind",
+            "127.0.0.1:0",
+            "--no-ui",
+            "--no-webhooks",
+        ],
+        &env(&[]),
+    );
+    let authority = served.authority.clone();
+    let proxy = Mode::Proxy(format!("http://{authority}"));
+    let proxy_summary = exercise(&proxy, &dir.path().join("proxy-fixtures"));
+    assert_eq!(proxy_summary, expected_exercise_summary(), "proxy summary");
+    assert_eq!(direct_summary, proxy_summary, "direct/proxy parity");
+
+    // Proxy error exits: unauthorized (3) and unreachable (7).
+    let out = run(
+        &[
+            "--json",
+            "--server",
+            &format!("http://{authority}"),
+            "--token",
+            "wrong-token-9999",
+            "project",
+            "list",
+        ],
+        &env(&[]),
+    );
+    let _ = errv(&out, 3, "UNAUTHORIZED");
+    assert!(!out.stdout.contains("wrong-token-9999") && !out.stderr.contains("wrong-token-9999"));
+    let dead = format!("http://127.0.0.1:{}", closed_port());
+    let out = run(&["--json", "--server", &dead, "project", "list"], &env(&[]));
+    let _ = errv(&out, 7, "DAEMON_UNREACHABLE");
+
+    // Follow over proxy SSE (daemon still running): trigger a ref.added
+    // event, expect one JSON envelope per line, SIGTERM exits 0.
+    // (billing was archived by the exercise; use a fresh project.)
+    let fmode = proxy.clone();
+    let _ = okv(&mode_run(
+        &fmode,
+        true,
+        false,
+        None,
+        &[
+            "project",
+            "create",
+            "followproj",
+            "--name",
+            "followproj proj",
+        ],
+        &[],
+    ));
+    let follow_args: Vec<String> = vec![
+        "--json".into(),
+        "--server".into(),
+        format!("http://{authority}"),
+        "--token".into(),
+        TOKEN.into(),
+        "--project".into(),
+        "followproj".into(),
+        "events".into(),
+        "--follow".into(),
+    ];
+    let proc = spawn_follow(&follow_args, &env(&[]));
+    let _ = okv(&mode_run(
+        &fmode,
+        true,
+        false,
+        Some("followproj"),
+        &[
+            "ref",
+            "add",
+            "--title",
+            "Follow Ref",
+            "--version",
+            "v1",
+            "--sha256",
+            HASH_A,
+        ],
+        &[],
+    ));
+    let seen = follow_until(&proc, "ref.added");
+    assert!(
+        seen.iter().all(|v| v["meta"]["project"] == "followproj"),
+        "follow meta: {seen:?}"
+    );
+    {
+        let mut ids: Vec<&str> = seen
+            .iter()
+            .filter_map(|v| v["data"]["event_id"].as_str())
+            .collect();
+        let total = ids.len();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(
+            ids.len(),
+            total,
+            "follow must not duplicate events: {seen:?}"
+        );
+    }
+    let lines = stop_follow(proc);
+    assert!(
+        lines.iter().all(|l| !l.starts_with(':')),
+        "no keepalive lines: {lines:?}"
+    );
+    // Invalid follow cursor fails before streaming (exit 2), proxy mode.
+    let out = run(
+        &[
+            "--json",
+            "--server",
+            &format!("http://{authority}"),
+            "--token",
+            TOKEN,
+            "--project",
+            "followproj",
+            "events",
+            "--follow",
+            "--since",
+            "bogus",
+        ],
+        &env(&[]),
+    );
+    let _ = errv(&out, 2, "VALIDATION_ERROR");
+    stop_serve(served, "-TERM");
+
+    // Follow direct (SQLite tail) + invalid cursor.
+    let follow_db = dir.path().join("follow.db");
+    let fdir_mode = Mode::Direct(follow_db.to_str().unwrap().to_string());
+    let _ = okv(&mode_run(
+        &fdir_mode,
+        true,
+        false,
+        None,
+        &["project", "create", "dfollow", "--name", "dfollow proj"],
+        &[],
+    ));
+    let fargs: Vec<String> = vec![
+        "--json".into(),
+        "--db".into(),
+        follow_db.to_str().unwrap().into(),
+        "--project".into(),
+        "dfollow".into(),
+        "events".into(),
+        "--follow".into(),
+    ];
+    let proc = spawn_follow(&fargs, &env(&[]));
+    let _ = okv(&mode_run(
+        &fdir_mode,
+        true,
+        false,
+        Some("dfollow"),
+        &[
+            "ref",
+            "add",
+            "--title",
+            "Direct Follow Ref",
+            "--version",
+            "v1",
+            "--sha256",
+            HASH_A,
+        ],
+        &[],
+    ));
+    let seen = follow_until(&proc, "ref.added");
+    assert!(
+        seen.iter().all(|v| v["meta"]["project"] == "dfollow"),
+        "direct follow meta: {seen:?}"
+    );
+    {
+        let mut ids: Vec<&str> = seen
+            .iter()
+            .filter_map(|v| v["data"]["event_id"].as_str())
+            .collect();
+        let total = ids.len();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(
+            ids.len(),
+            total,
+            "direct follow must not duplicate events: {seen:?}"
+        );
+    }
+    let _ = stop_follow(proc);
+    let out = run(
+        &[
+            "--json",
+            "--db",
+            follow_db.to_str().unwrap(),
+            "--project",
+            "dfollow",
+            "events",
+            "--follow",
+            "--since",
+            "bogus",
+        ],
+        &env(&[]),
+    );
+    let _ = errv(&out, 2, "VALIDATION_ERROR");
+
+    // Direct webhook flush drains due rows (attempts advance).
+    let flush_db = dir.path().join("flush.db");
+    let fl_mode = Mode::Direct(flush_db.to_str().unwrap().to_string());
+    let hook_url = format!("https://127.0.0.1:{}/hook", closed_port());
+    let hook_env: &[(&str, &str)] = &[("DLV_FLUSH_SECRET", "flush-secret-sentinel")];
+    let _ = okv(&mode_run(
+        &fl_mode,
+        true,
+        false,
+        None,
+        &["project", "create", "flushproj", "--name", "flushproj proj"],
+        hook_env,
+    ));
+    let _ = okv(&mode_run(
+        &fl_mode,
+        true,
+        false,
+        Some("flushproj"),
+        &[
+            "webhook",
+            "add",
+            "--url",
+            &hook_url,
+            "--events",
+            "*",
+            "--secret",
+            "env:DLV_FLUSH_SECRET",
+        ],
+        hook_env,
+    ));
+    let _ = okv(&mode_run(
+        &fl_mode,
+        true,
+        false,
+        Some("flushproj"),
+        &[
+            "ref",
+            "add",
+            "--title",
+            "Flush Ref",
+            "--version",
+            "v1",
+            "--sha256",
+            HASH_A,
+        ],
+        hook_env,
+    ));
+    let v = okv(&mode_run(
+        &fl_mode,
+        true,
+        false,
+        Some("flushproj"),
+        &["webhook", "flush"],
+        hook_env,
+    ));
+    assert!(
+        v["data"]["queued"].as_i64().unwrap_or(0) >= 1,
+        "direct flush queued: {v}"
+    );
+    assert!(
+        !v.to_string().contains("flush-secret-sentinel"),
+        "secret leaked in flush"
+    );
+    let v = okv(&mode_run(
+        &fl_mode,
+        true,
+        false,
+        Some("flushproj"),
+        &["webhook", "outbox"],
+        hook_env,
+    ));
+    let attempts = v["data"]["outbox"]
+        .as_array()
+        .and_then(|rows| rows.iter().filter_map(|r| r["attempts"].as_i64()).max())
+        .unwrap_or(0);
+    assert!(
+        attempts >= 1,
+        "direct flush must attempt delivery, attempts={attempts}: {v}"
+    );
+    let out = mode_run(
+        &fl_mode,
+        true,
+        false,
+        Some("flushproj"),
+        &["webhook", "remove", "WH-001"],
+        hook_env,
+    );
+    let _ = errv(&out, 4, "CONFIRM_REQUIRED");
+    let v = okv(&mode_run(
+        &fl_mode,
+        true,
+        false,
+        Some("flushproj"),
+        &["webhook", "remove", "WH-001", "--confirm"],
+        hook_env,
+    ));
+    assert_eq!(v["data"]["wh_key"], "WH-001");
+
+    // Proxy flush signals the daemon worker (attempts advance after).
+    let psig_db = dir.path().join("proxy-signal.db");
+    let (served, _rx) = start_serve(
+        &[
+            "--db",
+            psig_db.to_str().unwrap(),
+            "--token",
+            TOKEN,
+            "serve",
+            "--bind",
+            "127.0.0.1:0",
+            "--no-ui",
+        ],
+        &env(&[("DLV_FLUSH_SECRET", "flush-secret-sentinel")]),
+    );
+    let authority = served.authority.clone();
+    let pmode = Mode::Proxy(format!("http://{authority}"));
+    let _ = okv(&mode_run(
+        &pmode,
+        true,
+        false,
+        None,
+        &["project", "create", "sigproj", "--name", "sigproj proj"],
+        &[],
+    ));
+    let _ = okv(&mode_run(
+        &pmode,
+        true,
+        false,
+        Some("sigproj"),
+        &[
+            "webhook",
+            "add",
+            "--url",
+            &hook_url,
+            "--events",
+            "*",
+            "--secret",
+            "env:DLV_FLUSH_SECRET",
+        ],
+        &[],
+    ));
+    let _ = okv(&mode_run(
+        &pmode,
+        true,
+        false,
+        Some("sigproj"),
+        &[
+            "ref",
+            "add",
+            "--title",
+            "Signal Ref",
+            "--version",
+            "v1",
+            "--sha256",
+            HASH_A,
+        ],
+        &[],
+    ));
+    let v = okv(&mode_run(
+        &pmode,
+        true,
+        false,
+        Some("sigproj"),
+        &["webhook", "flush"],
+        &[],
+    ));
+    assert!(
+        v["data"]["queued"].as_i64().unwrap_or(0) >= 1,
+        "proxy flush queued: {v}"
+    );
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut attempts = 0;
+    while Instant::now() < deadline {
+        let v = okv(&mode_run(
+            &pmode,
+            true,
+            false,
+            Some("sigproj"),
+            &["webhook", "outbox"],
+            &[],
+        ));
+        attempts = v["data"]["outbox"]
+            .as_array()
+            .and_then(|rows| rows.iter().filter_map(|r| r["attempts"].as_i64()).max())
+            .unwrap_or(0);
+        if attempts >= 1 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert!(
+        attempts >= 1,
+        "proxy flush must signal worker, attempts={attempts}"
+    );
     stop_serve(served, "-TERM");
 }

@@ -35,6 +35,20 @@ impl CliError {
             exit: 1,
         }
     }
+    pub fn conflict() -> Self {
+        Self {
+            code: "CONFLICT",
+            message: "conflict".to_string(),
+            exit: 6,
+        }
+    }
+    pub fn artifact_hash_mismatch() -> Self {
+        Self {
+            code: "ARTIFACT_HASH_MISMATCH",
+            message: "artifact hash mismatch".to_string(),
+            exit: 6,
+        }
+    }
     pub fn from_store(err: &StoreError) -> Self {
         match err {
             StoreError::Validation => Self::validation("validation failed"),
@@ -159,6 +173,9 @@ pub enum CommandKind {
         no_ui: bool,
         no_webhooks: bool,
     },
+    Intent(crate::intent::Cmd),
+    Work(crate::work::Cmd),
+    Ledger(crate::ledger::Cmd),
 }
 
 pub fn build_cli() -> Command {
@@ -240,6 +257,19 @@ pub fn build_cli() -> Command {
                         .help("Disable the background webhook worker"),
                 ),
         )
+        .subcommand(crate::intent::project_command())
+        .subcommand(crate::intent::ref_command())
+        .subcommand(crate::intent::spec_command())
+        .subcommand(crate::intent::req_command())
+        .subcommand(crate::intent::ac_command())
+        .subcommand(crate::work::task_command())
+        .subcommand(crate::work::dispatch_command())
+        .subcommand(crate::work::attest_command())
+        .subcommand(crate::ledger::attention_command())
+        .subcommand(crate::ledger::grant_command())
+        .subcommand(crate::ledger::webhook_command())
+        .subcommand(crate::ledger::events_command())
+        .subcommand(crate::ledger::export_command())
 }
 
 pub fn is_help_or_version(err: &clap::Error) -> bool {
@@ -314,6 +344,13 @@ pub fn resolve(matches: &ArgMatches) -> Result<(Globals, CommandKind), CliError>
             no_ui: sub.get_flag("no-ui"),
             no_webhooks: sub.get_flag("no-webhooks"),
         },
+        "project" | "ref" | "spec" | "req" | "ac" => {
+            CommandKind::Intent(crate::intent::parse(name, sub)?)
+        }
+        "task" | "dispatch" | "attest" => CommandKind::Work(crate::work::parse(name, sub)?),
+        "attention" | "grant" | "webhook" | "events" | "export" => {
+            CommandKind::Ledger(crate::ledger::parse(name, sub)?)
+        }
         _ => return Err(CliError::validation("unknown subcommand")),
     };
     if db_explicit && server.is_some() {
@@ -358,4 +395,74 @@ pub fn resolve(matches: &ArgMatches) -> Result<(Globals, CommandKind), CliError>
         },
         kind,
     ))
+}
+
+// -- Shared builders/readers for the TASK-025 data-verb modules. -----
+
+pub(crate) fn pos_arg(id: &'static str, value_name: &'static str, help: &'static str) -> Arg {
+    Arg::new(id)
+        .value_name(value_name)
+        .required(true)
+        .help(help)
+}
+
+pub(crate) fn opt_arg(
+    id: &'static str,
+    long: &'static str,
+    value_name: &'static str,
+    help: &'static str,
+) -> Arg {
+    Arg::new(id).long(long).value_name(value_name).help(help)
+}
+
+pub(crate) fn req_arg(
+    id: &'static str,
+    long: &'static str,
+    value_name: &'static str,
+    help: &'static str,
+) -> Arg {
+    opt_arg(id, long, value_name, help).required(true)
+}
+
+pub(crate) fn flag_arg(id: &'static str, long: &'static str, help: &'static str) -> Arg {
+    Arg::new(id)
+        .long(long)
+        .action(ArgAction::SetTrue)
+        .help(help)
+}
+
+pub(crate) fn confirm_arg() -> Arg {
+    flag_arg("confirm", "confirm", "Confirm the action")
+}
+
+pub(crate) fn limit_arg() -> Arg {
+    opt_arg("limit", "limit", "N", "Page size (1-200)").value_parser(clap::value_parser!(u16))
+}
+
+pub(crate) fn cursor_arg() -> Arg {
+    opt_arg("cursor", "cursor", "CURSOR", "Opaque paging cursor")
+}
+
+pub(crate) fn get_str(matches: &ArgMatches, id: &str) -> Option<String> {
+    matches.get_one::<String>(id).cloned()
+}
+
+pub(crate) fn get_req_str(matches: &ArgMatches, id: &str) -> Result<String, CliError> {
+    get_str(matches, id).ok_or_else(|| CliError::validation("invalid arguments"))
+}
+
+pub fn query_push(
+    query: &mut Vec<(&'static str, String)>,
+    name: &'static str,
+    value: &Option<String>,
+) {
+    if let Some(v) = value {
+        query.push((name, v.clone()));
+    }
+}
+
+pub fn query_limit(query: &mut Vec<(&'static str, String)>, limit: &Option<u16>) {
+    if let Some(n) = limit {
+        query.push(("limit", n.to_string()));
+    }
 }

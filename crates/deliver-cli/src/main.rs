@@ -3,6 +3,9 @@
 //! failure is mapped to the 01-contract envelope + exit code.
 mod args;
 mod backend;
+mod intent;
+mod ledger;
+mod work;
 
 use args::{CliError, CommandKind, Globals};
 use backend::Backend;
@@ -16,7 +19,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 /// The single stdout emission point for intended payloads.
-fn emit_stdout(text: &str) {
+pub(crate) fn emit_stdout(text: &str) {
     use std::io::Write as _;
     let mut out = std::io::stdout().lock();
     let _ = out.write_all(text.trim_end().as_bytes());
@@ -29,7 +32,7 @@ fn emit_stderr(text: &str) {
     eprintln!("{}", text.trim_end());
 }
 
-fn success_envelope(g: &Globals, data: Value) -> String {
+pub(crate) fn success_envelope(g: &Globals, data: Value) -> String {
     let project = match &g.project {
         Some(p) => json!(p),
         None => Value::Null,
@@ -70,6 +73,42 @@ fn emit_success(g: &Globals, data: Value, human: Option<String>) -> u8 {
         && let Some(h) = human
     {
         emit_stdout(&h);
+    }
+    0
+}
+
+fn outcome_envelope(outcome: &backend::Outcome) -> String {
+    let project = match &outcome.project {
+        Some(p) => json!(p),
+        None => Value::Null,
+    };
+    let next_cursor = match &outcome.next_cursor {
+        Some(c) => json!(c),
+        None => Value::Null,
+    };
+    match serde_json::to_string(&json!({
+        "ok": true,
+        "data": outcome.data,
+        "meta": {"project": project, "next_cursor": next_cursor},
+    })) {
+        Ok(s) => s,
+        Err(_) => "{\"ok\":false,\"error\":{\"code\":\"INTERNAL_ERROR\",\"message\":\"internal error\",\"details\":{}}}".to_string(),
+    }
+}
+
+/// Emit one data-verb outcome: JSON envelope wins over quiet;
+/// silent outcomes (follow/export stdout) already emitted.
+fn emit_outcome(g: &Globals, outcome: &backend::Outcome) -> u8 {
+    if outcome.silent {
+        return 0;
+    }
+    if g.json {
+        emit_stdout(&outcome_envelope(outcome));
+    } else if !g.quiet
+        && let Some(h) = &outcome.human
+        && !h.is_empty()
+    {
+        emit_stdout(h);
     }
     0
 }
@@ -180,7 +219,7 @@ async fn cmd_doctor(g: &Globals) -> Result<u8, CliError> {
 }
 
 #[cfg(unix)]
-async fn wait_for_shutdown_signal() {
+pub(crate) async fn wait_for_shutdown_signal() {
     use tokio::signal::unix::{SignalKind, signal};
     match (
         signal(SignalKind::interrupt()),
@@ -199,7 +238,7 @@ async fn wait_for_shutdown_signal() {
 }
 
 #[cfg(not(unix))]
-async fn wait_for_shutdown_signal() {
+pub(crate) async fn wait_for_shutdown_signal() {
     let _ = tokio::signal::ctrl_c().await;
 }
 
@@ -314,6 +353,15 @@ async fn run() -> u8 {
             no_ui,
             no_webhooks,
         } => cmd_serve(&globals, bind.clone(), *no_ui, *no_webhooks).await,
+        CommandKind::Intent(cmd) => intent::run(&globals, cmd)
+            .await
+            .map(|o| emit_outcome(&globals, &o)),
+        CommandKind::Work(cmd) => work::run(&globals, cmd)
+            .await
+            .map(|o| emit_outcome(&globals, &o)),
+        CommandKind::Ledger(cmd) => ledger::run(&globals, cmd)
+            .await
+            .map(|o| emit_outcome(&globals, &o)),
     };
     match result {
         Ok(code) => code,
