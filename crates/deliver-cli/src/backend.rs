@@ -311,18 +311,21 @@ pub fn open_store(path: &Path) -> Result<Store, CliError> {
 }
 
 pub fn proxy_client(g: &Globals) -> Result<Client, CliError> {
+    Client::new(proxy_config(g)?).map_err(|e| CliError::from_client(&e))
+}
+
+pub fn proxy_config(g: &Globals) -> Result<ClientConfig, CliError> {
     let server = match &g.server {
         Some(s) => s.clone(),
         None => return Err(CliError::validation("missing server URL")),
     };
-    Client::new(ClientConfig {
+    Ok(ClientConfig {
         base_url: server,
         token: g.token.clone(),
         actor: Some(g.actor.clone()),
         source: Source::Cli,
         timeout: Duration::from_secs(5),
     })
-    .map_err(|e| CliError::from_client(&e))
 }
 
 /// Select the runtime for data commands. Direct mode only records the

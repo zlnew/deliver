@@ -5,6 +5,7 @@ mod args;
 mod backend;
 mod intent;
 mod ledger;
+mod mcp;
 mod work;
 
 use args::{CliError, CommandKind, Globals};
@@ -18,7 +19,7 @@ use serde_json::{Value, json};
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-/// The single stdout emission point for intended payloads.
+/// CLI payloads only; MCP stdio owns its own protocol stream.
 pub(crate) fn emit_stdout(text: &str) {
     use std::io::Write as _;
     let mut out = std::io::stdout().lock();
@@ -242,19 +243,23 @@ pub(crate) async fn wait_for_shutdown_signal() {
     let _ = tokio::signal::ctrl_c().await;
 }
 
-async fn cmd_serve(
+struct HttpServer {
+    listener: tokio::net::TcpListener,
+    config: ServerConfig,
+    store: Arc<deliver_store::Store>,
+    actual: SocketAddr,
+}
+
+async fn http_server(
     g: &Globals,
-    bind: Option<String>,
-    no_ui: bool,
-    no_webhooks: bool,
-) -> Result<u8, CliError> {
-    let bind_text: &str = match bind.as_deref() {
-        Some(b) => b,
-        None => "127.0.0.1:7420",
-    };
-    let requested: SocketAddr = match bind_text.parse() {
-        Ok(a) => a,
-        Err(_) => return Err(CliError::validation("invalid bind address")),
+    bind: Option<&str>,
+    default: SocketAddr,
+) -> Result<HttpServer, CliError> {
+    let requested = match bind {
+        Some(addr) => addr
+            .parse()
+            .map_err(|_| CliError::validation("invalid bind address"))?,
+        None => default,
     };
     // Refuse non-loopback binds without a token (and empty tokens)
     // before touching the database or the port.
@@ -283,6 +288,26 @@ async fn cmd_serve(
         }
     };
 
+    Ok(HttpServer {
+        listener,
+        config,
+        store,
+        actual,
+    })
+}
+
+async fn cmd_serve(
+    g: &Globals,
+    bind: Option<String>,
+    no_ui: bool,
+    no_webhooks: bool,
+) -> Result<u8, CliError> {
+    let HttpServer {
+        listener,
+        config,
+        store,
+        actual,
+    } = http_server(g, bind.as_deref(), SocketAddr::from(([127, 0, 0, 1], 7420))).await?;
     let mode = if no_webhooks {
         WebhookMode::Disabled
     } else {
@@ -325,6 +350,17 @@ async fn run() -> u8 {
     let matches = match args::build_cli().try_get_matches_from(argv.clone()) {
         Ok(m) => m,
         Err(e) => {
+            // No parsed command exists yet. Fail closed for an attempted
+            // stdio invocation, even with invalid flags or --json.
+            let mut raw = argv.iter().skip(1);
+            let stdio = raw.any(|arg| arg == "mcp") && raw.any(|arg| arg == "stdio");
+            if stdio {
+                if args::is_help_or_version(&e) {
+                    emit_stderr(&e.render().to_string());
+                    return 0;
+                }
+                return emit_error(false, &CliError::validation("invalid arguments"));
+            }
             if args::is_help_or_version(&e) {
                 emit_stdout(&e.render().to_string());
                 return 0;
@@ -337,16 +373,17 @@ async fn run() -> u8 {
             return 2;
         }
     };
-    let json_fallback = args::json_requested(&argv);
+    let stdio = matches
+        .subcommand_matches("mcp")
+        .is_some_and(|m| m.subcommand_name() == Some("stdio"));
     let (globals, command) = match args::resolve(&matches) {
         Ok(pair) => pair,
-        Err(e) => {
-            let json_mode = json_fallback || e.code == "VALIDATION_ERROR" && json_fallback;
-            return emit_error(json_mode, &e);
-        }
+        Err(e) => return emit_error(!stdio && args::json_requested(&argv), &e),
     };
     let result: Result<u8, CliError> = match &command {
         CommandKind::Init => cmd_init(&globals),
+        CommandKind::McpStdio => mcp::stdio(&globals).await,
+        CommandKind::McpHttp { bind } => mcp::http(&globals, bind.as_deref()).await,
         CommandKind::Doctor => cmd_doctor(&globals).await,
         CommandKind::Serve {
             bind,
@@ -365,7 +402,7 @@ async fn run() -> u8 {
     };
     match result {
         Ok(code) => code,
-        Err(e) => emit_error(globals.json, &e),
+        Err(e) => emit_error(!stdio && globals.json, &e),
     }
 }
 
