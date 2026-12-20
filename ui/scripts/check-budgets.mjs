@@ -599,7 +599,13 @@ export async function checkBudgets(options = {}) {
     checkContentType(entry);
     try {
       const parsed = JSON.parse(entry.body.toString("utf8"));
-      for (const icon of Array.isArray(parsed?.icons) ? parsed.icons : []) {
+      if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error("web manifest is not an object");
+      }
+      if (parsed.icons !== undefined && !Array.isArray(parsed.icons)) {
+        throw new Error("web manifest icons is not an array");
+      }
+      for (const icon of parsed.icons ?? []) {
         const resolved = resolveRoute(icon?.src, origin);
         if (resolved && resolved !== "external" && !manifestIcons.includes(resolved)) {
           manifestIcons.push(resolved);

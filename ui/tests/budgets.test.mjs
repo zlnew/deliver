@@ -1386,6 +1386,77 @@ test("AC-DLV-025 library whitespace manifestPath uses the default manifest (REQ-
   });
 });
 
+test("AC-DLV-025 CLI manifest override with invalid file rows fails closed (REQ-DLV-025)", async () => {
+  for (const text of [
+    '{"files":[null]}',
+    '{"files":[{}]}',
+    '{"files":[{"path":""}]}',
+    '{"files":[{"path":5}]}',
+  ]) {
+    const { dir, manifestPath } = writeManifestText(text);
+    try {
+      await withServer(extraAssetBodies(), async (baseUrl) => {
+        const run = await runCli({
+          BASE_URL: baseUrl,
+          CHECK_BUDGETS_MANIFEST: manifestPath,
+          CHECK_BUDGETS_NO_DIST_MANIFEST: undefined,
+        });
+        assert.equal(run.status, 1, `${text}: ${run.stdout}${run.stderr}`);
+        assert.match(run.stderr, /FAIL manifest:invalid-rows/, text);
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test("AC-DLV-025 library distManifest with invalid file rows fails closed (REQ-DLV-025)", async () => {
+  await withServer(makeRoutes(defaultBodies()), async (baseUrl) => {
+    for (const value of [
+      { files: [null] },
+      { files: [{}] },
+      { files: [{ path: "" }] },
+      { files: [{ path: 5 }] },
+    ]) {
+      const result = await checkBudgets({ baseUrl, distManifest: value });
+      assert.equal(result.ok, false, JSON.stringify(value));
+      assert.ok(
+        result.failures.some((f) => f === "manifest:invalid-rows"),
+        `${JSON.stringify(value)}: ${result.failures.join("; ")}`,
+      );
+    }
+  });
+});
+
+test("AC-DLV-025 served web manifest with invalid shape fails closed (REQ-DLV-025)", async () => {
+  for (const body of ["null", '"x"', "[]", '{"icons":"x"}', '{"icons":null}']) {
+    const bodies = defaultBodies();
+    bodies.manifest = Buffer.from(body, "utf8");
+    await withServer(makeRoutes(bodies), async (baseUrl) => {
+      const result = await checkBudgets({ baseUrl, expectedRoutes: EXPECTED });
+      assert.equal(result.ok, false, body);
+      assert.ok(
+        result.failures.some(
+          (f) => f === "contract:invalid-manifest:/manifest.webmanifest",
+        ),
+        `${body}: ${result.failures.join("; ")}`,
+      );
+    });
+  }
+  for (const body of ["{}", '{"icons":[]}']) {
+    const bodies = defaultBodies();
+    bodies.manifest = Buffer.from(body, "utf8");
+    await withServer(makeRoutes(bodies), async (baseUrl) => {
+      const result = await checkBudgets({ baseUrl, expectedRoutes: EXPECTED });
+      assert.equal(result.ok, true, `${body}: ${result.failures.join("; ")}`);
+      assert.ok(
+        !result.failures.some((f) => f.startsWith("contract:invalid-manifest")),
+        body,
+      );
+    });
+  }
+});
+
 test("AC-DLV-025 CLI refuses non-loopback BASE_URL with exit 2 (REQ-DLV-025)", () => {
   const script = join(dirname(fileURLToPath(import.meta.url)), "../scripts/check-budgets.mjs");
   for (const env of [
