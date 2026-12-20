@@ -1322,6 +1322,70 @@ test("AC-DLV-025 empty CHECK_BUDGETS_MANIFEST keeps the default cross-check (REQ
   }
 });
 
+test("AC-DLV-025 CLI manifest override with non-object JSON fails closed (REQ-DLV-025)", async () => {
+  // Every valid-JSON but unusable manifest shape must fail as
+  // invalid-rows (exit 1), never slip into the fallback contract.
+  // `null` in particular must not be usable as a not-parsed sentinel.
+  for (const text of ["null", "false", "0", "[]", '"x"', "{}", '{"files":null}']) {
+    const { dir, manifestPath } = writeManifestText(text);
+    try {
+      await withServer(extraAssetBodies(), async (baseUrl) => {
+        const run = await runCli({
+          BASE_URL: baseUrl,
+          CHECK_BUDGETS_MANIFEST: manifestPath,
+          CHECK_BUDGETS_NO_DIST_MANIFEST: undefined,
+        });
+        assert.equal(run.status, 1, `${text}: ${run.stdout}${run.stderr}`);
+        assert.match(run.stderr, /FAIL manifest:invalid-rows/, text);
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test("AC-DLV-025 library distManifest non-object values fail closed (REQ-DLV-025)", async () => {
+  await withServer(makeRoutes(defaultBodies()), async (baseUrl) => {
+    for (const value of [null, false, 0, "x", [], {}, { files: null }]) {
+      const result = await checkBudgets({ baseUrl, distManifest: value });
+      assert.equal(result.ok, false, JSON.stringify(value));
+      assert.ok(
+        result.failures.some((f) => f === "manifest:invalid-rows"),
+        `${JSON.stringify(value)}: ${result.failures.join("; ")}`,
+      );
+    }
+    for (const value of [null, "x", {}]) {
+      const result = await checkBudgets({ baseUrl, expectedRoutes: value });
+      assert.equal(result.ok, false, `expectedRoutes=${JSON.stringify(value)}`);
+      assert.ok(
+        result.failures.some((f) => f === "manifest:invalid-rows"),
+        `expectedRoutes=${JSON.stringify(value)}: ${result.failures.join("; ")}`,
+      );
+    }
+  });
+});
+
+test("AC-DLV-025 library whitespace manifestPath uses the default manifest (REQ-DLV-025)", async () => {
+  await withServer(makeRoutes(defaultBodies()), async (baseUrl) => {
+    for (const manifestPath of ["   ", ""]) {
+      const result = await checkBudgets({ baseUrl, manifestPath });
+      // Default (real committed) manifest in force: the fixture routes
+      // do not match it, so this fails with manifest-derived lines.
+      assert.equal(result.ok, false, JSON.stringify(manifestPath));
+      assert.ok(
+        !result.failures.some((f) => f.startsWith("manifest:")),
+        `${JSON.stringify(manifestPath)}: default manifest must load: ${result.failures.join("; ")}`,
+      );
+      assert.ok(
+        result.failures.some((f) => f.startsWith("missing:") || f.startsWith("extra:")),
+        `${JSON.stringify(manifestPath)}: ${result.failures.join("; ")}`,
+      );
+    }
+    const fallback = await checkBudgets({ baseUrl, manifestPath: null });
+    assert.equal(fallback.ok, true, fallback.failures.join("; "));
+  });
+});
+
 test("AC-DLV-025 CLI refuses non-loopback BASE_URL with exit 2 (REQ-DLV-025)", () => {
   const script = join(dirname(fileURLToPath(import.meta.url)), "../scripts/check-budgets.mjs");
   for (const env of [

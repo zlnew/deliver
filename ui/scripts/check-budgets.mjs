@@ -377,11 +377,18 @@ function fetchOnce(url, timeoutMs) {
 }
 
 export function routesFromDistManifest(distManifest) {
-  if (!distManifest || !Array.isArray(distManifest.files)) return null;
+  // Shape validated explicitly, never by falsiness: JSON null/false/0
+  // manifests are unusable rows, not "no manifest".
+  if (
+    distManifest === null ||
+    typeof distManifest !== "object" ||
+    Array.isArray(distManifest) ||
+    !Array.isArray(distManifest.files)
+  ) return null;
   const routes = [];
   for (const file of distManifest.files) {
     const path = file?.path;
-    if (typeof path !== "string") return null;
+    if (typeof path !== "string" || path === "") return null;
     if (path === "manifest.json") continue;
     routes.push(path === "index.html" ? "/" : `/${path}`);
   }
@@ -437,9 +444,16 @@ export async function checkBudgets(options = {}) {
     manifestFailed = true;
     fail(`manifest:${reason}`);
   };
-  if (options.expectedRoutes) {
-    expected = [...options.expectedRoutes];
-  } else if (options.distManifest) {
+  if (Object.hasOwn(options, "expectedRoutes")) {
+    if (Array.isArray(options.expectedRoutes)) {
+      expected = [...options.expectedRoutes];
+    } else {
+      failManifest("invalid-rows");
+    }
+  } else if (Object.hasOwn(options, "distManifest")) {
+    // Presence, not truthiness: an explicit distManifest of null (or
+    // any non-object) is an invalid manifest, never a fall-through
+    // to the default path or the fallback contract.
     expected = routesFromDistManifest(options.distManifest);
     if (!expected || expected.length === 0) {
       failManifest("invalid-rows");
@@ -463,20 +477,27 @@ export async function checkBudgets(options = {}) {
       if (!existsSync(manifestPath)) {
         failManifest("missing");
       } else {
-        let text = null;
+        let text = "";
+        let readOk = false;
         try {
           text = readFileSync(manifestPath, "utf8");
+          readOk = true;
         } catch {
           failManifest("unreadable");
         }
-        if (text !== null) {
-          let parsed = null;
+        if (readOk) {
+          // Parse success is tracked by flag, never by the parsed
+          // value: a file containing JSON `null` parsed successfully
+          // and must fail shape validation below as invalid-rows.
+          let parsed;
+          let parseOk = false;
           try {
             parsed = JSON.parse(text);
+            parseOk = true;
           } catch {
             failManifest("invalid-json");
           }
-          if (parsed !== null) {
+          if (parseOk) {
             expected = routesFromDistManifest(parsed);
             if (!expected || expected.length === 0) {
               failManifest("invalid-rows");
@@ -578,7 +599,7 @@ export async function checkBudgets(options = {}) {
     checkContentType(entry);
     try {
       const parsed = JSON.parse(entry.body.toString("utf8"));
-      for (const icon of parsed.icons ?? []) {
+      for (const icon of Array.isArray(parsed?.icons) ? parsed.icons : []) {
         const resolved = resolveRoute(icon?.src, origin);
         if (resolved && resolved !== "external" && !manifestIcons.includes(resolved)) {
           manifestIcons.push(resolved);
