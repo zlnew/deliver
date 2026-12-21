@@ -34,8 +34,8 @@ pub async fn stdio(g: &Globals) -> Result<u8, CliError> {
     Ok(0)
 }
 
-pub async fn http(g: &Globals, bind: Option<&str>) -> Result<u8, CliError> {
-    let server = crate::http_server(g, bind, DEFAULT_MCP_BIND).await?;
+pub async fn http(g: &Globals, options: &crate::args::HttpOptions) -> Result<u8, CliError> {
+    let server = crate::http_server(g, options, DEFAULT_MCP_BIND).await?;
     let mapping = Mapping::new(server.store, g.project.as_deref(), "");
     let router = mcp_http_router(mapping, server.config);
     crate::emit_stderr(&format!("listening on http://{}", server.actual));

@@ -2,6 +2,7 @@
 //! sections 1-3): flags > env > defaults; explicit --db conflicts with
 //! --server; init/serve reject --server; JSON wins over quiet downstream.
 use crate::backend::xdg_default_db;
+use axum::http::uri::Authority;
 use clap::error::ErrorKind;
 use clap::parser::ValueSource;
 use clap::{Arg, ArgAction, ArgMatches, Command};
@@ -165,15 +166,79 @@ pub struct Globals {
 }
 
 #[derive(Debug, Clone)]
+pub struct HttpOptions {
+    pub bind: Option<String>,
+    pub public_hosts: Vec<Authority>,
+}
+
+fn public_host_arg() -> Arg {
+    opt_arg("public-host", "public-host", "host[:port]",
+        "Trusted HTTPS proxy authority; repeatable, requires a token [env: DELIVER_PUBLIC_HOST, comma-separated]")
+        .display_order(100)
+        .action(ArgAction::Append)
+}
+
+#[test]
+fn req_dlv_018_ac_dlv_018_public_host_stops_at_token_flag() {
+    let err = build_cli()
+        .try_get_matches_from(["deliver", "serve", "--public-host", "--token", "canary"])
+        .unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("a value is required for '--public-host")
+    );
+}
+
+fn public_host(value: &str) -> Result<Authority, CliError> {
+    let invalid = || CliError::validation("invalid public host");
+    if value.is_empty() || value.starts_with('-') || value.contains(['@', '*', ',']) {
+        return Err(invalid());
+    }
+    let authority = value.parse::<Authority>().map_err(|_| invalid())?;
+    let host = authority.host();
+    if let Some(ip) = host.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        ip.parse::<std::net::Ipv6Addr>().map_err(|_| invalid())?;
+    } else if host.is_empty() || host.contains(['[', ']']) {
+        return Err(invalid());
+    }
+    // Authority can parse successfully even when its port isn't a u16.
+    let suffix = &value[host.len()..];
+    if !suffix.is_empty() {
+        let port = suffix.strip_prefix(':').ok_or_else(invalid)?;
+        if !port.bytes().all(|b| b.is_ascii_digit()) || port.parse::<u16>().is_err() {
+            return Err(invalid());
+        }
+    }
+    Ok(authority)
+}
+
+fn http_options(matches: &ArgMatches) -> Result<HttpOptions, CliError> {
+    let public_hosts = if let Some(values) = matches.get_many::<String>("public-host") {
+        values.map(|s| public_host(s)).collect::<Result<_, _>>()?
+    } else {
+        match std::env::var("DELIVER_PUBLIC_HOST") {
+            Ok(list) => list
+                .split(',')
+                .map(|s| public_host(s.trim()))
+                .collect::<Result<_, _>>()?,
+            Err(std::env::VarError::NotPresent) => Vec::new(),
+            Err(_) => return Err(CliError::validation("invalid public host")),
+        }
+    };
+    Ok(HttpOptions {
+        bind: get_str(matches, "bind"),
+        public_hosts,
+    })
+}
+
+#[derive(Debug, Clone)]
 pub enum CommandKind {
     Init,
     Doctor,
     McpStdio,
-    McpHttp {
-        bind: Option<String>,
-    },
+    McpHttp(HttpOptions),
     Serve {
-        bind: Option<String>,
+        http: HttpOptions,
         no_ui: bool,
         no_webhooks: bool,
     },
@@ -259,7 +324,8 @@ pub fn build_cli() -> Command {
                         .long("no-webhooks")
                         .action(ArgAction::SetTrue)
                         .help("Disable the background webhook worker"),
-                ),
+                )
+                .arg(public_host_arg()),
         )
         .subcommand(
             Command::new("mcp")
@@ -272,6 +338,7 @@ pub fn build_cli() -> Command {
                 .subcommand(
                     Command::new("http")
                         .about("Serve /mcp over Streamable HTTP")
+                        .arg(public_host_arg())
                         .arg(opt_arg(
                             "bind",
                             "bind",
@@ -364,13 +431,11 @@ pub fn resolve(matches: &ArgMatches) -> Result<(Globals, CommandKind), CliError>
         "doctor" => CommandKind::Doctor,
         "mcp" => match sub.subcommand() {
             Some(("stdio", _)) => CommandKind::McpStdio,
-            Some(("http", m)) => CommandKind::McpHttp {
-                bind: get_str(m, "bind"),
-            },
+            Some(("http", m)) => CommandKind::McpHttp(http_options(m)?),
             _ => return Err(CliError::validation("missing MCP transport")),
         },
         "serve" => CommandKind::Serve {
-            bind: sub.get_one::<String>("bind").cloned(),
+            http: http_options(sub)?,
             no_ui: sub.get_flag("no-ui"),
             no_webhooks: sub.get_flag("no-webhooks"),
         },
@@ -390,7 +455,7 @@ pub fn resolve(matches: &ArgMatches) -> Result<(Globals, CommandKind), CliError>
     }
     if matches!(
         kind,
-        CommandKind::Init | CommandKind::Serve { .. } | CommandKind::McpHttp { .. }
+        CommandKind::Init | CommandKind::Serve { .. } | CommandKind::McpHttp(_)
     ) && server.is_some()
     {
         return Err(CliError::validation(
