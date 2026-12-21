@@ -174,9 +174,19 @@ pub struct HttpOptions {
 fn public_host_arg() -> Arg {
     opt_arg("public-host", "public-host", "host[:port]",
         "Trusted HTTPS proxy authority; repeatable, requires a token [env: DELIVER_PUBLIC_HOST, comma-separated]")
-        // Validate option-like values here too, so clap never prints them.
-        .allow_hyphen_values(true)
+        .display_order(100)
         .action(ArgAction::Append)
+}
+
+#[test]
+fn req_dlv_018_ac_dlv_018_public_host_stops_at_token_flag() {
+    let err = build_cli()
+        .try_get_matches_from(["deliver", "serve", "--public-host", "--token", "canary"])
+        .unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("a value is required for '--public-host")
+    );
 }
 
 fn public_host(value: &str) -> Result<Authority, CliError> {
@@ -297,7 +307,6 @@ pub fn build_cli() -> Command {
         .subcommand(
             Command::new("serve")
                 .about("Serve the REST API and embedded UI over HTTP")
-                .arg(public_host_arg())
                 .arg(
                     Arg::new("bind")
                         .long("bind")
@@ -315,7 +324,8 @@ pub fn build_cli() -> Command {
                         .long("no-webhooks")
                         .action(ArgAction::SetTrue)
                         .help("Disable the background webhook worker"),
-                ),
+                )
+                .arg(public_host_arg()),
         )
         .subcommand(
             Command::new("mcp")

@@ -301,6 +301,66 @@ fn rejected_public_host(args: &[&str], vars: &[(&str, &str)], message: &str) {
 }
 
 #[test]
+fn req_dlv_018_ac_dlv_018_flag_does_not_echo_token() {
+    for command in [&["serve"][..], &["mcp", "http"]] {
+        for bad in [
+            &["--public-host", "--token", TOKEN][..],
+            &["--public-host=--token", "--token", TOKEN],
+            &["extra", "--token", TOKEN],
+            &["--bind", "--token", TOKEN],
+        ] {
+            let out = run(&[command, bad].concat(), &base_env());
+            assert_no_token(&out);
+            assert_eq!(out.code, 2);
+            assert!(!out.stderr.is_empty());
+        }
+    }
+}
+
+#[test]
+fn req_dlv_018_ac_dlv_018_clap_redacts_token() {
+    let inline = format!("--token={TOKEN}");
+    for args in [&[TOKEN, "--token", TOKEN][..], &[TOKEN, &inline], &[TOKEN]] {
+        let vars = if args.len() == 1 {
+            env(&[("DELIVER_TOKEN", TOKEN)])
+        } else {
+            base_env()
+        };
+        let out = run(&[&["serve"][..], args].concat(), &vars);
+        assert_no_token(&out);
+        assert_eq!(out.code, 2);
+        assert!(!out.stderr.is_empty());
+    }
+}
+
+#[test]
+fn req_dlv_018_ac_dlv_018_flag_overrides_env() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("override.db");
+    let (server, _) = start_serve(
+        &[
+            "serve",
+            "--bind",
+            "127.0.0.1:0",
+            "--public-host",
+            "flag.example",
+        ],
+        &env(&[
+            ("DELIVER_DB", db.to_str().unwrap()),
+            ("DELIVER_TOKEN", TOKEN),
+            ("DELIVER_PUBLIC_HOST", "env.example"),
+        ]),
+    );
+    for (host, expected) in [("flag.example", 200), ("env.example", 403)] {
+        assert_eq!(
+            get_with_headers(&server.authority, "/api/v1/health", host, None, "").0,
+            expected
+        );
+    }
+    stop_serve(server, "-TERM");
+}
+
+#[test]
 fn req_dlv_018_ac_dlv_018_public_host_requires_token() {
     let message = "non-empty token";
     rejected_public_host(&["serve", "--public-host", "one.example"], &[], message);

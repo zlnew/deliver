@@ -105,9 +105,11 @@ tailscale serve --bg --https=443 http://127.0.0.1:7420
 Use the exact public Host: omit the port for HTTPS on 443, or include it
 for a non-default port (for example, `example-host.tailnet.ts.net:8443`).
 Both `serve` and `mcp http` accept repeated `--public-host` flags or a
-comma-separated `DELIVER_PUBLIC_HOST` list. A non-empty token is required
-even on loopback. Browser origins must match the public HTTPS address;
-forwarded headers never grant access.
+comma-separated `DELIVER_PUBLIC_HOST` list. If you supply any `--public-host` flag,
+Deliver ignores `DELIVER_PUBLIC_HOST`. Empty or malformed entries and entries
+starting with `-` are rejected. A non-empty token is required even on loopback.
+Browser origins must match the public HTTPS address; forwarded headers never
+grant access.
 
 ### MCP entrypoints
 

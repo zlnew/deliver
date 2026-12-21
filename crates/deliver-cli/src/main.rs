@@ -358,6 +358,21 @@ async fn cmd_serve(
     }
 }
 
+// Parsing failed, so even a token after the offending argument can appear
+// in clap's diagnostic. Check both flag forms and the environment.
+fn contains_token(message: &str, argv: &[std::ffi::OsString]) -> bool {
+    let exposed = |token: &str| !token.is_empty() && message.contains(token);
+    std::env::var("DELIVER_TOKEN").is_ok_and(|t| exposed(&t))
+        || argv
+            .windows(2)
+            .any(|pair| pair[0] == "--token" && exposed(&pair[1].to_string_lossy()))
+        || argv.iter().any(|arg| {
+            arg.to_string_lossy()
+                .strip_prefix("--token=")
+                .is_some_and(exposed)
+        })
+}
+
 async fn run() -> u8 {
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
@@ -387,7 +402,22 @@ async fn run() -> u8 {
             if args::json_requested(&argv) {
                 return emit_error(true, &err);
             }
-            emit_stderr(&e.render().to_string());
+            // An option-like public host may itself contain userinfo.
+            if argv.windows(2).any(|pair| {
+                pair[0] == "--public-host" && pair[1].to_string_lossy().starts_with('-')
+            }) {
+                return emit_error(
+                    false,
+                    &CliError::validation(
+                        "invalid public host: --public-host requires a host value",
+                    ),
+                );
+            }
+            let message = e.render().to_string();
+            if contains_token(&message, &argv) {
+                return emit_error(false, &err);
+            }
+            emit_stderr(&message);
             return 2;
         }
     };
