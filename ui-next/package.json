@@ -8,6 +8,9 @@
     "dev": "node scripts/build.mjs --mock --quiet && node scripts/serve.mjs",
     "test": "node scripts/build.mjs --all --quiet && playwright test",
     "test:server": "node scripts/build.mjs --quiet && playwright test --config playwright.server.config.ts",
+    "test:mockup": "node scripts/build.mjs --mock --quiet && node scripts/mockup-suite.mjs",
+    "test:visual": "node scripts/visual.mjs",
+    "baseline": "node scripts/visual.mjs --record",
     "shoot": "node scripts/build.mjs --mock --quiet && node scripts/shoot.mjs"
   },
   "devDependencies": {
