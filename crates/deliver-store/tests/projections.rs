@@ -259,6 +259,39 @@ fn a5_preview_matches_approval_without_writes() {
     );
 }
 
+#[test]
+fn a6_outbox_event_and_task() {
+    let (_dir, s, _, _) = fixture();
+    s.add_webhook(
+        AUDIT,
+        "one",
+        "https://example.invalid:8443/events",
+        &["spec.drafted", "grant.issued", "task.created"],
+        "env:DUMMY",
+    )
+    .unwrap();
+    s.create_spec(AUDIT, "one", "New", "content").unwrap();
+    let task = claimed(
+        &s,
+        "one",
+        "SPEC-002",
+        1,
+        json!({"title":"New task","risk":"low","ac_keys":["AC-004"]}),
+    );
+    bind(&s, "one", &task, "urn:build:test", H1);
+    attest(&s, "one", &task, "AC-004", H1, None);
+    let page = s.list_outbox("one", None, 50, None).unwrap();
+    let rows = &page["data"]["outbox"];
+    assert_eq!(rows[0]["event_type"], "spec.drafted");
+    assert_eq!(rows[0].get("task_key"), Some(&Value::Null));
+    assert_eq!(rows[0].get("task_title"), Some(&Value::Null));
+    for (i, kind) in [(1, "task.created"), (2, "grant.issued")] {
+        assert_eq!(rows[i]["event_type"], kind);
+        assert_eq!(rows[i]["task_key"], task);
+        assert_eq!(rows[i]["task_title"], "New task");
+    }
+}
+
 fn fixture() -> (tempfile::TempDir, Store, Connection, std::path::PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("projections.db");

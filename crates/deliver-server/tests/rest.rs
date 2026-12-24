@@ -2966,12 +2966,15 @@ async fn corpus_phases() {
             "attempts",
             "created_at",
             "event_id",
+            "event_type",
             "id",
             "last_error",
             "lease_until",
             "next_attempt_at",
             "sent_at",
             "status",
+            "task_key",
+            "task_title",
             "wh_key"
         ]
     );
