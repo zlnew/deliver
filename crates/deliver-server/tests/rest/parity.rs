@@ -65,14 +65,24 @@ fn normalize(v: &mut Value) {
 }
 
 fn markdown(mut text: String) -> String {
-    for (i, _) in text.clone().rmatch_indices("grant_hash: ") {
-        let start = i + "grant_hash: ".len();
+    // Compare independently issued receipts; their timestamps, like their hashes,
+    // are generated separately in the two databases.
+    for (i, _) in text.clone().rmatch_indices("  Issued: ") {
+        let start = i + "  Issued: ".len();
+        let end = start + text[start..].find('\n').unwrap();
+        let mut instant = json!(&text[start..end]);
+        normalize(&mut instant);
+        assert_eq!(instant, "<utc>");
+        text.replace_range(start..end, "<utc>");
+    }
+    for (i, _) in text.clone().rmatch_indices("Code of this receipt: ") {
+        let start = i + "Code of this receipt: ".len();
         assert!(
-            text[start..start + 12]
+            text[start..start + 64]
                 .bytes()
                 .all(|b| b.is_ascii_hexdigit())
         );
-        text.replace_range(start..start + 12, "<grant>");
+        text.replace_range(start..start + 64, "<grant>");
     }
     text
 }
@@ -371,7 +381,7 @@ async fn script(a: Store, b: &Store, c: Client) {
     let Reply::Markdown(md) = c.call(ExportMarkdown, scoped(&[], None)).await.unwrap() else {
         panic!("markdown")
     };
-    assert!(md.contains("grant_hash: "));
+    assert!(md.contains("Code of this receipt: "));
     assert_eq!(markdown(a.export_markdown(P, None).unwrap()), markdown(md));
     // Compare projections through HTTP and independently read both stores.
     macro_rules! snapshot {

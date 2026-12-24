@@ -32,60 +32,35 @@ fn scalar_int(c: &Connection, sql: &str) -> i64 {
     c.query_row(sql, [], |r| r.get(0)).unwrap()
 }
 
-/// Grant hashes bind random ULIDs, so normalize the 12-char prefix token.
-fn normalize_prefixes(md: &str) -> String {
-    md.lines()
-        .map(|line| match line.split_once("grant_hash: ") {
-            Some((head, tail)) => {
-                let token: String = tail.chars().take_while(|c| !c.is_whitespace()).collect();
-                assert_eq!(token.len(), 12, "grant hash prefix: {line}");
-                assert!(token.bytes().all(|b| b.is_ascii_hexdigit()));
-                format!("{head}grant_hash: <prefix>")
-            }
-            None => line.to_owned(),
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-        + "\n"
-}
-
-/// Oracle for export grant prefixes: each raw (un-normalized) export line's
-/// 12-char token must equal the first 12 chars of that grant's stored
-/// `grant_hash` (via `show_grant`), be lowercase hex, and not be all zeros.
-/// Returns how many grant lines were checked.
-fn assert_grant_prefixes(s: &Store, slug: &str, md: &str) -> usize {
-    let mut checked = 0;
-    for line in md.lines() {
-        let Some(tail) = line.split_once(" grant_hash: ").map(|(_, t)| t) else {
-            continue;
-        };
-        let token: String = tail.chars().take_while(|c| !c.is_whitespace()).collect();
-        let grant_key = line
-            .trim_start_matches("- ")
-            .split_whitespace()
-            .next()
-            .expect("grant key token");
-        let stored = s.show_grant(slug, grant_key).unwrap()["grant_hash"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        assert!(stored.len() >= 12, "stored grant_hash for {grant_key}");
-        assert_eq!(token.len(), 12, "export prefix length: {line}");
-        assert_eq!(
-            token,
-            stored[..12],
-            "export prefix vs stored grant_hash for {grant_key}: {line}"
-        );
-        assert_ne!(token, "000000000000", "constant zero prefix: {line}");
-        assert!(
-            token
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
-            "lowercase hex prefix: {line}"
-        );
-        checked += 1;
+/// Validate all 64 digits against the stored grant before normalizing random hashes.
+fn check_codes(s: &Store, slug: &str, md: &str, count: usize) -> String {
+    let mut grant = None;
+    let mut seen = 0;
+    let mut normalized = String::new();
+    for line in md.split_inclusive('\n') {
+        if let Some((_, key)) = line.split_once("(receipt number ") {
+            grant = Some(key.trim_end_matches(")\n"));
+        }
+        if let Some(code) = line.strip_prefix("  Code of this receipt: ") {
+            let code = code.trim_end_matches('\n');
+            assert_eq!(code.len(), 64);
+            assert!(
+                code.bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            );
+            assert_ne!(code, "0".repeat(64));
+            assert_eq!(
+                code,
+                s.show_grant(slug, grant.take().unwrap()).unwrap()["grant_hash"]
+            );
+            normalized.push_str("  Code of this receipt: <hash>\n");
+            seen += 1;
+        } else {
+            normalized.push_str(line);
+        }
     }
-    checked
+    assert_eq!(seen, count);
+    normalized
 }
 
 fn claimed(s: &Store, slug: &str, spec: &str, rev: i64, task: Value) -> String {
@@ -560,7 +535,7 @@ const EVENT_KEYS: &[&str] = &[
 
 /// TASK-016 gaps: a HUMAN_OVERRIDE grant exercises the decoded
 /// `override_reasons_json` array path (read.rs `json(...)` wrapper and
-/// export.rs `override_reasons:` branch), and seeded outbox rows exercise
+/// report override reason branch), and seeded outbox rows exercise
 /// doctor's per-status counts and `wal_bytes`.
 fn override_and_outbox_projections() {
     let (_dir, s, c, _path) = fixture();
@@ -648,26 +623,14 @@ fn override_and_outbox_projections() {
     let t6_detail = s.show_task("one", "TASK-006").unwrap();
     assert_eq!(t6_detail["grant"], grant);
 
-    // Markdown export: prefix oracle for every grant line, and the
-    // override line carries the exact compact JSON of the reasons.
-    let all_raw = s.export_markdown("one", None).unwrap();
-    assert_eq!(assert_grant_prefixes(&s, "one", &all_raw), 3);
-    let scoped_raw = s.export_markdown("one", Some("SPEC-001")).unwrap();
-    assert_eq!(assert_grant_prefixes(&s, "one", &scoped_raw), 2);
-    let line = all_raw
-        .lines()
-        .find(|l| l.contains("GRT-003"))
-        .unwrap()
-        .to_owned();
-    let compact = serde_json::to_string(&expected_reasons).unwrap();
-    assert!(
-        line.starts_with("- GRT-003 TASK-006 HUMAN_OVERRIDE grant_hash: "),
-        "override export line: {line}"
-    );
-    assert!(
-        line.contains(&format!(" override_reasons: {compact}")),
-        "override export line: {line}"
-    );
+    for (scope, count) in [(None, 3), (Some("SPEC-001"), 2)] {
+        let md = s.export_markdown("one", scope).unwrap();
+        check_codes(&s, "one", &md, count);
+        assert!(md.contains("- Alpha override: Approved anyway (receipt number GRT-003)\n"));
+        assert!(
+            md.contains("  Point that was open: High risk. Automatic delivery requires low risk\n")
+        );
+    }
 
     // Outbox: seed distinct per-status counts so swapping any two in
     // doctor still fails: PENDING=3, DELIVERING=2, SENT=1, DEAD=0.
@@ -754,12 +717,10 @@ fn inner() {
 
     // --- (a) scoped golden exports -------------------------------------
     let all_raw = s.export_markdown("one", None).unwrap();
-    assert_eq!(assert_grant_prefixes(&s, "one", &all_raw), 2);
-    let all = normalize_prefixes(&all_raw);
+    let all = check_codes(&s, "one", &all_raw, 2);
     assert_eq!(all, include_str!("golden/export-all.md"));
     let scoped_raw = s.export_markdown("one", Some("SPEC-001")).unwrap();
-    assert_eq!(assert_grant_prefixes(&s, "one", &scoped_raw), 1);
-    let scoped = normalize_prefixes(&scoped_raw);
+    let scoped = check_codes(&s, "one", &scoped_raw, 1);
     assert_eq!(scoped, include_str!("golden/export-spec-alpha.md"));
     assert!(
         !scoped.contains("SPEC-002")

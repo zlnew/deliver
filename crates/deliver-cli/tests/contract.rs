@@ -1879,7 +1879,7 @@ fn exercise(mode: &Mode, dir: &Path) -> Value {
     );
     assert_eq!(out.code, 0, "export human: {out:?}");
     let human_md = out.stdout.clone();
-    s.insert("export_human".into(), serde_json::json!({"starts_header": human_md.starts_with("# Deliver export: billing"), "mentions_spec": human_md.contains("SPEC-001")}));
+    s.insert("export_human".into(), serde_json::json!({"starts_header": human_md.starts_with("# Report: Billing Guardrails"), "mentions_spec": human_md.contains("SPEC-001")}));
     let v = okv(&jp(mode, &["export", "--format", "markdown"]));
     let md = v["data"]["markdown"]
         .as_str()
@@ -1887,7 +1887,7 @@ fn exercise(mode: &Mode, dir: &Path) -> Value {
         .to_string();
     s.insert(
         "export_json".into(),
-        serde_json::json!({"starts_header": md.starts_with("# Deliver export: billing")}),
+        serde_json::json!({"starts_header": md.starts_with("# Report: Billing Guardrails")}),
     );
     let out_dir_s = proj_out.to_str().unwrap();
     let v = okv(&jp(
@@ -3533,7 +3533,7 @@ fn rework_exercise(mode: &Mode, dir: &Path, db: &Path) -> Value {
         .unwrap_or(usize::MAX);
     s.insert(
         "export_out_dash_human".into(),
-        serde_json::json!({"starts_header": out.stdout.starts_with("# Deliver export: rework"), "dash_created": dash_exists, "dir_entries": entry_count}),
+        serde_json::json!({"starts_header": out.stdout.starts_with("# Report: Rework"), "dash_created": dash_exists, "dir_entries": entry_count}),
     );
     let out = run_cwd(
         mode,
@@ -3545,7 +3545,7 @@ fn rework_exercise(mode: &Mode, dir: &Path, db: &Path) -> Value {
     let v = okv(&out);
     s.insert(
         "export_out_dash_json".into(),
-        serde_json::json!({"starts_header": v["data"]["markdown"].as_str().is_some_and(|m| m.starts_with("# Deliver export: rework")), "dash_created": out_dir.join("-").exists()}),
+        serde_json::json!({"starts_header": v["data"]["markdown"].as_str().is_some_and(|m| m.starts_with("# Report: Rework")), "dash_created": out_dir.join("-").exists()}),
     );
 
     // W1: broken grant chain -> CONFLICT exit 6, generic message.

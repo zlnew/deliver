@@ -2786,7 +2786,7 @@ async fn corpus_phases() {
     assert_eq!(res.headers()["cache-control"], "no-store");
     let exported = res.text().await.unwrap();
     assert_eq!(exported, store.export_markdown("demo", None).unwrap());
-    assert!(exported.starts_with("# Deliver export: demo\n"));
+    assert!(exported.starts_with("# Report: Demo Project\n"));
     assert!(exported.contains("TASK-001") && exported.contains("GRT-001"));
     let res = client
         .get(format!(
