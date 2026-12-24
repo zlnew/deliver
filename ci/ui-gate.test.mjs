@@ -24,7 +24,7 @@ test('§12 base revision prefers pull request base over push before', () => {
 test('§12 checks cannot disappear from the shared gate', () => {
   const gate = read('ci/ui-gate.sh');
   for (const command of [
-    'npm ci', 'npm outdated', 'npm audit', 'npm audit signatures',
+    'npm ci --ignore-scripts', 'npm outdated', 'npm audit', 'npm audit signatures',
     'svelte-check --tsconfig ./tsconfig.json --fail-on-warnings', 'tsc --noEmit',
     'npm run build', 'node ci/check-dist.mjs ui-next/dist', 'node ci/check-headers.mjs', 'clean_dist',
     'node ci/ui-policy.mjs size', 'node ci/ui-policy.mjs discovery',

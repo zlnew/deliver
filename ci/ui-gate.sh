@@ -24,7 +24,7 @@ same_build() {
 
 step 'committed ui/dist rebuild-diff' clean_dist
 step 'legacy distribution' node ci/check-dist.mjs
-step 'npm ci' next npm ci
+step 'npm ci' next npm ci --ignore-scripts
 step 'npm outdated (must be empty)' next npm outdated
 step 'npm audit' next npm audit
 step 'npm audit signatures' next npm audit signatures
