@@ -19,6 +19,7 @@ use tower_http::sensitive_headers::SetSensitiveRequestHeadersLayer;
 use tracing_subscriber::prelude::*;
 
 const LIMIT: usize = 1024 * 1024;
+pub(crate) const TASK_FILE: &str = "/api/v1/projects/{slug}/tasks/{task_key}/file";
 const TARGET: &str = "deliver_server::request";
 
 pub fn success(data: Value, project: Option<&str>, next_cursor: Option<&str>) -> Json<Value> {
@@ -211,6 +212,22 @@ pub fn install_stderr() -> Result<(), tracing_subscriber::util::TryInitError> {
         .try_init()
 }
 
+// Outside auth and extractors so even early rejections get the file policy.
+async fn file_headers(route: Option<MatchedPath>, mut response: Response) -> Response {
+    if route.as_ref().map(MatchedPath::as_str) == Some(TASK_FILE) {
+        let headers = response.headers_mut();
+        headers.insert(
+            header::X_CONTENT_TYPE_OPTIONS,
+            header::HeaderValue::from_static("nosniff"),
+        );
+        headers.insert(
+            header::CACHE_CONTROL,
+            header::HeaderValue::from_static("no-store"),
+        );
+    }
+    response
+}
+
 async fn trace(req: Request, next: Next) -> Response {
     let start = Instant::now();
     // Extension methods are arbitrary caller-controlled strings.
@@ -270,6 +287,7 @@ pub fn boundary_router(config: ServerConfig, inner: Router) -> Router {
             std::sync::Arc::new(config),
             auth::guard,
         ))
+        .layer(middleware::map_response(file_headers))
         .layer(middleware::from_fn(trace))
         .layer(SetSensitiveRequestHeadersLayer::new([
             header::AUTHORIZATION,
