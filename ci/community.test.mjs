@@ -80,7 +80,7 @@ test(build + ': workspace inheritance and locked third-party inventory', () => {
 });
 
 test(build + ': UI lock inventory includes platform and test dependencies', () => {
-  const { packages } = JSON.parse(read('ui-next/package-lock.json'));
+  const { packages } = JSON.parse(read('ui/package-lock.json'));
   const rows = Object.entries(packages).filter(([path]) => path).map(([path, pkg]) => {
     const name = path.split('node_modules/').at(-1);
     assert.ok(pkg.license, name);

@@ -3,16 +3,24 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "node build.mjs",
-    "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "node --test tests/reducer.test.ts tests/review.test.ts tests/budgets.test.mjs tests/perf.test.mjs",
-    "check:budgets": "node scripts/check-budgets.mjs",
-    "test:e2e": "playwright test"
+    "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings && tsc --noEmit -p tsconfig.json --runExternalCode",
+    "build": "node scripts/build.mjs",
+    "dev": "node scripts/build.mjs --mock --quiet && node scripts/serve.mjs",
+    "test": "node scripts/build.mjs --all --quiet && playwright test",
+    "test:server": "node scripts/build.mjs --quiet && playwright test --config playwright.server.config.ts",
+    "test:mockup": "node scripts/build.mjs --mock --quiet && node scripts/mockup-suite.mjs",
+    "test:visual": "node scripts/visual.mjs",
+    "baseline": "node scripts/visual.mjs --record",
+    "shoot": "node scripts/build.mjs --mock --quiet && node scripts/shoot.mjs"
   },
   "devDependencies": {
     "@playwright/test": "1.66.1",
+    "@sveltejs/ts-content-mapper": "0.2.2",
     "axe-core": "4.14.1",
     "esbuild": "0.28.2",
+    "esbuild-svelte": "0.9.5",
+    "svelte": "5.63.0",
+    "svelte-check": "4.8.2",
     "typescript": "7.1.2"
   }
 }

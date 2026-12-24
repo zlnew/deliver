@@ -2,15 +2,16 @@ use super::*;
 use tower::ServiceExt;
 
 #[tokio::test]
-async fn ac_dlv_025_identity_only_http_and_csp_cutover() {
+async fn ac_dlv_025_identity_only_http_and_strict_csp() {
     const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
-    for (marker, expected) in [("", None), (r#""csp":"strict","#, Some(CSP))] {
+    // The policy never depends on what a manifest says.
+    for marker in ["", r#""csp":"strict","#, r#""csp":"loose","#] {
         let json =
             format!(r#"{{{marker}"files":[{{"path":"index.html","size":1,"sha256":"a"}}]}}"#);
         let manifest: &'static Manifest = Box::leak(Box::new(serde_json::from_str(&json).unwrap()));
         let router = Router::new()
             .route("/", get(asset_handler).with_state(&manifest.files[0]))
-            .layer(middleware::from_fn_with_state(manifest, api_headers));
+            .layer(middleware::from_fn(api_headers));
         let req = Request::builder()
             .uri("/")
             .header(header::ACCEPT_ENCODING, "br,gzip,identity;q=0")
@@ -19,11 +20,9 @@ async fn ac_dlv_025_identity_only_http_and_csp_cutover() {
         let res = router.oneshot(req).await.unwrap();
         assert_eq!(res.status(), 406);
         let h = res.headers();
-        assert_eq!(
-            h.get(header::CONTENT_SECURITY_POLICY)
-                .map(|v| v.to_str().unwrap()),
-            expected
-        );
+        let policies: Vec<_> = h.get_all(header::CONTENT_SECURITY_POLICY).iter().collect();
+        assert_eq!(policies, [CSP], "{marker}");
+        assert!(!CSP.contains("blob:"));
         assert_eq!(h[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
         assert_eq!(h[header::REFERRER_POLICY], "no-referrer");
         assert_eq!(h[header::VARY], "Accept-Encoding");

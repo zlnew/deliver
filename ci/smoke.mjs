@@ -2,10 +2,9 @@
 import {execFileSync,spawn} from 'node:child_process';
 import {randomBytes} from 'node:crypto';
 import {once} from 'node:events';
-import {mkdtempSync,readFileSync,rmSync,copyFileSync,chmodSync,writeFileSync} from 'node:fs';
+import {mkdtempSync,readFileSync,rmSync,copyFileSync,chmodSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
-import {fileURLToPath} from 'node:url';
 import {createInterface} from 'node:readline';
 import {binaryName,check,digest} from './package.mjs';
 
@@ -14,8 +13,6 @@ async function smoke(dir) {
   check(path && expected,'expected executable and version');
   const manifest = inputs ? Buffer.from(JSON.parse(readFileSync(inputs))[0],'base64') :
     readFileSync(new URL('../ui/dist/manifest.json',import.meta.url));
-  const manifestPath = join(dir,'manifest.json');
-  writeFileSync(manifestPath,manifest);
   const exe = join(dir,process.platform === 'win32' ? 'deliver.exe' : 'deliver');
   copyFileSync(resolve(path),exe);
   chmodSync(exe,0o700);
@@ -59,7 +56,9 @@ async function smoke(dir) {
   const child = spawn(exe,[...args,'serve','--bind','127.0.0.1:0','--no-webhooks'],
     {...options,env:{...env,DELIVER_TOKEN:token}});
   const closed = once(child,'close');
-  let committed, budgets;
+  let committed;
+  // First visit without the worker. Growth is limited in the UI gate (ci/ui-policy.mjs).
+  const shell = {gzip:0,br:0};
   try {
     let base;
     for await (const line of createInterface({input:child.stderr})) {
@@ -69,7 +68,8 @@ async function smoke(dir) {
     check(base,'loopback server unavailable');
     // The manifest identities below are the uncompressed bytes, so ask for identity.
     const request = (route,{headers = {},...init} = {}) => fetch(base+route,{redirect:'error',signal:AbortSignal.timeout(10000),...init,headers:{'accept-encoding':'identity',...headers}});
-    for (const {path,sha256,size} of JSON.parse(manifest).files) {
+    for (const row of JSON.parse(manifest).files) {
+      const {path,sha256,size} = row;
       const route = path === 'index.html' ? '/' : '/'+path;
       const response = await request(route);
       const bytes = Buffer.from(await response.arrayBuffer());
@@ -80,10 +80,15 @@ async function smoke(dir) {
       if (route === '/') check(cache === 'no-cache','shell cache');
       if (route.startsWith('/assets/')) check(cache?.includes('immutable'),'asset cache');
       check((await request(route,{headers:{'if-none-match':etag}})).status === 304,'ETag revalidation');
+      for (const encoding of ['gzip','br']) {
+        const packed = await request(route,{headers:{'accept-encoding':encoding}});
+        const body = Buffer.from(await packed.arrayBuffer()); // fetch decodes it
+        check(packed.status === 200 && packed.headers.get('content-encoding') === encoding &&
+          packed.headers.get('etag') === '"'+row[encoding].sha256+'"' && digest(body) === sha256,
+          'embedded '+encoding+' mismatch: '+route);
+        if (/\.(html|js|css)$/.test(path) && path !== 'sw.js') shell[encoding] += row[encoding].size;
+      }
     }
-    const budget = fileURLToPath(new URL('../ui/scripts/check-budgets.mjs',import.meta.url));
-    budgets = execFileSync(process.execPath,[budget],{...options,
-      env:{...env,BASE_URL:base,CHECK_BUDGETS_MANIFEST:manifestPath}});
 
     // Interrupt the actual database writer during a burst, after its first
     // acknowledged commit. No assumption about which other writes landed.
@@ -106,7 +111,7 @@ async function smoke(dir) {
   check(cli('doctor').grant_chain_ok && cli('project','show',committed).slug === committed,'reopen failed');
   verify();
   check(digest(readFileSync(resolve(path))) === original,'staged binary changed');
-  const proof = budgets.trimEnd()+'\nverified grant and crash recovery\nembedded '+digest(manifest)+
+  const proof = 'shell: gzip='+shell.gzip+' br='+shell.br+'\nverified grant and crash recovery\nembedded '+digest(manifest)+
     '\nbinary '+original+'\n';
   process.stdout.write(proof);
 }

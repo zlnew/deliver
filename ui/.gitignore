@@ -1,0 +1,9 @@
+dist-mock/
+test-results/
+test-results-server/
+server-data/
+shots/
+visual-baselines/
+test-results-visual/
+.mockup-tests/
+test-results-mockup/

@@ -18,6 +18,9 @@ vulnerabilities through the [security policy](SECURITY.md), not a public issue.
    baseline, results and failures. Attach evidence hashes and identify remaining
    human checks. A planned check is not a passing result.
 
+For a change of the web UI, rebuild and commit `ui/dist` too: see the shared
+gate in [ui/README.md](ui/README.md).
+
 Commit the change and tests together using `type(scope): summary`, for example
 `docs(store): explain draft removal`. Complete the [PR checklist](.github/pull_request_template.md)
 with exact commands and outcomes. For non-behavior changes, provide a reviewed

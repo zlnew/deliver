@@ -130,14 +130,10 @@ export function uiBlobs(expected,ui) {
 export function checkSmoke(proof,ui,binaryDigest) {
   check(typeof proof === 'string','missing smoke proof');
   const lines = proof.trimEnd().split(/\r?\n/);
-  check(lines.length === 6 && lines[3] === 'verified grant and crash recovery' &&
-    lines[4] === 'embedded '+ui,'incomplete smoke proof');
-  check(lines[5] === 'binary '+binaryDigest,'smoke digest mismatch');
-  for (const [i,limit] of [61440,5120,184320].entries()) {
-    const match = /^(shell|inline|precache): measured=(\d+) limit=(\d+) margin=(\d+)$/.exec(lines[i]);
-    check(match && match[1] === ['shell','inline','precache'][i] && Number(match[3]) === limit &&
-      Number(match[2])+Number(match[4]) === limit,'invalid smoke budget');
-  }
+  check(lines.length === 4 && lines[1] === 'verified grant and crash recovery' &&
+    lines[2] === 'embedded '+ui,'incomplete smoke proof');
+  check(lines[3] === 'binary '+binaryDigest,'smoke digest mismatch');
+  check(/^shell: gzip=[1-9]\d* br=[1-9]\d*$/.test(lines[0]),'invalid smoke size');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
