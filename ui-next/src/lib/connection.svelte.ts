@@ -59,11 +59,20 @@ class Connection {
 
   constructor() {
     queries.onSettled((q) => {
-      if (q.error?.code === 'NETWORK') this.#drop();
-      else this.#verify();
-      const old = queries.active().filter((x) => x.data !== undefined && x.error !== null && x.error.code !== 'NETWORK');
-      this.staleSince = old.length ? Math.min(...old.map((x) => x.updatedAt)) : 0;
+      if (q.error?.code !== 'NETWORK') this.#verify();
+      // While the line is lost this is no news, and the running try finds out by itself.
+      else if (!this.#failed) this.#drop();
+      this.#age();
     });
+    // Says nothing about the server. But the rest of the page may be complete without that query.
+    queries.onLeft(() => {
+      if (!this.#verified) this.#verify();
+      this.#age();
+    });
+  }
+  #age(): void {
+    const old = queries.active().filter((q) => q.data !== undefined && q.error !== null && q.error.code !== 'NETWORK');
+    this.staleSince = old.length ? Math.min(...old.map((q) => q.updatedAt)) : 0;
   }
 
   /** Returns the matching disconnect, so an effect can own the lifetime. */

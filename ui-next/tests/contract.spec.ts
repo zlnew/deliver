@@ -433,21 +433,24 @@ for (const when of [DROPPED, 'exact message, asked for during the drop']) {
     await expect(exact(page)).toBeVisible();
   });
 }
+/** Records every change of the connection from now on. */
+const watchHealth = (page: Page): Promise<void> => page.evaluate(() => {
+  const seen: (string | null)[] = [];
+  Object.assign(window, { seen });
+  const app = document.querySelector('.app')!;
+  new MutationObserver(() => seen.push(app.getAttribute('data-connection'))).observe(app, { attributes: true, attributeFilter: ['data-connection'] });
+});
+const healthSeen = (page: Page): Promise<(string | null)[]> => page.evaluate(() => (window as unknown as { seen: (string | null)[] }).seen);
 for (const when of [DROPPED, 'exact message, asked for during the drop']) test(`${when}: it fails after the reconnect, and the good connection does not notice`, async ({ page }) => {
   const { open, fail } = await lateAnswer(page, when);
   const write = page.getByRole('button', { name: 'Send failed again' });
   await expect(write).toBeEnabled();
   const before = await starts(page);
-  await page.evaluate(() => {
-    const seen: (string | null)[] = [];
-    Object.assign(window, { seen });
-    const app = document.querySelector('.app')!;
-    new MutationObserver(() => seen.push(app.getAttribute('data-connection'))).observe(app, { attributes: true, attributeFilter: ['data-connection'] });
-  });
+  await watchHealth(page);
   await fail();
   // Longer than the wait before a reconnect.
   await page.waitForTimeout(1300);
-  expect(await page.evaluate(() => (window as unknown as { seen: string[] }).seen)).toEqual([]);
+  expect(await healthSeen(page)).toEqual([]);
   expect(await starts(page)).toEqual(before);
   await expect(write).toBeEnabled();
   await open();
@@ -469,6 +472,54 @@ test('a request of now that fails is still reported: the connection drops and co
   await expect(page.locator('.message').getByRole('alert')).toContainText(`${LOST} the message`);
   await live(page);
   expect((await starts(page)).length).toBe(before.length + 1);
+  await expect(exact(page)).toBeVisible();
+});
+test('a message that failed before the drop is opened and closed again: its old error says nothing about the good connection', async ({ page }) => {
+  await signedIn(page, 'billing/ledger/webhooks');
+  await live(page);
+  await page.locator('summary', { hasText: 'Message list' }).click();
+  const message = page.locator('.message', { hasText: 'Receipt issued' }).first();
+  await holdReads(page);
+  await message.getByText('Show exact message').click();
+  await page.waitForTimeout(50);
+  // Only that one request waits. It is lost, which drops the connection. Closed before it is back.
+  await page.evaluate(() => { window.mock.controls.gate = null; window.mock.controls.startDelay = 500; });
+  await loseHeld(page);
+  await expect(message.getByRole('alert')).toContainText(`${LOST} the message`);
+  await message.getByText('Hide exact message').click();
+  await live(page);
+  const write = page.getByRole('button', { name: 'Send failed again' });
+  await expect(write).toBeEnabled();
+  const before = await starts(page);
+  await watchHealth(page);
+  await holdReads(page);
+  await message.getByText('Show exact message').click();
+  await page.waitForTimeout(50);
+  await message.getByText('Hide exact message').click();
+  await page.waitForTimeout(1300);
+  expect(await healthSeen(page)).toEqual([]);
+  expect(await starts(page)).toEqual(before);
+  await expect(write).toBeEnabled();
+  // The refresh is answered after all, and that is what the next look shows.
+  await page.evaluate(() => { window.mock.controls.gate = null; (window as unknown as { answer: () => void }).answer(); });
+  await message.getByText('Show exact message').click();
+  await expect(exact(page)).toBeVisible();
+  expect(await healthSeen(page)).toEqual([]);
+});
+test('a request that fails while the app reconnects does not stop the running try', async ({ page }) => {
+  await signedIn(page, 'billing/ledger/webhooks');
+  await live(page);
+  await page.locator('summary', { hasText: 'Message list' }).click();
+  await page.evaluate(() => { window.mock.controls.startDelay = 1500; });
+  const before = (await starts(page)).length;
+  await page.evaluate(() => window.mock.controls.drop());
+  await holdReads(page);
+  await page.locator('.message', { hasText: 'Receipt issued' }).first().getByText('Show exact message').click();
+  await expect.poll(async () => (await starts(page)).length, { intervals: [50] }).toBe(before + 1);
+  await page.evaluate(() => { window.mock.controls.gate = null; });
+  await loseHeld(page);
+  await live(page);
+  expect((await starts(page)).length).toBe(before + 1);
   await expect(exact(page)).toBeVisible();
 });
 test('a page that was still loading when the connection dropped says so, and does not load forever', async ({ page }) => {

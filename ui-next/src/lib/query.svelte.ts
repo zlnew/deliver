@@ -49,7 +49,11 @@ export class Query<T> {
 
   constructor(
     readonly key: string, private readonly tags: string[], private readonly tagsOf: (data: T) => string[],
-    private readonly load: (signal: AbortSignal) => Promise<T>, private readonly settled: (q: Query<T>) => void,
+    private readonly load: (signal: AbortSignal) => Promise<T>,
+    /** A request was answered or failed, and it was one of now. Only this is news about the server. */
+    private readonly settled: (q: Query<T>) => void,
+    /** Nobody looks at it any more. No news: `error` may be from long ago. */
+    private readonly left: () => void,
   ) {}
 
   tagged(hit: Set<string>): boolean {
@@ -96,7 +100,7 @@ export class Query<T> {
     this.ensure();
     return () => {
       this.#observers -= 1;
-      if (!this.observed) this.settled(this);
+      if (!this.observed) this.left();
     };
   }
 
@@ -152,6 +156,7 @@ export class Query<T> {
 class QueryCache {
   readonly #byKey = new Map<string, Query<unknown>>();
   readonly #listeners = new Set<(q: Query<unknown>) => void>();
+  readonly #leavers = new Set<() => void>();
   #pending = new Set<string>();
   #timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -159,7 +164,7 @@ class QueryCache {
     const found = this.#byKey.get(key);
     // A key always belongs to one resource type, so the stored query has this T.
     if (found) return found as Query<T>;
-    const query = new Query<T>(key, tags, tagsOf, fetch, (q) => this.#listeners.forEach((fn) => fn(q as Query<unknown>)));
+    const query = new Query<T>(key, tags, tagsOf, fetch, (q) => this.#listeners.forEach((fn) => fn(q as Query<unknown>)), () => this.#leavers.forEach((fn) => fn()));
     if (after?.data !== undefined) {
       query.data = after.data;
       query.updatedAt = after.updatedAt;
@@ -173,9 +178,15 @@ class QueryCache {
     this.get(options).ensure();
   }
 
+  /** A request of now was answered or failed. */
   onSettled(fn: (q: Query<unknown>) => void): () => void {
     this.#listeners.add(fn);
     return () => this.#listeners.delete(fn);
+  }
+  /** A query is no longer on the screen. */
+  onLeft(fn: () => void): () => void {
+    this.#leavers.add(fn);
+    return () => this.#leavers.delete(fn);
   }
 
   active(): Query<unknown>[] {
