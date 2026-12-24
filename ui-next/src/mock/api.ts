@@ -59,7 +59,9 @@ export function createMockApi(store: Store, controls: Controls, context: ApiCont
 
   async function write<T>(work: () => T, { idempotencyKey }: WriteOptions): Promise<T> {
     const token = context.token();
+    const { writeGate } = controls;
     await wait();
+    await writeGate;
     if (controls.offline) throw offline();
     authorize(token);
     if (answered.has(idempotencyKey)) return structuredClone(answered.get(idempotencyKey)) as T;
@@ -120,6 +122,10 @@ export function createMockApi(store: Store, controls: Controls, context: ApiCont
       await read(() => null, o);
       if (controls.movingFile) throw new ApiError('ARTIFACT_HASH_MISMATCH', 'The file is no longer the one that you see here.', 409);
       return store.file(slug, key);
+    },
+    getWholeFile: async (slug, key, hash, o) => {
+      await read(() => null, o);
+      return store.wholeFile(slug, key, hash);
     },
     dispatch: (slug, body, o) => write(() => store.dispatch(slug, body.task_keys), o),
     cancelTask: (slug, key, body, o) => write(() => store.cancelTask(slug, key, body.reason), o),

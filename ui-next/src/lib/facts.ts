@@ -6,6 +6,8 @@ import type { Decision, DeliverEvent, Source, StopReason, VoidReason } from './t
 export interface Fact {
   name: string;
   text?: string;
+  /** The text comes from an agent: whatever looks different from what a program reads gets a mark. */
+  marked?: boolean;
   /** A number such as TASK-002, shown after the text. */
   key?: string;
   stamp?: string;

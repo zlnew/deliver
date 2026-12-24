@@ -3,9 +3,10 @@ import { client } from './client.ts';
 import type { Query, QueryOptions } from './query.svelte.ts';
 import type {
   Attestation, AttentionDetail, AttentionRow, AttentionStatus, DeliverEvent, Doctor, Grant, OutboxRow, Project, RefDetail,
-  RefMeta, SpecDetail, SpecImpact, SpecRow, SubmittedFile, TaskBundle, TaskRow, Webhook, WebhookMessage,
+  RefMeta, SpecDetail, SpecImpact, SpecRow, SubmittedFile, TaskBundle, TaskRow, Webhook, WebhookMessage, WholeFile,
 } from './types.ts';
 import type { View } from './router.svelte.ts';
+import { changedCopies } from './changed.ts';
 import { queries } from './query.svelte.ts';
 import { withFile } from './withfile.ts';
 import type { WithFile } from './withfile.ts';
@@ -28,11 +29,29 @@ export type ReviewItem = AttentionDetail & WithFile;
 export const attentionDetailQuery = (slug: string, row: Pick<AttentionRow, 'attention_key' | 'task_key'>): QueryOptions<ReviewItem> =>
 ({
   ...list(slug, `attention/${row.attention_key}`, [row.attention_key, 'attention'], (signal) =>
-    withFile((key, o) => client.api.getFile(slug, key, o), signal, () => client.api.getAttention(slug, row.attention_key, { signal }), (item) => item.task, row.task_key)),
+    changedCopies.compare(slug, () => withFile((key, o) => client.api.getFile(slug, key, o), signal, () => client.api.getAttention(slug, row.attention_key, { signal }), (item) => item.task, row.task_key))),
   tagsOf: (item) => [item.task_key],
 });
 export const fileQuery = (slug: string, key: string): QueryOptions<SubmittedFile | null> =>
-  list(slug, `file/${key}`, [key], (signal) => client.api.getFile(slug, key, { signal }));
+  list(slug, `file/${key}`, [key], async (signal) =>
+    (await changedCopies.compare(slug, async () => ({ file: await client.api.getFile(slug, key, { signal }) }))).file);
+
+/** The whole text of a file that is shown in part. It belongs to one exact copy, so a cached answer
+ *  is as good as a new one. When the stored copy is another by now, that is noted at
+ *  once, and the review is read again. */
+export const wholeFileQuery = (slug: string, { task_key, artifact_hash, content_hash }: SubmittedFile): QueryOptions<WholeFile> =>
+  list(slug, `whole/${task_key}/${artifact_hash}/${content_hash}`, [], async (signal) => {
+    const again = (e: ApiError): never => {
+      changedCopies.add(slug, { task_key, artifact_hash, content_hash });
+      queries.invalidate(task_key);
+      throw e;
+    };
+    const whole = await client.api.getWholeFile(slug, task_key, artifact_hash, { signal }).catch((e: unknown) => {
+      if (e instanceof ApiError && e.code === 'ARTIFACT_HASH_MISMATCH') return again(e);
+      throw e;
+    });
+    return whole.content_hash === content_hash ? whole : again(new ApiError('ARTIFACT_HASH_MISMATCH', 'The stored copy is no longer the one that you see here.', 409));
+  });
 
 export const tasksQuery = (slug: string): QueryOptions<TaskRow[]> =>
   list(slug, 'tasks', ['tasks'], (signal) => allPages((o) => client.api.listTasks(slug, o), signal));
@@ -41,10 +60,10 @@ export interface TaskDetail extends WithFile {
   attestations: Attestation[];
 }
 export const taskDetailQuery = (slug: string, key: string): QueryOptions<TaskDetail> =>
-  list(slug, `task/${key}`, [key], (signal) => withFile((key, o) => client.api.getFile(slug, key, o), signal, async () => {
+  list(slug, `task/${key}`, [key], (signal) => changedCopies.compare(slug, () => withFile((key, o) => client.api.getFile(slug, key, o), signal, async () => {
     const [task, attestations] = await Promise.all([client.api.getTask(slug, key, { signal }), allPages((o) => client.api.listAttestations(slug, key, o), signal)]);
     return { task, attestations };
-  }, (found) => found.task, key));
+  }, (found) => found.task, key)));
 /** Results of one task, the voided ones too. */
 export const attestationsQuery = (slug: string, key: string): QueryOptions<Attestation[]> =>
   list(slug, `results/${key}`, [key], (signal) => allPages((o) => client.api.listAttestations(slug, key, o), signal));

@@ -1,10 +1,12 @@
 <script lang="ts">
   import { untrack } from 'svelte';
+  import type { Snippet } from 'svelte';
   import { client } from '../lib/client.ts';
   import type { ResolveBody } from '../lib/api.ts';
+  import { changedCopies } from '../lib/changed.ts';
   import { connection } from '../lib/connection.svelte.ts';
   import { EXPLAIN, KIND_LABEL, fileName, label } from '../lib/copy.ts';
-  import { criterionText, decisionOptions, fileDiffers } from '../lib/domain.ts';
+  import { criterionText, decisionOptions, fileDiffers, fileState } from '../lib/domain.ts';
   import type { DecisionOption } from '../lib/domain.ts';
   import { settle } from '../lib/motion.ts';
   import { queries, useQuery } from '../lib/query.svelte.ts';
@@ -24,7 +26,7 @@
   import Stamp from './Stamp.svelte';
 
   /** Choose a decision, read what it will do, confirm. `start` skips the first step. */
-  let { slug, item, start, onclose, ondone }: { slug: string; item: ReviewItem; start?: Decision; onclose: () => void; ondone: () => void } = $props();
+  let { slug, item, start, beside, onclose, ondone }: { slug: string; item: ReviewItem; start?: Decision; /** What to know about the file, beside the button that approves it. Gets the way out of here, and whether that is closed while the decision is being saved. */ beside: Snippet<[leave: () => void, busy: boolean]>; onclose: () => void; ondone: () => void } = $props();
 
   // The dialog is about the item as it was when it opened. If it changes underneath, the effect
   // below closes the dialog instead of confirming something the person did not read. A file can
@@ -35,14 +37,11 @@
   const question = opened.reasons.some((r) => r.code === 'AMBIGUITY_FLAGGED');
   /** The server found that its copy is not the file that was handed in. */
   let broken = $state(false);
-  /** The file of now against the file of when the dialog opened: its fingerprint, and what the server
-   *  found in its copy. */
-  const altered = $derived.by((): 'changed' | 'broken' | null => {
-    if (item.task.artifact_hash !== task.artifact_hash) return 'changed';
-    if (broken) return 'broken';
-    if ((item.file?.content_hash ?? null) === (opened.file?.content_hash ?? null)) return null;
-    return fileDiffers(item.file, task.artifact_hash) ? 'broken' : 'changed';
-  });
+  /** The file of now against the file of when the dialog opened. */
+  const altered = $derived(fileState({
+    latched: changedCopies.has(slug, item.file), refused: broken, handedIn: task.artifact_hash,
+    opened: opened.file, now: item.file, replaced: item.task.artifact_hash !== task.artifact_hash,
+  }));
   const options = $derived(decisionOptions(opened.reasons.map((r) => r.code), task, altered !== null || fileDiffers(opened.file, task.artifact_hash)));
   const idOf = (o: DecisionOption): string => (o.override ? 'OVERRIDE' : o.decision);
   const titleOf = (o: DecisionOption): string => (o.override ? 'Approve anyway' : question && o.decision === 'REQUEST_REVISION' ? 'Answer and send back' : label(o.decision));
@@ -73,6 +72,10 @@
   });
   function close(): void {
     if (altered) keepNote();
+    onclose();
+  }
+  function leave(): void {
+    keepNote();
     onclose();
   }
   function goTo(next: 'choose' | 'confirm'): void {
@@ -192,7 +195,7 @@
           <p>{CONSEQUENCE[option.decision]}</p>
           {#if option.decision === 'APPROVE'}
             <p>The receipt will say “{label(option.override ? 'HUMAN_OVERRIDE' : 'HUMAN_APPROVED')}”{option.override ? ' and keep the open points and your comment for good' : ''}.{#if option.override}<Info id="override" />{/if}</p>
-            {#if task.artifact_hash}<Facts rows={[{ name: 'File', text: fileName(task.artifact_uri) }, { name: 'Fingerprint of the file', hash: task.artifact_hash, term: 'fingerprint' }]} />{/if}
+            {#if task.artifact_hash}<Facts rows={[{ name: 'File', text: fileName(task.artifact_uri), marked: true }, { name: 'Fingerprint of the file', hash: task.artifact_hash, term: 'fingerprint' }]} />{/if}
           {/if}
         </div>
         {#if repin}
@@ -242,6 +245,7 @@
       <button class="primary" disabled={option.blockers.length > 0} onclick={() => goTo('confirm')}>Continue</button>
     {:else}
       <Why float />
+      {#if option.decision === 'APPROVE'}{@render beside(leave, submission.busy)}{/if}
       <button disabled={submission.busy} onclick={() => (drift ? onclose() : goTo('choose'))}>{drift ? 'Not now' : 'Back'}</button>
       <button class={['primary', { stop: final }]} disabled={submission.busy || !connection.canWrite} onclick={confirm}>
         {submission.busy ? 'Saving…' : titleOf(option)}

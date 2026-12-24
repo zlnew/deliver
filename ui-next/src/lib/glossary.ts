@@ -122,7 +122,28 @@ export const GLOSSARY = {
     text: 'The task switches to the newest approved version. The agent starts again, and the checks run again.',
     example: 'The task moves from version 1 to version 2 of the refund rules.',
   },
+  hidden: {
+    term: 'Hidden character', ask: 'What is a hidden character?',
+    text: 'A character that people cannot see but programs read. Some are harmless. Some change the reading direction, so the text looks different from what a program does with it. Deliver puts a mark in its place.',
+    example: 'A line reads “pay the customer”, but a program sees two other words in it.',
+  },
+  alphabet: {
+    term: 'Letter from another alphabet', ask: 'What is a letter from another alphabet?',
+    text: 'Some letters look the same in two alphabets, but a program sees two different ones. Deliver marks a letter when one word mixes alphabets. A word that is written in one alphabet has no mark.',
+    example: 'In “p\u0430yee” the second letter is Cyrillic. It is not the same word as “payee”.',
+  },
 } as const satisfies Record<string, Entry>;
+/** The marks inside a text: the word that is seen, and the title that is shown and spoken. */
+export type MarkKind = 'direction' | 'hidden' | 'letter';
+export const MARKS = {
+  direction: { word: 'direction', title: (n: number): string => (n === 1 ? 'Hidden character that changes the reading direction' : `${n} hidden characters that change the reading direction`) },
+  hidden: { word: 'hidden', title: (n: number): string => (n === 1 ? 'Hidden character' : `${n} hidden characters`) },
+  letter: { word: '', title: (n: number, letters: string, alphabet: string): string => `The ${n === 1 ? 'letter' : 'letters'} “${letters.length > 40 ? `${letters.slice(0, 40)}…` : letters}” ${n === 1 ? 'is' : 'are'} from another alphabet: ${alphabet}` },
+} as const;
+/** Alphabets with letters that look alike. */
+export const ALPHABETS: [name: string, letter: RegExp][] = [
+  ['Latin', /\p{Script=Latin}/u], ['Greek', /\p{Script=Greek}/u], ['Cyrillic', /\p{Script=Cyrillic}/u], ['Armenian', /\p{Script=Armenian}/u], ['Cherokee', /\p{Script=Cherokee}/u],
+];
 export type TermId = keyof typeof GLOSSARY;
 export const TERMS = (Object.keys(GLOSSARY) as TermId[])
   .map((id): Entry & { id: TermId } => ({ id, ...GLOSSARY[id] }))

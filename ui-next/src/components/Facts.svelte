@@ -4,6 +4,7 @@
   import CopyButton from './CopyButton.svelte';
   import Info from './Info.svelte';
   import Key from './Key.svelte';
+  import Marked from './Marked.svelte';
   import Stamp from './Stamp.svelte';
   /** Labelled rows: what it is, then its value. */
   let { rows }: { rows: Fact[] } = $props();
@@ -17,9 +18,9 @@
       <dt>{f.name}{#if f.term}<Info id={f.term} />{/if}</dt>
       <dd>
         {#if f.stamp}<Stamp code={f.stamp} />{/if}
-        {#if f.text}<span>{f.text}</span>{/if}
+        {#if f.text}{#if f.marked}<bdi><Marked text={f.text} /></bdi>{:else}<span>{f.text}</span>{/if}{/if}
         {#if f.key}<Key code={f.key} />{/if}
-        {#if f.address}<span class="value"><span class="mono" data-key>{#each parts(f.address) as part, i (i)}{part}<wbr />{/each}</span><CopyButton text={f.address} what={f.copies ?? f.name.toLowerCase()} />{#if f.open}<a class="link" href={f.address} target="_blank" rel="noopener noreferrer">Open<span class="sr"> the file in a new tab</span></a>{/if}</span>{/if}
+        {#if f.address}<span class="value"><bdi class="mono" data-key>{#each parts(f.address) as part, i (i)}<Marked text={part} /><wbr />{/each}</bdi><CopyButton text={f.address} what={f.copies ?? f.name.toLowerCase()} />{#if f.open}<a class="link" href={f.address} target="_blank" rel="noopener noreferrer">Open<span class="sr"> the file in a new tab</span></a>{/if}</span>{/if}
         {#if f.hash}<span class="value"><span class="mono hash" data-key>{short(f.hash)}</span><CopyButton text={f.hash} what={f.name.toLowerCase()} /></span>{/if}
         {#if f.note}<span class="note">{f.note}</span>{/if}
       </dd>

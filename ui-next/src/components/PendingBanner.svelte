@@ -1,6 +1,7 @@
 <script lang="ts">
   import { slide } from 'svelte/transition';
   import { ApiError } from '../lib/api.ts';
+  import { changedCopies } from '../lib/changed.ts';
   import { client } from '../lib/client.ts';
   import { connection } from '../lib/connection.svelte.ts';
   import { DECIDED, label } from '../lib/copy.ts';
@@ -35,7 +36,7 @@
         : pending.body.decision === 'APPROVE' && fileDiffers(review.file, pending.artifactHash) ? 'broken' : null),
   );
   const unread = $derived(item.current?.error != null && item.current.error.code !== 'NETWORK');
-  const ready = $derived(item.current?.healthy === true && blocked === null && connection.canWrite);
+  const ready = $derived(item.current?.healthy === true && blocked === null && !changedCopies.has(pending.slug, review?.file) && connection.canWrite);
 
   // This banner says itself what does and does not work, so the message over the page would only
   // cover it, or say the opposite. The word in the top bar stays.

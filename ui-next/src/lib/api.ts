@@ -1,6 +1,6 @@
 import type {
   AttentionDetail, AttentionRow, AttentionStatus, Attestation, Decision, DeliverEvent, Doctor, Grant,
-  GrantMode, OutboxRow, Page, Project, RefDetail, RefMeta, SpecDetail, SpecImpact, SpecRow, SpecStatus, SubmittedFile, TaskBundle, TaskRow, TaskState, Webhook,
+  GrantMode, OutboxRow, Page, Project, RefDetail, RefMeta, SpecDetail, SpecImpact, SpecRow, SpecStatus, SubmittedFile, TaskBundle, TaskRow, TaskState, Webhook, WholeFile,
 } from './types.ts';
 
 export type ErrorCode =
@@ -118,6 +118,8 @@ export interface Api {
   /** The content is plain text, never rendered as HTML. Null while no file was handed in. Fails with
    *  ARTIFACT_HASH_MISMATCH when the file kept changing while it was read. */
   getFile(slug: string, taskKey: string, o?: FileOptions): Promise<SubmittedFile | null>;
+  /** All of the text of that version. Fails with ARTIFACT_HASH_MISMATCH when the task has another now. */
+  getWholeFile(slug: string, taskKey: string, artifactHash: string, o?: ReadOptions): Promise<WholeFile>;
   dispatch(slug: string, body: { task_keys: string[] }, o: WriteOptions): Promise<DispatchReport>;
   cancelTask(slug: string, key: string, body: { reason: string; confirm: true }, o: WriteOptions): Promise<{ task_key: string; state: TaskState }>;
 

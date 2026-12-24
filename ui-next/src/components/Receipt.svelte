@@ -47,7 +47,7 @@
           <QueryView query={file.current} what="the file">
             {#snippet skeleton()}<Skeleton shape="lines" count={6} />{/snippet}
             {#snippet children(f)}
-              {#if f}<SubmittedFile file={f} uri={grant.artifact_uri} hash={grant.artifact_hash} use="receipt" />{:else}<p>Deliver has no copy of this file.</p>{/if}
+              {#if f}<SubmittedFile {slug} file={f} uri={grant.artifact_uri} hash={grant.artifact_hash} onreload={() => file.current?.refresh()} use="receipt" />{:else}<p>Deliver has no copy of this file.</p>{/if}
             {/snippet}
           </QueryView>
         </div>
