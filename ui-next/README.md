@@ -172,6 +172,8 @@ Bugs of the mockup that are fixed here:
 
 After the first review, the 499 pictures were taken again from the version before and after its fixes, several times each. 479 have an identical pair. The other 20 show moving pages (skeletons, or a section that was still opening): the content is the same. Ten states are new, 30 pictures: `pending-changed`, `pending-broken`, `pending-unread`, `pending-overtaken`, `ledger-message-failed`, `ledger-receipt-failed`, `pulse-export-failed`, `pulse-export-offline`, `review-copy-broke` and `review-file-changed`. axe: 264 pages, 0 violations.
 
+With the marks, 30 pictures of 15 pages without a long file were taken from the version before and after, without motion: all are identical. Eight states are new, `marks-*`, 28 pictures. Every review of a file with more than 14 lines has the new line above its button. axe: 275 pages, 0 violations, after one skeleton that was caught halfway on a busy machine was taken again.
+
 ### Changes to the mockup's tests
 
 No test was removed or skipped. `file.spec.ts`, `newcomer.spec.ts` and `helpers.ts` are the same. The port comes from `tests/node.mjs`. These differ:
