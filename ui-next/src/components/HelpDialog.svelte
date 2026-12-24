@@ -36,7 +36,7 @@
     <h3 id="how-title">How work moves</h3>
     <Flow />
     <div class="row"><button onclick={() => (overlay.current = 'guide')}>Take the short tour</button><button onclick={() => (overlay.current = 'connection')}>Connection and sign-out</button></div>
-    {#if client.demoToken}<p class="dim">This is a demo. All companies, files and people in it are made up. Reload the page to start over.</p>{/if}
+    {#if client.extras}<client.extras.Note where="help" />{/if}
   </section>
   <section class="stack rule" aria-labelledby="words-title" bind:this={list}>
     <h3 id="words-title">Words, explained</h3>

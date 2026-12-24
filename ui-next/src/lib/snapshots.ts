@@ -10,7 +10,7 @@ const STORE = 'summaries';
 
 function open(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open('deliver-mockup', 1);
+    const request = indexedDB.open('deliver-summaries', 1);
     request.onupgradeneeded = () => request.result.createObjectStore(STORE, { keyPath: 'slug' });
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error ?? new Error('IndexedDB is not available'));

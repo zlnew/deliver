@@ -201,7 +201,7 @@ const axeRows = [];
 const problems = [];
 
 async function shoot([name, screen, state, hash, options = {}, action], [width, height, mode]) {
-  const context = await browser.newContext({ viewport: { width, height }, ...(width < 1024 ? { isMobile: true, hasTouch: true } : {}) });
+  const context = await browser.newContext({ bypassCSP: true, viewport: { width, height }, ...(width < 1024 ? { isMobile: true, hasTouch: true } : {}) });
   if (options.token !== false) await context.addInitScript(() => sessionStorage.getItem('deliver.token') ?? sessionStorage.setItem('deliver.token', 'demo-token'));
   if (!options.guide) await context.addInitScript(() => localStorage.setItem('deliver.guide', 'seen'));
   if (mode === 'text200') await context.addInitScript(() => document.addEventListener('DOMContentLoaded', () => { document.documentElement.style.fontSize = '200%'; }));
@@ -266,7 +266,7 @@ if (!only) {
   rows.sort((a, b) => a.screen.localeCompare(b.screen) || a.file.localeCompare(b.file));
   const table = rows.map((r) => `| [${r.file}](shots/${r.file}) | ${r.screen} | ${r.state} | ${r.width} |`);
   await writeFile(join(OUT, 'index.md'), [
-    '# Deliver UI mockup (Opus): screenshots', '', `${rows.length} files. Made by \`npm run shoot\` in \`ui-mockup/\`.`, '',
+    '# Deliver UI: screenshots', '', `${rows.length} files. Made by \`npm run shoot\` in \`ui-next/\`.`, '',
     `axe-core 4.14.1: ${axeRows.length} pages checked at 390 and 1440, ${found.length} with violations. Details: [axe.json](axe.json).`, '',
     problems.length ? `Problems:\n${problems.map((p) => `- ${p}`).join('\n')}` : 'No page errors and no horizontal overflow.', '',
     '| File | Screen | State | Size |', '|---|---|---|---|', ...table, '',

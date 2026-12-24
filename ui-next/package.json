@@ -1,13 +1,14 @@
 {
-  "name": "deliver-ui-mockup",
+  "name": "deliver-ui-next",
   "private": true,
   "type": "module",
   "scripts": {
     "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings && tsc --noEmit -p tsconfig.json --runExternalCode",
     "build": "node scripts/build.mjs",
-    "serve": "node scripts/serve.mjs",
-    "test": "node scripts/build.mjs --quiet && playwright test",
-    "shoot": "node scripts/build.mjs --quiet && node scripts/shoot.mjs"
+    "dev": "node scripts/build.mjs --mock --quiet && node scripts/serve.mjs",
+    "test": "node scripts/build.mjs --all --quiet && playwright test",
+    "test:server": "playwright test --config playwright.server.config.ts",
+    "shoot": "node scripts/build.mjs --mock --quiet && node scripts/shoot.mjs"
   },
   "devDependencies": {
     "@playwright/test": "1.66.1",

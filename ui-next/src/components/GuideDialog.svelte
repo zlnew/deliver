@@ -31,7 +31,7 @@
       {#if step === 0}
         <p>AI agents do the work. Deliver checks it, and asks you when a person has to decide.</p>
         <Flow />
-        {#if client.demoToken}<p class="dim">This is a demo with made-up data. Try everything, you cannot break anything.</p>{/if}
+        {#if client.extras}<client.extras.Note where="guide" />{/if}
       {:else if step === 1}
         <p><strong>Review</strong> lists the work that is waiting for you. The label says why it stopped.</p>
         <div class="well stack sample">
@@ -48,8 +48,8 @@
         <ul class="well choices">{#each CHOICES as [name, text] (name)}<li><strong>{name}</strong><span class="dim">{text}</span></li>{/each}</ul>
         <p>Before anything is saved, you see what will happen. Nothing changes until you confirm.</p>
       {:else}
-        <p>Not sure what a word means? Press the small <span class="demo"><Icon name="info" /></span> next to it.</p>
-        <p>Press <strong>Help</strong> <span class="demo"><Icon name="help" /></span> for the full list of words and this tour.</p>
+        <p>Not sure what a word means? Press the small <span class="glyph"><Icon name="info" /></span> next to it.</p>
+        <p>Press <strong>Help</strong> <span class="glyph"><Icon name="help" /></span> for the full list of words and this tour.</p>
         <p>Other sections: <strong>Specs</strong> are the rules, <strong>Tasks</strong> are all the work, <strong>Records</strong> are the proof, and <strong>Overview</strong> has the totals. A small number in the menu counts what is there, for example 8 items waiting in Review.</p>
         <p>If the connection drops, a message at the top says what you can still do.</p>
       {/if}
@@ -67,6 +67,6 @@
   .sample { gap: var(--sp1); }
   .choices { display: grid; gap: var(--sp3); }
   .choices li { display: grid; }
-  .demo { display: inline-grid; vertical-align: -.15em; color: var(--gold); }
+  .glyph { display: inline-grid; vertical-align: -.15em; color: var(--gold); }
   .skip { margin-right: auto; color: var(--dim); }
 </style>

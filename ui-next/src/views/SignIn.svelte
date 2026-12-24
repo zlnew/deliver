@@ -8,13 +8,13 @@
   import { Submission } from '../lib/submission.svelte.ts';
 
   let token = $state('');
-  let busy = $state<'demo' | 'token' | null>(null);
+  let busy = $state<'door' | 'token' | null>(null);
   let problem = $state('');
-  let failed = $state<'demo' | 'token'>('token');
+  let failed = $state<'door' | 'token'>('token');
   let field: HTMLInputElement;
   const submission = new Submission();
 
-  async function enter(how: 'demo' | 'token', value: string): Promise<boolean> {
+  async function enter(how: 'door' | 'token', value: string): Promise<boolean> {
     failed = how;
     problem = '';
     busy = how;
@@ -43,14 +43,8 @@
       <p class="lead">AI agents do the work. You decide what gets finished.</p>
     </div>
     <div class="doors">
-      {#if client.demoToken}
-        {const demo = $derived(client.demoToken)}
-        <section class="panel first" aria-labelledby="demo-title">
-          <h2 id="demo-title">Just looking?</h2>
-          <p>The demo is a made-up company with example work. No password. Nothing is real, so you cannot break anything.</p>
-          {#if failed === 'demo'}<ActionError {submission} {problem} />{/if}
-          <button class="primary wide" disabled={busy !== null} onclick={() => enter('demo', demo)}>{busy === 'demo' ? 'Opening…' : 'Open the demo'}</button>
-        </section>
+      {#if client.extras}
+        <client.extras.Door busy={busy !== null} opening={busy === 'door'} problem={failed === 'door' ? problem : ''} onenter={(value) => enter('door', value)} />
       {/if}
       <form class="panel" onsubmit={unlock} novalidate>
         <h2>I have an access token</h2>
@@ -60,7 +54,7 @@
           <p class="dim" id="token-note">Kept for this tab only. Closing the tab signs you out.</p>
         </div>
         {#if failed === 'token'}<ActionError {submission} {problem} />{/if}
-        <button class={['wide', { primary: !client.demoToken }]} disabled={busy !== null}>{busy === 'token' ? 'Checking…' : 'Sign in'}</button>
+        <button class={['wide', { primary: !client.extras }]} disabled={busy !== null}>{busy === 'token' ? 'Checking…' : 'Sign in'}</button>
       </form>
     </div>
     <section class="how" aria-labelledby="how-title"><h2 id="how-title">How it works</h2><Flow /></section>
@@ -73,7 +67,6 @@
   h1 { font-size: 1.75rem; }
   .lead { font-size: 1.0625rem; color: var(--bone); }
   .doors { display: grid; gap: var(--sp4); }
-  .first { border-color: var(--rim); }
   .field { display: grid; gap: var(--sp1); }
   .label { display: flex; align-items: center; }
   .wide { width: 100%; }

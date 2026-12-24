@@ -32,7 +32,7 @@
     <p>{notice.shown ? MEANING[notice.shown] : 'New work and decisions appear by themselves.'}</p>
     {#if connection.lastSynced}<p class="dim">Last update: {clock(connection.lastSynced)}</p>{/if}
   </div>
-  {#if client.demoToken}<p>This is a demo with made-up data.</p>{/if}
+  {#if client.extras}<client.extras.Note where="connection" />{/if}
   <p class="dim">
     {session.signedIn ? 'You are signed in for this tab only. Closing the tab signs you out.' : 'No sign-in is needed here. Task titles are saved on this device, so you can read them offline.'}
   </p>

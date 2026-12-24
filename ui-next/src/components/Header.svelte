@@ -22,7 +22,7 @@
   </div>
   <div class="side">
     {#if project}<StatusWord />{/if}
-    {#if client.demoToken}<span class="demo">Demo</span>{/if}
+    {#if client.extras}<client.extras.Badge />{/if}
     <button class="flat help" aria-haspopup="dialog" aria-label="Help" title="Help" onclick={() => overlay.help()}><Icon name="help" /></button>
   </div>
 </header>
@@ -42,11 +42,9 @@
   .slash { color: var(--quiet); font-weight: 400; }
   .switch { padding: var(--sp1); letter-spacing: 0; display: inline-flex; align-items: center; gap: var(--sp1); }
   .project { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .demo { display: none; white-space: nowrap; padding: 2px var(--sp2); border: 1px dashed var(--rim); border-radius: 5px; font-size: var(--s12); color: var(--gold); }
   .help { display: grid; place-items: center; margin-right: calc(-1 * var(--sp3)); }
   /* Very large text: the project name matters more than ours. Help moves into the bar below. */
   @container app (max-width: 18rem) { .name, .slash, :global(.app:not(.plain)) .help { display: none; } }
-  @container app (min-width: 30rem) { .demo { display: inline-block; } }
   @media (max-height: 480px) and (max-width: 1023px) { header { min-height: calc(44px + env(safe-area-inset-top)); } }
   @media (min-width: 1024px) {
     :global(.app:not(.plain)) header { flex-direction: column; align-items: stretch; justify-content: flex-start; gap: var(--sp1); padding: var(--sp3); border-right: 1px solid var(--line); }
