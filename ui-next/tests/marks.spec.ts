@@ -41,7 +41,7 @@ test('hidden characters and a letter from another alphabet are visible, named an
   }
   const words = await marks(page).evaluateAll((all) => all.map((e) => getComputedStyle(e, '::before').content));
   expect(words.slice(0, 2)).toEqual(['"direction"', '"hidden"']);
-  await expect(file(page).locator('figure')).toContainText('This part has 2 hidden characters and 1 letter from another alphabet, in lines 2, 5 and 8.');
+  await expect(file(page).locator('figure')).toContainText('This part has 1 hidden character that changes the reading direction, in line 2. It also has 1 other hidden character and 1 letter from another alphabet, in lines 5 and 8.');
   // By touch and by keyboard, where no tooltip appears.
   const why = file(page).locator('figure').getByRole('button', { name: 'What is a hidden character?' });
   await why.focus();
@@ -87,13 +87,13 @@ test('the line beside the decision is true at every step, and leads to the whole
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await open(page);
   await expect(dock(page)).toContainText('Only the first 12 of 400 lines are shown.');
-  await expect(dock(page)).toContainText('The first 200 lines have 2 hidden characters and 1 letter from another alphabet. They are marked in the text.');
+  await expect(dock(page)).toContainText('The first 200 lines have 1 hidden character that changes the reading direction, in line 2. They also have 1 other hidden character and 1 letter from another alphabet. All are marked in the text.');
   await file(page).getByRole('button', { name: 'Show the first 200 lines' }).click();
   await expect(dock(page)).toContainText('Only the first 200 of 400 lines are shown.');
   await dock(page).getByRole('button', { name: 'See all lines' }).click();
   await expect(file(page).locator('pre .line')).toHaveCount(400);
   await expect(dock(page)).not.toContainText('lines are shown');
-  await expect(dock(page)).toContainText('This file has 3 hidden characters and 1 letter from another alphabet. They are marked in the text.');
+  await expect(dock(page)).toContainText('This file has 1 hidden character that changes the reading direction, in line 2. It also has 2 other hidden characters and 1 letter from another alphabet. All are marked in the text.');
   await expect(marks(page)).toHaveCount(4);
   await expect(file(page).locator('figcaption')).toContainText('The file exactly as it was submitted');
   await expect(file(page).locator('figcaption')).toBeInViewport();
@@ -107,7 +107,7 @@ test('the same line is beside Approve, and leaving for the file keeps the commen
   await open(page);
   const dialog = await toApprove(page);
   await expect(dialog.locator('footer')).toContainText('Only the first 12 of 400 lines are shown.');
-  await expect(dialog.locator('footer')).toContainText('2 hidden characters and 1 letter from another alphabet');
+  await expect(dialog.locator('footer')).toContainText('1 other hidden character and 1 letter from another alphabet');
   await dialog.getByRole('textbox').fill('Looks fine');
   await dialog.getByRole('button', { name: 'See all lines' }).click();
   await expect(dialog).toHaveCount(0);
@@ -153,99 +153,266 @@ test('a hidden character beside a letter from another alphabet does not double t
   await expect(marks(page)).toHaveCount(3);
 });
 
-/** The whole text is read when `letGo` is called, and is another one by then. After that every answer waits, or fails. */
-const changeUnderneath = (page: Page, then: 'waits' | 'fails') => page.evaluate((after) => {
-  const { store, controls } = window.mock;
-  const read = store.wholeFile.bind(store);
-  const w = window as unknown as { letGo: () => void; answer: () => void };
-  const held = new Promise<void>((done) => { w.letGo = done; });
-  store.wholeFile = async (...at) => {
-    await held;
-    store.wholeFile = read;
-    store.spoilFile('billing', 'TASK-003', 'rule 300', 'RULE 300');
-    if (after === 'fails') controls.setScenario('failing');
-    else controls.gate = new Promise((done) => { w.answer = () => { controls.gate = null; done(); }; });
-    return read(...at);
-  };
+/** Answers in the hands of the test. The whole text is read when `letGo` is called, and is another one
+ *  by then. From then on every read waits until `answer` is called, or fails at once. */
+type Held = Window & { letGo: () => void; answer: () => void; asked: number };
+const readsNow = (page: Page, then: 'waits' | 'fails') => page.evaluate((after) => {
+  const w = window as unknown as Held;
+  w.asked = 0;
+  const { controls } = window.mock;
+  const answer = after === 'waits' ? new Promise<void>((done) => { w.answer = () => { controls.gate = null; done(); }; }) : Promise.reject(new Error('The server failed.'));
+  answer.catch(() => undefined);
+  // Counts the reads that came this far.
+  controls.gate = { then: (...on: Parameters<typeof answer.then>) => { w.asked += 1; return answer.then(...on); } } as unknown as Promise<void>;
 }, then);
-const call = (page: Page, what: 'letGo' | 'answer') => page.evaluate((name) => (window as unknown as Record<string, () => void>)[name]!(), what);
+const changeUnderneath = async (page: Page, then: 'waits' | 'fails') => {
+  await page.evaluate(() => {
+    const { store } = window.mock;
+    const w = window as unknown as Held & { go: Promise<void> };
+    const read = store.wholeFile.bind(store);
+    const held = new Promise<void>((done) => { w.letGo = done; });
+    store.wholeFile = async (...at) => {
+      await held;
+      store.wholeFile = read;
+      return read(...at);
+    };
+  });
+  await dock(page).getByRole('button', { name: 'See all lines' }).click();
+  return async () => {
+    await page.evaluate(() => window.mock.store.spoilFile('billing', 'TASK-003', 'rule 300', 'RULE 300'));
+    await readsNow(page, then);
+    await call(page, 'letGo');
+  };
+};
+const call = (page: Page, what: 'letGo' | 'answer') => page.evaluate((name) => (window as unknown as Held)[name](), what);
+/** The review was asked for again: `n` reads came to the server, and what they changed is on the screen. */
+const readAgain = async (page: Page, n = 1) => {
+  await expect.poll(() => page.evaluate(() => (window as unknown as Held).asked)).toBeGreaterThanOrEqual(n);
+  await page.evaluate(() => new Promise<void>((done) => { requestAnimationFrame(() => requestAnimationFrame(() => done())); }));
+};
 const decide = (page: Page) => dock(page).getByRole('button', { name: 'Make a decision' });
 
 test('a changed copy stops the decision at once, also while the review is still being read again', async ({ page }) => {
   await open(page);
-  await changeUnderneath(page, 'waits');
-  await dock(page).getByRole('button', { name: 'See all lines' }).click();
+  const change = await changeUnderneath(page, 'waits');
   await expect(decide(page)).toBeEnabled();
-  await call(page, 'letGo');
+  await change();
   await expect(dock(page)).toContainText('You cannot decide yet. The file changed while it was loading.');
   await expect(decide(page)).toBeDisabled();
   await expect(file(page)).not.toContainText('Fingerprint matches the file shown');
-  await page.waitForTimeout(600);
+  await readAgain(page);
   await expect(decide(page)).toBeDisabled();
   await call(page, 'answer');
   await expect(dock(page)).toContainText('You cannot approve this. The file shown is not the one that was handed in.');
 });
 test('a changed copy keeps the decision stopped when the review cannot be read again, until it can', async ({ page }) => {
   await open(page);
-  await changeUnderneath(page, 'fails');
-  await dock(page).getByRole('button', { name: 'See all lines' }).click();
-  await call(page, 'letGo');
+  await (await changeUnderneath(page, 'fails'))();
   await expect(dock(page)).toContainText('You cannot decide yet.');
-  await page.waitForTimeout(600);
+  await readAgain(page);
   // The connection is live, where a page that is out of date can be decided on. Only the changed copy stops it.
   await expect(page.getByRole('button', { name: /^Out of date/ })).toBeVisible();
   await expect(decide(page)).toBeDisabled();
   // Trying again while the server still fails changes nothing.
+  const asked = await page.evaluate(() => (window as unknown as Held).asked);
   await file(page).getByRole('button', { name: 'Load it again' }).click();
-  await page.waitForTimeout(300);
+  await readAgain(page, asked + 1);
   await expect(decide(page)).toBeDisabled();
   // The copy is right again, and only a new comparison may say so.
-  await page.evaluate(() => { window.mock.store.spoilFile('billing', 'TASK-003', 'RULE 300', 'rule 300'); window.mock.controls.setScenario('normal'); });
+  await page.evaluate(() => { window.mock.store.spoilFile('billing', 'TASK-003', 'RULE 300', 'rule 300'); window.mock.controls.gate = null; });
   await expect(decide(page)).toBeDisabled();
   await file(page).getByRole('button', { name: 'Load it again' }).click();
   await expect(decide(page)).toBeEnabled();
   await expect(file(page)).toContainText('Fingerprint matches the file shown');
 });
-for (const then of ['waits', 'fails'] as const) test(`a changed copy stops an open decision at once, when the new answer ${then}`, async ({ page }) => {
+/** Nothing can be decided here: not approved, not sent back. The only way is to look again. */
+const allStopped = async (page: Page) => {
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('alert')).toContainText('The file changed while you were deciding. So this decision cannot be saved.');
+  await expect(dialog.locator('footer').getByRole('button')).toHaveText(['Review it again']);
+};
+const stateOf = (page: Page) => page.evaluate(() => window.mock.store.project('billing').tasks.find((t) => t.task_key === 'TASK-003')?.state);
+for (const then of ['waits', 'fails'] as const) {
+  test(`a changed copy stops an open decision at once, when the new answer ${then}`, async ({ page }) => {
+    await open(page);
+    const change = await changeUnderneath(page, then);
+    const dialog = await toApprove(page);
+    await dialog.getByRole('textbox').fill('Looks fine');
+    await change();
+    await allStopped(page);
+    await readAgain(page);
+    await allStopped(page);
+    await dialog.getByRole('button', { name: 'Review it again' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(decide(page)).toBeDisabled();
+    expect(await stateOf(page)).toBe('NEEDS_ATTENTION');
+  });
+  test(`the server refuses the copy first and then the whole file is another one: every decision stops, when the new answer ${then}`, async ({ page }) => {
+    await open(page);
+    const change = await changeUnderneath(page, then);
+    const dialog = await toApprove(page);
+    // Approving finds the broken copy. The review cannot be read again after it.
+    await page.evaluate(() => window.mock.store.spoilFile('billing', 'TASK-003', 'rule 301', 'RULE 301'));
+    await readsNow(page, then);
+    await dialog.getByRole('button', { name: 'Approve and finish' }).click();
+    await expect(dialog.getByRole('alert')).toContainText('You cannot approve this.');
+    await expect(dialog.getByRole('button', { name: 'Ask for changes' })).toBeVisible();
+    await change();
+    await allStopped(page);
+    await readAgain(page);
+    await allStopped(page);
+  });
+  test(`the whole file is another one while the approval is on its way, which is then refused: every decision stops, when the new answer ${then}`, async ({ page }) => {
+    await open(page);
+    const change = await changeUnderneath(page, then);
+    const dialog = await toApprove(page);
+    await holdWrites(page);
+    await dialog.getByRole('button', { name: 'Approve and finish' }).click();
+    await change();
+    await expect(dialog.getByRole('alert')).toContainText('The file changed while you were deciding.');
+    await letWrites(page);
+    await expect(dialog.getByRole('button', { name: 'Review it again' })).toBeEnabled();
+    await allStopped(page);
+    await readAgain(page);
+    await allStopped(page);
+    expect(await stateOf(page)).toBe('NEEDS_ATTENTION');
+  });
+}
+test('a comparison that finds the broken copy opens the way to ask for changes again', async ({ page }) => {
   await open(page);
-  await changeUnderneath(page, then);
-  await dock(page).getByRole('button', { name: 'See all lines' }).click();
+  const change = await changeUnderneath(page, 'waits');
   const dialog = await toApprove(page);
-  await dialog.getByRole('textbox').fill('Looks fine');
-  await call(page, 'letGo');
-  await expect(dialog.getByRole('alert')).toContainText('The file changed while you were deciding.');
+  await change();
+  await allStopped(page);
+  await readAgain(page);
+  await call(page, 'answer');
+  await expect(dialog.getByRole('alert')).toContainText('You cannot approve this.');
+  await dialog.getByRole('button', { name: 'Ask for changes' }).click();
   await expect(dialog.getByRole('button', { name: 'Approve and finish' })).toHaveCount(0);
-  await page.waitForTimeout(600);
-  await expect(dialog.getByRole('button', { name: 'Approve and finish' })).toHaveCount(0);
-  await dialog.getByRole('button', { name: 'Review it again' }).click();
-  await expect(dialog).toHaveCount(0);
-  await expect(decide(page)).toBeDisabled();
-  expect(await page.evaluate(() => window.mock.store.project('billing').tasks.find((t) => t.task_key === 'TASK-003')?.state)).toBe('NEEDS_ATTENTION');
+  await expect(dialog.getByRole('button', { name: 'Ask for changes' })).toBeEnabled();
 });
+const holdWrites = (page: Page) => page.evaluate(() => { window.mock.controls.writeGate = new Promise((done) => { (window as unknown as { write: () => void }).write = done; }); });
+const letWrites = (page: Page) => page.evaluate(() => (window as unknown as { write: () => void }).write());
 test('while a decision is being saved, nothing leads away from it', async ({ page }) => {
   await open(page);
   const dialog = await toApprove(page);
-  await set(page, { latency: 1500, writeFault: 'conflict' });
+  await set(page, { writeFault: 'conflict' });
+  await holdWrites(page);
   await dialog.getByRole('button', { name: 'Approve and finish' }).click();
   await expect(dialog.getByRole('button', { name: 'Saving…' })).toBeDisabled();
   await expect(dialog.getByRole('button', { name: 'See all lines' })).toBeDisabled();
   await dialog.getByRole('button', { name: 'See all lines' }).evaluate((b: HTMLButtonElement) => b.click());
+  await letWrites(page);
   await expect(dialog.getByRole('alert')).toContainText('Someone changed this first.');
   await expect(dialog.getByRole('button', { name: 'See all lines' })).toBeEnabled();
 });
-test('with very many marks only the first are drawn, and both places say so', async ({ page }) => {
-  // 12,000 places. Drawing all of a file of the largest size would stop the page for many seconds.
-  const text = `${'a\u200b'.repeat(40)}\n`.repeat(300);
+
+const pre = (page: Page) => file(page).locator('pre');
+const pager = (page: Page) => file(page).locator('.pager');
+const textOf = (page: Page) => pre(page).evaluate((e) => e.textContent);
+test('no number of harmless marks can hide one that changes the reading direction', async ({ page }) => {
+  const text = `${'a\u200b'.repeat(6000)}\n${'a\u200b\n'.repeat(1200)}pay \u202E321\u202C euro\n`;
   await open(page, text);
   await dock(page).getByRole('button', { name: 'See all lines' }).click();
-  await expect(file(page).locator('pre .line')).toHaveCount(300);
-  await expect(marks(page)).toHaveCount(5000);
-  await expect(dock(page)).toContainText('This file has 12,000 hidden characters. Only the first 5,000 places are marked in the text.');
-  await expect(file(page).locator('figure')).toContainText('This text has 12,000 hidden characters, in lines 1, 2, 3 and 297 more. Only the first 5,000 places are marked.');
-  expect(await file(page).locator('pre').evaluate((e, t) => e.textContent === t, text)).toBe(true);
-  await expect((await toApprove(page)).locator('footer')).toContainText('Only the first 5,000 places are marked in the text.');
+  await expect(dock(page)).toContainText('This file has 2 hidden characters that change the reading direction, in line 1,202. It also has 7,200 other hidden characters. All are marked in the text.');
+  await expect(file(page).locator('figure')).toContainText('This text has 2 hidden characters that change the reading direction, in line 1,202. It also has 7,200 other hidden characters, in lines 1, 2, 3 and 1,198 more.');
+  await pager(page).getByRole('textbox', { name: 'Go to line' }).fill('1202');
+  await page.keyboard.press('Enter');
+  const line = pre(page).locator('.line.at');
+  await expect(line).toBeFocused();
+  await expect(line).toBeInViewport();
+  await expect(line.getByRole('img', { name: TURNS })).toHaveCount(2);
+  await expect(line.getByRole('img', { name: TURNS }).first()).toBeInViewport();
+  // The digits stand in the order of the file: nothing turned them.
+  const lefts = await line.evaluate((e) => {
+    const walk = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+    while (walk.nextNode()) {
+      const node = walk.currentNode as Text;
+      if (node.data !== '321') continue;
+      return [0, 1, 2].map((i) => { const range = document.createRange(); range.setStart(node, i); range.setEnd(node, i + 1); return range.getBoundingClientRect().left; });
+    }
+    return [];
+  });
+  expect(lefts).toHaveLength(3);
+  expect(lefts).toEqual([...lefts].sort((x, y) => x - y));
 });
-test('a very long file is shown without colours, so a phone can draw it', async ({ page }) => {
+test('a long file is shown page by page: each line can be reached, and the words say where', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const text = Array.from({ length: 1234 }, (_, i) => `row ${i + 1}\n`).join('');
+  await open(page, text);
+  await dock(page).getByRole('button', { name: 'See all lines' }).click();
+  const where = pager(page).getByRole('status');
+  await expect(where).toHaveText('Lines 1 to 500 of 1,234');
+  await expect(pre(page).locator('.line')).toHaveCount(500);
+  await expect(dock(page)).toContainText('Only the first 500 of 1,234 lines are shown.');
+  const next = pager(page).getByRole('button', { name: 'Next' });
+  const previous = pager(page).getByRole('button', { name: 'Previous' });
+  await expect(previous).toBeDisabled();
+  let all = await textOf(page);
+  await next.focus();
+  await page.keyboard.press('Enter');
+  await expect(where).toHaveText('Lines 501 to 1,000 of 1,234');
+  await expect(dock(page)).toContainText('Only lines 501 to 1,000 of 1,234 are shown.');
+  await expect(next).toBeFocused();
+  all += await textOf(page);
+  // The number beside the line is the number in the file.
+  expect(await pre(page).evaluate((e) => getComputedStyle(e).counterReset)).toBe('line 500');
+  await page.keyboard.press('Enter');
+  await expect(where).toHaveText('Lines 1,001 to 1,234 of 1,234');
+  // The button that ended keeps nobody waiting: the focus is on the one that still works.
+  await expect(next).toBeDisabled();
+  await expect(previous).toBeFocused();
+  all += await textOf(page);
+  expect(all).toBe(text);
+  await file(page).getByRole('button', { name: 'Copy the file' }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(text);
+  const go = pager(page).getByRole('textbox', { name: 'Go to line' });
+  await go.fill('733');
+  await pager(page).getByRole('button', { name: 'Go', exact: true }).click();
+  await expect(where).toHaveText('Lines 501 to 1,000 of 1,234. You are at line 733.');
+  await expect(pre(page).locator('.line.at')).toHaveText('row 733\n');
+  await expect(pre(page).locator('.line.at')).toBeFocused();
+  await go.fill('5000');
+  await page.keyboard.press('Enter');
+  await expect(pager(page).getByRole('alert')).toHaveText('Write a number from 1 to 1,234.');
+  await expect(go).toHaveAttribute('aria-invalid', 'true');
+  // From the decision the way back does not lose the place.
+  const dialog = await toApprove(page);
+  await expect(dialog.locator('footer')).toContainText('Only lines 501 to 1,000 of 1,234 are shown.');
+  await dialog.getByRole('button', { name: 'See the other lines' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(where).toContainText('Lines 501 to 1,000 of 1,234');
+  await file(page).getByRole('button', { name: 'Show fewer lines' }).click();
+  await expect(dock(page)).toContainText('Only the first 12 of 1,234 lines are shown.');
+  await expect(pager(page)).toHaveCount(0);
+});
+const MAX = 256 * 1024;
+for (const [name, text, first, count] of [
+  ['only line breaks', '\n'.repeat(MAX), 'Lines 1 to 500 of 262,144', 500],
+  ['one letter in each line', 'a\n'.repeat(MAX / 2), 'Lines 1 to 500 of 131,072', 500],
+  ['one line', 'ab '.repeat(MAX / 3), 'Line 1 of 1, part 1 of 14', 1],
+  ['one line, every other character hidden', 'a\u0001'.repeat(MAX / 2), 'Line 1 of 1, part 1 of 14', 1],
+  ['one line, every other character turns the direction', 'a\u202e'.repeat(MAX / 4), 'Line 1 of 1, part 1 of 7', 1],
+] as const) test(`a file of the largest size is drawn in small pages: ${name}`, async ({ page }) => {
+  await open(page, text);
+  const all = dock(page).getByRole('button', { name: 'See all lines' });
+  if (count > 1) await all.click();
+  await expect(pager(page).getByRole('status')).toHaveText(first);
+  await expect(pre(page).locator('.line')).toHaveCount(count);
+  expect(await page.locator('*').count()).toBeLessThan(25_000);
+  await expect(dock(page)).toContainText(count > 1 ? 'Only the first 500 of' : /Only part 1 of \d+ of line 1 is shown\./);
+  // The last page is as near as the first.
+  if (count > 1) {
+    await pager(page).getByRole('textbox', { name: 'Go to line' }).fill(String(text.split('\n').length - 1));
+    await page.keyboard.press('Enter');
+    await expect(pager(page).getByRole('button', { name: 'Next' })).toBeDisabled();
+    await expect(pre(page).locator('.line.at')).toBeFocused();
+  } else {
+    await pager(page).getByRole('button', { name: 'Next' }).click();
+    await expect(pager(page).getByRole('status')).toContainText('part 2 of');
+  }
+});
+test('a very long file keeps its colours, because only a page of it is drawn', async ({ page }) => {
   await signedIn(page, 'billing/attention/ATN-002');
   await live(page);
   const coloured = file(page).locator('pre .word');
@@ -259,8 +426,8 @@ test('a very long file is shown without colours, so a phone can draw it', async 
   await expect(dock(page)).toContainText('Only the first 12 of 1,001 lines are shown.');
   await expect(coloured.first()).toBeVisible();
   await dock(page).getByRole('button', { name: 'See all lines' }).click();
-  await expect(file(page).locator('pre .line')).toHaveCount(1001);
-  await expect(coloured).toHaveCount(0);
+  await expect(file(page).locator('pre .line')).toHaveCount(500);
+  await expect(coloured).toHaveCount(500);
 });
 test('another file starts folded again', async ({ page }) => {
   await open(page);
@@ -286,7 +453,7 @@ test('the exact record marks what the server returned, and still copies it exact
   await here(page).getByText('Show exact record').first().click();
   const viewer = here(page).locator('figure');
   for (const name of [TURNS, HIDDEN, LETTER]) await expect(viewer.getByRole('img', { name, exact: true })).toBeVisible();
-  await expect(viewer).toContainText('This text has 2 hidden characters and 1 letter from another alphabet');
+  await expect(viewer).toContainText(/This text has 1 hidden character that changes the reading direction.*1 other hidden character and 1 letter from another alphabet/);
   await viewer.getByRole('button', { name: 'Copy the exact record' }).click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('"All \u202egood\u200b, p\u0430yee."');
 });

@@ -1,6 +1,5 @@
 import { ALPHABETS, MARKS } from './glossary.ts';
 import type { MarkKind, TermId } from './glossary.ts';
-import { plural } from './copy.ts';
 import type { Token } from './highlight.ts';
 
 /** A place where text looks different from what a program reads. */
@@ -12,11 +11,11 @@ export interface Mark {
   count: number;
   /** What the mark means, in words. */
   title: string;
+  /** The other alphabet, for a letter. */
+  of?: string;
 }
 export interface Piece extends Token {
   mark?: Mark;
-  /** Unmarked text after the last place that is marked, in a box of its own. */
-  rest?: true;
 }
 
 /**
@@ -36,6 +35,8 @@ const TURNS = /^\p{Bidi_Control}$/u;
  *  written escape such as \n stands alone, so it is no part of the word after it. */
 const WORD = /(?<=\\)[bfnrtv]|[\p{L}\p{M}\p{N}\p{Cf}\p{Default_Ignorable_Code_Point}]+/gu;
 const PLAIN = /^[\t\n\x20-\x7e]*$/;
+
+const letterMark = (at: number, text: string, count: number, of: string): Mark => ({ at, text, kind: 'letter', count, title: MARKS.letter.title(count, text, of), of });
 
 /** Letters that are from another alphabet than most letters of their word. Only alphabets whose
  *  letters look alike count, so Chinese or Japanese beside Latin is not a mix. */
@@ -59,7 +60,7 @@ function strangers(word: string, at: number): Mark[] {
   if (count.filter(Boolean).length < 2) return [];
   // The first of the largest: at a tie Latin, which stands first in the list.
   const main = count.indexOf(Math.max(...count));
-  return letters.filter((l) => l.of !== main).map((l) => ({ at: l.at, text: l.text, kind: 'letter', count: l.count, title: MARKS.letter.title(l.count, l.text, ALPHABETS[l.of]![0]) }));
+  return letters.filter((l) => l.of !== main).map((l) => letterMark(l.at, l.text, l.count, ALPHABETS[l.of]![0]));
 }
 
 /** In the order of the text. No two overlap: a hidden character is never part of a letter. */
@@ -79,15 +80,11 @@ export function findMarks(text: string): Mark[] {
   return found.sort((a, b) => a.at - b.at);
 }
 
-/** So many places of one text are marked. Each is an element of its own, and a file of the largest
- *  size can have more than 100,000: then the page would stand still for many seconds. */
-export const MOST = 5000;
-
 /** Cuts the parts of one line at its marks. Every piece is cut from the line where the piece before it
  *  ended, so joined they are always the line. */
-export function splitMarks(parts: Token[], most = MOST): Piece[] {
+export function splitMarks(parts: Token[]): Piece[] {
   const line = parts.map((p) => p.text).join('');
-  const marks = findMarks(line).slice(0, most);
+  const marks = findMarks(line);
   if (!marks.length) return parts;
   const pieces: Piece[] = [];
   let at = 0;
@@ -111,44 +108,71 @@ export function splitMarks(parts: Token[], most = MOST): Piece[] {
   return pieces;
 }
 
-/** A browser needs many seconds for one line of 100,000 characters when control characters are left in
- *  it, and next to nothing for the same text in boxes of this size. Never cuts a pair in two. */
-const inBoxes = (piece: Piece): Piece[] =>
-  piece.mark || piece.text.length <= 1000 ? [piece] : (piece.text.match(/[^]{1,1000}/gu) ?? []).map((text) => ({ text, paint: piece.paint, rest: true }));
-
-/** The same for all lines of a text. The first places are marked, and `marksText` says so. */
-export function splitLines(lines: Token[][]): Piece[][] {
-  let left = MOST;
-  return lines.map((line) => {
-    const pieces: Piece[] = left ? splitMarks(line, left) : line;
-    for (const p of pieces) if (p.mark) left -= 1;
-    return left ? pieces : pieces.flatMap(inBoxes);
+/** A part of a line that is cut already. A mark at the edge is cut too, and says how much of it is here. */
+export function cutPieces(pieces: Piece[], start: number, end: number): Piece[] {
+  let at = 0;
+  return pieces.flatMap((piece) => {
+    const from = Math.max(start - at, 0);
+    const to = Math.min(end - at, piece.text.length);
+    at += piece.text.length;
+    if (from >= to) return [];
+    const { mark } = piece;
+    if (from === 0 && to === piece.text.length) return [piece];
+    const text = piece.text.slice(from, to);
+    if (!mark) return [{ ...piece, text }];
+    const place = mark.at + from;
+    if (mark.kind === 'letter') return [{ ...piece, text, mark: letterMark(place, text, text.replace(/\p{M}/gu, '').match(/./gsu)?.length ?? 1, mark.of!) }];
+    const count = [...text].length;
+    return [{ ...piece, text, mark: { ...mark, at: place, text, count, title: MARKS[mark.kind].title(count) } }];
   });
 }
 
-const many = (n: number, one: string, more?: string): string => plural(n, one, more).replace(String(n), n.toLocaleString());
+interface Found {
+  /** How many and of what kind, in words. */
+  what: string;
+  /** In which lines. Empty for a text of one line. */
+  where: string;
+}
+/** The marks of a text. Those that change the reading direction are the most dangerous ones, so they
+ *  are counted and placed apart: no number of others can hide them. */
+export interface Marks {
+  turns: Found | null;
+  others: Found | null;
+  kinds: TermId[];
+}
+const many = (n: number, one: string, more: string): string => `${n.toLocaleString()} ${n === 1 ? one : more}`;
+function inLines(at: number[], lines: number): string {
+  if (lines === 1) return '';
+  const names = at.slice(0, at.length > 3 ? 3 : -1).map((n) => n.toLocaleString()).join(', ');
+  const last = (at.length > 3 ? `${(at.length - 3).toLocaleString()} more` : at.at(-1)!.toLocaleString());
+  return `, in ${at.length === 1 ? 'line' : 'lines'} ${names ? `${names} and ` : ''}${last}`;
+}
 
-/** How many marks a text has, in which lines, and the words that explain them. `only` is set when not
- *  all of them are marked. Null without any. */
-export function marksText(text: string): { what: string; where: string; only: string; kinds: TermId[] } | null {
-  if (PLAIN.test(text)) return null;
-  const lines = text.replace(/\n$/, '').split('\n');
-  let hidden = 0;
-  let letters = 0;
-  let places = 0;
-  const at: number[] = [];
+export function marksIn(lines: string[]): Marks | null {
+  const count = { direction: 0, hidden: 0, letter: 0 };
+  const turnsAt: number[] = [];
+  const othersAt: number[] = [];
   lines.forEach((line, i) => {
-    const marks = findMarks(line);
-    places += marks.length;
-    if (marks.length) at.push(i + 1);
-    for (const m of marks) if (m.kind === 'letter') letters += m.count; else hidden += m.count;
+    for (const { kind, count: n } of findMarks(line)) {
+      count[kind] += n;
+      const at = kind === 'direction' ? turnsAt : othersAt;
+      if (at.at(-1) !== i + 1) at.push(i + 1);
+    }
   });
-  if (!at.length) return null;
-  const few = at.length > 3 ? [at.slice(0, 3).join(', '), `${(at.length - 3).toLocaleString()} more`] : [at.slice(0, -1).join(', '), String(at.at(-1))];
+  const { direction, hidden, letter } = count;
+  if (!direction && !hidden && !letter) return null;
+  const other = direction ? 'other hidden character' : 'hidden character';
   return {
-    what: [hidden && many(hidden, 'hidden character'), letters && many(letters, 'letter from another alphabet', 'letters from another alphabet')].filter(Boolean).join(' and '),
-    where: lines.length === 1 ? '' : `${at.length === 1 ? 'in line' : 'in lines'} ${few.filter(Boolean).join(' and ')}`,
-    only: places > MOST ? `Only the first ${MOST.toLocaleString()} places are marked` : '',
-    kinds: [...(hidden ? ['hidden' as const] : []), ...(letters ? ['alphabet' as const] : [])],
+    turns: direction ? { what: many(direction, 'hidden character that changes the reading direction', 'hidden characters that change the reading direction'), where: inLines(turnsAt, lines.length) } : null,
+    others: hidden || letter ? {
+      what: [hidden && many(hidden, other, `${other}s`), letter && many(letter, 'letter from another alphabet', 'letters from another alphabet')].filter(Boolean).join(' and '),
+      where: inLines(othersAt, lines.length),
+    } : null,
+    kinds: [...(direction || hidden ? ['hidden' as const] : []), ...(letter ? ['alphabet' as const] : [])],
   };
 }
+/** `it` and `again` begin the sentences: "This file has", "It also has". */
+export const marksText = ({ turns, others }: Marks, it: string, again: string, allPlaces = true): string => [
+  turns && `${it} ${turns.what}${turns.where}.`,
+  others && `${turns ? again : it} ${others.what}${allPlaces ? others.where : ''}.`,
+].filter(Boolean).join(' ');

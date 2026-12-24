@@ -138,7 +138,7 @@ export type MarkKind = 'direction' | 'hidden' | 'letter';
 export const MARKS = {
   direction: { word: 'direction', title: (n: number): string => (n === 1 ? 'Hidden character that changes the reading direction' : `${n} hidden characters that change the reading direction`) },
   hidden: { word: 'hidden', title: (n: number): string => (n === 1 ? 'Hidden character' : `${n} hidden characters`) },
-  letter: { word: '', title: (n: number, letters: string, alphabet: string): string => `The ${n === 1 ? 'letter' : 'letters'} “${letters}” ${n === 1 ? 'is' : 'are'} from another alphabet: ${alphabet}` },
+  letter: { word: '', title: (n: number, letters: string, alphabet: string): string => `The ${n === 1 ? 'letter' : 'letters'} “${letters.length > 40 ? `${letters.slice(0, 40)}…` : letters}” ${n === 1 ? 'is' : 'are'} from another alphabet: ${alphabet}` },
 } as const;
 /** Alphabets with letters that look alike. */
 export const ALPHABETS: [name: string, letter: RegExp][] = [

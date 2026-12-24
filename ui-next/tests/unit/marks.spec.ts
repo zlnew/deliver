@@ -1,9 +1,12 @@
 import { expect, test } from '@playwright/test';
-import { tokenize } from '../../src/lib/highlight.ts';
+import { paintLine } from '../../src/lib/highlight.ts';
 import type { Language } from '../../src/lib/highlight.ts';
-import { MOST, findMarks, marksText, splitLines, splitMarks } from '../../src/lib/marks.ts';
+import { findMarks, marksIn, marksText, splitMarks } from '../../src/lib/marks.ts';
+import { PAGE_CHARACTERS, PAGE_LINES, cutPages, drawPage, onlyPart, placeOf } from '../../src/lib/pages.ts';
+import { linesOf } from '../../src/lib/preview.ts';
 import { LOOKS_DIFFERENT } from '../node.mjs';
 
+const tokenize = (text: string, language: Language) => linesOf(text).map((line) => paintLine(line, language));
 const kinds = (text: string): string[] => findMarks(text).map((m) => `${m.kind}:${m.text}`);
 const code = (n: number): string => `U+${n.toString(16)}`;
 const range = (from: number, to: number): number[] => Array.from({ length: to - from + 1 }, (_, i) => from + i);
@@ -91,21 +94,55 @@ test('for any text, what is shown is the text: no character is lost, doubled or 
   }
   expect(wrong.slice(0, 5)).toEqual([]);
 });
-test('only the first places of a text are marked, and the rest of it stays exact', () => {
-  const texts = ['a\u0001'.repeat(130000), 'a\u200b\n'.repeat(9000), `${'a\u200b'.repeat(5001)}${'b\u{1f600}'.repeat(5000)}\nend`];
-  for (const text of texts) {
-    const lines = splitLines(tokenize(text, 'plain'));
-    expect(lines.map((l) => l.map((p) => p.text).join('')).join('\n') === text.replace(/\n$/, '')).toBe(true);
-    expect(lines.flat().filter((p) => p.mark)).toHaveLength(MOST);
-    expect(lines.flat().every((p) => p.mark || p.text.length <= 2000)).toBe(true);
-    expect(lines.flat().some((p) => /^[\udc00-\udfff]|[\ud800-\udbff]$/.test(p.text))).toBe(false);
-    expect(marksText(text)!.only).toBe('Only the first 5,000 places are marked');
+test('the pages of a text are the text, each is small, and every mark is on one', () => {
+  const texts = [
+    '', 'a', '\n', '\n'.repeat(262144), 'a\n'.repeat(131072), 'a\u0001'.repeat(131072), 'a\u202e'.repeat(65536), '\u200b'.repeat(87000), 'a\u200b\n'.repeat(9000),
+    `${'a\u200b'.repeat(5001)}${'b\u{1f600}'.repeat(25000)}\nend`, `x${'\u{1f600}'.repeat(30000)}`, `${'x'.repeat(PAGE_CHARACTERS - 1)}p\u0430yee`, `${'ab\u0430'.repeat(20000)}\n\n${'c'.repeat(PAGE_CHARACTERS)}\n`,
+    `[${'1,'.repeat(100000)}1]`,
+  ];
+  for (const [i, text] of texts.entries()) for (const language of ['plain', 'json'] satisfies Language[]) {
+    const lines = linesOf(text);
+    const pages = cutPages(lines);
+    let shown = '';
+    const count = { direction: 0, hidden: 0, letter: 0 };
+    let next = 0;
+    for (const page of pages) {
+      expect(page.from === next || (page.part && page.part.n > 1 && page.from === next - 1), `${i}`).toBe(true);
+      next = page.to;
+      // Drawing the pages of a very long line looks at all of it each time: only some, but the marks of all.
+      const rows = drawPage(lines, page, language);
+      expect(rows.length).toBeLessThanOrEqual(PAGE_LINES);
+      expect(rows.flat().reduce((n, p) => n + p.text.length, 0)).toBeLessThanOrEqual(PAGE_CHARACTERS + 1);
+      for (const p of rows.flat()) {
+        if (p.mark) {
+          count[p.mark.kind] += p.mark.count;
+          if (p.mark.text !== p.text) throw new Error(`mark of ${i}`);
+        } else if (/[\p{Cc}\p{Cf}]/u.test(p.text.replace(/\t/g, ''))) throw new Error(`unmarked in ${i}`);
+        if (/^[\udc00-\udfff]|[\ud800-\udbff]$/.test(p.text)) throw new Error(`half a character in ${i}`);
+      }
+      shown += rows.map((r) => r.map((p) => p.text).join('')).join('\n') + (!page.part || page.part.n === page.part.of ? '\n' : '');
+    }
+    expect(next).toBe(lines.length);
+    expect(shown === `${text.replace(/\n$/, '')}\n`, `${i} ${language}`).toBe(true);
+    const all = { direction: 0, hidden: 0, letter: 0 };
+    for (const line of lines) for (const m of findMarks(line)) all[m.kind] += m.count;
+    expect(count, `${i} ${language}`).toEqual(all);
   }
-  expect(marksText('a\u200b'.repeat(MOST))!.only).toBe('');
 });
-test('a sentence says how many there are and where', () => {
-  expect(marksText(LOOKS_DIFFERENT)).toEqual({ what: '3 hidden characters and 1 letter from another alphabet', where: 'in lines 2, 5, 8 and 1 more', only: '', kinds: ['hidden', 'alphabet'] });
-  expect(marksText('a\u200b')).toEqual({ what: '1 hidden character', where: '', only: '', kinds: ['hidden'] });
-  expect(marksText('a\nb\u200b\n')).toEqual({ what: '1 hidden character', where: 'in line 2', only: '', kinds: ['hidden'] });
-  expect(marksText('a\nb')).toBeNull();
+test('a page says where it is', () => {
+  const lines = ['a', ...Array<string>(499).fill('b'), 'c', 'd'.repeat(PAGE_CHARACTERS + 5), 'e'];
+  const pages = cutPages(lines);
+  expect(pages.map((p) => placeOf(p, 1503))).toEqual(['Lines 1 to 500 of 1,503', 'Line 501 of 1,503', 'Line 502 of 1,503, part 1 of 2', 'Line 502 of 1,503, part 2 of 2', 'Line 503 of 1,503']);
+  expect(pages.map((p) => onlyPart(p, 1503))).toEqual([
+    'Only the first 500 of 1,503 lines are shown.', 'Only line 501 of 1,503 is shown.', 'Only part 1 of 2 of line 502 is shown. The file has 1,503 lines.',
+    'Only part 2 of 2 of line 502 is shown. The file has 1,503 lines.', 'Only line 503 of 1,503 is shown.',
+  ]);
+});
+test('a sentence says how many there are and where, and the direction comes first', () => {
+  const say = (text: string) => { const m = marksIn(linesOf(text)); return m && marksText(m, 'It has', 'It also has'); };
+  expect(say(LOOKS_DIFFERENT)).toBe('It has 1 hidden character that changes the reading direction, in line 2. It also has 2 other hidden characters and 1 letter from another alphabet, in lines 5, 8 and 390.');
+  expect(say('a\u200b')).toBe('It has 1 hidden character.');
+  expect(say('a\nb\u200b\n')).toBe('It has 1 hidden character, in line 2.');
+  expect(say(`${'a\u200b\n'.repeat(5000)}\u202e\u202c`)).toBe('It has 2 hidden characters that change the reading direction, in line 5,001. It also has 5,000 other hidden characters, in lines 1, 2, 3 and 4,997 more.');
+  expect(say('a\nb')).toBeNull();
 });

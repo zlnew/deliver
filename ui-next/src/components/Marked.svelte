@@ -10,7 +10,7 @@
   const pieces = $derived(cut ?? splitMarks([{ text, paint: 'plain' }]));
 </script>
 
-{#each pieces as { text, paint, mark, rest }, i (i)}{#if mark}<span class={['seen', mark.kind]} role="img" aria-label={mark.title} title={mark.title} data-word="{MARKS[mark.kind].word}{mark.count > 1 ? ` ×${mark.count}` : ''}"><span>{text}</span></span>{:else if rest}<span class={['rest', paint]}>{text}</span>{:else if paint === 'plain'}{text}{:else}<span class={paint}>{text}</span>{/if}{/each}
+{#each pieces as { text, paint, mark }, i (i)}{#if mark}<span class={['seen', mark.kind]} role="img" aria-label={mark.title} title={mark.title} data-word="{MARKS[mark.kind].word}{mark.count > 1 ? ` ×${mark.count}` : ''}"><span>{text}</span></span>{:else if paint === 'plain'}{text}{:else}<span class={paint}>{text}</span>{/if}{/each}
 
 <style>
   .seen { display: inline-block; unicode-bidi: isolate; direction: ltr; margin-inline: 1px; border: 1px solid var(--gold); border-radius: 4px; color: var(--gold); background: var(--wash); white-space: nowrap; }
@@ -18,7 +18,6 @@
   .seen:not(.letter)::before { content: attr(data-word); }
   .seen:not(.letter) > span { font-size: 0; }
   .letter { padding-inline: 1px; line-height: 1.25; border-style: dashed; }
-  .rest { display: inline-block; }
   .key { color: var(--code-key); }
   .string { color: var(--code-string); }
   .number { color: var(--code-number); }

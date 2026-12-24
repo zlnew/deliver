@@ -110,13 +110,29 @@ All 13 tests of `ui/e2e/offline.spec.ts`. The new ones run on the shipped files,
 
 **A letter from another alphabet** is marked only when one word mixes alphabets. A word is letters, accents and digits in a row; a hidden character does not end it but is always a mark of its own and never a part of a letter, and the letter of a written `\n`, `\t`, `\r`, `\b`, `\f` or `\v` is no part of it. Only Latin, Greek, Cyrillic, Armenian and Cherokee count. The alphabet with most letters in the word is its own, at a tie the first in that list. The letters of the others are marked.
 
-**Very many marks.** The first 5,000 places of a text are marked. Then the line above the text and the line beside the decision say so, with the number of all of them. The rest is there, but unmarked. Without this limit a file of 256 KiB in which every other character is hidden took 9 seconds to draw. With it, it takes 1 to 2.5. A file of the largest size made of lines of one letter (130,000 lines) has no such limit and still takes 14 seconds or more after "See all lines", because no line is left out.
+**Every place is marked.** There is no limit, so no number of harmless characters can hide one that matters. Characters that change the reading direction are counted first and with their lines, apart from the others: "This file has 2 hidden characters that change the reading direction, in line 1,202. It also has 7,200 other hidden characters."
 
 What this does not find: a whole word in another alphabet, look-alikes inside one alphabet (`l` and `I`), wide or mathematical letters, unusual spaces such as U+00A0, and letters that are written right to left by nature, such as Hebrew, which still order themselves inside their own line. A few harmless things are marked too: "Δt", the invisible joiner inside some family pictures, and some rare Arabic signs for numbers.
 
 The text is isolated: each line runs left to right on its own, and quoted texts cannot change places. So nothing in it can turn the words around it.
 
-**Lines that are not shown.** A line beside "Make a decision" and beside "Approve and finish" says how many lines are on the screen now, 12 of a folded file or the first 200, and how many there are. "See all lines" reads the whole text again (`getWholeFile`, the endpoint of §6.3) and shows it only if its hash is the one that the review compared. If it is another one, `src/lib/changed.ts` notes that at once: every decision about this version stops, also in an open decision window, until a comparison that began later says that the copy is right. A slow or failed refresh ends nothing. A text of more than 1,000 lines has no colours, because a phone would need seconds to draw them.
+**Lines that are not shown.** A line beside "Make a decision" and beside "Approve and finish" says how many lines are on the screen now, 12 of a folded file, the first 200 or one page, and how many there are. "See all lines" reads the whole text again (`getWholeFile`, the endpoint of §6.3) and shows it only if its hash is the one that the review compared. If it is another one, `src/lib/changed.ts` notes that at once: every decision about this version stops, also in an open decision window, until a comparison that began later says that the copy is right. A slow or failed refresh ends nothing.
+
+**A long text has pages** (`src/lib/pages.ts`). Only one page is drawn: at most 500 lines and 20,000 characters. A line that is longer has pages of its own ("Line 1 of 1, part 2 of 14"). "Show the next 500 lines", "Show the previous …" and "Go to line" reach every line, by keyboard too, and the words above them say where the page is. "Go to line" puts the focus on that line. Together the pages are the text, character by character, and "Copy the file" always copies all of it. The search of the browser finds only what is on the page.
+
+Files of 256 KiB, in a window as wide as a phone (Chromium on a desktop computer, simulated data without delay, one measurement each):
+
+| File | Open the review | See all lines | Next page | Before pages: see all lines |
+|---|---|---|---|---|
+| Only line breaks (262,144 lines) | 0.1 s | 0.1 s | under 0.1 s | 22 s |
+| One letter in each line (131,072 lines) | 0.1 s | 0.1 s | under 0.1 s | 14 s |
+| One line, plain | 0.1 s | it is one line | under 0.1 s | not measured |
+| One line, every other character is U+0001 | 0.8 s | it is one line | 0.2 s | 2.1 s to open |
+| One line, every other character is U+202E | 0.7 s | it is one line | 0.2 s | not measured |
+| One line of JSON | 0.5 s | it is one line | 0.2 s | not measured |
+| 80 columns, every other character is U+0001 | 0.1 s | 1.2 s | 0.3 s | 2.4 s |
+| 80 columns, every other character is U+200B | 0.1 s | 0.9 s | 0.4 s | 1.0 s |
+| 80 columns, two alphabets | 0.1 s | 0.5 s | 0.2 s | 1.5 s |
 
 ## Contract tests
 
@@ -192,4 +208,4 @@ In the simulated server, the stored record of a receipt event includes the recei
 
 ## Size
 
-First visit, page plus styles plus code: 113.7 KiB gzip, 97.0 KiB brotli. The marks and the line beside the decision are 4.1 and 3.3 of that. The mockup had 102.8 and 88.4 without its mock layer. The rest of the difference is the client for the real server, and 1.2 KiB brotli for new versions and the offline start. `sw.js` comes after the page: 1.3 KiB brotli.
+First visit, page plus styles plus code: 115.4 KiB gzip, 98.8 KiB brotli. The marks, the pages of a long text and the line beside the decision are 5.8 and 5.1 of that. The mockup had 102.8 and 88.4 without its mock layer. The rest of the difference is the client for the real server, and 1.2 KiB brotli for new versions and the offline start. `sw.js` comes after the page: 1.3 KiB brotli.

@@ -17,6 +17,7 @@
   import { label } from './lib/copy.ts';
   import { arrive, leave } from './lib/motion.ts';
   import { notice } from './lib/notice.svelte.ts';
+  import { forgetTexts } from './lib/preview.ts';
   import { queries, useQuery } from './lib/query.svelte.ts';
   import { projectQuery, projectsQuery, tasksQuery } from './lib/resources.ts';
   import { VIEWS, VIEW_TITLE, href, router } from './lib/router.svelte.ts';
@@ -97,6 +98,7 @@
     return () => {
       disconnect();
       queries.clear((key) => !key.startsWith(`${active}/`));
+      forgetTexts();
     };
   });
   $effect(() => {

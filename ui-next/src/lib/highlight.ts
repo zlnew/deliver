@@ -1,5 +1,3 @@
-import { linesOf } from './preview.ts';
-
 /** A small tokenizer for the exact-text viewer. It only colours: joined, the parts are the text. */
 export type Paint = 'key' | 'string' | 'number' | 'word' | 'mark' | 'plain';
 export interface Token {
@@ -32,4 +30,4 @@ function code(line: string): Token[] {
 }
 const PAINTERS: Record<Language, (line: string) => Token[]> = { json, code, text: prose, plain: (text) => [{ text, paint: 'plain' }] };
 /** JSON.stringify never puts a raw line break inside a string, so each line stands alone. */
-export const tokenize = (text: string, language: Language): Token[][] => linesOf(text).map(PAINTERS[language]);
+export const paintLine = (line: string, language: Language): Token[] => PAINTERS[language](line);

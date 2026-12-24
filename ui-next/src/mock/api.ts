@@ -59,7 +59,9 @@ export function createMockApi(store: Store, controls: Controls, context: ApiCont
 
   async function write<T>(work: () => T, { idempotencyKey }: WriteOptions): Promise<T> {
     const token = context.token();
+    const { writeGate } = controls;
     await wait();
+    await writeGate;
     if (controls.offline) throw offline();
     authorize(token);
     if (answered.has(idempotencyKey)) return structuredClone(answered.get(idempotencyKey)) as T;

@@ -47,6 +47,14 @@ const content = async (page) => {
   await page.locator('.proof').filter({ visible: true }).last().evaluate((e) => e.scrollIntoView({ block: 'start' }));
 };
 
+/** A harmless-looking mass, and after it the line that matters. */
+const HIDES_ONE = `${'a\u200b'.repeat(6000)}\n${'a\u200b\n'.repeat(1200)}pay \u202E321\u202C euro\n`;
+const ROWS = Array.from({ length: 4120 }, (_, i) => `rule ${i + 1}: pay out at most ${(i * 37) % 900} euro\n`).join('');
+const goTo = (line) => async (page) => {
+  const field = page.locator('.file .pager input').filter({ visible: true }).first();
+  await field.fill(String(line));
+  await field.press('Enter');
+};
 /** The whole file is another one than the review compared, and the next answer about the review waits. */
 const changedCopy = mock(() => {
   const { store, controls } = window.mock;
@@ -140,7 +148,12 @@ const SHOTS = [
   ['marks-approve-end', 'Review dialog', 'confirm approve, the line beside Approve', 'billing/attention/ATN-003', {}, steps(looksDifferent(), review, click('Continue'), settle(), end('dialog footer'))],
   ['marks-dock-end', 'Review detail', 'the line beside Make a decision', 'billing/attention/ATN-003', {}, steps(looksDifferent(), end('.ticket footer'))],
   ['marks-changed', 'The submitted file', 'the stored copy changed, the review is not read again yet', 'billing/attention/ATN-003', {}, steps(looksDifferent(), changedCopy, click('See all lines'), settle(600), middle('.file .proof'))],
-  ['marks-many', 'The submitted file', '12,000 marks, the first 5,000 are drawn', 'billing/attention/ATN-003', {}, steps(looksDifferent(`${'a\u200b'.repeat(40)}\n`.repeat(300)), click('See all lines'), settle(900), middle('figure .note'))],
+  ['marks-many', 'The submitted file', 'thousands of hidden characters, and one line further down that changes the direction', 'billing/attention/ATN-003', {}, steps(looksDifferent(HIDES_ONE), click('See all lines'), settle(900), goTo(1202), middle('.file .at'))],
+  ['many-lines', 'The submitted file', '4,120 lines, the second page', 'billing/attention/ATN-003', {}, steps(looksDifferent(ROWS), click('See all lines'), settle(600), click('Show the next'), settle(200), end('.file figure'))],
+  ['many-lines-go', 'The submitted file', 'one line that somebody asked for', 'billing/attention/ATN-003', {}, steps(looksDifferent(ROWS), click('See all lines'), settle(600), goTo(2345), end('.file figure'))],
+  ['many-lines-wrong', 'The submitted file', 'a line that is not there', 'billing/attention/ATN-003', {}, steps(looksDifferent(ROWS), click('See all lines'), settle(600), goTo(9999), end('.file figure'))],
+  ['many-parts', 'The submitted file', 'one line that is longer than a page', 'billing/attention/ATN-003', {}, steps(looksDifferent('one long line '.repeat(9000)), end('.file figure'))],
+  ['many-lines-approve', 'Review dialog', 'confirm approve, another page is on the screen', 'billing/attention/ATN-003', {}, steps(looksDifferent(ROWS), click('See all lines'), settle(600), goTo(2345), review, click('Continue'), settle(), end('dialog footer'))],
   ['marks-record', 'Exact text', 'record of the history with marks', 'billing/ledger/events', {}, steps(looksDifferent('one\n'), (p) => p.locator('details:has(.event) > summary').first().click(), settle(), opened('Show exact record'), settle(), figure)],
   ['detail-failed', 'Review detail', 'check failed, proof open', 'billing/attention/ATN-002', {}, steps(opened('Check results'), opened('Earlier results'), settle())],
   ['detail-high-risk', 'Review detail', 'high risk', 'billing/attention/ATN-003'],
@@ -227,7 +240,7 @@ const SHOTS = [
 const MAIN = ['signin', 'guide-1', 'help', 'attention', 'detail-no-file', 'detail-failed', 'review-choose', 'review-answer', 'specs', 'tasks-selected', 'tasks-detail', 'ledger', 'ledger-webhooks', 'pulse'];
 const EXACT = ['ledger-message-exact', 'ledger-message-copied', 'ledger-receipt-exact-open', 'pulse-export-exact', 'no-projects', 'detail-asked', 'ledger-events'];
 const FILE = ['file-json', 'file-code', 'file-code-content', 'file-long', 'file-markdown', 'file-web', 'file-binary', 'file-mismatch', 'file-mismatch-top', 'file-mismatch-dialog'];
-const MARKS = ['marks-top', 'marks-content', 'marks-approve', 'marks-approve-end', 'marks-dock-end', 'marks-changed', 'marks-many', 'marks-record'];
+const MARKS = ['marks-top', 'marks-content', 'marks-approve', 'marks-approve-end', 'marks-dock-end', 'marks-changed', 'marks-many', 'marks-record', 'many-lines', 'many-lines-wrong', 'many-lines-approve'];
 const STATES = ['topbar-healthy', 'update-ready', 'connection-updating', 'connection-reconnecting', 'connection-offline', 'connection-stale', 'connection-in-dialog', 'connection-tasks'];
 const EXTRA = [
   [[360, 740], [...MAIN, ...EXACT, ...STATES, 'review-repin', 'word', 'word-number']],

@@ -16,7 +16,7 @@
 
   /** The one exact file that a decision is about: who says what about it, which version it is, and
    *  what is in it. The text is shown as text. It is never rendered or run. */
-  let { slug, file, uri, hash, use, changed, onreload, shown = $bindable('start') }: {
+  let { slug, file, uri, hash, use, changed, onreload, shown = $bindable('start'), page = $bindable(0) }: {
     slug: string;
     file: SubmittedFile;
     uri: string;
@@ -29,19 +29,18 @@
     onreload: () => void;
     /** How much of the text somebody asked for. */
     shown?: Shown;
+    /** Which page of it is on the screen. */
+    page?: number;
   } = $props();
   const web = $derived(/^https?:\/\//.test(uri));
   const kind = $derived(mediaName(file.media_type));
-  const differs = $derived(fileDiffers(file, hash));
   /** The stored copy is another one by now, and nobody compared that one yet. */
-  const moved = $derived(!differs && changedCopies.has(slug, file));
-  const whole = useQuery(() => (shown === 'all' && previewOf(file, 'part').cut ? wholeFileQuery(slug, file) : null));
-  const seen = $derived(previewOf(file, shown, whole.current?.data));
+  const moved = $derived(changedCopies.has(slug, file));
+  const differs = $derived(!moved && fileDiffers(file, hash));
+  const whole = useQuery(() => (shown === 'all' && previewOf(file, 'part', 0).cut ? wholeFileQuery(slug, file) : null));
+  const seen = $derived(previewOf(file, shown, page, whole.current?.data));
   const cut = $derived(file.text !== null && seen.cut);
   const language = $derived(file.media_type === 'application/json' ? 'json' : /typescript|javascript|rust|python|sql/.test(file.media_type) ? 'code' : file.media_type === 'text/markdown' ? 'text' : 'plain');
-  /** Every coloured word is an element of its own. A phone would need seconds to draw those of a very
-   *  long file, so it has no colours. */
-  const painted = $derived(seen.here > 1000 ? 'plain' : language);
   const whyNot = $derived.by((): string => {
     // The server cannot tell a text that is too large from one that was never sent.
     if (kind === 'File' || /^(text\/|application\/json)/.test(file.media_type)) return 'No copy of this file was handed in';
@@ -86,12 +85,12 @@
       </QueryView>
     {/if}
     <CodeView
-      text={seen.text} language={painted} what={cut ? 'the part shown' : 'the file'}
+      text={seen.text} {language} total={seen.total} what={cut ? 'the part shown' : 'the file'}
       caption={differs ? 'The stored copy. It is not the file that was handed in' : moved ? 'The file as it was before it changed' : cut ? 'The first part of the file, exactly as it was submitted' : 'The file exactly as it was submitted'}
       note={cut ? `Showing the first ${seen.here.toLocaleString()} lines of ${seen.total.toLocaleString()}` : ''}
-      bind:open={() => shown !== 'start', (open) => { shown = open ? 'part' : 'start'; }}
+      bind:open={() => shown !== 'start', (open) => { shown = open ? 'part' : 'start'; }} bind:page
     />
-    {#if cut && shown === 'part'}<div><button type="button" onclick={() => { shown = 'all'; }}>Show all {seen.total.toLocaleString()} lines</button></div>{/if}
+    {#if cut && shown === 'part'}<div><button type="button" onclick={() => { shown = 'all'; page = 0; }}>Show all {seen.total.toLocaleString()} lines</button></div>{/if}
   {:else}
     <div class="proof"><span class="dim"><Icon name="info" /></span>
       <div><strong>{whyNot}</strong>

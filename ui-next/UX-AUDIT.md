@@ -248,16 +248,21 @@ It is never shown by itself. Somebody has to press "Show exact message", "Show e
 
 | Text | Question | Answer on the screen |
 |---|---|---|
-| "hidden" in a small frame, inside a text | Is this word a part of the file? | The line above the text: "This part has 2 hidden characters and 1 letter from another alphabet, in lines 2, 5 and 8". The title and the spoken name: "Hidden character" |
+| "hidden" in a small frame, inside a text | Is this word a part of the file? | The line above the text: "This part has 1 hidden character, in line 5". The title and the spoken name: "Hidden character" |
 | "direction" in a small frame | What direction? | "Hidden character that changes the reading direction", and an "i" |
 | "hidden ×40" | Forty of what? | "40 hidden characters" |
 | One letter in a dashed frame | What is wrong with this letter? | "The letter “а” is from another alphabet: Cyrillic", and an "i" |
 | "Hidden character" | Is it dangerous? | "i": some are harmless, some change the reading direction |
 | "Letter from another alphabet" | Why does it matter? | "i": it looks the same, but a program sees another letter. And: a word written in one alphabet has no mark |
 | "Only the first 12 of 400 lines are shown." beside the decision | How do I see the rest? | "See all lines" next to it. From the decision window it leads back to the file, and the comment is kept |
-| "The first 200 lines have 2 hidden characters …" | And the other lines? | The line above it says that they are not shown. After "See all lines" it says "This file has …" |
+| "The first 200 lines have 1 hidden character …" | And the other lines? | The line above it says that they are not shown. After "See all lines" it says "This file has …" |
 | "Show all 4,120 lines" under the text | What does it do? | The number is on the button |
-| "Only the first 5,000 places are marked" | And the others? | The number of all hidden characters stands before it. They are in the text without a mark |
+| "1 hidden character that changes the reading direction, in line 2. It also has …" | Which one matters most? | It stands first and with its line. The others come after it |
+| "Lines 501 to 1,000 of 4,120" under the text | Where am I, and is there more? | The words say both, and the buttons beside them lead on |
+| "Show the next 500 lines", "Show the previous 500 lines" | How far does it go? | The number is on the button. At the end it is off |
+| "Go to line" | What can I write? | A line number. For a wrong one: "Write a number from 1 to 4,120." After it: "You are at line 733." |
+| "Line 1 of 1, part 2 of 14" | Part of what? | Of one very long line |
+| "Only lines 501 to 1,000 of 4,120 are shown." beside the decision | How do I see the rest? | "See the other lines" next to it leads to the file |
 | "The file changed while it was loading." in place of the fingerprint line, and beside the decision | What do I do now? | "Load it again" next to it. Until that worked, nothing can be decided |
 | "The file as it was before it changed" above the text | Is this the file of now? | No, and the line above it says how to get that one |
 | "Could not load the whole file" | What do I see now? | The part stays, the line beside the decision still says how much it is, and "Try again" |

@@ -13,7 +13,7 @@
   import Stamp from './Stamp.svelte';
   import SubmittedFile from './SubmittedFile.svelte';
 
-  let { slug, task, file, moved, onreload, attestations, review = false, shown = $bindable('start') }: { slug: string; task: TaskBundle; file: File | null; /** The file changed while it was read, so it is not here. */ moved: boolean; onreload: () => void; attestations: Attestation[]; /** Somebody has to decide about the file, so it is open. */ review?: boolean; /** How much of the text of the file is asked for. */ shown?: Shown } = $props();
+  let { slug, task, file, moved, onreload, attestations, review = false, shown = $bindable('start'), page = $bindable(0) }: { slug: string; task: TaskBundle; file: File | null; /** The file changed while it was read, so it is not here. */ moved: boolean; onreload: () => void; attestations: Attestation[]; /** Somebody has to decide about the file, so it is open. */ review?: boolean; /** How much of the text of the file is asked for. */ shown?: Shown; /** Which page of it is on the screen. */ page?: number } = $props();
   const titles = useTitles(() => slug);
   const first = $derived(task.depends_on.map((key) => titles.current.get(key)));
   const active = $derived(attestations.filter((a) => !a.voided_at));
@@ -44,7 +44,7 @@
 <div class="proof well">
   <Disclosure title="The submitted file" open={review}>
     {#if file && task.artifact_uri && task.artifact_hash}
-      <SubmittedFile {slug} {file} {onreload} bind:shown uri={task.artifact_uri} hash={task.artifact_hash} use={review ? 'review' : 'task'} changed={old[0] && { since: old[0].created_at, results: old.length, show: showEarlier }} />
+      <SubmittedFile {slug} {file} {onreload} bind:shown bind:page uri={task.artifact_uri} hash={task.artifact_hash} use={review ? 'review' : 'task'} changed={old[0] && { since: old[0].created_at, results: old.length, show: showEarlier }} />
     {:else if moved}
       <p><strong class="gold">The file changed while it was loading.</strong> Load it again to see the newest version.</p>
       <div><button type="button" onclick={onreload}>Load it again</button></div>
