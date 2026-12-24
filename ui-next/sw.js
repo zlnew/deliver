@@ -21,9 +21,16 @@ self.addEventListener("activate", (event) => {
   );
 });
 
+// A tab of the old UI loads itself again as soon as another worker answers for it, and what is typed in
+// it is lost. So while the cache of the old UI is there, this worker waits until all its tabs are
+// closed. The page of the old UI asks with a word of its own, DELIVER_SKIP_WAITING: no answer to that.
+const takeOver = async () => {
+  const names = await caches.keys();
+  if (!names.some((name) => /^deliver-shell-v\d+$/.test(name))) await self.skipWaiting();
+};
+
 self.addEventListener("message", (event) => {
-  // The page of the old UI sends the same word.
-  if (event.data === "DELIVER_SKIP_WAITING") self.skipWaiting();
+  if (event.data === "DELIVER_TAKE_OVER") event.waitUntil(takeOver());
   if (event.data === "DELIVER_FILES") event.ports[0]?.postMessage(PRECACHE);
 });
 

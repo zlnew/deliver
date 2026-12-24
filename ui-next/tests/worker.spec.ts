@@ -78,25 +78,57 @@ for (const [what, change, isNew] of [
   }
 });
 
-test('the old UI hands over: its cache with the same name prefix goes, the new page comes', async ({ site, page }) => {
+/** The old page, on the device, with the new release waiting on the server. */
+async function oldUi(site: import('./site.mjs').Site, page: Page): Promise<string> {
   await site.use('../ui/dist');
-  await visit(page, site.url);
+  await visit(page, `${site.url}#/attention/ATN-001`);
   const [old, ...none] = await cacheNames(page);
   expect(none).toEqual([]);
   expect(old).toMatch(/^deliver-shell-v\d+$/);
-  await page.evaluate(() => caches.open('of-somebody-else'));
   await site.use('dist');
+  return old!;
+}
+const isOld = (page: Page): Promise<boolean> => page.evaluate(() => document.querySelector('#project-switcher') !== null);
+
+test('two open tabs of the old UI go on until they are closed, with what is typed in them; then the new UI comes', async ({ site, page, context }) => {
+  const old = await oldUi(site, page);
+  await page.evaluate(() => caches.open('of-somebody-else'));
+  await page.getByRole('button', { name: 'Approve with override' }).click();
+  await page.getByRole('dialog').getByRole('textbox').fill('Half a thought');
+  await page.evaluate(() => Object.assign(window, { untouched: true }));
   const cache = inWorker(readBuild('dist').text('sw.js')).cache!;
-  // The old worker answers from its cache, so the first load still shows the old page. It finds the new worker.
-  await page.reload();
-  await expect.poll(async () => (await cacheNames(page).catch((): string[] => [])).includes(cache)).toBe(true);
-  await page.reload();
-  await expect(page.locator('.app')).toBeVisible();
-  await expect.poll(() => cacheNames(page)).toEqual(['of-somebody-else', cache]);
+  // The second tab finds the new worker, and tells it to take over.
+  const second = await context.newPage();
+  await second.goto(`${site.url}#/attention`);
+  expect(await isOld(second)).toBe(true);
+  await second.evaluate(() => Object.assign(window, { untouched: true }));
+  await expect.poll(() => waitingWorker(second)).toBe(true);
+  // A page that comes from the server past the old worker is the new one. It does not take over either.
+  const third = await context.newPage();
+  await third.goto(`${site.url}#/attention`);
+  await (await context.newCDPSession(third)).send('Page.reload', { ignoreCache: true });
+  await expect(third.locator('.app')).toBeVisible();
+  await third.waitForTimeout(1000);
+  for (const tab of [page, second]) {
+    expect(await tab.evaluate(() => 'untouched' in window)).toBe(true);
+    expect(await isOld(tab)).toBe(true);
+  }
+  await expect(page.getByRole('dialog').getByRole('textbox')).toHaveValue('Half a thought');
+  expect(await waitingWorker(page)).toBe(true);
+  expect((await cacheNames(page)).toSorted()).toEqual([cache, old, 'of-somebody-else'].toSorted());
+  // All closed, one opened.
+  const blank = await context.newPage();
+  for (const tab of [page, second, third]) await tab.close();
+  const next = await context.newPage();
+  await blank.close();
+  await next.goto(`${site.url}${REVIEW}`);
+  await expect(next.locator('.app')).toBeVisible();
+  await expect.poll(async () => (await cacheNames(next)).toSorted()).toEqual([cache, 'of-somebody-else'].toSorted());
   // And the new files are complete without a server.
+  await installed(next);
   await site.stop();
-  await page.reload();
-  await expect(page.getByRole('heading', { name: 'You are offline' })).toBeVisible();
+  await next.reload();
+  await expect(next.getByRole('heading', { name: 'You are offline' })).toBeVisible();
 });
 
 const update = (page: Page) => page.getByRole('region', { name: 'New version' });
