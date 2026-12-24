@@ -1,12 +1,4 @@
-//! Embedded web assets (REST §3.11) and the serve composer.
-//!
-//! Only the explicit manifest below is public: `/`, the web manifest
-//! and service worker are revalidated (`no-cache` + strong ETag/304),
-//! icons and content-hashed JS/CSS are immutable. There is no SPA
-//! fallback: unknown paths and asset misses are 404. `--no-ui`
-//! (`UiMode::Disabled`) omits every manifest route. The embedded
-//! `ui/dist/` directory is committed build output; a missing or stale
-//! hashed filename fails loudly here (no fallback).
+//! REST §6.9: only manifest entries are public, never build metadata or variants.
 use crate::{
     auth::ServerConfig,
     events::{SseConfig, events_router},
@@ -17,13 +9,16 @@ use axum::{
     Router,
     body::Body,
     extract::{Request, State},
-    http::{HeaderMap, HeaderValue, StatusCode, Uri, header},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::get,
 };
 use include_dir::{Dir, include_dir};
-use sha2::{Digest, Sha256};
+use serde::Deserialize;
+
+#[cfg(test)]
+mod tests;
 
 static DIST: Dir = include_dir!("$CARGO_MANIFEST_DIR/../../ui/dist");
 
@@ -33,67 +28,64 @@ pub enum UiMode {
     Disabled,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum CachePolicy {
-    Revalidated,
-    Immutable,
+#[derive(Deserialize)]
+struct Manifest {
+    // Compatibility until UI cut-over: the legacy probe uses a blob worker
+    // blocked by §6.9. Only the new build emits top-level "csp":"strict".
+    // Remove this field and make the CSP unconditional at cut-over.
+    csp: Option<String>,
+    files: Vec<Asset>,
 }
 
-struct AssetDef {
-    route: &'static str,
-    file: &'static str,
-    content_type: &'static str,
-    cache: CachePolicy,
+#[derive(Deserialize)]
+struct Representation {
+    sha256: String,
+    size: usize,
 }
 
-const JS_FILE: &str = "assets/949d84e0f449762e0a3e3b4e4269569a018041c0800f5bb2231281ede92ad383.js";
-const CSS_FILE: &str =
-    "assets/d7750801d03dbb15c6053779c4231d2f5275df995879f42a415ca04ea8a65937.css";
+#[derive(Deserialize)]
+struct Asset {
+    path: String,
+    cache: Option<String>,
+    #[serde(flatten)]
+    identity: Representation,
+    br: Option<Representation>,
+    gzip: Option<Representation>,
+}
 
-const MANIFEST: &[AssetDef] = &[
-    AssetDef {
-        route: "/",
-        file: "index.html",
-        content_type: "text/html; charset=utf-8",
-        cache: CachePolicy::Revalidated,
-    },
-    AssetDef {
-        route: "/manifest.webmanifest",
-        file: "manifest.webmanifest",
-        content_type: "application/manifest+json",
-        cache: CachePolicy::Revalidated,
-    },
-    AssetDef {
-        route: "/sw.js",
-        file: "sw.js",
-        content_type: "text/javascript",
-        cache: CachePolicy::Revalidated,
-    },
-    AssetDef {
-        route: "/icons/192.v2.png",
-        file: "icons/192.v2.png",
-        content_type: "image/png",
-        cache: CachePolicy::Immutable,
-    },
-    AssetDef {
-        route: "/icons/512.v2.png",
-        file: "icons/512.v2.png",
-        content_type: "image/png",
-        cache: CachePolicy::Immutable,
-    },
-    AssetDef {
-        route: "/assets/949d84e0f449762e0a3e3b4e4269569a018041c0800f5bb2231281ede92ad383.js",
-        file: JS_FILE,
-        content_type: "text/javascript",
-        cache: CachePolicy::Immutable,
-    },
-    AssetDef {
-        route: "/assets/d7750801d03dbb15c6053779c4231d2f5275df995879f42a415ca04ea8a65937.css",
-        file: CSS_FILE,
-        content_type: "text/css; charset=utf-8",
-        cache: CachePolicy::Immutable,
-    },
-];
+impl Asset {
+    fn route(&self) -> String {
+        if self.path == "index.html" {
+            "/".into()
+        } else {
+            format!("/{}", self.path)
+        }
+    }
+
+    fn immutable(&self) -> bool {
+        let versioned = self
+            .path
+            .strip_prefix("icons/")
+            .and_then(|s| s.strip_suffix(".png"))
+            .and_then(|s| s.rsplit_once(".v"))
+            .is_some_and(|(_, v)| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()));
+        (self.path.starts_with("assets/") || versioned)
+            && matches!(self.cache.as_deref(), None | Some("immutable"))
+    }
+
+    fn mime(&self) -> Option<&'static str> {
+        Some(match self.path.rsplit_once('.')?.1 {
+            "html" => "text/html; charset=utf-8",
+            "js" => "text/javascript",
+            "css" => "text/css; charset=utf-8",
+            "webmanifest" => "application/manifest+json",
+            "png" => "image/png",
+            "svg" => "image/svg+xml",
+            "ico" => "image/x-icon",
+            _ => return None,
+        })
+    }
+}
 
 fn plain_not_found() -> Response {
     (
@@ -104,87 +96,183 @@ fn plain_not_found() -> Response {
         .into_response()
 }
 
-fn cache_value(policy: CachePolicy) -> &'static str {
-    match policy {
-        CachePolicy::Revalidated => "no-cache",
-        CachePolicy::Immutable => "public, max-age=31536000, immutable",
+// RFC 9110 qvalue as thousandths; reject malformed elements, not the whole list.
+fn quality(param: &str) -> Option<u16> {
+    let (key, value) = param.trim().split_once('=')?;
+    if !key.eq_ignore_ascii_case("q") {
+        return None;
+    }
+    let (whole, frac) = value.split_once('.').unwrap_or((value, ""));
+    if frac.len() > 3 || !frac.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let q = frac.bytes().fold(0u16, |n, b| n * 10 + u16::from(b - b'0'));
+    match whole {
+        "0" => Some(q * 10u16.pow(3 - frac.len() as u32)),
+        "1" if q == 0 => Some(1000),
+        _ => None,
     }
 }
 
-fn etag_for(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    let mut etag = String::with_capacity(66);
-    etag.push('"');
-    etag.push_str(&hex::encode(digest));
-    etag.push('"');
-    etag
+fn choose(headers: &HeaderMap, has_br: bool, has_gzip: bool) -> Option<&'static str> {
+    let (mut br, mut gzip, mut identity, mut wildcard) = (None, None, None, None);
+    for value in headers.get_all(header::ACCEPT_ENCODING) {
+        for item in value.as_bytes().split(|b| *b == b',') {
+            let Ok(item) = std::str::from_utf8(item) else {
+                continue;
+            };
+            let (name, q) = match item.split_once(';') {
+                Some((name, param)) => {
+                    let Some(q) = quality(param) else { continue };
+                    (name, q)
+                }
+                None => (item, 1000),
+            };
+            let slot = match name.trim().to_ascii_lowercase().as_str() {
+                "br" => &mut br,
+                "gzip" | "x-gzip" => &mut gzip,
+                "identity" => &mut identity,
+                "*" => &mut wildcard,
+                _ => continue,
+            };
+            slot.get_or_insert(q);
+        }
+    }
+    // max_by_key picks the last tie. Implicit identity ranks below even q=0.001.
+    [
+        (
+            "identity",
+            true,
+            identity.or_else(|| (wildcard != Some(0)).then_some(1)),
+        ),
+        ("gzip", has_gzip, gzip.or(wildcard)),
+        ("br", has_br, br.or(wildcard)),
+    ]
+    .into_iter()
+    .filter(|(_, exists, q)| *exists && q.unwrap_or(0) > 0)
+    .max_by_key(|(_, _, q)| *q)
+    .map(|(name, _, _)| name)
 }
 
 fn if_none_match_matches(headers: &HeaderMap, etag: &str) -> bool {
-    let Ok(Some(value)) = crate::auth::single(headers, "if-none-match") else {
-        return false;
-    };
-    value
-        .split(',')
-        .map(str::trim)
-        .any(|candidate| candidate == "*" || candidate == etag)
+    let values = headers.get_all(header::IF_NONE_MATCH);
+    if values.iter().count() == 1
+        && values
+            .iter()
+            .next()
+            .is_some_and(|v| v.as_bytes().trim_ascii() == b"*")
+    {
+        return true;
+    }
+    let mut matched = false;
+    for value in values {
+        let mut rest = value.as_bytes();
+        while !rest.is_empty() {
+            rest = rest.trim_ascii_start();
+            // Only a syntactically complete opaque tag can contain commas.
+            // On malformed input resume at the next list separator.
+            let tag = rest.strip_prefix(b"W/").unwrap_or(rest);
+            let quoted = tag.strip_prefix(b"\"").and_then(|inner| {
+                let end = inner.iter().position(|b| *b == b'"')?;
+                let tail = inner[end + 1..].trim_ascii_start();
+                (tail.is_empty() || tail.starts_with(b",")).then_some((&tag[..end + 2], tail))
+            });
+            if let Some((opaque, tail)) = quoted {
+                matched |= opaque == etag.as_bytes();
+                rest = tail;
+            } else {
+                let (entry, tail) =
+                    rest.split_at(rest.iter().position(|b| *b == b',').unwrap_or(rest.len()));
+                if entry.trim_ascii() == b"*" {
+                    return false; // Wildcard is only valid alone.
+                }
+                rest = tail;
+            }
+            rest = rest.strip_prefix(b",").unwrap_or(rest);
+        }
+    }
+    matched
 }
 
-async fn asset_handler(State(mode): State<UiMode>, headers: HeaderMap, uri: Uri) -> Response {
-    if mode == UiMode::Disabled {
-        return plain_not_found();
-    }
-    let Some(def) = MANIFEST.iter().find(|def| def.route == uri.path()) else {
+async fn asset_handler(State(asset): State<&'static Asset>, headers: HeaderMap) -> Response {
+    let Some(encoding) = choose(&headers, asset.br.is_some(), asset.gzip.is_some()) else {
+        return (
+            StatusCode::NOT_ACCEPTABLE,
+            [
+                (header::VARY, "Accept-Encoding"),
+                (header::CACHE_CONTROL, "no-store"),
+            ],
+            "Not Acceptable\n",
+        )
+            .into_response();
+    };
+    let (suffix, meta) = match encoding {
+        "br" => (".br", asset.br.as_ref()),
+        "gzip" => (".gz", asset.gzip.as_ref()),
+        _ => ("", Some(&asset.identity)),
+    };
+    let (Some(file), Some(meta), Some(mime)) = (
+        DIST.get_file(format!("{}{suffix}", asset.path)),
+        meta,
+        asset.mime(),
+    ) else {
         return plain_not_found();
     };
-    let Some(file) = DIST.get_file(def.file) else {
+    let etag = format!("\"{}\"", meta.sha256);
+    let Ok(tag) = HeaderValue::from_str(&etag) else {
         return plain_not_found();
     };
     let bytes = file.contents();
-    let etag = etag_for(bytes);
-    let cache = cache_value(def.cache);
-    if if_none_match_matches(&headers, &etag) {
-        let Ok(etag_value) = HeaderValue::from_str(&etag) else {
-            return plain_not_found();
-        };
-        let mut response = Response::new(Body::empty());
-        *response.status_mut() = StatusCode::NOT_MODIFIED;
-        let headers = response.headers_mut();
-        headers.insert(header::ETAG, etag_value);
-        headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
-        return response;
-    }
-    let Ok(etag_value) = HeaderValue::from_str(&etag) else {
+    if bytes.len() != meta.size {
         return plain_not_found();
+    }
+    let mut res = if if_none_match_matches(&headers, &etag) {
+        StatusCode::NOT_MODIFIED.into_response()
+    } else {
+        let mut res = Response::new(Body::from(bytes));
+        res.headers_mut()
+            .insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
+        if encoding != "identity" {
+            res.headers_mut()
+                .insert(header::CONTENT_ENCODING, HeaderValue::from_static(encoding));
+        }
+        res
     };
-    let mut response = Response::new(Body::from(bytes.to_vec()));
-    *response.status_mut() = StatusCode::OK;
-    let headers = response.headers_mut();
-    headers.insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static(def.content_type),
-    );
-    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
-    headers.insert(header::ETAG, etag_value);
-    response
+    let cache = if asset.immutable() {
+        "public, max-age=31536000, immutable"
+    } else {
+        "no-cache"
+    };
+    let h = res.headers_mut();
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
+    h.insert(header::ETAG, tag);
+    h.insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+    res
 }
 
-/// Public asset routes only; everything else 404s (no SPA fallback).
+static MANIFEST: std::sync::LazyLock<Manifest> = std::sync::LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../../ui/dist/manifest.json"))
+        .expect("verified UI manifest")
+});
+
 pub fn assets_router(mode: UiMode) -> Router {
-    Router::new()
-        .route("/", get(asset_handler))
-        .route("/manifest.webmanifest", get(asset_handler))
-        .route("/sw.js", get(asset_handler))
-        .route("/icons/192.v2.png", get(asset_handler))
-        .route("/icons/512.v2.png", get(asset_handler))
-        .route("/assets/{file}", get(asset_handler))
-        .with_state(mode)
+    let mut router = Router::new();
+    if mode == UiMode::Enabled {
+        for asset in &MANIFEST.files {
+            router = router.route(&asset.route(), get(asset_handler).with_state(asset));
+        }
+    }
+    router
 }
 
 /// Outermost serve layer: every `/api/*` response (success, error
 /// envelope, health, and the SSE stream head) is `no-store`; unknown
 /// non-API paths collapse to the small plain 404.
-async fn api_headers(req: Request, next: Next) -> Response {
+async fn api_headers(
+    State(manifest): State<&'static Manifest>,
+    req: Request,
+    next: Next,
+) -> Response {
     let path = req.uri().path().to_owned();
     let is_api = path == "/api" || path.starts_with("/api/");
     let mut response = next.run(req).await;
@@ -192,12 +280,26 @@ async fn api_headers(req: Request, next: Next) -> Response {
         response
             .headers_mut()
             .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-        response
-    } else if response.status() == StatusCode::NOT_FOUND {
-        plain_not_found()
-    } else {
-        response
+        return response;
     }
+    if response.status() == StatusCode::NOT_FOUND {
+        response = plain_not_found();
+    }
+    let h = response.headers_mut();
+    if manifest.csp.as_deref() == Some("strict") {
+        h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(
+            "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+        ));
+    }
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    h.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    response
 }
 
 /// Full served build: REST API + durable SSE + embedded assets behind
@@ -207,5 +309,5 @@ pub fn serve_router(config: ServerConfig, state: AppState, sse: SseConfig, ui: U
     let inner = api_router(state.clone())
         .merge(events_router(state, sse))
         .merge(assets_router(ui));
-    boundary_router(config, inner).layer(middleware::from_fn(api_headers))
+    boundary_router(config, inner).layer(middleware::from_fn_with_state(&*MANIFEST, api_headers))
 }

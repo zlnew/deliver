@@ -507,9 +507,16 @@ test("AC-DLV-025 exact hashed routes match dist manifest and no remote assets (R
 
   const distDir = join(process.cwd(), "dist");
   const manifest = JSON.parse(await readFile(join(distDir, "manifest.json"), "utf8")) as {
-    files: { path: string }[];
+    files: { path: string; br?: object; gzip?: object }[];
   };
   const manifestPaths = manifest.files.map((f) => f.path).sort();
+  // Compressed representations are part of the exact disk inventory,
+  // but only identity paths can be linked from the shell.
+  const diskPaths = manifest.files.flatMap(({ path, br, gzip }) => [
+    path,
+    ...(br ? [path + ".br"] : []),
+    ...(gzip ? [path + ".gz"] : []),
+  ]);
   const onDisk: string[] = [];
   async function walk(dir: string, prefix = ""): Promise<void> {
     for (const entry of await readdir(dir, { withFileTypes: true })) {
@@ -519,7 +526,7 @@ test("AC-DLV-025 exact hashed routes match dist manifest and no remote assets (R
     }
   }
   await walk(distDir);
-  expect(onDisk.sort()).toEqual(manifestPaths);
+  expect(onDisk.sort()).toEqual(diskPaths.sort());
   for (const ref of refs) {
     expect(manifestPaths).toContain(ref.replace(/^\//, ""));
   }
