@@ -233,6 +233,9 @@ function policy(source) {
   assert.doesNotMatch(body.external, /uses:|checkout|node |cargo |npm /);
   assert.match(body.external, /status=missing/);
   assert.match(body.fingerprint, /github.event.pull_request.base.sha \|\| github.event.before/);
+  for (const [, expression] of source.matchAll(/^ +(?:(?:UI_)?BASE_SHA): (.+)$/gm)) {
+    assert.equal(expression, '${{ github.event.pull_request.base.sha || github.event.before }}');
+  }
   const aggregate = body['release-readiness'];
   assert.match(aggregate, /^    if: always\(\)$/m);
   assert.ok(aggregate.includes('toJSON(needs)'));
