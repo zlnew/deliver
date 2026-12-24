@@ -37,8 +37,8 @@ export function serve(port, host = '127.0.0.1') {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const port = Number(process.env.PORT ?? 7491);
-  if (port < 7491 || port > 7499) throw new Error('Use a scratch port from 7491 to 7499');
+  const port = Number(process.env.PORT ?? 7501);
+  if (port < 7500 || port > 7599) throw new Error('Use a scratch port from 7500 to 7599');
   await serve(port, process.env.HOST ?? '127.0.0.1');
   console.log(`Deliver mockup: http://127.0.0.1:${port}/  (mock controls: Alt+D or ?dev=1)`);
 }

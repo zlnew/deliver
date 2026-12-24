@@ -1,14 +1,15 @@
 import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { availableParallelism, homedir } from 'node:os';
-import { join } from 'node:path';
+import { availableParallelism } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
 import { serve } from './serve.mjs';
 
 /** Every screen and state at three widths, plus the narrow, sideways and large-text cases.
  *  `npm run shoot -- attention` keeps only the names that contain "attention". */
-const OUT = process.env.SHOOT_DIR ?? join(homedir(), 'www/personal/.archive/artifacts/deliver-ui-ui-mockup-opus');
-const PORT = 7493;
+const OUT = process.env.SHOOT_DIR ?? join(dirname(fileURLToPath(import.meta.url)), '..', 'test-results', 'shots');
+const PORT = 7503;
 const only = process.argv[2] ?? '';
 const WIDTHS = [[390, 844], [820, 1180], [1440, 900]];
 const axePath = createRequire(import.meta.url).resolve('axe-core/axe.min.js');

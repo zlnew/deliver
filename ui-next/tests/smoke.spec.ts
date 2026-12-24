@@ -290,7 +290,7 @@ for (const width of [360, 390, 412, 768, 820, 1280, 1440]) {
 
 test('nothing is requested from another host', async ({ page }) => {
   const foreign: string[] = [];
-  page.on('request', (r) => { if (!r.url().startsWith('http://127.0.0.1:7492/') && !r.url().startsWith('blob:')) foreign.push(r.url()); });
+  page.on('request', (r) => { if (!r.url().startsWith('http://127.0.0.1:7502/') && !r.url().startsWith('blob:')) foreign.push(r.url()); });
   await signedIn(page, 'billing/pulse');
   await live(page);
   await page.getByRole('button', { name: 'Export report' }).click();
