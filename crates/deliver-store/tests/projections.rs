@@ -137,6 +137,105 @@ fn a1_task_and_attention_gates() {
     );
 }
 
+#[test]
+fn a4_search() {
+    use deliver_store::EventFilter;
+    let (_dir, s, db, _) = fixture();
+    let search = |slug, q: &str, cursor: Option<&str>| {
+        s.search_events(
+            slug,
+            EventFilter {
+                q: Some(q),
+                order: Some("desc"),
+                ..Default::default()
+            },
+            Some(1),
+            cursor,
+        )
+    };
+    let first = search("one", "  ALPHA\u{2003}alice ", None).unwrap();
+    let cursor = first["meta"]["next_cursor"].as_str().unwrap();
+    let next = search("one", "alpha alice", Some(cursor)).unwrap();
+    assert!(
+        first["data"]["events"][0]["event_id"].as_str()
+            > next["data"]["events"][0]["event_id"].as_str()
+    );
+    assert!(search("one", "alice", Some(cursor)).is_err());
+    for q in [" ", "a\0b", &"é".repeat(201)] {
+        assert!(search("one", q, None).is_err());
+    }
+    for q in ["%", "*", "x' OR 1=1 --"] {
+        assert_eq!(search("one", q, None).unwrap()["data"]["events"], json!([]));
+    }
+    db.execute("INSERT INTO events SELECT '00000000000000000000000001',id,'task.ready','TASK-001','a','cli','{}','x' FROM projects WHERE slug='two'",[]).unwrap();
+    assert_eq!(
+        search("two", "Alpha", None).unwrap()["data"]["events"],
+        json!([])
+    );
+    let title = s
+        .search_events(
+            "one",
+            EventFilter {
+                q: Some("build"),
+                kind: Some("task.ready"),
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .unwrap();
+    assert_eq!(title["data"]["events"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn a4_measured_search() {
+    use deliver_store::EventFilter;
+    use std::time::Instant;
+    let (_dir, s, db, _) = fixture();
+    db.execute_batch("INSERT INTO projects VALUES('perf','perf','Benchmark',NULL,NULL,'x');
+        WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<100000)
+        INSERT INTO events SELECT printf('%026d',i),'perf','task.created','TASK-001','writer','cli',
+        json_object('task_key','TASK-001','summary',printf('%0470d',i)),'2026-12-19T14:00:00.000Z' FROM n;").unwrap();
+    for order in ["asc", "desc"] {
+        let mut times = Vec::new();
+        for i in 0..if cfg!(debug_assertions) { 1 } else { 20 } {
+            std::thread::scope(|scope| {
+                let reader = scope.spawn(|| {
+                    let start = Instant::now();
+                    let page = s
+                        .search_events(
+                            "perf",
+                            EventFilter {
+                                order: Some(order),
+                                q: Some("task writer absent"),
+                                ..Default::default()
+                            },
+                            None,
+                            None,
+                        )
+                        .unwrap();
+                    assert_eq!(page["data"]["events"], json!([]));
+                    start.elapsed()
+                });
+                if i == 0 {
+                    std::thread::sleep(Duration::from_millis(20));
+                    db.execute("UPDATE projects SET name='Updated' WHERE slug='perf'", [])
+                        .unwrap();
+                    assert!(!reader.is_finished(), "writer blocked until scan completed");
+                }
+                times.push(reader.join().unwrap());
+            });
+        }
+        times.sort();
+        eprintln!(
+            "{order} runs={} median={:?} slowest={:?}",
+            times.len(),
+            (times[(times.len() - 1) / 2] + times[times.len() / 2]) / 2,
+            times.last().unwrap()
+        );
+    }
+}
+
 fn fixture() -> (tempfile::TempDir, Store, Connection, std::path::PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("projections.db");

@@ -2700,6 +2700,26 @@ async fn corpus_phases() {
                 400,
             )
             .code("VALIDATION_ERROR"),
+            row(
+                "GET",
+                &format!("/projects/demo/events?event_id={foreign_id}"),
+                200,
+            )
+            .data(json!({"events":[]})),
+            row(
+                "GET",
+                &format!(
+                    "/projects/demo/events?event_id={}&order=desc&type=project.created&q=PROJECT",
+                    event_ids[0]
+                ),
+                200,
+            )
+            .data(json!({"events":[{"event_id":event_ids[0]}]})),
+            row("GET", "/projects/demo/events?q=%FF", 400).code("VALIDATION_ERROR"),
+            row("GET", "/projects/demo/events?since=now", 400).code("VALIDATION_ERROR"),
+            row("GET", "/projects/demo/events?event_id=bad", 400).code("VALIDATION_ERROR"),
+            row("GET", "/projects/demo/events?order=bad", 400).code("VALIDATION_ERROR"),
+            row("GET", "/projects/demo/events?type=bad", 400).code("VALIDATION_ERROR"),
             row("GET", "/projects/demo/events?since=bogus", 400).code("VALIDATION_ERROR"),
             row(
                 "GET",

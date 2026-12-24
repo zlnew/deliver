@@ -241,6 +241,30 @@ fn task_criteria(db: &Connection, task_id: &str) -> Result<Vec<Value>, Error> {
     Ok(out)
 }
 
+#[derive(Default)]
+pub struct EventFilter<'a> {
+    pub since: Option<&'a str>,
+    pub order: Option<&'a str>,
+    pub kind: Option<&'a str>,
+    pub event_id: Option<&'a str>,
+    pub q: Option<&'a str>,
+}
+
+fn normalize(q: &str) -> Result<String, Error> {
+    if q.contains('\0') || q.chars().count() > 200 {
+        return Err(Error::Validation);
+    }
+    let words = q
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase();
+    if words.is_empty() {
+        return Err(Error::Validation);
+    }
+    Ok(words)
+}
+
 impl Store {
     /// Latest revision per spec, without nested reqs. Fields agree with
     /// [`Store::show_spec`] minus `reqs`. Paging id is the spec ULID.
@@ -600,24 +624,62 @@ impl Store {
         limit: Option<u16>,
         token: Option<&str>,
     ) -> Result<Value, Error> {
+        self.search_events(
+            slug,
+            EventFilter {
+                since,
+                ..Default::default()
+            },
+            limit,
+            token,
+        )
+    }
+
+    pub fn search_events(
+        &self,
+        slug: &str,
+        filter: EventFilter<'_>,
+        limit: Option<u16>,
+        token: Option<&str>,
+    ) -> Result<Value, Error> {
         validate_slug(slug)?;
-        if since.is_some_and(|s| s.parse::<ProjectId>().is_err()) {
+        let EventFilter {
+            since,
+            order,
+            kind,
+            event_id,
+            q,
+        } = filter;
+        if [since, event_id]
+            .into_iter()
+            .flatten()
+            .any(|id| id.parse::<ProjectId>().is_err())
+            || kind.is_some_and(|k| !crate::events::TYPES.contains(&k))
+        {
             return Err(Error::Validation);
         }
+        let desc = match order.unwrap_or("asc") {
+            "asc" => false,
+            "desc" => true,
+            _ => return Err(Error::Validation),
+        };
+        let q = q.map(normalize).transpose()?;
         let limit = page_limit(limit)?;
-        let filters = json!({"since": since});
+        let mut filters = json!({"since":since});
+        if desc {
+            filters["order"] = json!("desc");
+        }
+        for (key, value) in [("type", kind), ("event_id", event_id), ("q", q.as_deref())] {
+            if let Some(value) = value {
+                filters[key] = json!(value);
+            }
+        }
         let binding = Binding {
             project: Some(slug),
             path: EVENTS,
             filters: &filters,
         };
         let cursor = decode_cursor(token, binding)?;
-        let after = cursor
-            .as_ref()
-            .map(Cursor::last_id)
-            .filter(|id| since.is_none_or(|s| *id >= s))
-            .or(since)
-            .unwrap_or("");
         let mut db = self.read_connection()?;
         let tx = db.transaction()?;
         let project = project_id(&tx, slug)?;
@@ -631,13 +693,56 @@ impl Store {
                 return Err(Error::Validation);
             }
         }
-        let sql = "SELECT e.id, json_object('event_id',e.id,'project',p.slug,'type',e.type,\
-            'entity_key',e.entity_key,'actor',e.actor,'source',e.source,\
-            'payload',json(e.payload),'created_at',e.created_at) \
-            FROM events e JOIN projects p ON p.id=e.project_id \
-            WHERE e.project_id=?1 AND e.id>?2 ORDER BY e.id LIMIT ?3";
-        let rows = object_rows(&tx, sql, &[&project, &after, &(limit as i64 + 1)])?;
-        drop(tx);
+        let mut sql = String::from(
+            "SELECT e.id,json_object('event_id',e.id,'project',p.slug,
+            'type',e.type,'entity_key',e.entity_key,'actor',e.actor,'source',e.source,
+            'payload',json(e.payload),'created_at',e.created_at)
+            FROM events e JOIN projects p ON p.id=e.project_id ",
+        );
+        if q.is_some() {
+            sql.push_str("LEFT JOIN tasks t ON t.project_id=e.project_id AND t.task_key=e.entity_key
+                LEFT JOIN specs s ON s.project_id=e.project_id AND s.spec_key=e.entity_key
+                LEFT JOIN refs r ON r.project_id=e.project_id AND r.ref_key=e.entity_key
+                LEFT JOIN tasks u ON u.project_id=e.project_id AND u.task_key=json_extract(e.payload,'$.task_key') ");
+        }
+        sql.push_str("WHERE e.project_id=? AND e.id>? ");
+        let lower = since.unwrap_or("");
+        let mut args: Vec<&dyn rusqlite::ToSql> = vec![&project, &lower];
+        let position = cursor.as_ref().map(Cursor::last_id);
+        if position.is_some() {
+            sql.push_str(if desc { "AND e.id<? " } else { "AND e.id>? " });
+            args.push(&position);
+        }
+        if kind.is_some() {
+            sql.push_str("AND e.type=? ");
+            args.push(&kind);
+        }
+        if event_id.is_some() {
+            sql.push_str("AND e.id=? ");
+            args.push(&event_id);
+        }
+        let words: Vec<_> = q.as_deref().unwrap_or("").split_whitespace().collect();
+        for word in &words {
+            args.push(word);
+            // Only the parameter number is interpolated. SQLite lower() is ASCII only.
+            let n = args.len();
+            sql.push_str(&format!(
+                "AND (instr(lower(e.type),?{n}) OR instr(lower(e.actor),?{n})
+                OR instr(lower(e.entity_key),?{n}) OR instr(lower(e.source),?{n})
+                OR instr(lower(e.created_at),?{n}) OR instr(lower(e.id),?{n})
+                OR instr(lower(e.payload),?{n}) OR instr(lower(t.title),?{n})
+                OR instr(lower(s.title),?{n}) OR instr(lower(r.title),?{n})
+                OR instr(lower(u.title),?{n})) "
+            ));
+        }
+        sql.push_str(if desc {
+            "ORDER BY e.id DESC LIMIT ?"
+        } else {
+            "ORDER BY e.id LIMIT ?"
+        });
+        let count = limit as i64 + 1;
+        args.push(&count);
+        let rows = object_rows(&tx, &sql, &args)?;
         finish_page(rows, limit, binding, "events", slug)
     }
 }
