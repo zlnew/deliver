@@ -190,7 +190,7 @@ Bugs of the mockup that are fixed here:
 
 After the first review, the 499 pictures were taken again from the version before and after its fixes, several times each. 479 have an identical pair. The other 20 show moving pages (skeletons, or a section that was still opening): the content is the same. Ten states are new, 30 pictures: `pending-changed`, `pending-broken`, `pending-unread`, `pending-overtaken`, `ledger-message-failed`, `ledger-receipt-failed`, `pulse-export-failed`, `pulse-export-offline`, `review-copy-broke` and `review-file-changed`. axe: 264 pages, 0 violations.
 
-With the marks, 30 pictures of 15 pages without a long file were taken from the version before and after, without motion: all are identical. Eight states are new, `marks-*`, 28 pictures. Every review of a file with more than 14 lines has the new line above its button. axe: 275 pages, 0 violations, after one skeleton that was caught halfway on a busy machine was taken again.
+With the marks, 30 pictures of 15 pages without a long file were taken from the version before and after, without motion: all are identical. Seventeen states are new, 62 pictures: twelve `marks-*` (44) and five `many-*` (18). Every review of a file with more than 14 lines has the new line above its button. All of it is 608 pictures now. axe: 308 pages, 0 violations. On a very busy machine `specs-skeleton-1440` can report the contrast of a `select`: then the picture came so late that it caught the version list in the first 20 ms of fading in. When it has arrived it has no violation.
 
 ### Changes to the mockup's tests
 
@@ -208,4 +208,4 @@ In the simulated server, the stored record of a receipt event includes the recei
 
 ## Size
 
-First visit, page plus styles plus code: 115.4 KiB gzip, 98.8 KiB brotli. The marks, the pages of a long text and the line beside the decision are 5.8 and 5.1 of that. The mockup had 102.8 and 88.4 without its mock layer. The rest of the difference is the client for the real server, and 1.2 KiB brotli for new versions and the offline start. `sw.js` comes after the page: 1.3 KiB brotli.
+First visit, page plus styles plus code: 115.5 KiB gzip, 98.8 KiB brotli. The marks, the pages of a long text and the line beside the decision are 5.9 and 5.1 of that. The mockup had 102.8 and 88.4 without its mock layer. The rest of the difference is the client for the real server, and 1.2 KiB brotli for new versions and the offline start. `sw.js` comes after the page: 1.3 KiB brotli.
