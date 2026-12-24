@@ -5,6 +5,7 @@ import { readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
+import { PLACE } from './shots.mjs';
 
 /** `node scripts/visual.mjs`          compares this folder with the mockup, picture by picture.
  *  `node scripts/visual.mjs --take`   takes the baselines from the mockup again and compares them with the committed list.
@@ -52,6 +53,7 @@ async function drawing() {
 if (!existsSync(join(mockup, 'node_modules'))) throw new Error('Run `npm ci` in ui-mockup/ first. The baselines come from there.');
 const from = {
   ...(await drawing()),
+  ...PLACE,
   mockup: await digest(mockup, ['index.html', 'manifest.webmanifest', 'package-lock.json', 'scripts', 'src']),
   shots: await digest(root, ['scripts/shots.mjs', 'tests/visual/deviations.ts', 'tests/visual/run.mjs', 'tests/visual/visual.spec.ts', 'playwright.visual.config.ts']),
 };
@@ -73,6 +75,9 @@ async function hashes() {
 const pictures = await hashes();
 if (record) await writeFile(LIST, json({ from, pictures }));
 else {
+  for (const part of Object.keys(PLACE)) {
+    if (committed.from[part] !== from[part]) throw new Error(`The baselines were recorded with ${part} ${committed.from[part]}, and this is ${from[part]}. If that is agreed, run \`npm run baseline\`.`);
+  }
   for (const part of ['mockup', 'shots']) {
     if (committed.from[part] !== from[part]) throw new Error(`The baselines were recorded from another ${part === 'mockup' ? 'ui-mockup/, which is frozen' : 'list of pictures'}. If that is agreed, run \`npm run baseline\`.`);
   }

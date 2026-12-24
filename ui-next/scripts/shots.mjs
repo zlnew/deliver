@@ -263,6 +263,9 @@ export const JOBS = [
 ];
 export const pictureName = ([name], [width, height, mode]) => `${name}-${width}${height < 500 ? '-landscape' : ''}${mode ? `-${mode}` : ''}`;
 
+/** Where every picture is taken. The page writes times and numbers the way of the browser, so the machine
+ *  must not decide it. The texts in tests/visual/deviations.ts are of this place too. */
+export const PLACE = { timezoneId: 'Asia/Jakarta', locale: 'en-US' };
 const NOW = new Date('2026-12-24T10:00:00Z');
 const STEP_MS = 25;
 /** Moves the clock of the page. Between two steps the page gets real time for what has no timer:
@@ -297,7 +300,7 @@ export async function redraw(page) {
 /** Opens a page in the state of the shot. The caller takes the picture and closes the context.
  *  `how.still` is for comparing: no motion, and time in the page passes only when a step waits. */
 export async function openShot(browser, origin, [, , , hash, options = {}, action], [width, height, mode], onError, how = {}) {
-  const context = await browser.newContext({ bypassCSP: true, ...(how.still ? { reducedMotion: 'reduce' } : {}), viewport: { width, height }, ...(width < 1024 ? { isMobile: true, hasTouch: true } : {}) });
+  const context = await browser.newContext({ ...PLACE, bypassCSP: true, ...(how.still ? { reducedMotion: 'reduce' } : {}), viewport: { width, height }, ...(width < 1024 ? { isMobile: true, hasTouch: true } : {}) });
   try {
     if (options.token !== false) await context.addInitScript(() => sessionStorage.getItem('deliver.token') ?? sessionStorage.setItem('deliver.token', 'demo-token'));
     if (!options.guide) await context.addInitScript(() => localStorage.setItem('deliver.guide', 'seen'));

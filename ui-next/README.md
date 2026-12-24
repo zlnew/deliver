@@ -150,13 +150,13 @@ The server has every part of section 6 (A1 to A8), so no test is expected to fai
 
 The mockup in `ui-mockup/` is frozen, and this UI has to be the same. Three things prove it.
 
-**Pictures.** `scripts/shots.mjs` has the list of the mockup's own evidence script, row by row: every screen and state at 390, 820 and 1440, and the main ones also at 360, 412, 768 and 1280, on a phone on its side, and with text at 200%. Together 499, of which 498 are compared. `npm run test:visual` opens each one in both builds, with the same simulated data, the same clock, the same browser and the same fonts, and without movement.
+**Pictures.** `scripts/shots.mjs` has the list of the mockup's own evidence script, row by row: every screen and state at 390, 820 and 1440, and the main ones also at 360, 412, 768 and 1280, on a phone on its side, and with text at 200%. Together 499, of which 498 are compared. `npm run test:visual` opens each one in both builds, with the same simulated data, the same clock, the same time zone and language (`PLACE` in `scripts/shots.mjs`: Asia/Jakarta and en-US, not what the machine has), the same browser and the same fonts, and without movement.
 
 - The tolerance is zero: not one pixel, and no other shade.
 - Where this folder is meant to look different, `tests/visual/deviations.ts` has the one allowed change. The test makes that change on the page of the mockup, and then every pixel has to be the same. The unchanged picture still has to be different, so a deviation that is gone must leave the list.
 - Known gap: `review-override-1440` is not compared. The line beside the decision moves its button under the resting mouse, so only here the button is drawn as pointed at. The same dialog is compared at 390 and 820.
 - No picture gets a second try. What once depended on the moment a frame came is fixed in `openShot`: every layer is drawn again when the page has settled, and the page is laid out after every change.
-- The pictures are 80 MB, so they are not in git. `tests/visual/baselines.json` has the SHA-256 of each one, and what they depend on: the browser, the fonts, the mockup and the list. The mockup, which is in git, makes them again, and they have to give the recorded hashes. Run `npm ci` in `ui-mockup/` once before.
+- The pictures are 80 MB, so they are not in git. `tests/visual/baselines.json` has the SHA-256 of each one, and what they depend on: the browser, the fonts, the time zone, the language, the mockup and the list. A list that was recorded with another time zone or language is refused. The mockup, which is in git, makes them again, and they have to give the recorded hashes. Run `npm ci` in `ui-mockup/` once before.
 - A machine with other fonts or another browser gets other hashes. There the baselines are taken from the mockup on that machine, and the comparison is just as strict.
 
 **Tests.** `npm run test:mockup` copies `ui-mockup/tests` to `.mockup-tests`, checks that no byte differs, and runs them on this build. They name port 7492 in one place; the browser is told that it is 7507.
@@ -176,7 +176,7 @@ Allowed are only the removals for production and what the real server forces. "S
 | What | Why | Seen |
 |---|---|---|
 | No "Demo" badge, demo door, demo notes or mock controls. "Sign in" is the main button | Production | only in `dist/` |
-| `size_bytes` is known only when the server holds a copy, and null when it does not. Then "Size" is left out | §6.3 | `file-binary`, `file-pdf`, `file-in-receipt`, `ledger-receipt`, `detail-stale-check` |
+| `size_bytes` is known only when the server holds a copy, and null when it does not. Then "Size" is left out | §6.3 | `file-binary`, `file-pdf`, `file-in-receipt`, `ledger-receipt`, `ledger-receipt-exact` at 1440, `detail-stale-check` |
 | The server cannot tell "too large" from "not sent". Both say "No copy of this file was handed in" | §6.3 | no |
 | File names follow the one algorithm of §6.3: decoded once, no query, no invisible characters | §6.3 | no |
 | A file that changes while it loads is read once more: one retry for the task and its text together. After that the decision closes, and "Load it again" is offered. The note is kept | §6.3 | no |

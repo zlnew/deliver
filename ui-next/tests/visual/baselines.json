@@ -2,8 +2,10 @@
   "from": {
     "browser": "161.0.8219.4",
     "fonts": "32be1fe7c6bf23779e7788f30c8f8a288e3dd309e01b36c8bc409d44f89fe29d",
+    "timezoneId": "Asia/Jakarta",
+    "locale": "en-US",
     "mockup": "b2d14a5a27e5b1cad095abe85493ce3231748cfe44ddeab25e9f8476ecdea8a4",
-    "shots": "190d01e00ddde301d41bd21fb6595c4757f24376a721a432c765bcb00cb348f3"
+    "shots": "9898c6205f322cf37ae8aa6d4b979446c461f73c6996686f27f3a4555004e652"
   },
   "pictures": {
     "attention-1280": "2d989c8adfc0813ba8832328ad4992b8b9872db610bcef03f6be339948256906",

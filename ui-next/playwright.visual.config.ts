@@ -1,4 +1,5 @@
 import { defineConfig } from '@playwright/test';
+import { PLACE } from './scripts/shots.mjs';
 import { mockup, take, workers } from './tests/visual/run.mjs';
 
 /** The pictures of the mockup against the pictures of this folder. See "Conformance" in README.md. */
@@ -16,6 +17,7 @@ export default defineConfig({
   // Not one pixel, and no other shade of a colour either.
   expect: { toHaveScreenshot: { maxDiffPixels: 0, threshold: 0, animations: 'disabled', caret: 'hide', scale: 'css' } },
   use: {
+    ...PLACE,
     baseURL: `http://127.0.0.1:${port}`,
     // The browser draws every picture whole and in one order, so the same page gives the same pixels.
     launchOptions: { args: ['--disable-partial-raster', '--num-raster-threads=1', '--disable-lcd-text'] },
