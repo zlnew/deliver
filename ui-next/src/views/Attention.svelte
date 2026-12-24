@@ -2,6 +2,7 @@
   import { slide } from 'svelte/transition';
   import Board from '../components/Board.svelte';
   import Disclosure from '../components/Disclosure.svelte';
+  import FileNotice from '../components/FileNotice.svelte';
   import Facts from '../components/Facts.svelte';
   import GateStrip from '../components/GateStrip.svelte';
   import PendingBanner from '../components/PendingBanner.svelte';
@@ -19,11 +20,12 @@
   import { useTitles } from '../lib/titles.svelte.ts';
   import { byUrgency, fileDiffers, matches } from '../lib/domain.ts';
   import { ms } from '../lib/motion.ts';
+  import type { Shown } from '../lib/preview.ts';
   import { queries, useQuery } from '../lib/query.svelte.ts';
   import { attentionDetailQuery, attentionQuery, projectQuery } from '../lib/resources.ts';
   import { href, router } from '../lib/router.svelte.ts';
   import type { AttentionRow, Decision, ReasonCode } from '../lib/types.ts';
-  import { desktop, focusOn, keepFirst, pendingDecisions } from '../lib/ui.svelte.ts';
+  import { desktop, focusOn, keepFirst, pendingDecisions, showFile } from '../lib/ui.svelte.ts';
 
   let { slug }: { slug: string } = $props();
 
@@ -53,6 +55,12 @@
   const badgeOf = (r: AttentionRow): string => `${label(r.reasons[0]?.code ?? '')}${r.reasons.length > 1 ? ` +${r.reasons.length - 1} more` : ''}`;
   const clear = (): void => router.setParams({ q: '', reason: '', status: '' });
   const back = (): void => router.back(listHref);
+
+  /** How much of the file is shown, for this version of this file only. Another one starts folded. */
+  let asked = $state<{ of: string; shown: Shown }>({ of: '', shown: 'start' });
+  const version = $derived(`${opened.current?.data?.attention_key}/${opened.current?.data?.task.artifact_hash}`);
+  const shown = $derived(asked.of === version ? asked.shown : 'start');
+  const show = (next: Shown): void => { asked = { of: version, shown: next }; };
 
   let review = $state<{ start?: Decision } | null>(null);
   function decided(): void {
@@ -154,7 +162,7 @@
 {#snippet proof()}
   <QueryView query={opened.current} what="the details">
     {#snippet skeleton()}<Skeleton shape="detail" />{/snippet}
-    {#snippet children(item)}<Proof {slug} task={item.task} file={item.file} moved={item.moved} onreload={() => opened.current?.refresh()} attestations={item.attestations} review={item.status === 'OPEN'} />{/snippet}
+    {#snippet children(item)}<Proof {slug} task={item.task} file={item.file} moved={item.moved} onreload={() => opened.current?.refresh()} attestations={item.attestations} review={item.status === 'OPEN'} bind:shown={() => shown, show} />{/snippet}
   </QueryView>
 {/snippet}
 {#snippet dock()}
@@ -164,7 +172,8 @@
   {const canAnswer = $derived((item ?? row)?.reasons[0]?.code === 'AMBIGUITY_FLAGGED' && item?.task.claimed_by !== null)}
   {#if (item ?? row)?.status === 'OPEN'}<Why float />{/if}
   {#if differs}<p class="stop-line"><strong class="bad">You cannot approve this.</strong> The file shown is not the one that was handed in.</p>
-  {:else if item?.moved && item.status === 'OPEN'}<p class="stop-line"><strong class="bad">You cannot decide yet.</strong> The file changed while it was loading.</p>{/if}
+  {:else if item?.moved && item.status === 'OPEN'}<p class="stop-line"><strong class="bad">You cannot decide yet.</strong> The file changed while it was loading.</p>
+  {:else if item?.status === 'OPEN' && !item.reasons.some((r) => r.code === 'SPEC_DRIFT')}{@render beside(() => {})}{/if}
   {#if (item ?? row)?.status === 'RESOLVED'}
     <a class="button" href={href(slug, 'tasks', [item?.task_key ?? ''])}>See the task</a>
   {:else if (item ?? row)?.reasons.some((r) => r.code === 'SPEC_DRIFT')}
@@ -178,8 +187,13 @@
   {/if}
 {/snippet}
 
+{#snippet beside(leave: () => void)}
+  {const file = $derived(opened.current?.data?.file)}
+  {#if file && file.text !== null}<FileNotice {slug} {file} {shown} onall={() => { show('all'); leave(); void showFile(); }} />{/if}
+{/snippet}
+
 {#if review && opened.current?.data}
-  <ReviewDialog {slug} item={opened.current.data} start={review.start} onclose={() => (review = null)} ondone={decided} />
+  <ReviewDialog {slug} item={opened.current.data} start={review.start} {beside} onclose={() => (review = null)} ondone={decided} />
 {/if}
 
 <style>

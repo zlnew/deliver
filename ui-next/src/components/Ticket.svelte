@@ -70,6 +70,10 @@
     padding: var(--sp3) var(--inset); background: var(--dock); border-top: 1px solid var(--line); border-radius: 0 0 11px 11px;
     -webkit-backdrop-filter: var(--frost); backdrop-filter: var(--frost);
   }
+  /* With large text or on a phone on its side, a bar with lines about the file would cover the file
+     itself. There it stands under the file, and moves with it. */
+  @container app (max-width: 18rem) { footer:has(:global(.beside)) { position: relative; } }
+  @media (max-height: 480px) { footer:has(:global(.beside)) { position: relative; } }
   @container app (max-width: 23rem) { footer :global(button), footer :global(.button) { flex: 1 1 auto; } }
   footer :global(button), footer :global(.button) { overflow-wrap: normal; }
   @media (min-width: 768px) {

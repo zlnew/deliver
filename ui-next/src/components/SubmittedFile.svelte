@@ -1,14 +1,22 @@
 <script lang="ts">
   import { dateTime, fileName, fileSize, mediaName, plural } from '../lib/copy.ts';
   import { fileDiffers } from '../lib/domain.ts';
+  import { previewOf } from '../lib/preview.ts';
+  import type { Shown } from '../lib/preview.ts';
+  import { useQuery } from '../lib/query.svelte.ts';
+  import { wholeFileQuery } from '../lib/resources.ts';
   import type { SubmittedFile } from '../lib/types.ts';
   import CodeView from './CodeView.svelte';
   import Facts from './Facts.svelte';
   import Icon from './Icon.svelte';
+  import Marked from './Marked.svelte';
+  import QueryView from './QueryView.svelte';
+  import Skeleton from './Skeleton.svelte';
 
   /** The one exact file that a decision is about: who says what about it, which version it is, and
    *  what is in it. The text is shown as text. It is never rendered or run. */
-  let { file, uri, hash, use, changed }: {
+  let { slug, file, uri, hash, use, changed, shown = $bindable('start') }: {
+    slug: string;
     file: SubmittedFile;
     uri: string;
     /** The fingerprint that the review or the receipt names. */
@@ -16,13 +24,19 @@
     use: 'review' | 'task' | 'receipt';
     /** Set when results of an older version stopped counting. */
     changed?: { since: string; results: number; show: () => void } | undefined;
+    /** How much of the text somebody asked for. */
+    shown?: Shown;
   } = $props();
   const web = $derived(/^https?:\/\//.test(uri));
   const kind = $derived(mediaName(file.media_type));
   const differs = $derived(fileDiffers(file, hash));
-  const part = $derived(file.text === null || file.lines === null ? 0 : file.text.replace(/\n$/, '').split('\n').length);
-  const cut = $derived(file.lines !== null && part < file.lines);
+  const whole = useQuery(() => (shown === 'all' && previewOf(file, 'part').cut ? wholeFileQuery(slug, file) : null));
+  const seen = $derived(previewOf(file, shown, whole.current?.data));
+  const cut = $derived(file.text !== null && seen.cut);
   const language = $derived(file.media_type === 'application/json' ? 'json' : /typescript|javascript|rust|python|sql/.test(file.media_type) ? 'code' : file.media_type === 'text/markdown' ? 'text' : 'plain');
+  /** Every coloured word is an element of its own. A phone would need seconds to draw those of a very
+   *  long file, so it has no colours. */
+  const painted = $derived(seen.here > 1000 ? 'plain' : language);
   const whyNot = $derived.by((): string => {
     // The server cannot tell a text that is too large from one that was never sent.
     if (kind === 'File' || /^(text\/|application\/json)/.test(file.media_type)) return 'No copy of this file was handed in';
@@ -36,12 +50,12 @@
 </script>
 
 <div class="file">
-  {#if file.summary}<div class="said"><strong>What the agent says it did</strong><p>{file.summary}</p></div>{/if}
+  {#if file.summary}<div class="said"><strong>What the agent says it did</strong><p><bdi><Marked text={file.summary} /></bdi></p></div>{/if}
   {#if changed}
     <p class="changed"><span><strong class="gold">Changed since the check of {dateTime(changed.since)}.</strong> {plural(changed.results, 'earlier result')} stopped counting.</span> <button type="button" class="flat link" onclick={changed.show}>See earlier results</button></p>
   {/if}
   <Facts rows={[
-    { name: 'File name', text: fileName(uri) },
+    { name: 'File name', text: fileName(uri), marked: true },
     ...(file.size_bytes === null ? [] : [{ name: 'Size', text: `${fileSize(file.size_bytes)}${file.lines === null ? '' : `, ${file.lines.toLocaleString()} ${file.lines === 1 ? 'line' : 'lines'}`}` }]),
     { name: 'Kind', text: kind },
     ...(file.submitted_at === null ? [] : [{ name: changed ? 'Last changed' : 'Handed in', text: dateTime(file.submitted_at) }]),
@@ -58,11 +72,19 @@
         </div>
       {:else}<div><strong class="ok">Fingerprint matches the file shown</strong>{#if cut}<p>The whole file was compared, not only the part below.</p>{/if}</div>{/if}
     </div>
+    {#if cut && shown === 'all'}
+      <QueryView query={whole.current} what="the whole file">
+        {#snippet skeleton()}<Skeleton shape="lines" count={2} />{/snippet}
+        {#snippet children(_data)}{/snippet}
+      </QueryView>
+    {/if}
     <CodeView
-      text={file.text} {language} what={cut ? 'the part shown' : 'the file'}
+      text={seen.text} language={painted} what={cut ? 'the part shown' : 'the file'}
       caption={differs ? 'The stored copy. It is not the file that was handed in' : cut ? 'The first part of the file, exactly as it was submitted' : 'The file exactly as it was submitted'}
-      note={cut ? `Showing the first ${part.toLocaleString()} lines of ${file.lines?.toLocaleString()}` : ''}
+      note={cut ? `Showing the first ${seen.here.toLocaleString()} lines of ${seen.total.toLocaleString()}` : ''}
+      bind:open={() => shown !== 'start', (open) => { shown = open ? 'part' : 'start'; }}
     />
+    {#if cut && shown === 'part'}<div><button type="button" onclick={() => { shown = 'all'; }}>Show all {seen.total.toLocaleString()} lines</button></div>{/if}
   {:else}
     <div class="proof"><span class="dim"><Icon name="info" /></span>
       <div><strong>{whyNot}</strong>

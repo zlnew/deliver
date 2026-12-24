@@ -102,7 +102,15 @@
     footer :global(button), footer :global(.button) { flex: 1 1 auto; }
     .body:has(+ footer) { padding-bottom: var(--sp4); }
   }
+  /* With large text or on a phone on its side, lines in the bar would leave no room for the rest.
+     There all of the window moves. */
+  @container app (max-width: 18rem) {
+    dialog:has(footer :global(.beside)) { overflow: auto; grid-template-rows: auto auto auto; }
+    dialog:has(footer :global(.beside)) .body { overflow: visible; }
+  }
   @media (max-height: 480px) {
+    dialog:has(footer :global(.beside)) { overflow: auto; grid-template-rows: auto auto auto; }
+    dialog:has(footer :global(.beside)) .body { overflow: visible; }
     .heading { padding-block: var(--sp2); }
     .heading small { font: var(--s12)/1.5 var(--sans); }
   .heading button { margin-block: 0; }

@@ -98,6 +98,18 @@ export async function focusOn(...selectors: string[]): Promise<void> {
     }
   }
 }
+/** Brings the text of the submitted file into view, with the focus on what it is. A window that is
+ *  still closing keeps the page behind it out of reach, so this waits for it. */
+export async function showFile(): Promise<void> {
+  await tick();
+  while (document.querySelector('dialog[open]')) await new Promise(requestAnimationFrame);
+  await tick();
+  const caption = [...document.querySelectorAll<HTMLElement>('.file figcaption')].find((e) => !e.closest('[inert]'));
+  const section = caption?.closest('details');
+  if (section) section.open = true;
+  await focusOn('.file figcaption [tabindex="-1"]');
+  caption?.scrollIntoView({ block: 'start' });
+}
 export const PAGE_HEADING = 'main h1';
 
 /** Picks the row a wide screen opens by itself: the first one, and then the same one for as long as

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
+  import type { Snippet } from 'svelte';
   import { client } from '../lib/client.ts';
   import type { ResolveBody } from '../lib/api.ts';
   import { connection } from '../lib/connection.svelte.ts';
@@ -24,7 +25,7 @@
   import Stamp from './Stamp.svelte';
 
   /** Choose a decision, read what it will do, confirm. `start` skips the first step. */
-  let { slug, item, start, onclose, ondone }: { slug: string; item: ReviewItem; start?: Decision; onclose: () => void; ondone: () => void } = $props();
+  let { slug, item, start, beside, onclose, ondone }: { slug: string; item: ReviewItem; start?: Decision; /** What to know about the file, beside the button that approves it. Gets the way out of here. */ beside: Snippet<[leave: () => void]>; onclose: () => void; ondone: () => void } = $props();
 
   // The dialog is about the item as it was when it opened. If it changes underneath, the effect
   // below closes the dialog instead of confirming something the person did not read. A file can
@@ -73,6 +74,10 @@
   });
   function close(): void {
     if (altered) keepNote();
+    onclose();
+  }
+  function leave(): void {
+    keepNote();
     onclose();
   }
   function goTo(next: 'choose' | 'confirm'): void {
@@ -192,7 +197,7 @@
           <p>{CONSEQUENCE[option.decision]}</p>
           {#if option.decision === 'APPROVE'}
             <p>The receipt will say “{label(option.override ? 'HUMAN_OVERRIDE' : 'HUMAN_APPROVED')}”{option.override ? ' and keep the open points and your comment for good' : ''}.{#if option.override}<Info id="override" />{/if}</p>
-            {#if task.artifact_hash}<Facts rows={[{ name: 'File', text: fileName(task.artifact_uri) }, { name: 'Fingerprint of the file', hash: task.artifact_hash, term: 'fingerprint' }]} />{/if}
+            {#if task.artifact_hash}<Facts rows={[{ name: 'File', text: fileName(task.artifact_uri), marked: true }, { name: 'Fingerprint of the file', hash: task.artifact_hash, term: 'fingerprint' }]} />{/if}
           {/if}
         </div>
         {#if repin}
@@ -242,6 +247,7 @@
       <button class="primary" disabled={option.blockers.length > 0} onclick={() => goTo('confirm')}>Continue</button>
     {:else}
       <Why float />
+      {#if option.decision === 'APPROVE'}{@render beside(leave)}{/if}
       <button disabled={submission.busy} onclick={() => (drift ? onclose() : goTo('choose'))}>{drift ? 'Not now' : 'Back'}</button>
       <button class={['primary', { stop: final }]} disabled={submission.busy || !connection.canWrite} onclick={confirm}>
         {submission.busy ? 'Saving…' : titleOf(option)}
