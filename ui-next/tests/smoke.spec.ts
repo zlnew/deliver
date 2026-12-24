@@ -146,6 +146,9 @@ test('the skeleton waits 150 ms, shows under latency, and the list lands in the 
   await signedIn(page, 'billing/pulse');
   await live(page);
   await set(page, { latency: 60 });
+  // The page's own clock, so a busy machine cannot make 60 ms longer than 150.
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now() + 1000);
   await page.evaluate(() => {
     const seen: string[] = [];
     Object.assign(window, { seen });
@@ -155,8 +158,13 @@ test('the skeleton waits 150 ms, shows under latency, and the list lands in the 
     }).observe(document.body, { subtree: true, childList: true, attributes: true });
     location.hash = '#/editorial/specs';
   });
-  await expect(page.getByRole('heading', { name: 'Launch Guide' })).toBeVisible();
-  expect(await page.evaluate(() => (window as unknown as { seen: string[] }).seen)).not.toContain('shown');
+  const title = page.getByRole('heading', { name: 'Launch Guide' });
+  await expect(async () => {
+    await page.clock.runFor(10);
+    await expect(title).toBeVisible({ timeout: 1 });
+  }).toPass({ intervals: [1] });
+  expect(await page.evaluate(() => (window as unknown as { seen: string[] }).seen)).toEqual(['waiting']);
+  await page.clock.resume();
 
   await set(page, { latency: 1500 });
   await page.evaluate(() => { location.hash = '#/billing/attention'; });
