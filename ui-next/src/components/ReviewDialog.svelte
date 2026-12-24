@@ -27,14 +27,23 @@
   let { slug, item, start, onclose, ondone }: { slug: string; item: ReviewItem; start?: Decision; onclose: () => void; ondone: () => void } = $props();
 
   // The dialog is about the item as it was when it opened. If it changes underneath, the effect
-  // below closes the dialog instead of confirming something the person did not read.
+  // below closes the dialog instead of confirming something the person did not read. A file can
+  // change without a change to the task: then `altered` stops the decision and says why.
   const opened = untrack(() => item);
   const task = opened.task;
   const drift = opened.reasons.some((r) => r.code === 'SPEC_DRIFT');
   const question = opened.reasons.some((r) => r.code === 'AMBIGUITY_FLAGGED');
   /** The server found that its copy is not the file that was handed in. */
   let broken = $state(false);
-  const options = $derived(decisionOptions(opened.reasons.map((r) => r.code), task, broken || fileDiffers(opened.file, task.artifact_hash)));
+  /** The file of now against the file of when the dialog opened: its fingerprint, and what the server
+   *  found in its copy. */
+  const altered = $derived.by((): 'changed' | 'broken' | null => {
+    if (item.task.artifact_hash !== task.artifact_hash) return 'changed';
+    if (broken) return 'broken';
+    if ((item.file?.content_hash ?? null) === (opened.file?.content_hash ?? null)) return null;
+    return fileDiffers(item.file, task.artifact_hash) ? 'broken' : 'changed';
+  });
+  const options = $derived(decisionOptions(opened.reasons.map((r) => r.code), task, altered !== null || fileDiffers(opened.file, task.artifact_hash)));
   const idOf = (o: DecisionOption): string => (o.override ? 'OVERRIDE' : o.decision);
   const titleOf = (o: DecisionOption): string => (o.override ? 'Approve anyway' : question && o.decision === 'REQUEST_REVISION' ? 'Answer and send back' : label(o.decision));
 
@@ -52,6 +61,15 @@
   const repin = $derived(option.decision === 'REPIN_SPEC');
   const answering = $derived(question && option.decision === 'REQUEST_REVISION');
   const final = $derived(option.override || option.decision === 'REJECT' || option.decision === 'CANCEL');
+  /** A changed file stops every decision. A broken copy stops only approving. */
+  const stopped = $derived(altered === 'changed' || (altered === 'broken' && option.blockers.length > 0));
+  const keepNote = (): void => {
+    if (comment) notes.set(noteAt, comment);
+  };
+  function close(): void {
+    if (altered) keepNote();
+    onclose();
+  }
   function goTo(next: 'choose' | 'confirm'): void {
     problem = '';
     step = next;
@@ -61,7 +79,7 @@
   $effect(() => {
     const moved = item.moved || item.status !== opened.status || item.task.updated_at !== opened.task.updated_at;
     if (moved && !untrack(() => submission.busy)) {
-      if (item.status === 'OPEN' && untrack(() => comment)) notes.set(noteAt, untrack(() => comment));
+      if (item.status === 'OPEN') untrack(keepNote);
       toasts.show(`“${opened.task_title}” changed while you were reviewing it. Check it again before you decide.`, 'bad');
       onclose();
     }
@@ -95,6 +113,7 @@
   }
   async function confirm(): Promise<void> {
     problem = '';
+    if (stopped) return;
     if (option.override && !comment.trim()) {
       problem = 'Add a comment: say why you approve this anyway.';
       return;
@@ -126,7 +145,7 @@
       onclose();
     } else if (submission.error?.details['field'] === 'stored_copy') {
       broken = true;
-      problem = 'Somebody or something changed the stored copy. Do not approve it. Ask for changes, so the agent hands it in again.';
+      submission.error = null;
       queries.invalidate(opened.attention_key);
     } else if (submission.error?.status === 409) {
       queries.invalidate('attention', opened.attention_key);
@@ -140,7 +159,7 @@
   dirty={comment.trim() !== ''}
   busy={submission.busy}
   minHeight="min(480px, 90dvh)"
-  {onclose}
+  onclose={close}
 >
   {#key step}
     <div class="stack step" in:settle>
@@ -203,20 +222,25 @@
       {/if}
     </div>
   {/key}
-  <ActionError {submission} {problem} />
+  {#if stopped}
+    <p role="alert"><strong class="bad">{altered === 'changed' ? 'The file changed while you were deciding.' : 'You cannot approve this.'}</strong>
+      {altered === 'changed' ? 'So this decision cannot be saved. Look at the new file, then decide again.' : 'Somebody or something changed the stored copy. Do not approve it. Ask for changes, so the agent hands it in again.'}
+      {comment.trim() ? 'Your comment is kept for you.' : ''}</p>
+  {:else}
+    <ActionError {submission} {problem} />
+  {/if}
   {#snippet footer()}
-    {#if step === 'choose'}
+    {#if stopped}
+      <button class={{ primary: altered === 'changed' }} disabled={submission.busy} onclick={close}>Review it again</button>
+      {#if altered === 'broken'}<button class="primary" disabled={!task.claimed_by} onclick={askForChanges}>{label('REQUEST_REVISION')}</button>{/if}
+    {:else if step === 'choose'}
       <button class="primary" disabled={option.blockers.length > 0} onclick={() => goTo('confirm')}>Continue</button>
     {:else}
       <Why float />
       <button disabled={submission.busy} onclick={() => (drift ? onclose() : goTo('choose'))}>{drift ? 'Not now' : 'Back'}</button>
-      {#if broken && option.blockers.length}
-        <button class="primary" disabled={!task.claimed_by} onclick={askForChanges}>{label('REQUEST_REVISION')}</button>
-      {:else}
       <button class={['primary', { stop: final }]} disabled={submission.busy || !connection.canWrite} onclick={confirm}>
         {submission.busy ? 'Saving…' : titleOf(option)}
       </button>
-      {/if}
     {/if}
   {/snippet}
 </Dialog>
