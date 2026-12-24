@@ -50,6 +50,7 @@ pub(crate) struct ClaimBody {
 #[serde(deny_unknown_fields)]
 pub(crate) struct ArtifactBody {
     artifact_uri: String,
+    artifact_text: Option<String>,
     artifact_hash: String,
     ambiguity: Option<bool>,
     summary: Option<String>,
@@ -218,6 +219,26 @@ pub(crate) async fn plan_tasks(
     Ok(write_response(response))
 }
 
+pub(crate) async fn task_file(
+    State(state): State<AppState>,
+    JsonPath((slug, key)): JsonPath<(String, String)>,
+    query: QueryParams,
+) -> Result<HttpResponse, ApiError> {
+    query.ensure_only(&["artifact_hash"])?;
+    let expected = query.opt("artifact_hash")?.map(str::to_owned);
+    let (bound, bytes) =
+        blocking(move || state.store.task_file(&slug, &key, expected.as_deref())).await?;
+    let digest = deliver_core::canonical::sha256_hex(&bytes);
+    HttpResponse::builder()
+        .header("content-type", "text/plain; charset=utf-8")
+        .header("x-content-type-options", "nosniff")
+        .header("cache-control", "no-store")
+        .header("x-deliver-artifact-hash", bound)
+        .header("x-deliver-content-hash", digest.to_string())
+        .body(bytes.into())
+        .map_err(|_| super::internal())
+}
+
 pub(crate) async fn show_task(
     State(state): State<AppState>,
     JsonPath((slug, task_key)): JsonPath<(String, String)>,
@@ -305,6 +326,9 @@ pub(crate) async fn submit_artifact(
     let mut body = Map::new();
     body.insert("artifact_uri".to_owned(), json!(input.artifact_uri));
     body.insert("artifact_hash".to_owned(), json!(input.artifact_hash));
+    if let Some(text) = input.artifact_text {
+        body.insert("artifact_text".into(), Value::String(text));
+    }
     if let Some(ambiguity) = input.ambiguity {
         body.insert("ambiguity".to_owned(), json!(ambiguity));
     }

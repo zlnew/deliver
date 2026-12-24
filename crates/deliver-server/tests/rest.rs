@@ -4468,3 +4468,162 @@ async fn busy_contention_phases() {
     assert_eq!(shown["data"]["status"], "RESOLVED");
     server.abort();
 }
+
+#[tokio::test]
+async fn a3_file() {
+    use reqwest::Method;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("file.db");
+    let s = Arc::new(Store::open(&path).unwrap());
+    let audit = Audit {
+        actor: "client",
+        source: ActorSource::Http,
+        key: None,
+    };
+    s.create_project(audit, "one", "One", None).unwrap();
+    s.create_spec(audit, "one", "Proof", "Intent").unwrap();
+    s.upsert_requirement(audit, "one", "SPEC-001", 1, None, "R", "B", None)
+        .unwrap();
+    s.set_criteria(
+        audit,
+        "one",
+        "REQ-001",
+        "append",
+        &[json!({"kind":"SPEC","description":"spec"})],
+    )
+    .unwrap();
+    s.approve_spec(audit, "one", "SPEC-001", 1, true, None)
+        .unwrap();
+    s.plan_tasks(
+        audit,
+        "one",
+        "SPEC-001",
+        1,
+        &[json!({"title":"Copy","risk":"low","ac_keys":["AC-001"]})],
+    )
+    .unwrap();
+    s.ready_task(audit, "one", "TASK-001").unwrap();
+    s.dispatch_tasks(audit, "one", &["TASK-001"]).unwrap();
+    s.claim_task(audit, "one", "TASK-001", None).unwrap();
+    let (base, server) = corpus_spawn(s, Some(TOKEN)).await;
+    let client = Client::builder().no_proxy().build().unwrap();
+    let task = "/projects/one/tasks/TASK-001";
+    let get = |suffix: &str| {
+        corpus_req(
+            &client,
+            &base,
+            Method::GET,
+            &format!("{task}{suffix}"),
+            None,
+        )
+    };
+    let submit = |value: &Value| {
+        corpus_req(
+            &client,
+            &base,
+            Method::POST,
+            &format!("{task}/artifact"),
+            Some(value),
+        )
+    };
+    let hash = |text: &str| deliver_core::canonical::sha256_hex(text.as_bytes()).to_string();
+    let text = "\u{feff}<script>\r\né\n";
+    let h = hash(text);
+    let mut body = json!({"artifact_uri":"out/a%2EHTML?x","artifact_hash":h,"summary":"one"});
+    assert_eq!(
+        check(get(""), 200).await["data"].get("file"),
+        Some(&Value::Null)
+    );
+    error(
+        client.get(format!("{base}{task}/file")),
+        401,
+        "UNAUTHORIZED",
+    )
+    .await;
+    for query in [
+        "?bad=1",
+        "?artifact_hash=bad",
+        &format!("?artifact_hash={h}&artifact_hash={h}"),
+    ] {
+        error(get(&format!("/file{query}")), 400, "VALIDATION_ERROR").await;
+    }
+    let stale = check(get(&format!("/file?artifact_hash={h}")), 409).await;
+    assert_eq!(stale["error"]["code"], "ARTIFACT_HASH_MISMATCH");
+    assert!(stale["error"].get("details").is_none());
+    error(get("/file"), 404, "NOT_FOUND").await;
+    check(submit(&body).header("idempotency-key", "first"), 200).await;
+    body["artifact_text"] = Value::Null;
+    checked(submit(&body).header("idempotency-key", "first"), 200, true).await;
+    assert_eq!(check(get(""), 200).await["data"]["file"]["has_copy"], false);
+    for bad in ["a\0".to_owned(), "é".repeat(131073)] {
+        body["artifact_text"] = json!(bad);
+        assert_eq!(
+            check(submit(&body), 400).await["error"]["details"],
+            json!({"field":"artifact_text","limit_bytes":262144})
+        );
+    }
+    body["artifact_text"] = json!("\u{1}".repeat(262144));
+    assert!(
+        check(submit(&body), 400).await["error"]
+            .get("details")
+            .is_none()
+    );
+    body["artifact_text"] = json!("bad");
+    assert_eq!(
+        check(submit(&body).header("idempotency-key", "first"), 409).await["error"]["details"],
+        json!({"field":"artifact_text","expected":h,"received":hash("bad")})
+    );
+    body["artifact_text"] = json!(text);
+    error(
+        submit(&body).header("idempotency-key", "first"),
+        409,
+        "IDEMPOTENCY_CONFLICT",
+    )
+    .await;
+    check(submit(&body), 200).await;
+    let detail = check(get(""), 200).await;
+    let file = &detail["data"]["file"];
+    assert!(file["submitted_at"].is_string());
+    assert_eq!(
+        file,
+        &json!({"has_copy":true,"lines":2,"submitted_at":file["submitted_at"],"summary":"one","media_type":"text/html","size_bytes":text.len()})
+    );
+    let res = get(&format!("/file?artifact_hash={h}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    for (k, v) in [
+        ("content-type", "text/plain; charset=utf-8"),
+        ("cache-control", "no-store"),
+        ("x-content-type-options", "nosniff"),
+        ("x-deliver-artifact-hash", &h),
+        ("x-deliver-content-hash", &h),
+    ] {
+        assert_eq!(res.headers()[k], v);
+    }
+    assert_eq!(res.bytes().await.unwrap().as_ref(), text.as_bytes());
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "DROP TRIGGER artifact_copies_no_UPDATE; UPDATE artifact_copies SET content='changed'",
+        )
+        .unwrap();
+    let res = get("/file").send().await.unwrap();
+    assert_eq!(res.status(), 200);
+    assert_eq!(res.headers()["x-deliver-content-hash"], hash("changed"));
+    assert_eq!(res.headers()["x-deliver-artifact-hash"], h);
+    let (_, _, refused) = corpus_call(
+        &client,
+        &base,
+        Method::POST,
+        &format!("{task}/attestations"),
+        Some(&json!({"artifact_hash":h,"ac_key":"AC-001","status":"PASS"})),
+    )
+    .await;
+    assert_eq!(
+        refused["error"]["details"],
+        json!({"field":"stored_copy","expected":h,"received":hash("changed")})
+    );
+    server.abort();
+}

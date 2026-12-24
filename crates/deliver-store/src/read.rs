@@ -368,6 +368,38 @@ impl Store {
     /// active attestations, the OPEN attention item (or null), the grant
     /// (or null) and missing machine gates. With no machine criteria the
     /// HUMAN keys are the missing gates (mirrors the triage oracle).
+    pub fn task_file(
+        &self,
+        slug: &str,
+        key: &str,
+        expected: Option<&str>,
+    ) -> Result<(String, Vec<u8>), Error> {
+        validate_slug(slug)?;
+        key.parse::<TaskKey>().map_err(|_| Error::Validation)?;
+        if let Some(h) = expected {
+            h.parse::<deliver_core::canonical::Sha256Hex>()
+                .map_err(|_| Error::Validation)?;
+        }
+        let mut db = self.read_connection()?;
+        let tx = db.transaction()?;
+        let project = project_id(&tx, slug)?;
+        let (id, bound): (String, Option<String>) = tx
+            .query_row(
+                "SELECT id,artifact_hash FROM tasks WHERE project_id=? AND task_key=?",
+                params![project, key],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?
+            .ok_or(Error::NotFound)?;
+        if expected.is_some() && expected != bound.as_deref() {
+            return Err(Error::ArtifactHashMismatch);
+        }
+        Ok((
+            bound.ok_or(Error::NotFound)?,
+            crate::submit::stored_copy(&tx, &id)?.ok_or(Error::NotFound)?,
+        ))
+    }
+
     pub fn show_task(&self, slug: &str, task_key: &str) -> Result<Value, Error> {
         validate_slug(slug)?;
         task_key.parse::<TaskKey>().map_err(|_| Error::Validation)?;
@@ -383,6 +415,11 @@ impl Store {
             .optional()?
             .ok_or(Error::NotFound)?;
         let mut bundle = task_object(&tx, &project, &task_id)?;
+        bundle["file"] = if let Some(uri) = bundle["artifact_uri"].as_str() {
+            crate::file::metadata(&tx, &project, &task_id, task_key, uri)?
+        } else {
+            Value::Null
+        };
         let depends_on: Vec<String> = tx
             .prepare(
                 "SELECT t.task_key FROM task_dependencies d JOIN tasks t ON t.id=d.depends_on_id \

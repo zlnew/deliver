@@ -8,6 +8,7 @@ mod doctor;
 mod drafts;
 mod events;
 mod export;
+mod file;
 mod grants;
 pub mod migrate;
 pub mod outbox;
