@@ -1,0 +1,96 @@
+/* Element defaults and the small shared vocabulary. Anything used by one component only lives in
+   that component. */
+* { box-sizing: border-box; min-width: 0; overflow-wrap: anywhere; }
+html { height: 100%; background: var(--bg); -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body {
+  margin: 0; height: 100%; overflow: hidden; color: var(--ink); font: var(--body)/1.5 var(--sans);
+  -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums;
+  background:
+    radial-gradient(ellipse at top left, rgba(212, 184, 94, .055), transparent 56%),
+    radial-gradient(ellipse at bottom right, rgba(235, 228, 210, .035), transparent 54%), var(--bg);
+}
+::selection { color: var(--ink); background: var(--rim); }
+[hidden] { display: none !important; }
+
+h1, h2, h3, p, pre, ul { margin: 0; }
+ul { padding: 0; list-style: none; }
+h1, h2, h3, strong, b { font-weight: 600; }
+h1, h2, h3 { letter-spacing: -.02em; line-height: 1.25; }
+h1 { font-size: var(--h1); }
+/* Headings take focus so a screen reader starts at the new page. They are not controls, so no ring. */
+h2 { font-size: var(--h2); }
+h3 { font-size: var(--h3); }
+small { font: var(--s11)/1.5 var(--mono); color: var(--dim); }
+
+button, select, input, textarea, .button {
+  font: inherit; color: inherit; font-variant-numeric: tabular-nums;
+  min-height: 44px; min-width: min(44px, 100%); max-width: 100%; padding: var(--sp2) var(--sp3);
+  border-radius: 8px; border: 1px solid var(--edge); background: var(--raised); cursor: pointer;
+  transition: background-color var(--t-fast), color var(--t-fast), border-color var(--t-fast), opacity var(--t-fast);
+}
+button, .button, a { font-weight: 500; }
+a { color: inherit; text-decoration: none; touch-action: manipulation; }
+button { touch-action: manipulation; }
+.button { display: inline-flex; align-items: center; justify-content: center; }
+input, textarea { cursor: text; background: var(--bg); width: 100%; }
+textarea { min-height: 88px; resize: vertical; display: block; }
+input::placeholder, textarea::placeholder { color: var(--dim); opacity: 1; }
+select { text-overflow: ellipsis; }
+input[type=checkbox], input[type=radio] {
+  width: 20px; height: 20px; min-height: 0; min-width: 0; flex: none; margin: 0; cursor: pointer; accent-color: var(--gold);
+}
+label { display: flex; align-items: center; gap: var(--sp2); min-height: 44px; min-width: 44px; cursor: pointer; }
+@media (hover: hover) { button:hover:not(:disabled), .button:hover { background: #262622; color: var(--hover); } }
+button:active:not(:disabled), .button:active { background: #2c2c27; }
+button:disabled, select:disabled, input:disabled { opacity: .52; cursor: not-allowed; }
+:focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; }
+:is(h1, h2)[tabindex="-1"]:focus-visible { outline: none; }
+
+.primary, .primary:active:not(:disabled) { background: var(--brass); border-color: transparent; color: var(--on-brass); font-weight: 600; padding-inline: var(--sp4); border-radius: 12px; }
+.primary:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+@media (hover: hover) { .primary:hover:not(:disabled) { background: var(--hover); color: var(--on-brass); } }
+.danger, .danger:hover:not(:disabled) { color: var(--red); }
+.stop, .stop:active:not(:disabled) { background: var(--red); }
+@media (hover: hover) { .stop:hover:not(:disabled) { background: #e5837b; } }
+.flat { background: none; border-color: transparent; }
+.link { color: var(--gold); display: inline-flex; align-items: center; min-height: 44px; padding-inline: var(--sp1); border-radius: 8px; }
+.link:hover { color: var(--hover); }
+
+.gold { color: var(--gold); }
+.ok { color: var(--green); }
+.bad { color: var(--red); }
+.spec { color: var(--bone); }
+.dim { color: var(--dim); }
+.mono { font-family: var(--mono); font-size: var(--s11); }
+
+.row, .spread { display: flex; align-items: center; gap: var(--sp2); flex-wrap: wrap; }
+.spread { justify-content: space-between; }
+.stack, .pair { display: grid; align-content: start; align-items: start; gap: var(--sp3); grid-template-columns: minmax(0, 1fr); }
+.rule { border-top: 1px solid var(--line); padding-top: var(--sp3); }
+
+.panel, .cards, .toolbar { border: 1px solid var(--line); border-radius: 12px; background: var(--glass); box-shadow: var(--sheen); }
+.panel { display: grid; align-content: start; gap: var(--sp4); padding: var(--sp4); grid-template-columns: minmax(0, 1fr); }
+.panel h2 { font-size: 1.0625rem; }
+.toolbar { padding: var(--sp4); }
+.toolbar .row > select { flex: 1 1 8.5rem; }
+/* As wide as the chosen option, so its words are never cut off. */
+@supports (field-sizing: content) { .toolbar .row > select { flex-basis: auto; field-sizing: content; min-width: 7.5rem; } }
+.toolbar .row > input[type=search] { flex: 2 1 14rem; }
+.well { border: 1px solid var(--well-edge); border-radius: 8px; padding: var(--sp3); background: var(--well); box-shadow: inset 0 1px 3px #0003; }
+.cards { overflow: clip; font-size: var(--list); }
+.empty { padding: var(--sp3) var(--sp4); }
+
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+@media (min-width: 768px) {
+  .toolbar { padding: var(--sp4); }
+}
+/* iOS (the only browser with touch-callout) zooms the page when a focused field is under 16px. */
+@supports (-webkit-touch-callout: none) {
+  input, select, textarea { font-size: max(16px, 1em); }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}
+/* Two columns by room for text, not by pixels: large text on a tablet gets one. */
+@container app (min-width: 40rem) { .pair { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--sp4); } }
