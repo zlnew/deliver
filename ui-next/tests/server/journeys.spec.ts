@@ -3,10 +3,9 @@ import type { Page } from '@playwright/test';
 import { allPages } from '../../src/lib/api.ts';
 import { createServerApi } from '../../src/lib/server.ts';
 import type { AttentionRow } from '../../src/lib/types.ts';
-import { serve, startDeliver, startSite } from './deliver.mjs';
+import { freePorts, serve, sha256, startDeliver, startSite } from './deliver.mjs';
 import type { Deliver } from './deliver.mjs';
 import { seedMockup } from './seed.ts';
-import { sha256 } from './deliver.mjs';
 import type { Store } from '../../src/mock/store.ts';
 
 /** What people do with the shipped app, on a real `deliver serve` that has the data of the mockup.
@@ -14,10 +13,11 @@ import type { Store } from '../../src/mock/store.ts';
 interface World { deliver: Deliver; site: string; store: Store }
 const test = base.extend<{ world: World }>({
   world: async ({}, use, info) => {
-    const deliver = await startDeliver(7514 + info.parallelIndex);
+    const [api, address, pagePort] = await freePorts(7528 + 8 * info.parallelIndex, 3);
+    const deliver = await startDeliver(api!);
     let site: Awaited<ReturnType<typeof startSite>> | null = null;
     try {
-      site = await startSite(7532 + 2 * info.parallelIndex, deliver.base, { serve });
+      site = await startSite(address!, deliver.base, { serve, pagePort: pagePort! });
       await use({ deliver, site: site.url, store: await seedMockup(deliver) });
     } finally {
       site?.close();
@@ -201,8 +201,10 @@ test('a lost reply: "Check again" finds out that the decision was saved', async 
   await open(page, world, 'billing/attention/ATN-003');
   const before = await grants(world);
   let sent = 0;
-  // The review cannot be read either, so the page cannot find out by itself.
-  await page.route('**/attention/ATN-003', (route) => (sent ? route.fulfill({ status: 500, json: { error: { code: 'INTERNAL_ERROR', message: 'Internal error' } } }) : route.continue()));
+  // The review cannot be read either until somebody presses the button, so the page cannot find out by itself.
+  await page.evaluate(() => document.addEventListener('click', (e) => { if ((e.target as Element).textContent === 'Check again') document.body.dataset['asked'] = 'yes'; }, true));
+  const asked = () => page.evaluate(() => document.body.dataset['asked'] === 'yes');
+  await page.route('**/attention/ATN-003', async (route) => (sent && !(await asked()) ? route.fulfill({ status: 500, json: { error: { code: 'INTERNAL_ERROR', message: 'Internal error' } } }) : route.continue()));
   await page.route('**/ATN-003/resolve', async (route) => {
     sent += 1;
     await route.fetch();
@@ -212,7 +214,6 @@ test('a lost reply: "Check again" finds out that the decision was saved', async 
   await expect(banner(page)).toContainText('don’t know yet if your decision was saved');
   await expect(banner(page)).toContainText('The review could not be read again');
   await expect(banner(page).getByRole('button', { name: 'Send again' })).toBeDisabled();
-  await page.unroute('**/attention/ATN-003');
   await banner(page).getByRole('button', { name: 'Check again' }).click();
   await expect(banner(page)).toContainText('Decision confirmed.');
   expect([sent, await grants(world)]).toEqual([1, before + 1]);

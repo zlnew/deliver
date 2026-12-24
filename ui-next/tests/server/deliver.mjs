@@ -88,13 +88,26 @@ export async function startDeliver(port) {
   };
 }
 
+/** The first `count` free ports from `from` on. Other checkouts test on this machine too. */
+export async function freePorts(from, count) {
+  const free = [];
+  for (let port = from; free.length < count; port += 1) {
+    if (port >= from + 8) throw new Error(`Ports ${from} to ${port - 1} are taken`);
+    const probe = createServer();
+    if (!(await new Promise((done) => probe.once('error', () => done(false)).listen(port, '127.0.0.1', () => done(true))))) continue;
+    await new Promise((done) => probe.close(done));
+    free.push(port);
+  }
+  return free;
+}
+
 /** The finished build and the real API behind one address, as they will be in the product. The
  *  request looks to the server as if the page came from it. */
-export async function startSite(port, base, { serve }) {
-  const page = await serve(port + 1, { dir: 'dist' });
+export async function startSite(port, base, { serve, pagePort = port + 1 }) {
+  const page = await serve(pagePort, { dir: 'dist' });
   const api = new URL(base);
   const site = createServer((request, response) => {
-    const target = request.url.startsWith('/api/') ? { port: api.port, headers: { ...request.headers, host: api.host, ...(request.headers.origin ? { origin: api.origin } : {}) } } : { port: port + 1, headers: request.headers };
+    const target = request.url.startsWith('/api/') ? { port: api.port, headers: { ...request.headers, host: api.host, ...(request.headers.origin ? { origin: api.origin } : {}) } } : { port: pagePort, headers: request.headers };
     const outgoing = forward({ host: '127.0.0.1', path: request.url, method: request.method, ...target }, (answer) => {
       response.writeHead(answer.statusCode, answer.headers);
       response.flushHeaders();
