@@ -96,6 +96,41 @@ impl fmt::Debug for ClientError {
     }
 }
 impl ClientError {
+    /// Daemon replies are untrusted. Only forward the typed, bounded
+    /// diagnostics defined for stored copies and grant verification.
+    pub fn safe_details(&self) -> Option<Value> {
+        let Self::Api {
+            details: Some(Value::Object(details)),
+            ..
+        } = self
+        else {
+            return None;
+        };
+        let mut safe = serde_json::Map::new();
+        for key in ["field", "expected", "received", "limit_bytes", "grant_key"] {
+            let Some(value) = details.get(key) else {
+                continue;
+            };
+            let valid = match (key, value) {
+                ("field", Value::String(s)) => {
+                    matches!(s.as_str(), "artifact_text" | "stored_copy")
+                }
+                ("expected" | "received", Value::String(s)) => {
+                    s.len() == 64 && s.parse::<deliver_core::canonical::Sha256Hex>().is_ok()
+                }
+                ("grant_key", Value::String(s)) => {
+                    s.len() <= 32 && s.parse::<deliver_core::types::GrtKey>().is_ok()
+                }
+                ("limit_bytes", n) => n.is_u64(),
+                _ => false,
+            };
+            if valid {
+                safe.insert(key.into(), value.clone());
+            }
+        }
+        (!safe.is_empty()).then_some(Value::Object(safe))
+    }
+
     pub fn code(&self) -> &str {
         match self {
             Usage(_) => "VALIDATION_ERROR",

@@ -613,7 +613,9 @@ pub async fn run(g: &Globals, cmd: &Cmd) -> Result<Outcome, CliError> {
                     .read_to_end(&mut bytes)
                     .map_err(|_| invalid())?;
                 if bytes.len() > 262144 || bytes.contains(&0) {
-                    return Err(invalid());
+                    return Err(CliError::from_store(
+                        &deliver_store::StoreError::InvalidCopy,
+                    ));
                 }
                 body["artifact_text"] =
                     Value::String(String::from_utf8(bytes).map_err(|_| invalid())?);

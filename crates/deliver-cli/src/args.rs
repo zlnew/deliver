@@ -19,6 +19,7 @@ pub struct CliError {
     pub code: &'static str,
     pub message: String,
     pub exit: u8,
+    pub details: Option<serde_json::Value>,
 }
 
 impl CliError {
@@ -27,6 +28,7 @@ impl CliError {
             code: "VALIDATION_ERROR",
             message: message.to_string(),
             exit: 2,
+            details: None,
         }
     }
     pub fn internal(message: &str) -> Self {
@@ -34,6 +36,7 @@ impl CliError {
             code: "INTERNAL_ERROR",
             message: message.to_string(),
             exit: 1,
+            details: None,
         }
     }
     pub fn conflict() -> Self {
@@ -41,6 +44,7 @@ impl CliError {
             code: "CONFLICT",
             message: "conflict".to_string(),
             exit: 6,
+            details: None,
         }
     }
     pub fn artifact_hash_mismatch() -> Self {
@@ -48,57 +52,74 @@ impl CliError {
             code: "ARTIFACT_HASH_MISMATCH",
             message: "artifact hash mismatch".to_string(),
             exit: 6,
+            details: None,
         }
     }
     pub fn from_store(err: &StoreError) -> Self {
         match err {
-            StoreError::InvalidCopy | StoreError::Validation => {
-                Self::validation("validation failed")
-            }
+            StoreError::InvalidCopy => Self {
+                details: Some(serde_json::json!({"field":"artifact_text","limit_bytes":262144})),
+                ..Self::validation("invalid artifact text file")
+            },
+            StoreError::Validation => Self::validation("validation failed"),
             StoreError::NotFound => Self {
                 code: "NOT_FOUND",
                 message: "not found".to_string(),
                 exit: 5,
+                details: None,
             },
             StoreError::ConfirmRequired => Self {
                 code: "CONFIRM_REQUIRED",
                 message: "confirmation required".to_string(),
                 exit: 4,
+                details: None,
             },
             StoreError::InvalidTransition => Self {
                 code: "INVALID_TRANSITION",
                 message: "invalid state transition".to_string(),
                 exit: 6,
+                details: None,
             },
             StoreError::SpecNotApproved => Self {
                 code: "SPEC_NOT_APPROVED",
                 message: "spec not approved".to_string(),
                 exit: 6,
+                details: None,
             },
             StoreError::DependencyUnmet => Self {
                 code: "DEPENDENCY_UNMET",
                 message: "dependency unmet".to_string(),
                 exit: 6,
+                details: None,
             },
-            StoreError::CopyMismatch { .. } | StoreError::ArtifactHashMismatch => Self {
-                code: "ARTIFACT_HASH_MISMATCH",
-                message: "artifact hash mismatch".to_string(),
-                exit: 6,
+            StoreError::CopyMismatch {
+                field,
+                expected,
+                received,
+            } => Self {
+                details: Some(
+                    serde_json::json!({"field":field,"expected":expected,"received":received}),
+                ),
+                ..Self::artifact_hash_mismatch()
             },
+            StoreError::ArtifactHashMismatch => Self::artifact_hash_mismatch(),
             StoreError::IdempotencyConflict => Self {
                 code: "IDEMPOTENCY_CONFLICT",
                 message: "idempotency conflict".to_string(),
                 exit: 6,
+                details: None,
             },
             StoreError::Conflict | StoreError::Busy => Self {
                 code: "CONFLICT",
                 message: "conflict".to_string(),
                 exit: 6,
+                details: None,
             },
             StoreError::Archived => Self {
                 code: "CONFLICT",
                 message: "project archived".to_string(),
                 exit: 6,
+                details: None,
             },
             _ => Self::internal("database error"),
         }
@@ -128,6 +149,7 @@ impl CliError {
             code: static_code(code),
             message: message.to_string(),
             exit,
+            details: err.safe_details(),
         }
     }
 }

@@ -183,6 +183,41 @@ async fn forward(client: &Client, request: Request<Body>) -> Result<Value, ApiEr
     Err(internal())
 }
 
+#[test]
+fn a3_safe_error_details() {
+    let render = |status, code: &str, details| {
+        let err = ClientError::Api {
+            status,
+            code: code.to_owned(),
+            message: "untrusted".into(),
+            details: Some(details),
+        };
+        let value = proxy_response(Err(err));
+        assert!(!value.to_string().contains("untrusted"));
+        value["error"]["details"].clone()
+    };
+    for field in ["artifact_text", "stored_copy"] {
+        let details = json!({"field":field,"expected":"a".repeat(64),"received":"b".repeat(64)});
+        assert_eq!(
+            render(409, "ARTIFACT_HASH_MISMATCH", details.clone()),
+            details
+        );
+    }
+    let size = json!({"field":"artifact_text","limit_bytes":262144});
+    assert_eq!(render(400, "VALIDATION_ERROR", size.clone()), size);
+    assert_eq!(
+        render(
+            409,
+            "CONFLICT",
+            json!({
+                "grant_key":"GRT-001","other":"untrusted","expected":["untrusted"],
+                "field":"x".repeat(1024),"limit_bytes":false,"received":{"nested":1}
+            })
+        ),
+        json!({"grant_key":"GRT-001"})
+    );
+}
+
 fn proxy_response(response: Result<crate::client::Reply, ClientError>) -> Value {
     match response {
         Ok(reply) => reply.envelope(),
@@ -201,7 +236,7 @@ fn proxy_response(response: Result<crate::client::Reply, ClientError>) -> Value 
                 | "DAEMON_UNREACHABLE") => c,
                 _ => "INTERNAL_ERROR",
             };
-            json!({"ok":false,"error":{"code":code,"message":"Daemon request failed","details":null}})
+            json!({"ok":false,"error":{"code":code,"message":"Daemon request failed","details":err.safe_details()}})
         }
     }
 }

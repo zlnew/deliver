@@ -669,15 +669,23 @@ fn a3_text_file() {
             submit(H1, file, 2);
         }
         for bytes in [vec![255], vec![0], vec![1; 262144], vec![65; 262145]] {
-            std::fs::write(&path, bytes).unwrap();
-            submit(H1, "copy.txt", 2);
+            std::fs::write(&path, &bytes).unwrap();
+            let error = submit(H1, "copy.txt", 2);
+            if bytes == [0] || bytes.len() > 262144 {
+                assert_eq!(
+                    error["error"]["details"],
+                    json!({"field":"artifact_text","limit_bytes":262144})
+                );
+            }
         }
         for text in [String::new(), "é".repeat(131072)] {
             std::fs::write(&path, &text).unwrap();
+            let mismatch = submit(H1, "copy.txt", 6);
             assert_eq!(
-                submit(H1, "copy.txt", 6)["error"]["code"],
-                "ARTIFACT_HASH_MISMATCH"
+                mismatch["error"]["details"],
+                json!({"field":"artifact_text","expected":H1,"received":deliver_core::canonical::sha256_hex(text.as_bytes()).to_string()})
             );
+            assert_eq!(mismatch["error"]["code"], "ARTIFACT_HASH_MISMATCH");
             let hash = deliver_core::canonical::sha256_hex(text.as_bytes()).to_string();
             submit(&hash, "copy.txt", 0);
             assert_eq!(
