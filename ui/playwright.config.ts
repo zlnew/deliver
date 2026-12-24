@@ -1,23 +1,17 @@
-import { defineConfig, devices } from "@playwright/test";
-
-const executablePath = process.env.DELIVER_BROWSER_PATH;
+import { defineConfig } from '@playwright/test';
+import { MOCK_SITE, PORT, SHIPPED_SITE } from './tests/node.mjs';
 
 export default defineConfig({
-  testDir: "./e2e",
-  timeout: 30_000,
-  workers: 1,
-  reporter: "list",
-  use: {
-    headless: true,
-    launchOptions: executablePath ? { executablePath } : {},
-  },
-  projects: [
-    {
-      name: "chromium",
-      use: {
-        ...devices["Desktop Chrome"],
-        browserName: "chromium",
-      },
-    },
+  testDir: './tests',
+  testIgnore: ['server/**', 'visual/**'],
+  timeout: 20_000,
+  fullyParallel: true,
+  workers: 6,
+  reporter: 'list',
+  outputDir: './test-results',
+  use: { baseURL: MOCK_SITE, viewport: { width: 390, height: 844 } },
+  webServer: [
+    { command: 'node scripts/serve.mjs', env: { PORT: String(PORT) }, url: `${MOCK_SITE}/`, reuseExistingServer: false },
+    { command: 'node scripts/serve.mjs', env: { PORT: String(PORT + 2), DIR: 'dist' }, url: `${SHIPPED_SITE}/`, reuseExistingServer: false },
   ],
 });
