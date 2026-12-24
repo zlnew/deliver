@@ -17,8 +17,14 @@ test('§12 checks cannot disappear from the shared gate', () => {
     'svelte-check --tsconfig ./tsconfig.json --fail-on-warnings', 'tsc --noEmit',
     'npm run build', 'node ci/check-dist.mjs ui-next/dist', 'node ci/check-headers.mjs', 'clean_dist',
     'node ci/ui-policy.mjs size', 'node ci/ui-policy.mjs discovery',
+    'ci/check-dist.test.mjs', 'ci/check-headers.test.mjs', 'ci/community.test.mjs',
     'cargo test --locked --workspace', 'npm test', 'npm run test:server', 'npm run shoot'
   ]) assert(gate.split('\n').some(line => line.startsWith('step ') && line.includes(command)), command);
+});
+
+test('§12 gate failures name the step', () => {
+  const gate = read('ci/ui-gate.sh');
+  assert.match(gate, /step\(\) \{[\s\S]*?echo "\+ \$name"[\s\S]*?"\$@" \|\| \{ echo "FAILED: \$name" >&2; exit 1; \}/);
 });
 
 test('§12 advisory refresh is independent of release', () => {
