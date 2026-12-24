@@ -623,3 +623,43 @@ fn ac_dlv_021_exhaust_and_retry_enabled_only() {
     assert_eq!(lab.count("SELECT count(*) FROM webhook_outbox o JOIN webhooks h ON h.id=o.webhook_id WHERE h.enabled AND o.status='PENDING' AND attempts=0 AND last_error IS NULL"),1);
     assert_eq!(lab.count("SELECT count(*) FROM webhook_outbox o JOIN webhooks h ON h.id=o.webhook_id WHERE NOT h.enabled AND o.status='DEAD' AND attempts=6"),1);
 }
+
+#[test]
+fn a3_text_file() {
+    let lab = Lab::new();
+    let help = lab
+        .run(None, "task submit --help", 0)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(help.contains("The text is stored with the task and shown to reviewers. Once the task is finished it cannot be deleted. Never include secrets."));
+    lab.setup("AC-001", 1);
+    lab.ok("task claim TASK-001");
+    let (_server, url) = lab.serve();
+    let path = lab.dir.path().join("copy.txt");
+    for mode in [None, Some(url.as_str())] {
+        let submit = |hash: &str, file: &str, exit| {
+            lab.json(mode,&format!("task submit TASK-001 --artifact-uri out/a.txt --artifact-hash {hash} --text-file {file}"),exit)
+        };
+        for file in ["missing", "-"] {
+            submit(H1, file, 2);
+        }
+        for bytes in [vec![255], vec![0], vec![1; 262144], vec![65; 262145]] {
+            std::fs::write(&path, bytes).unwrap();
+            submit(H1, "copy.txt", 2);
+        }
+        for text in [String::new(), "é".repeat(131072)] {
+            std::fs::write(&path, &text).unwrap();
+            assert_eq!(
+                submit(H1, "copy.txt", 6)["error"]["code"],
+                "ARTIFACT_HASH_MISMATCH"
+            );
+            let hash = deliver_core::canonical::sha256_hex(text.as_bytes()).to_string();
+            submit(&hash, "copy.txt", 0);
+            assert_eq!(
+                lab.json(mode, "task show TASK-001", 0)["data"]["file"]["size_bytes"],
+                text.len()
+            );
+        }
+    }
+}
