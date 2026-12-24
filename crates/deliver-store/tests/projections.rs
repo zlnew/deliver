@@ -283,7 +283,26 @@ fn fixture() -> (tempfile::TempDir, Store, Connection, std::path::PathBuf) {
     (dir, s, c, path)
 }
 
+#[test]
+fn a2_all_revisions_independent_of_filters() {
+    let (_dir, s, _, _) = fixture();
+    assert_eq!(s.show_project("one").unwrap()["stats"]["draft_specs"], 0);
+    s.draft_spec(AUDIT, "one", "SPEC-001", "Revised").unwrap();
+    let old = s.show_spec("one", "SPEC-001", Some(1)).unwrap();
+    let revisions = json!([{"rev":1,"status":"APPROVED","approved_at":old["approved_at"]},{"rev":2,"status":"DRAFT","approved_at":null}]);
+    assert_eq!(old["revisions"], revisions);
+    assert_eq!(
+        s.list_specs("one", Some("DRAFT"), None, None).unwrap()["data"]["specs"][0]["revisions"],
+        revisions
+    );
+    assert_eq!(
+        s.list_projects(None, 1, None).unwrap()["data"]["projects"][0]["stats"]["draft_specs"],
+        1
+    );
+}
+
 const SPEC_LIST_KEYS: &[&str] = &[
+    "revisions",
     "approval_note",
     "approved_at",
     "approved_by",

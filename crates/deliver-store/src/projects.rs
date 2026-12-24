@@ -20,10 +20,10 @@ fn validate(slug: &str) -> Result<(), Error> {
 
 // Each parent link is qualified by project, not just by the global FK.
 // A corrupt cross-project child cannot leak another dashboard's data.
-fn project(db: &Connection, slug: &str) -> Result<Value, Error> {
-    const DASHBOARD: &str =
+const DASHBOARD: &str =
         "SELECT json_object('id',p.id,'slug',p.slug,'name',p.name,'description',p.description,
          'archived_at',p.archived_at,'created_at',p.created_at,'stats',json_object(
+         'draft_specs',(SELECT count(*) FROM spec_revisions v WHERE v.project_id=p.id AND v.status='DRAFT'),
          'by_state',(SELECT json_group_object(state,n) FROM (
              SELECT t.state,count(*) n FROM tasks t
              JOIN specs s ON s.id=t.spec_id AND s.project_id=t.project_id
@@ -38,9 +38,11 @@ fn project(db: &Connection, slug: &str) -> Result<Value, Error> {
              JOIN tasks t ON t.id=g.task_id AND t.project_id=g.project_id AND t.spec_rev_id=g.spec_rev_id
              JOIN spec_revisions r ON r.id=g.spec_rev_id AND r.project_id=g.project_id AND r.spec_id=t.spec_id
              WHERE g.project_id=p.id ORDER BY length(g.grant_key) DESC,g.grant_key DESC LIMIT 5))))
-         FROM projects p WHERE p.slug=?";
+         FROM projects p";
+
+fn project(db: &Connection, slug: &str) -> Result<Value, Error> {
     let raw: String = db
-        .prepare_cached(DASHBOARD)?
+        .prepare_cached(&format!("{DASHBOARD} WHERE p.slug=?"))?
         .query_row([slug], |r| r.get(0))
         .optional()?
         .ok_or(Error::NotFound)?;
@@ -149,16 +151,16 @@ impl Store {
         let after = cursor.as_ref().map_or("", Cursor::last_id);
         let mut db = self.read_connection()?;
         let tx = db.transaction()?;
-        let mut stmt = tx.prepare(
-            "SELECT slug FROM projects WHERE archived_at IS NULL AND id>?1
-            AND (?2 IS NULL OR slug=?2) ORDER BY id LIMIT ?3",
-        )?;
+        let mut stmt = tx.prepare(&format!(
+            "{DASHBOARD} WHERE p.archived_at IS NULL AND p.id>?1
+            AND (?2 IS NULL OR p.slug=?2) ORDER BY p.id LIMIT ?3"
+        ))?;
         let mut projects: Vec<Value> = Vec::new();
         let mut next = None;
-        for slug in stmt.query_map(params![after, restriction, limit + 1], |r| {
+        for row in stmt.query_map(params![after, restriction, limit + 1], |r| {
             r.get::<_, String>(0)
         })? {
-            let slug = slug?;
+            let row = row?;
             if projects.len() == usize::from(limit) {
                 let last = projects.last().ok_or(Error::InvalidData)?;
                 let id = last["id"].as_str().ok_or(Error::InvalidData)?;
@@ -167,7 +169,7 @@ impl Store {
                 ));
                 break;
             }
-            projects.push(project(&tx, &slug)?);
+            projects.push(serde_json::from_str(&row).map_err(|_| Error::InvalidData)?);
         }
         Ok(
             json!({"ok":true,"data":{"projects":projects},"meta":{"project":null,"next_cursor":next}}),

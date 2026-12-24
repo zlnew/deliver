@@ -1096,7 +1096,8 @@ async fn corpus_phases() {
                 .body(json!({"content":"Spec body one revised"}))
                 .data(json!({"spec_key":"SPEC-001","rev":2,"status":"DRAFT"})),
             row("GET", "/projects/demo/specs/SPEC-001?rev=1", 200).data(json!({
-                "spec_key":"SPEC-001","rev":1,"status":"APPROVED","content":"Spec body one"
+                "spec_key":"SPEC-001","rev":1,"status":"APPROVED","content":"Spec body one",
+                "revisions":[{"rev":1,"status":"APPROVED"},{"rev":2,"status":"DRAFT","approved_at":null}]
             })),
             row("GET", "/projects/demo/specs/SPEC-001?rev=0", 400).code("VALIDATION_ERROR"),
             row("GET", "/projects/demo/specs/SPEC-001?rev=abc", 400).code("VALIDATION_ERROR"),

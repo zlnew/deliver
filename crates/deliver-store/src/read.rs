@@ -267,7 +267,8 @@ impl Store {
         let mut db = self.read_connection()?;
         let tx = db.transaction()?;
         let project = project_id(&tx, slug)?;
-        let sql = "SELECT s.id, json_object('project',p.slug,'spec_key',s.spec_key,\
+        let sql = &format!(
+            "SELECT s.id, json_object('revisions',{},'project',p.slug,'spec_key',s.spec_key,\
             'title',s.title,'id',v.id,'rev',v.rev,'status',v.status,'content',v.content,\
             'content_hash',v.content_hash,'approval_note',v.approval_note,\
             'approved_by',v.approved_by,'approved_at',v.approved_at,'created_by',v.created_by,\
@@ -276,7 +277,9 @@ impl Store {
             JOIN spec_revisions v ON v.id=(SELECT id FROM spec_revisions WHERE spec_id=s.id \
             AND project_id=s.project_id ORDER BY rev DESC LIMIT 1) \
             WHERE s.project_id=?1 AND s.id>?2 AND (?3 IS NULL OR v.status=?3) \
-            ORDER BY s.id LIMIT ?4";
+            ORDER BY s.id LIMIT ?4",
+            crate::drafts::REVISIONS
+        );
         let rows = object_rows(&tx, sql, &[&project, &after, &status, &(limit as i64 + 1)])?;
         drop(tx);
         finish_page(rows, limit, binding, "specs", slug)
