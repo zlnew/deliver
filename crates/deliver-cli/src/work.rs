@@ -603,7 +603,7 @@ pub async fn run(g: &Globals, cmd: &Cmd) -> Result<Outcome, CliError> {
             if let Some(path) = text_file {
                 use std::io::Read;
                 let invalid = || CliError::validation("invalid artifact text file");
-                if path == "-" {
+                if path == "-" || !std::fs::metadata(path).map_err(|_| invalid())?.is_file() {
                     return Err(invalid());
                 }
                 let mut bytes = Vec::new();

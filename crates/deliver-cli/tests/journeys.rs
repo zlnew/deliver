@@ -624,6 +624,30 @@ fn ac_dlv_021_exhaust_and_retry_enabled_only() {
     assert_eq!(lab.count("SELECT count(*) FROM webhook_outbox o JOIN webhooks h ON h.id=o.webhook_id WHERE NOT h.enabled AND o.status='DEAD' AND attempts=6"),1);
 }
 
+#[cfg(unix)]
+#[test]
+fn a3_nonregular_text_file() {
+    let lab = Lab::new();
+    assert!(
+        Command::new("mkfifo")
+            .arg(lab.dir.path().join("pipe"))
+            .status()
+            .unwrap()
+            .success()
+    );
+    // Lab::run has a watchdog and kills the process on timeout.
+    for file in ["pipe", ".", "/dev/null"] {
+        let result = lab.json(
+            None,
+            &format!(
+                "task submit TASK-001 --artifact-uri out --artifact-hash {H1} --text-file {file}"
+            ),
+            2,
+        );
+        assert_eq!(result["error"]["code"], "VALIDATION_ERROR");
+    }
+}
+
 #[test]
 fn a3_text_file() {
     let lab = Lab::new();
