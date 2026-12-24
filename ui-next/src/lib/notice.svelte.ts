@@ -1,3 +1,4 @@
+import { untrack } from 'svelte';
 import { connection } from './connection.svelte.ts';
 
 export type Notice = 'Updating' | 'Reconnecting' | 'Offline' | 'Out of date';
@@ -18,6 +19,17 @@ class NoticeState {
   /** Somebody closed the message. The word in the top bar stays. */
   closed = $state(false);
   #since = 0;
+  #others = $state(0);
+
+  /** Something on the page explains the state itself. Called from an effect, returns the end of it. */
+  speakInstead(): () => void {
+    untrack(() => (this.#others += 1));
+    return () => untrack(() => (this.#others -= 1));
+  }
+  /** Whether the message over the page is needed. */
+  get message(): boolean {
+    return this.shown !== null && this.shown !== 'Updating' && !this.closed && this.#others === 0;
+  }
 
   readonly #due: Notice | null = $derived(
     connection.status === 'Syncing' ? 'Updating' : connection.status !== 'Live' ? connection.status : connection.staleSince ? 'Out of date' : null,

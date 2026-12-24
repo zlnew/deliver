@@ -6,6 +6,7 @@
   import { DECIDED, label } from '../lib/copy.ts';
   import { fileDiffers } from '../lib/domain.ts';
   import { ms } from '../lib/motion.ts';
+  import { notice } from '../lib/notice.svelte.ts';
   import { queries, useQuery } from '../lib/query.svelte.ts';
   import { attentionDetailQuery } from '../lib/resources.ts';
   import { href, router } from '../lib/router.svelte.ts';
@@ -36,6 +37,14 @@
   const unread = $derived(item.current?.error != null && item.current.error.code !== 'NETWORK');
   const ready = $derived(item.current?.healthy === true && blocked === null && connection.canWrite);
 
+  // This banner says itself what does and does not work, so the message over the page would only
+  // cover it, or say the opposite. The word in the top bar stays.
+  $effect(() => notice.speakInstead());
+
+  function checkAgain(): void {
+    if (connection.staleSince) connection.refresh();
+    else void item.current?.refresh();
+  }
   function reviewAgain(): void {
     const at = noteKey(pending.slug, pending.attentionKey);
     const text = [...new Set([notes.get(at), pending.body.comment].filter(Boolean))].join('\n');
@@ -69,7 +78,7 @@
 
 <section class={['pending', { saved: saved && !overtaken }]} aria-label="Pending decision" transition:slide={{ duration: ms('base') }}>
   {#if overtaken}
-    <p role="alert"><strong class="gold">Somebody decided this before you.</strong> “{DECIDED[item.current?.data?.decision ?? pending.body.decision]}” is saved for “{pending.title}”. Your decision “{name}” was not used.{pending.body.comment ? ` Your comment was: “${pending.body.comment}”` : ''}</p>
+    <p role="alert"><strong class="gold">Somebody decided this before you.</strong> “{DECIDED[item.current?.data?.decision ?? pending.body.decision]}” is saved for “{pending.title}”. Your decision “{name}” was not used.{#if item.current?.data?.comment}<span class="comment">Their comment: “{item.current.data.comment}”</span>{/if}{#if pending.body.comment}<span class="comment">Your comment was: “{pending.body.comment}”</span>{/if}</p>
     <div class="row"><button onclick={() => pendingDecisions.remove(pending)}>OK</button></div>
   {:else if saved}
     <p><strong class="ok">Decision confirmed.</strong> “{DECIDED[item.current?.data?.decision ?? pending.body.decision]}” is saved for “{pending.title}”.</p>
@@ -84,7 +93,7 @@
   {:else}
     <p><strong class="gold">We don’t know yet if your decision was saved.</strong> You chose “{name}” for “{pending.title}”, but the connection dropped. {#if unread}The review could not be read again, so nothing can be sent now. Try “Check again”.{:else}{review && !item.current?.stale ? 'It still shows as waiting. ' : ''}Sending it again is safe: it counts only once.{/if}</p>
     <div class="send"><Why /><div class="row">
-      <button onclick={() => item.current?.refresh()} disabled={item.current?.fetching}>{item.current?.fetching ? 'Checking…' : 'Check again'}</button>
+      <button onclick={checkAgain} disabled={item.current?.fetching}>{item.current?.fetching ? 'Checking…' : 'Check again'}</button>
       <button class="primary" onclick={resend} disabled={sending || !ready}>{sending ? 'Sending…' : 'Send again'}</button>
     </div></div>
   {/if}
@@ -94,4 +103,5 @@
   .pending { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp2) var(--sp4); padding: var(--sp3) var(--sp4); border: 1px solid var(--rim); border-radius: 12px; background: var(--wash); }
   .saved { border-color: rgba(76, 184, 130, .35); background: rgba(76, 184, 130, .07); }
   .pending > p { flex: 1 1 240px; }
+  .comment { display: block; }
 </style>

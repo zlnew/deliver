@@ -8,7 +8,7 @@
   const asOf = $derived(clock(connection.staleSince || connection.lastSynced));
 </script>
 
-{#if notice.shown && notice.shown !== 'Updating' && !notice.closed}
+{#if notice.message}
   <section aria-label="Connection" in:arrive={{ y: -10 }} out:leave>
     <div>
       {#if notice.shown === 'Reconnecting'}<p><strong>Reconnecting…</strong> The connection dropped. You can read, and decide again when it is back.</p>
