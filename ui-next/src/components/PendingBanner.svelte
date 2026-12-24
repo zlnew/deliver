@@ -19,6 +19,8 @@
   let { pending }: { pending: PendingDecision } = $props();
   const item = useQuery(() => attentionDetailQuery(pending.slug, { attention_key: pending.attentionKey, task_key: pending.taskKey }));
   const saved = $derived(item.current?.data?.status === 'RESOLVED');
+  /** Somebody else was faster, and decided something else. */
+  const overtaken = $derived(saved && item.current?.data?.decision !== pending.body.decision);
   const name = $derived(pending.body.override ? 'Approve anyway' : label(pending.body.decision));
   let sending = $state(false);
   const review = $derived(item.current?.data);
@@ -65,8 +67,11 @@
   }
 </script>
 
-<section class={['pending', { saved }]} aria-label="Pending decision" transition:slide={{ duration: ms('base') }}>
-  {#if saved}
+<section class={['pending', { saved: saved && !overtaken }]} aria-label="Pending decision" transition:slide={{ duration: ms('base') }}>
+  {#if overtaken}
+    <p role="alert"><strong class="gold">Somebody decided this before you.</strong> “{DECIDED[item.current?.data?.decision ?? pending.body.decision]}” is saved for “{pending.title}”. Your decision “{name}” was not used.{pending.body.comment ? ` Your comment was: “${pending.body.comment}”` : ''}</p>
+    <div class="row"><button onclick={() => pendingDecisions.remove(pending)}>OK</button></div>
+  {:else if saved}
     <p><strong class="ok">Decision confirmed.</strong> “{DECIDED[item.current?.data?.decision ?? pending.body.decision]}” is saved for “{pending.title}”.</p>
     <div class="row"><button onclick={() => pendingDecisions.remove(pending)}>OK</button></div>
   {:else if blocked}

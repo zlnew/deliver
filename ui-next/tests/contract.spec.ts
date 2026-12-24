@@ -378,6 +378,17 @@ test('no answer, and the review cannot be read again: nothing can be sent until 
   await banner(page).getByRole('button', { name: 'Check again' }).click();
   await expect(banner(page).getByRole('button', { name: 'Send again' })).toBeEnabled();
 });
+test('no answer, and somebody else decided something different: it is not called confirmed', async ({ page }) => {
+  await loseDecision(page);
+  await page.evaluate(() => window.mock.store.decideElsewhere('billing', 'ATN-003'));
+  await expect(banner(page)).toContainText('Somebody decided this before you.');
+  await expect(banner(page)).toContainText('“Stopped” is saved for “Pay out large refunds”. Your decision “Approve and finish” was not used.');
+  await expect(banner(page)).toContainText('My note');
+  await expect(banner(page)).not.toContainText('Decision confirmed');
+  await expect(banner(page).getByRole('button', { name: 'Send again' })).toHaveCount(0);
+  await banner(page).getByRole('button', { name: 'OK' }).click();
+  await expect(page.getByRole('region', { name: 'Pending decision' })).toHaveCount(0);
+});
 test('no answer to "Ask for changes" about a broken copy: that can still be sent again', async ({ page }) => {
   await loseDecision(page, 'Ask for changes');
   await page.evaluate(() => {

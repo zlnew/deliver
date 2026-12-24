@@ -229,6 +229,7 @@ It is never shown by itself. Somebody has to press "Show exact message", "Show e
 | "The file changed after you decided." | What happens to my decision? | "That was about the file before it. So your decision cannot be sent again", and what to do: "Look at the new file, then decide again" |
 | "Your decision cannot be sent again." | Why, and what now? | "Somebody or something changed the stored copy. Do not approve it. Ask for changes, so the agent hands it in again" |
 | "Your comment is kept for you." | Do I have to write it again? | The sentence itself. The comment is there when the review opens again |
+| "Somebody decided this before you." | What happened to my decision? | Which decision is saved, that yours was not used, and the comment you wrote |
 | "Review it again" | Where does this go? | To the same review, with its heading in focus |
 | "The review could not be read again, so nothing can be sent now." | Why is "Send again" pale? | The sentence itself, and "Try “Check again”" |
 | "Could not load the message", "the record", "the text" | Where did the exact text go? | Why it cannot be read, that nothing was changed, and "Try again" |
