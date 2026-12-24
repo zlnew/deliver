@@ -66,6 +66,11 @@
       late = false;
     };
   });
+  /** Whose saved list was picked for this start. Forgotten when a project opens: from then on other lists are saved. */
+  let chosen = $state<string | null>(null);
+  $effect(() => {
+    if (phase === 'ready') chosen = null;
+  });
   /** For screen readers: each change once. Nothing is said while nothing was ever wrong: a slow start
    *  shows "Updating", but it is not an interruption. */
   let spoken = $state('');
@@ -160,9 +165,9 @@
             <SignIn />
           {:else if phase === 'loading'}
             {#snippet skeleton()}<div class={['waiting', { shown: projects.current?.slow }]} aria-busy="true"><Skeleton shape="rows" /></div>{/snippet}
-            <Pane name="loading"><div class="intro"><h1 tabindex="-1">{VIEW_TITLE[view]}</h1></div>{#if late}<OfflineCopy {skeleton} />{:else}{@render skeleton()}{/if}</Pane>
+            <Pane name="loading"><div class="intro"><h1 tabindex="-1">{VIEW_TITLE[view]}</h1></div>{#if late}<OfflineCopy {skeleton} bind:chosen />{:else}{@render skeleton()}{/if}</Pane>
           {:else if phase === 'offline'}
-            <Pane name="offline"><h1 tabindex="-1">{VIEW_TITLE[view]}</h1><OfflineCopy onretry={() => projects.current?.refresh()} /></Pane>
+            <Pane name="offline"><h1 tabindex="-1">{VIEW_TITLE[view]}</h1><OfflineCopy bind:chosen onretry={() => projects.current?.refresh()} /></Pane>
           {:else if phase === 'failed'}
             <Message name="failed" title="Deliver">
               <h2>Could not load your projects</h2>

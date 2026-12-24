@@ -310,6 +310,24 @@ test('a server that takes requests and never answers: the saved list is there wh
   await expect(shownPage(page).getByRole('button')).toHaveCount(0);
 });
 
+test('a start without a project in the address, and a server that never answers: whose list it is stays there when the page gives up', async ({ site, page }) => {
+  await visit(page, `${site.url}${REVIEW}`);
+  await expect.poll(() => saved(page, 'billing')).toBe(true);
+  site.mode = 'silent';
+  await page.goto(`${site.url}?again`);
+  const whose = shownPage(page).getByText('The list saved most recently is for the project “billing”.');
+  await expect(page.getByRole('heading', { name: 'The server does not answer yet' })).toBeVisible({ timeout: 10_000 });
+  await expect(whose).toBeVisible();
+  // The request ends without an answer, as it does after 30 seconds.
+  await site.stop();
+  await expect(shownPage(page).getByRole('heading', { name: 'You are offline' })).toBeVisible();
+  await expect(whose).toBeVisible();
+  site.mode = 'on';
+  await site.start();
+  await page.getByRole('button', { name: 'Reconnect' }).click();
+  await healthy(page);
+});
+
 test('a slow server and nothing saved: only the empty lines of a page that loads', async ({ site, page }) => {
   site.token = TOKEN;
   await visit(page, `${site.url}${REVIEW}`);
