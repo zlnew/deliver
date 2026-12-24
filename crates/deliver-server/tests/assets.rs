@@ -78,6 +78,103 @@ async fn ac_dlv_025_allowlist() {
     timeout(Duration::from_secs(60), scenario()).await.unwrap();
 }
 
+fn security(res: &reqwest::Response) {
+    let h = res.headers();
+    assert_eq!(
+        h["content-security-policy"],
+        "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+    );
+    assert_eq!(h["x-content-type-options"], "nosniff");
+    assert_eq!(h["referrer-policy"], "no-referrer");
+}
+
+#[tokio::test]
+async fn ac_dlv_025_encoding() {
+    let (_dir, _path, store) = temp_db();
+    let server = launch(store).await;
+    let client = http_client();
+    let get = || client.get(format!("{}/", server.base));
+    let plain = get().send().await.unwrap();
+    let identity = plain.headers()["etag"].clone();
+    for encoding in ["gzip", "br"] {
+        let request = || get().header("Accept-Encoding", encoding);
+        let res = request()
+            .header("If-None-Match", &identity)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 200);
+        let tag = res.headers()["etag"].clone();
+        assert_ne!(tag, identity);
+        assert_eq!(res.headers()["content-encoding"], encoding);
+        assert_eq!(res.headers()["vary"], "Accept-Encoding");
+        assert_eq!(res.headers()["content-type"], "text/html; charset=utf-8");
+        assert_eq!(tag, etag_of(&res.bytes().await.unwrap()));
+        for condition in [
+            "*".to_owned(),
+            format!("W/{}", tag.to_str().unwrap()),
+            format!("\"other\", {}", tag.to_str().unwrap()),
+        ] {
+            let res = request()
+                .header("If-None-Match", condition)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(res.status(), 304);
+            security(&res);
+            assert_eq!(res.headers()["vary"], "Accept-Encoding");
+            assert_eq!(res.headers()["cache-control"], "no-cache");
+            assert_eq!(res.headers()["etag"], tag);
+            for h in ["content-encoding", "content-type"] {
+                assert!(!res.headers().contains_key(h));
+            }
+            assert!(res.bytes().await.unwrap().is_empty());
+        }
+    }
+}
+
+#[tokio::test]
+async fn ac_dlv_025_security_and_misses() {
+    let (_dir, _path, store) = temp_db();
+    let server = launch(store).await;
+    let client = http_client();
+    for path in [
+        "/index.html",
+        "/manifest.json",
+        "/sw.js.br",
+        "/sw.js.gz",
+        "/unknown",
+    ] {
+        let res = fetch(&client, &format!("{}{path}", server.base)).await;
+        assert_eq!(res.status(), 404);
+        security(&res);
+        for h in ["vary", "cache-control", "etag", "content-encoding"] {
+            assert!(!res.headers().contains_key(h));
+        }
+        assert_eq!(res.text().await.unwrap(), "Not Found\n");
+    }
+}
+
+#[tokio::test]
+async fn ac_dlv_025_not_acceptable() {
+    let (_dir, _path, store) = temp_db();
+    let server = launch(store).await;
+    let res = http_client()
+        .get(format!("{}/", server.base))
+        .header("Accept-Encoding", "*;q=0")
+        .header("If-None-Match", "*")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 406);
+    security(&res);
+    assert_eq!(res.headers()["vary"], "Accept-Encoding");
+    assert_eq!(res.headers()["cache-control"], "no-store");
+    assert_eq!(res.headers()["content-type"], "text/plain; charset=utf-8");
+    assert!(!res.headers().contains_key("etag"));
+    assert_eq!(res.text().await.unwrap(), "Not Acceptable\n");
+}
+
 async fn scenario() {
     let (_dir, _path, store) = temp_db();
     let launched = launch(store).await;
@@ -142,43 +239,91 @@ async fn scenario() {
         });
     }
 
-    // Immutable hashed assets + icons.
-    for path in [
-        js_path.as_str(),
-        css_path.as_str(),
-        "/icons/192.v2.png",
-        "/icons/512.v2.png",
-    ] {
-        let want_type = if path.ends_with(".css") {
-            "text/css; charset=utf-8"
-        } else if path.ends_with(".png") {
-            "image/png"
-        } else {
-            "text/javascript"
+    // Include lazy chunks too, even when not linked directly from HTML.
+    let manifest: Value =
+        serde_json::from_str(include_str!("../../../ui/dist/manifest.json")).unwrap();
+    let files = manifest["files"].as_array().unwrap();
+    let icons: Value = serde_json::from_slice(
+        &entries
+            .iter()
+            .find(|e| e.path == "/manifest.webmanifest")
+            .unwrap()
+            .bytes,
+    )
+    .unwrap();
+    for icon in icons["icons"].as_array().unwrap() {
+        let name = icon["src"].as_str().unwrap().trim_start_matches('/');
+        assert!(
+            files
+                .iter()
+                .any(|row| row["path"] == name && row["size"].as_u64().unwrap() > 0)
+        );
+    }
+    for row in files {
+        let name = row["path"].as_str().unwrap();
+        if matches!(name, "index.html" | "manifest.webmanifest" | "sw.js") {
+            continue;
+        }
+        let path = format!("/{name}");
+        let want_type = match name.rsplit_once('.').unwrap().1 {
+            "css" => "text/css; charset=utf-8",
+            "png" => "image/png",
+            "js" => "text/javascript",
+            "svg" => "image/svg+xml",
+            "ico" => "image/x-icon",
+            "html" => "text/html; charset=utf-8",
+            "webmanifest" => "application/manifest+json",
+            _ => panic!("unknown MIME {name}"),
         };
+        let immutable = row["cache"].as_str().map_or_else(
+            || {
+                name.starts_with("assets/")
+                    || (name.starts_with("icons/") && name.contains(".v") && name.ends_with(".png"))
+            },
+            |cache| cache == "immutable",
+        );
         let res = fetch(&client, &format!("{base}{path}")).await;
         assert_eq!(res.status().as_u16(), 200, "{path}");
         assert_eq!(res.headers()["content-type"], want_type, "{path}");
         assert_eq!(
             res.headers()["cache-control"],
-            "public, max-age=31536000, immutable",
+            if immutable {
+                "public, max-age=31536000, immutable"
+            } else {
+                "no-cache"
+            },
             "{path}"
         );
         let bytes = res.bytes().await.unwrap().to_vec();
         assert!(!bytes.is_empty(), "{path} empty");
-        if path.starts_with("/assets/") {
-            let stem = path.rsplit('/').next().unwrap().split('.').next().unwrap();
-            assert_eq!(
-                stem,
-                sha256_hex(&bytes),
-                "filename digest == sha256(bytes) for {path}"
-            );
-            assert_eq!(stem.len(), 64);
+        if path.starts_with("/assets/") && immutable {
+            let stem = path.rsplit('/').next().unwrap().rsplit_once('.').unwrap().0;
+            if let Some((_, hash)) = stem.rsplit_once(['-', '.']) {
+                assert!(
+                    hash.len() >= 8 && hash.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
+                    "hashed chunk {path}"
+                );
+            } else {
+                assert_eq!(
+                    stem,
+                    sha256_hex(&bytes),
+                    "filename digest == sha256(bytes) for {path}"
+                );
+                assert_eq!(stem.len(), 64);
+            }
         }
         entries.push(ManifestEntry {
             path: path.to_owned(),
             bytes,
         });
+    }
+
+    for entry in &entries {
+        let res = fetch(&client, &format!("{base}{}", entry.path)).await;
+        security(&res);
+        assert_eq!(res.headers()["vary"], "Accept-Encoding");
+        assert!(!res.headers().contains_key("content-encoding"));
+        assert_eq!(res.headers()["etag"], etag_of(&entry.bytes));
     }
 
     // The served HTML must reference exactly the hashed files we fetched.
@@ -211,7 +356,7 @@ async fn scenario() {
             .unwrap();
         assert_eq!(res.status().as_u16(), 200, "{} stale etag", entry.path);
     }
-    // Weak etag must NOT validate (strong comparison only).
+    // §6.9 requires weak comparison, but still requires the exact opaque tag.
     {
         let weak = format!("W/{}", etag_of(&root_bytes));
         let res = client
@@ -220,7 +365,17 @@ async fn scenario() {
             .send()
             .await
             .unwrap();
-        assert_eq!(res.status().as_u16(), 200, "weak etag must not match");
+        assert_eq!(res.status(), 304);
+        assert_eq!(res.headers()["etag"], root_etag);
+        assert!(res.bytes().await.unwrap().is_empty());
+        let stale = client
+            .get(format!("{base}/"))
+            .header("if-none-match", "W/\"stale\"")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(stale.status(), 200);
+        assert_eq!(stale.bytes().await.unwrap(), root_bytes);
     }
 
     // dist/manifest.json embedded: served bytes match its hashes/sizes,
@@ -376,15 +531,7 @@ async fn scenario() {
     let (_d2, _p2, store2) = temp_db();
     let (launched2, _pp) = launch_with(store2, SseConfig::default(), UiMode::Disabled).await;
     let base2 = launched2.base.clone();
-    for path in [
-        "/",
-        "/manifest.webmanifest",
-        "/sw.js",
-        "/icons/192.v2.png",
-        "/icons/512.v2.png",
-        js_path.as_str(),
-        css_path.as_str(),
-    ] {
+    for path in entries.iter().map(|e| &e.path) {
         let res = fetch(&client, &format!("{base2}{path}")).await;
         assert_eq!(res.status().as_u16(), 404, "no-ui {path}");
     }
@@ -480,17 +627,11 @@ fn verify_dist_manifest(entries: &[ManifestEntry]) {
     // icons and manifest and sw.js included — must fit the raw
     // 180 KiB ceiling. The shell's own ceiling is the gzip assert
     // above; there is no separate raw-shell ceiling in the spec.
-    let size_of = |name: &str| -> u64 {
-        files.iter().find(|f| f["path"] == name).unwrap()["size"]
-            .as_u64()
-            .unwrap()
-    };
     let raw_precache: u64 = files.iter().map(|f| f["size"].as_u64().unwrap()).sum();
     assert!(
         raw_precache > 0 && raw_precache <= 180 * 1024,
         "raw precache {raw_precache}"
     );
-    assert!(size_of("icons/192.v2.png") > 0);
     // No sourcemaps or absolute host paths in dist text files.
     for f in files {
         let path = f["path"].as_str().unwrap();
