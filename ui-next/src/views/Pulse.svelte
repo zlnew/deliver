@@ -130,7 +130,7 @@
           {#if !summaryReady}<div aria-hidden="true" class="hold">{@render summarySkeleton()}</div>
           {:else}
             <div class="stack rule modes">{#each MODES as m (m)}<div class="spread">{label(m)}<b class="mono">{all.filter((g) => g.mode === m).length}</b></div>{/each}</div>
-            {#if latest}<div class="stack latest"><h3>Latest receipt</h3><Receipt {slug} level="h4" grant={latest} title={tasks.current?.data?.find((t) => t.task_key === latest.task_key)?.title ?? 'Finished task'} spec={specs.current?.data?.find((s) => s.spec_key === latest.spec_key)?.title ?? 'Spec'} /></div>
+            {#if latest}<div class="stack latest"><h3>Latest receipt</h3><Receipt {slug} level="h4" grant={latest} source={grants.current} title={tasks.current?.data?.find((t) => t.task_key === latest.task_key)?.title ?? 'Finished task'} spec={specs.current?.data?.find((s) => s.spec_key === latest.spec_key)?.title ?? 'Spec'} /></div>
             {:else}<p class="dim">Nothing is finished yet.</p>{/if}
           {/if}
         {/snippet}
@@ -170,7 +170,7 @@
           { name: 'Receipts', text: plural(grants.current?.data?.length ?? 0, 'receipt') },
           { name: 'File name', text: `${slug}-report.md` },
         ]} />
-        <Exact what="text" caption="The text of the report, exactly as in the file" data={text} />
+        <Exact what="text" caption="The text of the report, exactly as in the file" data={text} query={report.current} />
       {/snippet}
     </QueryView>
     {#snippet footer()}

@@ -54,7 +54,7 @@
   {#snippet children(all)}
     {#if rows.length}
       <div class="pair">
-        {#each rows.slice(0, shown) as g (g.grant_key)}<Receipt {slug} grant={g} title={titles.get(g.task_key) ?? 'Finished task'} spec={titles.get(g.spec_key) ?? 'Spec'} />{/each}
+        {#each rows.slice(0, shown) as g (g.grant_key)}<Receipt {slug} grant={g} source={grants.current} title={titles.get(g.task_key) ?? 'Finished task'} spec={titles.get(g.spec_key) ?? 'Spec'} />{/each}
       </div>
       {#if rows.length > shown}<button onclick={() => (shown += PAGE)}>Show {Math.min(PAGE, rows.length - shown)} more of {rows.length}</button>{/if}
     {:else}

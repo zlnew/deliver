@@ -1,6 +1,7 @@
 <script lang="ts">
   import { dateTime, fileName } from '../lib/copy.ts';
   import { useQuery } from '../lib/query.svelte.ts';
+  import type { Query } from '../lib/query.svelte.ts';
   import { attestationsQuery, fileQuery } from '../lib/resources.ts';
   import { reasonList } from '../lib/facts.ts';
   import type { Fact } from '../lib/facts.ts';
@@ -15,7 +16,7 @@
   import Stamp from './Stamp.svelte';
   import SubmittedFile from './SubmittedFile.svelte';
 
-  let { slug, grant, title, spec, level = 'h2' }: { slug: string; grant: Grant; title: string; /** Name of the spec it followed. */ spec: string; level?: 'h2' | 'h4' } = $props();
+  let { slug, grant, source, title, spec, level = 'h2' }: { slug: string; grant: Grant; /** The list that this receipt came from. */ source: Query<Grant[]> | null; title: string; /** Name of the spec it followed. */ spec: string; level?: 'h2' | 'h4' } = $props();
   let open = $state(false);
   /** Read when somebody opens the receipt. */
   const file = useQuery(() => (open ? fileQuery(slug, grant.task_key) : null));
@@ -62,7 +63,7 @@
           {:else}<p>None</p>{/if}
         </div>
         <div><strong>Place in the receipt chain<Info id="chain" /></strong><Facts rows={chain} /></div>
-        <Exact what="record" caption="This receipt, exactly as Deliver stored it" data={grant} />
+        <Exact what="record" caption="This receipt, exactly as Deliver stored it" data={grant} query={source} />
       </div>
     </Disclosure>
   </div>

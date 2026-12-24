@@ -58,7 +58,7 @@
             {/snippet}
             <div class="well stack">
               <Facts rows={eventFacts(e, titles.current)} />
-              <Exact what="record" caption="This entry, exactly as Deliver stored it" data={e} />
+              <Exact what="record" caption="This entry, exactly as Deliver stored it" data={e} query={events.current} />
             </div>
           </Disclosure>
         {:else}

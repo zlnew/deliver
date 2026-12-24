@@ -7,7 +7,7 @@
   import Skeleton from './Skeleton.svelte';
 
   /** The content of one message to another system, put together when somebody asks for it. It is
-   *  shown whole or not at all. */
+   *  shown whole or not at all, and never from memory. */
   let { slug, eventId, caption }: { slug: string; eventId: string; caption: string } = $props();
   let open = $state(false);
   const message = useQuery(() => (open ? messageQuery(slug, eventId) : null));
@@ -15,7 +15,7 @@
 
 <Disclosure title={open ? 'Hide exact message' : 'Show exact message'} bind:open>
   {#if open}
-    <QueryView query={message.current} what="the message">
+    <QueryView query={message.current} what="the message" exact>
       {#snippet skeleton()}<Skeleton shape="lines" count={6} />{/snippet}
       {#snippet children(found)}
         {#if found.message}<CodeView text={JSON.stringify(found.message, null, 2)} {caption} what="the exact message" language="json" />

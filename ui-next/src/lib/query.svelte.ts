@@ -31,7 +31,7 @@ export class Query<T> {
   slow = $state(false);
   updatedAt = $state(0);
 
-  stale = true;
+  stale = $state(true);
   #observers = 0;
   #abort: AbortController | null = null;
   #timer: ReturnType<typeof setTimeout> | undefined;

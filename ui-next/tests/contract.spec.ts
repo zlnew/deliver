@@ -207,3 +207,71 @@ test('a server that does not send the checks of a row: the row has no strip', as
   await expect(row(page, 'TASK-002').locator('.micro')).toHaveCount(0);
   await expect(row(page, 'TASK-002')).toBeVisible();
 });
+
+// ---- exact text is never an old one (§6.8)
+
+const LOST = 'Could not load';
+const failRefresh = async (page: Page): Promise<void> => {
+  await page.evaluate(() => {
+    window.mock.controls.setScenario('failing');
+    // The connection comes back and everything is read again, but the server cannot answer.
+    window.mock.controls.drop();
+  });
+};
+test('an exact message that was shown is hidden when it cannot be read again', async ({ page }) => {
+  await openMessages(page, () => {});
+  await expect(page.locator('figure')).toBeVisible();
+  await failRefresh(page);
+  await expect(page.locator('.message').getByText(`${LOST} the message`)).toBeVisible();
+  await expect(page.locator('figure')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Copy the exact message' })).toHaveCount(0);
+  await page.evaluate(() => window.mock.controls.setScenario('normal'));
+  await page.locator('.message').getByRole('button', { name: 'Try again' }).click();
+  await expect(page.locator('figure')).toBeVisible();
+});
+test('an exact message is hidden as soon as the connection is gone, and comes back with it', async ({ page }) => {
+  await openMessages(page, () => {});
+  await expect(page.locator('figure')).toBeVisible();
+  await page.evaluate(() => { window.mock.controls.offline = true; });
+  await expect(page.locator('figure')).toHaveCount(0);
+  await expect(page.locator('.message').getByRole('alert')).toContainText(`${LOST} the message`);
+  await page.evaluate(() => { window.mock.controls.offline = false; });
+  await page.locator('.message').getByRole('button', { name: 'Try again' }).click();
+  await expect(page.locator('figure')).toBeVisible();
+});
+test('an exact message without a connection from the start: the line with Try again, not the offline page', async ({ page }) => {
+  await signedIn(page, 'billing/ledger/webhooks');
+  await live(page);
+  await page.locator('summary', { hasText: 'Message list' }).click();
+  await page.evaluate(() => { window.mock.controls.offline = true; });
+  const message = page.locator('.message').first();
+  await message.getByText('Show exact message').click();
+  await expect(message.getByRole('alert')).toContainText(`${LOST} the message`);
+  await expect(message.getByRole('button', { name: 'Try again' })).toBeVisible();
+  await expect(message).not.toContainText('saved on this device');
+});
+for (const [what, hash, open] of [
+  ['record of a receipt', 'billing/ledger?task=TASK-010', 'Receipt details'],
+  ['record of the history', 'billing/ledger/events', ''],
+] as const) test(`the exact ${what} is hidden when it cannot be read again`, async ({ page }) => {
+  await signedIn(page, hash);
+  await live(page);
+  if (open) await page.locator('summary', { hasText: open }).click();
+  else await page.locator('.audit details:has(.event) > summary').first().click();
+  await page.getByText('Show exact record').filter({ visible: true }).first().click();
+  await expect(page.locator('figure').filter({ hasText: 'exactly as Deliver stored it' })).toBeVisible();
+  await failRefresh(page);
+  await expect(page.locator('figure').filter({ hasText: 'exactly as Deliver stored it' })).toHaveCount(0);
+  await expect(page.getByText(`${LOST} the record`)).toBeVisible();
+});
+test('the exact text of the report is hidden without a connection', async ({ page }) => {
+  await signedIn(page, 'billing/pulse');
+  await live(page);
+  await page.getByRole('button', { name: 'Export report' }).click();
+  await dialog(page).getByText('Show exact text').click();
+  await expect(dialog(page).locator('figure')).toBeVisible();
+  await page.evaluate(() => { window.mock.controls.offline = true; });
+  await expect(dialog(page).locator('figure')).toHaveCount(0);
+  await expect(dialog(page).getByText(`${LOST} the text`)).toBeVisible();
+});
+
