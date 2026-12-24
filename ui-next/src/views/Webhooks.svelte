@@ -2,7 +2,7 @@
   import ActionError from '../components/ActionError.svelte';
   import Dialog from '../components/Dialog.svelte';
   import Disclosure from '../components/Disclosure.svelte';
-  import Exact from '../components/Exact.svelte';
+  import ExactMessage from '../components/ExactMessage.svelte';
   import Facts from '../components/Facts.svelte';
   import Info from '../components/Info.svelte';
   import Key from '../components/Key.svelte';
@@ -14,9 +14,7 @@
   import { connection } from '../lib/connection.svelte.ts';
   import { clock, label, plural } from '../lib/copy.ts';
   import { queries, useQuery } from '../lib/query.svelte.ts';
-  import { eventsQuery, outboxQuery, webhooksQuery } from '../lib/resources.ts';
-  import { aboutOf } from '../lib/facts.ts';
-  import { useTitles } from '../lib/titles.svelte.ts';
+  import { outboxQuery, webhooksQuery } from '../lib/resources.ts';
   import { Submission } from '../lib/submission.svelte.ts';
   import type { OutboxRow, OutboxStatus, Webhook } from '../lib/types.ts';
   import { toasts } from '../lib/ui.svelte.ts';
@@ -26,10 +24,8 @@
   const LIMIT = 10;
   const hooks = useQuery(() => webhooksQuery(slug));
   const outbox = useQuery(() => outboxQuery(slug));
-  /** A message carries one entry of the history, so the history tells what it was about. */
-  const titles = useTitles(() => slug);
-  const events = useQuery(() => eventsQuery(slug));
-  const byId = $derived(new Map((events.current?.data ?? []).map((e) => [e.event_id, e])));
+  /** A message carries one entry of the history. The name of the task says what it was about. */
+  const about = (o: OutboxRow): string => (o.event_type ? `${label(o.event_type)}${o.task_title ? `: ${o.task_title}` : ''}` : 'Message');
   const tries = (n: number): string => (n === 0 ? 'Not tried yet' : n === 1 ? 'Tried once' : `Tried ${n} times`);
   const host = (url: string): string => URL.parse(url)?.host ?? url;
   let filter = $state<OutboxStatus | ''>('');
@@ -89,11 +85,10 @@
                   <select aria-label="Status" bind:value={filter}><option value="">Any status</option>{#each STATUSES as s (s)}<option value={s}>{label(s)}</option>{/each}</select>
                   <ul class="messages">
                     {#each listed.slice(0, LIMIT) as o (o.id)}
-                      {const e = $derived(byId.get(o.event_id))}
                       <li class="message">
-                        <div class="line"><strong>{e ? `${label(e.type)}: ${aboutOf(e, titles.current)}` : 'Message'}</strong><Stamp code={o.status} /></div>
+                        <div class="line"><strong>{about(o)}</strong><Stamp code={o.status} /></div>
                         <p class="dim">{tries(o.attempts)}{o.sent_at ? `, arrived ${clock(o.sent_at)}` : ''}.{o.last_error ? ` ${o.last_error}.` : ''}</p>
-                        {#if e}<Exact what="message" caption={o.attempts ? 'The exact message sent to the receiver' : 'The exact message that will be sent to the receiver'} data={e} />{/if}
+                        <ExactMessage {slug} eventId={o.event_id} caption={o.attempts ? 'The exact message sent to the receiver' : 'The exact message that will be sent to the receiver'} />
                       </li>
                     {:else}<li class="dim">No messages with this status.</li>{/each}
                   </ul>

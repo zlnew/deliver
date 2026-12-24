@@ -49,6 +49,9 @@ class PendingDecisions {
 }
 export const pendingDecisions = new PendingDecisions();
 
+/** Notes from a decision that closed because its file changed. Memory only, like the above. */
+export const notes = new Map<string, string>();
+
 const GUIDE_KEY = 'deliver.guide';
 /** The first-run guide opens by itself once per browser. Help can always open it again. */
 export const guide = {

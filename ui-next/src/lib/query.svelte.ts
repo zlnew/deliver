@@ -9,7 +9,11 @@ export interface QueryOptions<T> {
   key: string;
   /** Live events and writes invalidate by tag. */
   tags: string[];
+  /** More tags, for what only the answer tells: from a link, a review does not know its task yet. */
+  tagsOf?: (data: T) => string[];
   fetch: (signal: AbortSignal) => Promise<T>;
+  /** Shows the data of this query until its own is there: the same list with another filter. */
+  after?: Query<T> | null;
 }
 
 const asApiError = (e: unknown): ApiError =>
@@ -30,8 +34,16 @@ export class Query<T> {
   stale = true;
   #observers = 0;
   #abort: AbortController | null = null;
+  #timer: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(readonly key: string, readonly tags: string[], private readonly load: (signal: AbortSignal) => Promise<T>, private readonly settled: (q: Query<T>) => void) {}
+  constructor(
+    readonly key: string, private readonly tags: string[], private readonly tagsOf: (data: T) => string[],
+    private readonly load: (signal: AbortSignal) => Promise<T>, private readonly settled: (q: Query<T>) => void,
+  ) {}
+
+  tagged(hit: Set<string>): boolean {
+    return [...this.tags, ...(this.data === undefined ? [] : this.tagsOf(this.data))].some((tag) => hit.has(tag));
+  }
 
   get observed(): boolean {
     return this.#observers > 0;
@@ -61,8 +73,9 @@ export class Query<T> {
     const abort = new AbortController();
     this.#abort = abort;
     this.fetching = true;
-    this.slow = false;
-    const timer = this.data === undefined ? setTimeout(() => (this.slow = true), SKELETON_DELAY_MS) : undefined;
+    // A first load that starts over keeps its skeleton and its delay.
+    if (this.data === undefined) this.#timer ??= setTimeout(() => (this.slow = true), SKELETON_DELAY_MS);
+    else this.slow = false;
     try {
       const data = await this.load(abort.signal);
       if (this.#abort !== abort) return;
@@ -75,11 +88,10 @@ export class Query<T> {
       this.error = asApiError(e);
       this.stale = true;
     } finally {
-      clearTimeout(timer);
       if (this.#abort === abort) {
         this.#abort = null;
         this.fetching = false;
-        this.slow = false;
+        this.#quiet();
         this.settled(this);
       }
     }
@@ -89,6 +101,11 @@ export class Query<T> {
     this.#abort?.abort();
     this.#abort = null;
     this.fetching = false;
+    this.#quiet();
+  }
+  #quiet(): void {
+    clearTimeout(this.#timer);
+    this.#timer = undefined;
     this.slow = false;
   }
 }
@@ -99,11 +116,15 @@ class QueryCache {
   #pending = new Set<string>();
   #timer: ReturnType<typeof setTimeout> | undefined;
 
-  get<T>({ key, tags, fetch }: QueryOptions<T>): Query<T> {
+  get<T>({ key, tags, tagsOf = () => [], fetch, after }: QueryOptions<T>): Query<T> {
     const found = this.#byKey.get(key);
     // A key always belongs to one resource type, so the stored query has this T.
     if (found) return found as Query<T>;
-    const query = new Query<T>(key, tags, fetch, (q) => this.#listeners.forEach((fn) => fn(q as Query<unknown>)));
+    const query = new Query<T>(key, tags, tagsOf, fetch, (q) => this.#listeners.forEach((fn) => fn(q as Query<unknown>)));
+    if (after?.data !== undefined) {
+      query.data = after.data;
+      query.updatedAt = after.updatedAt;
+    }
     this.#byKey.set(key, query as Query<unknown>);
     return query;
   }
@@ -131,7 +152,7 @@ class QueryCache {
       this.#timer = undefined;
       const hit = this.#pending;
       this.#pending = new Set();
-      this.#refreshWhere((q) => q.tags.some((tag) => hit.has(tag)));
+      this.#refreshWhere((q) => q.tagged(hit));
     }, 40);
   }
   invalidateAll(): void {

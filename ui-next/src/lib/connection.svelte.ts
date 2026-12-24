@@ -1,3 +1,5 @@
+import { BEGINNING } from './api.ts';
+import type { ApiError, Position } from './api.ts';
 import type { DeliverEvent } from './types.ts';
 import { client } from './client.ts';
 import { queries } from './query.svelte.ts';
@@ -32,14 +34,17 @@ class Connection {
   /** Oldest time of a visible resource whose last refresh failed on the server. 0 when all are fresh. */
   staleSince = $state(0);
   lastSynced = $state(0);
-  lastEventId = $state<string | null>(null);
+  /** Events after this one are still needed. Null while nobody knows. Only an event that was applied
+   *  moves it. */
+  #position: Position | null = null;
+  /** "From now" is asked for once. After that it could hide what happened in between. */
+  #started = false;
 
   #slug: string | null = null;
   #close: (() => void) | null = null;
   #retry: ReturnType<typeof setTimeout> | undefined;
   #stall: ReturnType<typeof setTimeout> | undefined;
   #attempt = 0;
-  #dropped = false;
 
   readonly status: ConnectionStatus = $derived(
     this.#streamOpen && this.#verified ? 'Live' : this.#gaveUp ? 'Offline' : this.#failed ? 'Reconnecting' : 'Syncing',
@@ -61,8 +66,8 @@ class Connection {
   connect(slug: string): () => void {
     this.#slug = slug;
     this.#attempt = 0;
-    this.#dropped = false;
-    this.lastEventId = null;
+    this.#position = null;
+    this.#started = false;
     this.lastSynced = 0;
     this.staleSince = 0;
     this.#failed = false;
@@ -87,28 +92,59 @@ class Connection {
     const slug = this.#slug;
     this.#teardown();
     if (!slug) return;
-    this.#close = client.api.openEvents(slug, this.lastEventId, {
-      onOpen: () => {
+    this.#touch();
+    if (this.#position !== null || !this.#started) this.#listen(slug, false);
+    else this.#locate(slug);
+  }
+  /** The stream was lost before anybody knew where it began. The newest event of the history says
+   *  where to go on. */
+  #locate(slug: string): void {
+    const abort = new AbortController();
+    this.#close = () => abort.abort();
+    client.api.listEvents(slug, { order: 'desc', limit: 1, signal: abort.signal }).then(({ items }) => {
+      if (abort.signal.aborted) return;
+      this.#position = items[0]?.event_id ?? BEGINNING;
+      this.#listen(slug, true);
+    }, () => {
+      if (!abort.signal.aborted) this.#drop();
+    });
+  }
+  /** `located`: the position was read a moment ago. */
+  #listen(slug: string, located: boolean): void {
+    this.#started = true;
+    this.#close = client.api.openEvents(slug, this.#position, {
+      onOpen: (position) => {
+        this.#position = position;
         this.#streamOpen = true;
         this.#failed = false;
         this.#gaveUp = false;
         this.#attempt = 0;
         this.#touch();
-        // First connect: the first reads are already running. After a drop: read everything again.
-        if (this.#dropped) queries.invalidateAll();
-        this.#dropped = false;
+        // What was read before this moment may miss a change that no event will tell.
+        queries.invalidateAll();
         this.#verify();
       },
       onEvent: (event) => {
         this.#touch();
         // Ids only grow. An equal or smaller id is a replayed duplicate.
-        if (this.lastEventId && event.event_id <= this.lastEventId) return;
-        this.lastEventId = event.event_id;
+        if (this.#position && event.event_id <= this.#position) return;
         queries.invalidate(...tagsFor(event));
+        this.#position = event.event_id;
       },
       onKeepalive: () => this.#touch(),
-      onClose: () => this.#drop(),
+      onClose: (error) => this.#lost(error, located),
     });
+  }
+  #lost(error: ApiError, located: boolean): void {
+    // The server does not know this position, for example after a restored backup.
+    if (error.code === 'VALIDATION_ERROR') {
+      this.#position = null;
+      if (!located) {
+        this.#open();
+        return;
+      }
+    }
+    this.#drop();
   }
   #touch(): void {
     clearTimeout(this.#stall);
@@ -130,7 +166,6 @@ class Connection {
     this.#teardown();
     this.#failed = true;
     this.#gaveUp = this.#attempt > 0 || !navigator.onLine;
-    this.#dropped = true;
     const wait = BACKOFF_MS[Math.min(this.#attempt, BACKOFF_MS.length - 1)];
     this.#attempt += 1;
     this.#retry = setTimeout(() => this.#open(), wait);

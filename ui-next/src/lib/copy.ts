@@ -94,6 +94,9 @@ const TONES: Record<string, Tone> = {
 };
 export const tone = (code: string): Tone => TONES[code] ?? 'gold';
 
+/** Every event type of the contract (REST §4). The server cannot say which ones a project has. */
+export const EVENT_TYPES: readonly string[] = Object.keys(LABELS).filter((code) => /^[a-z]+\.[a-z_]+$/.test(code));
+
 export const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
 /** "today at 14:03", or the date as well when it was another day. */
 export function clock(iso: string | number): string {

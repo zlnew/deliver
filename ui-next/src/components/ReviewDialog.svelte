@@ -12,7 +12,7 @@
   import type { ReviewItem } from '../lib/resources.ts';
   import { Submission } from '../lib/submission.svelte.ts';
   import type { Decision } from '../lib/types.ts';
-  import { focusOn, pendingDecisions, toasts } from '../lib/ui.svelte.ts';
+  import { focusOn, notes, pendingDecisions, toasts } from '../lib/ui.svelte.ts';
   import ActionError from './ActionError.svelte';
   import Dialog from './Dialog.svelte';
   import Facts from './Facts.svelte';
@@ -32,7 +32,9 @@
   const task = opened.task;
   const drift = opened.reasons.some((r) => r.code === 'SPEC_DRIFT');
   const question = opened.reasons.some((r) => r.code === 'AMBIGUITY_FLAGGED');
-  const options = decisionOptions(opened.reasons.map((r) => r.code), task, fileDiffers(opened.file, task.artifact_hash));
+  /** The server found that its copy is not the file that was handed in. */
+  let broken = $state(false);
+  const options = $derived(decisionOptions(opened.reasons.map((r) => r.code), task, broken || fileDiffers(opened.file, task.artifact_hash)));
   const idOf = (o: DecisionOption): string => (o.override ? 'OVERRIDE' : o.decision);
   const titleOf = (o: DecisionOption): string => (o.override ? 'Approve anyway' : question && o.decision === 'REQUEST_REVISION' ? 'Answer and send back' : label(o.decision));
 
@@ -40,8 +42,10 @@
   let step = $state<'choose' | 'confirm'>(untrack(() => start) ? 'confirm' : 'choose');
   // An override is never the starting choice. A person has to pick it.
   // The same for closing the task: those cannot be undone.
-  let picked = $state(untrack(() => start) ?? idOf(options.find((o) => !o.blockers.length && !o.override) ?? options[0]!));
-  let comment = $state('');
+  let picked = $state(untrack(() => start ?? idOf(options.find((o) => !o.blockers.length && !o.override) ?? options[0]!)));
+  const noteKey = untrack(() => `${slug}/${opened.attention_key}`);
+  let comment = $state(notes.get(noteKey) ?? '');
+  notes.delete(noteKey);
   let problem = $state('');
   let chosen = $state<string[] | null>(null);
   const option = $derived(options.find((o) => idOf(o) === picked) ?? options[0]!);
@@ -55,8 +59,9 @@
   }
 
   $effect(() => {
-    const moved = item.status !== opened.status || item.task.updated_at !== opened.task.updated_at;
+    const moved = item.moved || item.status !== opened.status || item.task.updated_at !== opened.task.updated_at;
     if (moved && !untrack(() => submission.busy)) {
+      if (item.status === 'OPEN' && untrack(() => comment)) notes.set(noteKey, untrack(() => comment));
       toasts.show(`“${opened.task_title}” changed while you were reviewing it. Check it again before you decide.`, 'bad');
       onclose();
     }
@@ -83,6 +88,11 @@
     CANCEL: 'The work is no longer needed, and the task closes. You cannot reopen it.',
   };
 
+  function askForChanges(): void {
+    submission.error = null;
+    picked = 'REQUEST_REVISION';
+    goTo('confirm');
+  }
   async function confirm(): Promise<void> {
     problem = '';
     if (option.override && !comment.trim()) {
@@ -105,8 +115,8 @@
     };
     const result = await submission.send((o) => client.api.resolveAttention(slug, opened.attention_key, body, o));
     if (result) {
-      const { grant, state } = result.task;
-      toasts.show(`“${opened.task_title}” is now: ${label(state)}.${grant ? ` ${label(grant.mode)}. Receipt number ${grant.grant_key}.` : ''}`);
+      const { task_state, grant_key, grant_mode } = result;
+      toasts.show(`“${opened.task_title}” is now: ${label(task_state)}.${grant_key && grant_mode ? ` ${label(grant_mode)}. Receipt number ${grant_key}.` : ''}`);
       queries.invalidate('attention', 'tasks', 'project', 'grants', 'events', opened.attention_key, opened.task_key);
       onclose();
       ondone();
@@ -114,6 +124,10 @@
       pendingDecisions.add({ slug, attentionKey: opened.attention_key, taskKey: opened.task_key, title: opened.task_title, body, idempotencyKey: submission.key });
       queries.invalidate(opened.attention_key);
       onclose();
+    } else if (submission.error?.details['field'] === 'stored_copy') {
+      broken = true;
+      problem = 'Somebody or something changed the stored copy. Do not approve it. Ask for changes, so the agent hands it in again.';
+      queries.invalidate(opened.attention_key);
     } else if (submission.error?.status === 409) {
       queries.invalidate('attention', opened.attention_key);
     }
@@ -196,9 +210,13 @@
     {:else}
       <Why float />
       <button disabled={submission.busy} onclick={() => (drift ? onclose() : goTo('choose'))}>{drift ? 'Not now' : 'Back'}</button>
+      {#if broken && option.blockers.length}
+        <button class="primary" disabled={!task.claimed_by} onclick={askForChanges}>{label('REQUEST_REVISION')}</button>
+      {:else}
       <button class={['primary', { stop: final }]} disabled={submission.busy || !connection.canWrite} onclick={confirm}>
         {submission.busy ? 'Saving…' : titleOf(option)}
       </button>
+      {/if}
     {/if}
   {/snippet}
 </Dialog>

@@ -109,8 +109,7 @@
                     ...(r.resolved_by && r.resolved_src ? [{ name: 'Decided by', text: who(r.resolved_by, r.resolved_src) }] : []),
                     ...(r.resolved_at ? [{ name: 'Time', text: dateTime(r.resolved_at) }] : []),
                   ]} />
-                  <strong>Checks</strong>
-                  <GateStrip gates={r.gates} />
+                  {#if r.gates}<strong>Checks</strong><GateStrip gates={r.gates} />{/if}
                   <a class="link" href={href(slug, 'tasks', [r.task_key])}>See the task</a>
                 </div>
               </Disclosure>
@@ -155,16 +154,17 @@
 {#snippet proof()}
   <QueryView query={opened.current} what="the details">
     {#snippet skeleton()}<Skeleton shape="detail" />{/snippet}
-    {#snippet children(item)}<Proof {slug} task={item.task} file={item.file} attestations={item.attestations} review={item.status === 'OPEN'} />{/snippet}
+    {#snippet children(item)}<Proof {slug} task={item.task} file={item.file} moved={item.moved} onreload={() => opened.current?.refresh()} attestations={item.attestations} review={item.status === 'OPEN'} />{/snippet}
   </QueryView>
 {/snippet}
 {#snippet dock()}
   {const item = $derived(opened.current?.data)}
-  {const ready = $derived(item !== undefined && connection.canWrite)}
+  {const ready = $derived(item !== undefined && !item.moved && connection.canWrite)}
   {const differs = $derived(item !== undefined && item.status === 'OPEN' && fileDiffers(item.file, item.task.artifact_hash))}
   {const canAnswer = $derived((item ?? row)?.reasons[0]?.code === 'AMBIGUITY_FLAGGED' && item?.task.claimed_by !== null)}
   {#if (item ?? row)?.status === 'OPEN'}<Why float />{/if}
-  {#if differs}<p class="stop-line"><strong class="bad">You cannot approve this.</strong> The file shown is not the one that was handed in.</p>{/if}
+  {#if differs}<p class="stop-line"><strong class="bad">You cannot approve this.</strong> The file shown is not the one that was handed in.</p>
+  {:else if item?.moved && item.status === 'OPEN'}<p class="stop-line"><strong class="bad">You cannot decide yet.</strong> The file changed while it was loading.</p>{/if}
   {#if (item ?? row)?.status === 'RESOLVED'}
     <a class="button" href={href(slug, 'tasks', [item?.task_key ?? ''])}>See the task</a>
   {:else if (item ?? row)?.reasons.some((r) => r.code === 'SPEC_DRIFT')}

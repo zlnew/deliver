@@ -128,8 +128,8 @@
 {#snippet proof()}
   <QueryView query={opened.current} what="the details">
     {#snippet skeleton()}<Skeleton shape="detail" />{/snippet}
-    {#snippet children({ task, attestations, file })}
-      <Proof {slug} {task} {file} attestations={attestations.slice().reverse()} />
+    {#snippet children({ task, attestations, file, moved })}
+      <Proof {slug} {task} {file} {moved} onreload={() => opened.current?.refresh()} attestations={attestations.slice().reverse()} />
     {/snippet}
   </QueryView>
 {/snippet}

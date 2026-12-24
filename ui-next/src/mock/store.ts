@@ -1,12 +1,12 @@
 import { ApiError } from '../lib/api.ts';
-import type { DispatchReport, ResolveBody } from '../lib/api.ts';
+import type { ApprovedSpec, DispatchReport, EventOptions, ResolveBody } from '../lib/api.ts';
 import { decisionOptions, gatesOf, isTerminal, resultOf } from '../lib/domain.ts';
 import { KINDS, KIND_LABEL, VOID_LABEL, keyLabel, label } from '../lib/copy.ts';
 import { fileFor, fingerprint, sha256 } from './files.ts';
 import type { FileInput } from './files.ts';
 import type {
   Attestation, AttestationStatus, AttentionDetail, AttentionRow, Criterion, DeliverEvent, Grant, GrantMode, OutboxRow, OutboxStatus,
-  Project, RefDetail, RefMeta, Requirement, Risk, Source, SpecDetail, SpecRow, SpecStatus, StopReason, SubmittedFile, TaskBundle, TaskRow, TaskState, VoidReason, Webhook,
+  Project, RefDetail, RefMeta, Requirement, Risk, Source, SpecDetail, SpecImpact, SpecRow, SpecStatus, StopReason, SubmittedFile, TaskBundle, TaskRow, TaskState, VoidReason, Webhook, WebhookMessage,
 } from '../lib/types.ts';
 
 /** A stable 64 character stand-in for the codes of receipts and specs. It is not cryptography. The
@@ -54,9 +54,11 @@ interface SpecRecord {
 }
 type TaskRecord = Omit<TaskRow, 'gates'> & { ac_keys: string[]; depends_on: string[] };
 type AttentionRecord = Omit<AttentionRow, 'gates' | 'task_title'>;
+type OutboxRecord = Omit<OutboxRow, 'event_type' | 'task_key' | 'task_title'>;
 interface StoredFile {
   media_type: string;
-  size_bytes: number;
+  /** Null for a file without a copy: the server never sees the file itself. */
+  size_bytes: number | null;
   submitted_at: string;
   summary: string;
   text: string | null;
@@ -77,9 +79,10 @@ interface ProjectRecord {
   attestations: Attestation[];
   attention: AttentionRecord[];
   grants: Grant[];
-  events: DeliverEvent[];
+  /** As webhooks send them: some carry the receipt. The history leaves that out. */
+  events: WebhookMessage[];
   webhooks: Webhook[];
-  outbox: OutboxRow[];
+  outbox: OutboxRecord[];
 }
 export interface TaskInput {
   title: string;
@@ -201,9 +204,11 @@ export class Store {
   /** The file as a person may see it. The fingerprint is computed again from the stored copy. */
   async file(slug: string, key: string): Promise<SubmittedFile | null> {
     const p = this.project(slug);
-    const f = this.#task(p, key).artifact_hash ? p.files[key] : undefined;
-    if (!f) return null;
-    const { text, ...about } = f;
+    const { artifact_hash } = this.#task(p, key);
+    const f = artifact_hash ? p.files[key] : undefined;
+    if (!f || !artifact_hash) return null;
+    const { text, ...rest } = f;
+    const about = { ...rest, artifact_hash };
     if (text === null) return { task_key: key, ...about, text, lines: null, content_hash: null };
     const lines = text.replace(/\n$/, '').split('\n');
     return {
@@ -225,15 +230,34 @@ export class Store {
     };
   }
 
+  /** Newest first and search, as in REST §6.4. The words the UI has for a type are not known here. */
+  events(slug: string, { order = 'asc', q = '', type, event_id }: EventOptions = {}): DeliverEvent[] {
+    const p = this.project(slug);
+    const lower = (text: string): string => text.replace(/[A-Z]+/g, (s) => s.toLowerCase());
+    const words = lower(q).split(/\s+/).filter(Boolean);
+    const titles = new Map([...p.tasks.map((t) => [t.task_key, t.title]), ...p.specs.map((s) => [s.spec_key, s.title]), ...p.refs.map((r) => [r.ref_key, r.title])] as [string, string][]);
+    const found = p.events.filter((e) => {
+      if ((type && e.type !== type) || (event_id && e.event_id !== event_id)) return false;
+      const texts = [e.event_id, e.type, e.entity_key, e.actor, e.source, e.created_at, JSON.stringify(e.payload), titles.get(e.entity_key) ?? '', titles.get(String(e.payload['task_key'])) ?? ''].map(lower);
+      return words.every((w) => texts.some((t) => t.includes(w)));
+    });
+    return (order === 'desc' ? found.reverse() : found).map(({ grant: _sent, ...event }) => event);
+  }
+  viewOutbox(p: ProjectRecord, o: OutboxRecord): OutboxRow {
+    const event = p.events.find((e) => e.event_id === o.event_id);
+    const about = p.tasks.find((t) => t.task_key === event?.entity_key) ?? p.tasks.find((t) => t.task_key === event?.payload['task_key']);
+    return { ...o, event_type: event?.type ?? null, task_key: about?.task_key ?? null, task_title: about?.title ?? null };
+  }
+
   // ---- writes shared by the seed and the API
 
-  emit(p: ProjectRecord, type: string, entity_key: string, payload: Record<string, unknown> = {}, actor: Actor = SYSTEM): void {
+  emit(p: ProjectRecord, type: string, entity_key: string, payload: Record<string, unknown> = {}, actor: Actor = SYSTEM, grant?: Grant): void {
     this.#eventCounter += 1;
     const event: DeliverEvent = {
       event_id: `01KZ${String(this.#eventCounter).padStart(22, '0')}`, project: p.slug, type, entity_key,
       actor: actor.name, source: actor.source, payload, created_at: this.now(),
     };
-    p.events.push(event);
+    p.events.push(grant ? { ...event, grant } : event);
     for (const hook of p.webhooks) {
       if (hook.enabled && (hook.events.includes('*') || hook.events.includes(type))) this.queue(p, hook.wh_key, event.event_id, 'PENDING');
     }
@@ -307,7 +331,7 @@ export class Store {
   bind(p: ProjectRecord, key: string, uri: string, file: FileInput): void {
     const t = this.#task(p, key);
     const hash = sha256(file.text ?? `${uri} ${file.size}`);
-    p.files[key] = { media_type: file.media, size_bytes: file.text === null ? (file.size ?? 0) : new TextEncoder().encode(file.text).length, submitted_at: this.now(), summary: file.summary, text: file.text };
+    p.files[key] = { media_type: file.media, size_bytes: file.text === null ? null : new TextEncoder().encode(file.text).length, submitted_at: this.now(), summary: file.summary, text: file.text };
     const changed = t.artifact_hash !== null && t.artifact_hash !== hash;
     if (changed) this.voidChecks(p, key, 'ARTIFACT_HASH_CHANGED');
     t.artifact_uri = uri;
@@ -330,7 +354,7 @@ export class Store {
     this.voidChecks(p, taskKey, 'SUPERSEDED', c.ac_key);
     const att_key = this.#next(p, 'ATT');
     p.attestations.push({
-      att_key, task_key: taskKey, ac_key: c.ac_key, artifact_hash: t.artifact_hash, status, score, summary,
+      id: att_key, att_key, task_key: taskKey, ac_key: c.ac_key, artifact_hash: t.artifact_hash, status, score, summary,
       evidence_uri: `evidence://${p.slug}/${att_key.toLowerCase()}.json`, attestor: c.kind === 'EVAL' ? 'judge' : 'verifier', source: 'mcp',
       voided_at: null, void_reason: null, created_at: this.now(),
     });
@@ -367,14 +391,24 @@ export class Store {
     grant.grant_hash = this.#grantHash(grant);
     p.grants.push(grant);
     const payload = { task_key: taskKey, grant_key: grant.grant_key, mode, artifact_hash: grant.artifact_hash, override_reasons_json: reasons };
-    this.emit(p, 'grant.issued', grant.grant_key, payload);
-    this.emit(p, 'task.delivered', taskKey, payload);
+    this.emit(p, 'grant.issued', grant.grant_key, payload, SYSTEM, grant);
+    this.emit(p, 'task.delivered', taskKey, payload, SYSTEM, grant);
     return grant.grant_key;
   }
 
   // ---- API writes
 
-  approveSpec(slug: string, key: string, rev: number, note: string | null, actor: Actor = YOU): SpecDetail & { drifted_tasks: string[] } {
+  /** The tasks that approving this version pauses. */
+  #affected(p: ProjectRecord, key: string, next: Revision): TaskRecord[] {
+    return p.tasks.filter((t) => t.spec_key === key && t.rev !== next.rev && !isTerminal(t.state) && this.#drifts(p, t, next));
+  }
+  impact(slug: string, key: string, rev: number): SpecImpact {
+    const p = this.project(slug);
+    const next = this.#revision(p, key, rev);
+    if (next.status !== 'DRAFT') throw badTransition(`Version ${rev} is no longer a draft.`);
+    return { spec_key: key, rev, affected_tasks: this.#affected(p, key, next).map((t) => ({ task_key: t.task_key, title: t.title, state: t.state, rev: t.rev })) };
+  }
+  approveSpec(slug: string, key: string, rev: number, note: string | null, actor: Actor = YOU): ApprovedSpec {
     const p = this.project(slug);
     const next = this.#revision(p, key, rev);
     if (next.status !== 'DRAFT') throw badTransition(`Version ${rev} is no longer a draft.`);
@@ -383,15 +417,14 @@ export class Store {
     this.emit(p, 'spec.approved', key, { rev, note }, actor);
 
     const drifted: string[] = [];
-    for (const t of p.tasks) {
-      if (t.spec_key !== key || t.rev === rev || isTerminal(t.state) || !this.#drifts(p, t, next)) continue;
+    for (const t of this.#affected(p, key, next)) {
       drifted.push(t.task_key);
       t.spec_drift_flag = true;
       t.spec_drift_rev = rev;
       this.emit(p, 'spec.drift_detected', key, { task_key: t.task_key, rev });
       this.pause(p, t.task_key, [{ code: 'SPEC_DRIFT', detail: `This task follows version ${t.rev}. Version ${rev} is approved now.` }]);
     }
-    return { ...this.specDetail(slug, key, rev), drifted_tasks: drifted };
+    return { spec_key: key, rev, status: 'APPROVED', drifted_tasks: drifted };
   }
   /** Compares the task's own pin with the new revision, requirement by requirement. */
   #drifts(p: ProjectRecord, t: TaskRecord, next: Revision): boolean {
@@ -440,12 +473,14 @@ export class Store {
     const t = this.#task(p, a.task_key);
     const override = body.override === true;
     const comment = body.comment?.trim() || null;
-    const copy = p.files[t.task_key]?.text ?? null;
-    const differs = copy !== null && t.artifact_hash !== null && sha256(copy) !== t.artifact_hash;
-    const option = decisionOptions(a.reasons.map((r) => r.code), t, differs).find((o) => o.decision === body.decision && o.override === override);
+    const option = decisionOptions(a.reasons.map((r) => r.code), t).find((o) => o.decision === body.decision && o.override === override);
     if (!option) throw badTransition('That decision is not allowed for this item.');
     if (option.blockers.length) throw badTransition(option.blockers.join(' '));
     if (override && !comment) throw new ApiError('VALIDATION_ERROR', 'Write why you approve this anyway.', 400);
+    const copy = p.files[t.task_key]?.text ?? null;
+    if (body.decision === 'APPROVE' && copy !== null && sha256(copy) !== t.artifact_hash) {
+      throw new ApiError('ARTIFACT_HASH_MISMATCH', 'The file is no longer the one that you see here.', 409, { field: 'stored_copy', expected: t.artifact_hash, received: sha256(copy) });
+    }
     if (body.decision === 'REPIN_SPEC') this.#repin(p, t, body);
 
     this.#close(p, a, body.decision, comment, override, actor);

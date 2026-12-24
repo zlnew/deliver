@@ -12,7 +12,8 @@
     title: string;
     code: string;
     badge?: string;
-    gates: Gates;
+    /** Null when the server does not say. Then the row has no strip. */
+    gates: Gates | null;
     selected?: boolean;
     /** The pointer is on the row: a good moment to load its detail. */
     onintent?: () => void;
@@ -21,7 +22,7 @@
 
 <a {href} class={{ selected }} data-row={id} aria-current={selected ? 'true' : undefined} onpointerenter={onintent} onpointerdown={onintent}>
   <span class="line"><strong>{title}</strong><Stamp {code} text={badge} /></span>
-  <span class="line"><Key code={taskKey} /><GateStrip {gates} micro /></span>
+  <span class="line"><Key code={taskKey} />{#if gates}<GateStrip {gates} micro />{/if}</span>
 </a>
 
 <style>

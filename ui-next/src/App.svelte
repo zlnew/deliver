@@ -21,7 +21,7 @@
   import { VIEWS, VIEW_TITLE, href, router } from './lib/router.svelte.ts';
   import { session } from './lib/session.svelte.ts';
   import { snapshots } from './lib/snapshots.ts';
-  import { PAGE_HEADING, focusOn, guide, overlay, pendingDecisions } from './lib/ui.svelte.ts';
+  import { PAGE_HEADING, focusOn, guide, notes, overlay, pendingDecisions } from './lib/ui.svelte.ts';
   import Attention from './views/Attention.svelte';
   import Ledger from './views/Ledger.svelte';
   import Message from './views/Message.svelte';
@@ -81,6 +81,7 @@
     if (session.locked) {
       overlay.current = null;
       pendingDecisions.clear();
+      notes.clear();
     }
   });
 

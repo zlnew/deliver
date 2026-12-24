@@ -17,7 +17,7 @@
     code: string;
     badge?: string;
     reasons: StopReason[];
-    gates: Gates;
+    gates: Gates | null;
     /** Replaces the usual next step. */
     next?: string | undefined;
     proof: Snippet;
@@ -42,7 +42,7 @@
         <p class="next"><strong>Usual next step:</strong> {next ?? NEXT_STEP[first.code]}</p>
       </div>
     {/if}
-    <div class="checks"><h3>Checks<Info id="check" /></h3><GateStrip {gates} /></div>
+    {#if gates}<div class="checks"><h3>Checks<Info id="check" /></h3><GateStrip {gates} /></div>{/if}
     {@render proof()}
   </div>
   {#if dock}<footer>{@render dock()}</footer>{/if}

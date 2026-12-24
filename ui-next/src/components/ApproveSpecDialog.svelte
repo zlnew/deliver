@@ -1,10 +1,9 @@
 <script lang="ts">
   import { client } from '../lib/client.ts';
   import { connection } from '../lib/connection.svelte.ts';
-  import { isTerminal } from '../lib/domain.ts';
   import { settle } from '../lib/motion.ts';
   import { queries, useQuery } from '../lib/query.svelte.ts';
-  import { tasksQuery } from '../lib/resources.ts';
+  import { impactQuery, tasksQuery } from '../lib/resources.ts';
   import { Submission } from '../lib/submission.svelte.ts';
   import type { SpecDetail } from '../lib/types.ts';
   import ActionError from './ActionError.svelte';
@@ -16,6 +15,8 @@
 
   let { slug, spec, onclose }: { slug: string; spec: SpecDetail; onclose: () => void } = $props();
   const tasks = useQuery(() => tasksQuery(slug));
+  /** Asked again until the version is approved. After that, the answer of the approval counts. */
+  const impact = useQuery(() => (paused ? null : impactQuery(slug, spec.spec_key, spec.rev)));
   const submission = new Submission();
   const titles = $derived(new Map((tasks.current?.data ?? []).map((t) => [t.task_key, t.title])));
   let note = $state('');
@@ -38,14 +39,13 @@
     </div>
   {:else}
     <p>Agents then follow this version and no longer the old one. You cannot undo this, but you can approve a newer version later.</p>
-    <QueryView query={tasks.current} what="affected tasks" inline>
+    <QueryView query={impact.current} what="affected tasks" inline>
       {#snippet skeleton()}<Skeleton shape="lines" count={4} />{/snippet}
-      {#snippet children(rows)}
-        {const open = $derived(rows.filter((t) => t.spec_key === spec.spec_key && t.rev !== spec.rev && !isTerminal(t.state)))}
-        {#if open.length}
-          <p>{open.length} open {open.length === 1 ? 'task follows' : 'tasks follow'} an older version. If a rule that a task uses has changed, the task pauses and comes to you:</p>
-          <ul class="well">{#each open as t (t.task_key)}<li>{t.title}</li>{/each}</ul>
-        {:else}<p>No open task follows an older version, so nothing pauses.</p>{/if}
+      {#snippet children({ affected_tasks })}
+        {#if affected_tasks.length}
+          <p>{affected_tasks.length} open {affected_tasks.length === 1 ? 'task pauses and comes to you, because a rule it follows' : 'tasks pause and come to you, because a rule they follow'} has changed:</p>
+          <ul class="well">{#each affected_tasks as t (t.task_key)}<li>{t.title}</li>{/each}</ul>
+        {:else}<p>No open task has to change, so nothing pauses.</p>{/if}
       {/snippet}
     </QueryView>
     <div class="field"><label for="note">Note<span class="dim">Optional</span></label><textarea id="note" bind:value={note} maxlength="2000" placeholder="For example: agreed in the Monday meeting."></textarea></div>

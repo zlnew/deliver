@@ -1,4 +1,4 @@
-import { ApiError } from '../lib/api.ts';
+import { ApiError, BEGINNING } from '../lib/api.ts';
 import type { Api, ApiContext, EventStream, PageOptions, ReadOptions, WriteOptions } from '../lib/api.ts';
 import type { Page } from '../lib/types.ts';
 import type { Controls } from './controls.svelte.ts';
@@ -91,7 +91,7 @@ export function createMockApi(store: Store, controls: Controls, context: ApiCont
           return false;
         }
       });
-      return { schema_version: 1, quick_check: 'ok', wal_pages: 12, grant_chain_ok: chainOk, outbox: store.outboxCounts() };
+      return { schema_version: 1, quick_check: 'ok', grant_chain_ok: chainOk, outbox: store.outboxCounts() };
     }, o),
     listProjects: (o) => read(() => page(store.projects.map((p) => store.viewProject(p)), (p) => p.slug, o), o),
     getProject: (slug, o) => read(() => store.viewProject(store.project(slug)), o),
@@ -106,6 +106,7 @@ export function createMockApi(store: Store, controls: Controls, context: ApiCont
     listSpecs: (slug, o) => read(() => page(store.project(slug).specs.map((s) => store.viewSpec(s)), (s) => s.spec_key, o), o),
     getSpec: (slug, key, rev, o) => read(() => store.specDetail(slug, key, rev), o),
     approveSpec: (slug, key, rev, body, o) => write(() => store.approveSpec(slug, key, rev, body.note ?? null), o),
+    getSpecImpact: (slug, key, rev, o) => read(() => store.impact(slug, key, rev), o),
 
     listTasks: (slug, o) => read(() => {
       const p = store.project(slug);
@@ -115,6 +116,7 @@ export function createMockApi(store: Store, controls: Controls, context: ApiCont
     listAttestations: (slug, key, o) => read(() => page(store.project(slug).attestations.filter((a) => a.task_key === key), (a) => a.att_key, o), o),
     getFile: async (slug, key, o) => {
       await read(() => null, o);
+      if (controls.movingFile) throw new ApiError('ARTIFACT_HASH_MISMATCH', 'The file is no longer the one that you see here.', 409);
       return store.file(slug, key);
     },
     dispatch: (slug, body, o) => write(() => store.dispatch(slug, body.task_keys), o),
@@ -125,19 +127,34 @@ export function createMockApi(store: Store, controls: Controls, context: ApiCont
       return page(p.attention.filter((a) => a.status === status).map((a) => store.viewAttention(p, a)), (a) => a.attention_key, o);
     }, o),
     getAttention: (slug, key, o) => read(() => store.attentionDetail(slug, key), o),
-    resolveAttention: (slug, key, body, o) => write(() => store.resolve(slug, key, body), o),
+    resolveAttention: (slug, key, body, o) => write(() => {
+      const { task } = store.resolve(slug, key, body);
+      return {
+        attention_key: key, task_key: task.task_key, task_state: task.state,
+        ...(body.decision === 'APPROVE' && task.grant ? { grant_key: task.grant.grant_key, grant_mode: task.grant.mode } : {}),
+      };
+    }, o),
 
     listGrants: (slug, o) => read(() => page(store.project(slug).grants, (g) => g.grant_key, o), o),
+    getGrant: (slug, key, o) => read(() => {
+      const grant = store.project(slug).grants.find((g) => g.grant_key === key);
+      if (!grant) throw missing(key);
+      return grant;
+    }, o),
     verifyGrants: (slug, o) => write(() => store.verify(slug), o),
-    listEvents: (slug, o) => read(() => page(store.project(slug).events, (e) => e.event_id, o), o),
+    listEvents: (slug, o) => read(() => page(store.events(slug, o), (e) => e.event_id, o), o),
     exportMarkdown: (slug, o) => read(() => store.exportMarkdown(slug), o),
 
     listWebhooks: (slug, o) => read(() => page(store.project(slug).webhooks, (w) => w.wh_key, o), o),
-    listOutbox: (slug, o) => read(() => page(store.project(slug).outbox, (x) => x.id, o), o),
+    listOutbox: (slug, o) => read(() => {
+      const p = store.project(slug);
+      return page(p.outbox.map((x) => store.viewOutbox(p, x)), (x) => x.id, o);
+    }, o),
     flushWebhooks: (slug, body, o) => write(() => store.flush(slug, body.retry_dead === true), o),
     disableWebhook: (slug, key, _body, o) => write(() => store.disableWebhook(slug, key), o),
 
     openEvents(slug: string, since: string | null, stream: EventStream) {
+      controls.starts.push(since);
       let open = false;
       let closed = false;
       const stop: (() => void)[] = [];
@@ -155,11 +172,17 @@ export function createMockApi(store: Store, controls: Controls, context: ApiCont
           drop();
           return;
         }
+        if (since && controls.forgetPosition) {
+          controls.forgetPosition = false;
+          close();
+          stream.onClose(new ApiError('VALIDATION_ERROR', 'The server did not accept this request.', 400));
+          return;
+        }
         open = true;
-        stream.onOpen();
+        stream.onOpen(since ?? store.project(slug).events.at(-1)?.event_id ?? BEGINNING);
         // Replay what happened while the client was away, then follow.
-        if (since) store.project(slug).events.filter((e) => e.event_id > since).forEach((e) => stream.onEvent(structuredClone(e)));
-      }, 40 + controls.latency / 4);
+        if (since !== null) store.events(slug).filter((e) => e.event_id > since).forEach((e) => stream.onEvent(structuredClone(e)));
+      }, 40 + controls.latency / 4 + controls.startDelay);
       const keepalive = setInterval(() => open && stream.onKeepalive(), KEEPALIVE_MS);
       stop.push(
         () => clearTimeout(start),

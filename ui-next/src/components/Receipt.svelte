@@ -1,7 +1,7 @@
 <script lang="ts">
   import { dateTime, fileName } from '../lib/copy.ts';
   import { useQuery } from '../lib/query.svelte.ts';
-  import { fileQuery } from '../lib/resources.ts';
+  import { attestationsQuery, fileQuery } from '../lib/resources.ts';
   import { reasonList } from '../lib/facts.ts';
   import type { Fact } from '../lib/facts.ts';
   import type { Grant } from '../lib/types.ts';
@@ -19,7 +19,8 @@
   let open = $state(false);
   /** Read when somebody opens the receipt. */
   const file = useQuery(() => (open ? fileQuery(slug, grant.task_key) : null));
-  const results = $derived(grant.attestation_ids);
+  /** The receipt holds ids. People know a result by its number. */
+  const results = useQuery(() => (open ? attestationsQuery(slug, grant.task_key) : null));
   const finished = $derived<Fact[]>([
     { name: 'Task', text: title, key: grant.task_key },
     { name: 'Followed the spec', text: `${spec}, version ${grant.rev}`, key: grant.spec_key },
@@ -51,7 +52,14 @@
         </div>
         <div>
           <strong>Check results it relies on<Info id="attestation" /></strong>
-          {#if results.length}<ul>{#each results as key (key)}<li><Key code={key} /></li>{/each}</ul>{:else}<p>None</p>{/if}
+          {#if grant.attestation_ids.length}
+            <QueryView query={results.current} what="the check results">
+              {#snippet skeleton()}<Skeleton shape="lines" count={1} />{/snippet}
+              {#snippet children(rows)}
+                <ul>{#each grant.attestation_ids as id (id)}{const found = $derived(rows.find((a) => a.id === id))}<li>{#if found}<Key code={found.att_key} />{:else}A result that cannot be found{/if}</li>{/each}</ul>
+              {/snippet}
+            </QueryView>
+          {:else}<p>None</p>{/if}
         </div>
         <div><strong>Place in the receipt chain<Info id="chain" /></strong><Facts rows={chain} /></div>
         <Exact what="record" caption="This receipt, exactly as Deliver stored it" data={grant} />

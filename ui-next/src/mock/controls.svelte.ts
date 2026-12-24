@@ -47,6 +47,14 @@ export class Controls {
   failNext = $state(false);
   next401 = $state(false);
   writeFault = $state<WriteFault>('none');
+  /** For the tests. The submitted file changes faster than it can be read. */
+  movingFile = false;
+  /** For the tests. The next stream that names a position is refused, as after a restored backup. */
+  forgetPosition = false;
+  /** For the tests. The start frame waits this many milliseconds longer. */
+  startDelay = Number(new URLSearchParams(location.search).get('start') ?? 0);
+  /** For the tests. Where each stream wanted to start. Null is "now". */
+  readonly starts: (string | null)[] = [];
   readonly #onOffline = new Set<() => void>();
 
   get scenario(): Scenario {

@@ -1,25 +1,38 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import Disclosure from '../components/Disclosure.svelte';
   import Exact from '../components/Exact.svelte';
   import Facts from '../components/Facts.svelte';
   import QueryView from '../components/QueryView.svelte';
   import Skeleton from '../components/Skeleton.svelte';
-  import { dateTime, label } from '../lib/copy.ts';
-  import { matches } from '../lib/domain.ts';
+  import { EVENT_TYPES, dateTime, label } from '../lib/copy.ts';
   import { useQuery } from '../lib/query.svelte.ts';
-  import { eventsQuery } from '../lib/resources.ts';
+  import type { Query } from '../lib/query.svelte.ts';
+  import { historyQuery } from '../lib/resources.ts';
+  import type { History } from '../lib/resources.ts';
   import { router } from '../lib/router.svelte.ts';
   import { aboutOf, eventFacts, who } from '../lib/facts.ts';
   import { useTitles } from '../lib/titles.svelte.ts';
 
   let { slug }: { slug: string } = $props();
   const PAGE = 50;
-  const events = useQuery(() => eventsQuery(slug));
+  /** The server searches, so it is asked when the typing pauses and not for every letter. */
+  const PAUSE_MS = 200;
   const q = $derived(router.route.params['q'] ?? '');
   const type = $derived(router.route.params['type'] ?? '');
-  const types = $derived([...new Set((events.current?.data ?? []).map((e) => e.type))].sort((a, b) => label(a).localeCompare(label(b))));
-  const rows = $derived((events.current?.data ?? []).filter((e) => (!type || e.type === type) && (!q.trim() || matches(q, label(e.type), aboutOf(e, titles.current), JSON.stringify(e)))));
+  const types = EVENT_TYPES.toSorted((a, b) => label(a).localeCompare(label(b)));
   let shown = $state(PAGE);
+  let words = $state(untrack(() => q));
+  $effect(() => {
+    const next = q;
+    const timer = setTimeout(() => (words = next), PAUSE_MS);
+    return () => clearTimeout(timer);
+  });
+  let before: Query<History> | null = null;
+  const events = useQuery(() => historyQuery(slug, { q: words, type }, shown, before));
+  $effect(() => {
+    if (events.current?.data) before = events.current;
+  });
 
   const titles = useTitles(() => slug);
   const clear = (): void => router.setParams({ q: '', type: '' });
@@ -35,9 +48,10 @@
   </div>
   <QueryView query={events.current} what="the history">
     {#snippet skeleton()}<Skeleton shape="lines" count={12} />{/snippet}
-    {#snippet children(all)}
+    {#snippet children({ rows, more })}
+      {const filtered = $derived(words.trim() !== '' || type !== '')}
       <div class="audit">
-        {#each rows.slice(0, shown) as e (e.event_id)}
+        {#each rows as e (e.event_id)}
           <Disclosure>
             {#snippet title()}
               <span class="event"><span><strong>{label(e.type)}</strong>{aboutOf(e, titles.current) ? `: ${aboutOf(e, titles.current)}` : ''}</span><span class="dim by">{who(e.actor, e.source)}</span><time datetime={e.created_at}>{dateTime(e.created_at)}</time></span>
@@ -48,10 +62,10 @@
             </div>
           </Disclosure>
         {:else}
-          <div class="spread">{all.length ? 'Nothing matches your search.' : 'Nothing has happened yet.'}{#if all.length}<button onclick={clear}>Show everything</button>{/if}</div>
+          <div class="spread">{filtered ? 'Nothing matches your search.' : 'Nothing has happened yet.'}{#if filtered}<button onclick={clear}>Show everything</button>{/if}</div>
         {/each}
       </div>
-      {#if rows.length > shown}<button onclick={() => (shown += PAGE)}>Show {Math.min(PAGE, rows.length - shown)} more of {rows.length}</button>{/if}
+      {#if more}<button onclick={() => (shown += PAGE)}>Show {PAGE} more</button>{/if}
     {/snippet}
   </QueryView>
 </section>

@@ -24,9 +24,9 @@
   const cut = $derived(file.lines !== null && part < file.lines);
   const language = $derived(file.media_type === 'application/json' ? 'json' : /typescript|javascript|rust|python|sql/.test(file.media_type) ? 'code' : file.media_type === 'text/markdown' ? 'text' : 'plain');
   const whyNot = $derived.by((): string => {
-    if (/^(text\/|application\/json)/.test(file.media_type)) return 'This file is too large and cannot be previewed here';
-    const what = kind === 'File' ? 'not a text' : `${/^[AEIOU]/.test(kind) ? 'an' : 'a'} ${kind}`;
-    return `This file is ${what} and cannot be previewed here`;
+    // The server cannot tell a text that is too large from one that was never sent.
+    if (kind === 'File' || /^(text\/|application\/json)/.test(file.media_type)) return 'No copy of this file was handed in';
+    return `This file is ${/^[AEIOU]/.test(kind) ? 'an' : 'a'} ${kind} and cannot be previewed here`;
   });
   const VERSION = {
     review: 'Approving this review approves exactly this version. If the file changes, earlier approvals stop counting.',
@@ -42,9 +42,9 @@
   {/if}
   <Facts rows={[
     { name: 'File name', text: fileName(uri) },
-    { name: 'Size', text: `${fileSize(file.size_bytes)}${file.lines === null ? '' : `, ${file.lines.toLocaleString()} ${file.lines === 1 ? 'line' : 'lines'}`}` },
+    ...(file.size_bytes === null ? [] : [{ name: 'Size', text: `${fileSize(file.size_bytes)}${file.lines === null ? '' : `, ${file.lines.toLocaleString()} ${file.lines === 1 ? 'line' : 'lines'}`}` }]),
     { name: 'Kind', text: kind },
-    { name: changed ? 'Last changed' : 'Handed in', text: dateTime(file.submitted_at) },
+    ...(file.submitted_at === null ? [] : [{ name: changed ? 'Last changed' : 'Handed in', text: dateTime(file.submitted_at) }]),
     { name: 'Fingerprint of the file', hash, term: 'fingerprint', note: VERSION[use] },
     { name: 'Stored at', address: uri, copies: 'address of the file', open: web, note: web ? 'A web address. It opens in a new tab, and what you see there may be newer than this version.' : 'An address inside your project’s own file storage. It is not a web page, so a browser cannot open it.' },
   ]} />

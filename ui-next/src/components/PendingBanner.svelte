@@ -24,7 +24,7 @@
     try {
       const done = await client.api.resolveAttention(pending.slug, pending.attentionKey, pending.body, { idempotencyKey: pending.idempotencyKey });
       pendingDecisions.remove(pending);
-      toasts.show(`“${pending.title}” is now: ${label(done.task.state)}.`);
+      toasts.show(`“${pending.title}” is now: ${label(done.task_state)}.`);
       queries.invalidate('attention', 'tasks', 'project', 'grants', pending.attentionKey, pending.taskKey);
     } catch (e) {
       toasts.show(e instanceof ApiError ? e.message : 'Sending failed.', 'bad');
