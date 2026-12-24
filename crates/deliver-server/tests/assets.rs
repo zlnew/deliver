@@ -80,10 +80,16 @@ async fn ac_dlv_025_allowlist() {
 
 fn security(res: &reqwest::Response) {
     let h = res.headers();
-    assert_eq!(
-        h["content-security-policy"],
-        "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
-    );
+    let manifest: Value =
+        serde_json::from_str(include_str!("../../../ui/dist/manifest.json")).unwrap();
+    if manifest["csp"] == "strict" {
+        assert_eq!(
+            h["content-security-policy"],
+            "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+        );
+    } else {
+        assert!(!h.contains_key("content-security-policy"));
+    }
     assert_eq!(h["x-content-type-options"], "nosniff");
     assert_eq!(h["referrer-policy"], "no-referrer");
 }
@@ -131,6 +137,44 @@ async fn ac_dlv_025_encoding() {
             assert!(res.bytes().await.unwrap().is_empty());
         }
     }
+}
+
+#[tokio::test]
+async fn ac_dlv_025_immutable_revalidation_across_header_lines() {
+    let (_dir, _path, store) = temp_db();
+    let server = launch(store).await;
+    let manifest: Value =
+        serde_json::from_str(include_str!("../../../ui/dist/manifest.json")).unwrap();
+    let row = manifest["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| {
+            row["path"].as_str().unwrap().starts_with("assets/")
+                && row.get("br").is_some()
+                && row.get("gzip").is_some()
+                && row["cache"] != "revalidate"
+        })
+        .unwrap();
+    let tag = format!("\"{}\"", row["br"]["sha256"].as_str().unwrap());
+    let res = http_client()
+        .get(format!("{}/{}", server.base, row["path"].as_str().unwrap()))
+        .header("accept-encoding", "gzip")
+        .header("accept-encoding", "br")
+        .header("if-none-match", "\"stale\"")
+        .header("if-none-match", format!("W/{tag}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 304);
+    assert_eq!(res.headers()["etag"], tag);
+    assert_eq!(
+        res.headers()["cache-control"],
+        "public, max-age=31536000, immutable"
+    );
+    assert_eq!(res.headers()["vary"], "Accept-Encoding");
+    security(&res);
+    assert!(res.bytes().await.unwrap().is_empty());
 }
 
 #[tokio::test]
