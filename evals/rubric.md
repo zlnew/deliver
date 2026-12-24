@@ -10,7 +10,7 @@ and known verifier evidence per trial. No credentials, hooks or live targets.
 
 ## Frozen interface
 
-SHA-256 `79e4893ae5d50b67eb8d528b05033e1e40a9ab3ed95e663a04a54926fb9d0525` covers the compact UTF-8
+SHA-256 `e2ed06a1611246bf16508f393121d81c49765c0441dace1d0b36d9798bcd08a1` covers the compact UTF-8
 serde_json serialization (sorted object keys, array order significant, no
 trailing LF) of the three JSON-RPC result objects in order: tools/list,
 resources/list, resources/templates/list. This pins names, descriptions,

@@ -206,6 +206,17 @@ TASK-023: discovery SHA-256 `79e4893ae5d50b67eb8d528b05033e1e40a9ab3ed95e663a04a
 (see `evals/rubric.md` for serialization). Both transports use the pinned
 SDK at runtime. Fixtures are pending review; no trials or approvals recorded.
 
+## Frozen interface — 2026-12-24
+
+A3 adds the optional `artifact_text` argument to `task_submit_artifact` for
+reviewing the submitted bytes, and a permanent-storage warning to its
+description. No other discovery result changed. This supersedes the
+2026-12-20 hash above with SHA-256 `e2ed06a1611246bf16508f393121d81c49765c0441dace1d0b36d9798bcd08a1`.
+Fixture cases and oracles are unchanged. The new discovery hash, baseline
+checksum and product fingerprint are not approval. Evidence tied to the
+previous values does not qualify this version; status remains
+`pending_human_approval`.
+
 ## Qualification status
 
 TASK-035 checks the frozen fixtures, executable discovery on both transports
