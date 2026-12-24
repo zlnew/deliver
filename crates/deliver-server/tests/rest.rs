@@ -4547,6 +4547,15 @@ async fn a3_file() {
     ] {
         error(get(&format!("/file{query}")), 400, "VALIDATION_ERROR").await;
     }
+    for (suffix, status) in [
+        ("/file".to_owned(), 404),
+        (format!("/file?artifact_hash={h}"), 409),
+    ] {
+        let res = get(&suffix).send().await.unwrap();
+        assert_eq!(res.status(), status);
+        assert_eq!(res.headers()["x-content-type-options"], "nosniff");
+        assert_eq!(res.headers()["cache-control"], "no-store");
+    }
     let stale = check(get(&format!("/file?artifact_hash={h}")), 409).await;
     assert_eq!(stale["error"]["code"], "ARTIFACT_HASH_MISMATCH");
     assert!(stale["error"].get("details").is_none());

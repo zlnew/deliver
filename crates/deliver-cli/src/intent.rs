@@ -1031,6 +1031,7 @@ pub async fn run(g: &Globals, cmd: &Cmd) -> Result<Outcome, CliError> {
                     code: "NOT_FOUND",
                     message: "not found".to_string(),
                     exit: 5,
+                    details: None,
                 });
             }
             let data = json!({

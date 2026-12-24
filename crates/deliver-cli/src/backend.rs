@@ -296,16 +296,6 @@ pub fn xdg_default_db() -> Option<PathBuf> {
     None
 }
 
-pub fn ensure_parent_dir(path: &Path) -> Result<(), CliError> {
-    if let Some(parent) = path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        std::fs::create_dir_all(parent)
-            .map_err(|_| CliError::internal("cannot create database directory"))?;
-    }
-    Ok(())
-}
-
 pub fn open_store(path: &Path) -> Result<Store, CliError> {
     Store::open(path).map_err(|e| CliError::from_store(&e))
 }

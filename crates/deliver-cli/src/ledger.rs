@@ -555,6 +555,7 @@ fn sse_session(
                 code: "UNAUTHORIZED",
                 message: "unauthorized".to_string(),
                 exit: 3,
+                details: None,
             }),
             _ => SseFail::Retryable,
         });

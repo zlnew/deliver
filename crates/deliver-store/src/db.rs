@@ -20,6 +20,8 @@ use std::sync::{Mutex, MutexGuard, TryLockError};
 pub enum StoreError {
     #[error("sqlite: {0}")]
     Sqlite(#[source] rusqlite::Error),
+    #[error("cannot prepare database path")]
+    DatabasePath(#[from] std::io::Error),
     #[error("writer busy")]
     Busy,
     #[error("VALIDATION_ERROR")]
@@ -92,7 +94,10 @@ const READER_PRAGMAS_NO_JOURNAL: &str = "PRAGMA synchronous=FULL; \
 fn configure_writer(conn: &Connection) -> Result<(), StoreError> {
     // Concurrent first opens can both hold a shared lock while switching
     // to WAL. SQLite returns BUSY immediately rather than deadlocking on
-    // that upgrade. Retry only this pragma, within the writer's busy budget.
+    // that upgrade. A late retry could then wait rusqlite's default 5s
+    // again (9.72s measured with an exclusive lock at 4.7s). Let only this
+    // loop wait; WRITER_PRAGMAS restores the 5s timeout after WAL setup.
+    conn.busy_timeout(std::time::Duration::ZERO)?;
     let start = std::time::Instant::now();
     loop {
         match conn.execute_batch("PRAGMA journal_mode=WAL") {
@@ -181,15 +186,32 @@ impl Store {
     /// Open (creating if needed) the database at `path`, configure the
     /// writer connection, and apply any pending migrations atomically.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, StoreError> {
-        let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE;
-        let mut conn = Connection::open_with_flags(path.as_ref(), flags)?;
+        let path = path.as_ref();
+        let mut dirs = std::fs::DirBuilder::new();
+        let mut file = std::fs::OpenOptions::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+            dirs.mode(0o700);
+            file.mode(0o600);
+        }
+        if let Some(parent) = path.parent() {
+            dirs.recursive(true).create(parent)?;
+        }
+        // Never chmod an existing file, even if another opener won the race.
+        match file.write(true).create_new(true).open(path) {
+            Ok(_) => (),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
+            Err(e) => return Err(e.into()),
+        }
+        let mut conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         configure_writer(&conn)?;
         check_capabilities(&conn)?;
         migrate::apply_migrations(&mut conn)?;
         Ok(Self {
             writer: Mutex::new(conn),
             clock: Box::new(time::OffsetDateTime::now_utc),
-            path: Some(path.as_ref().to_path_buf()),
+            path: Some(path.to_path_buf()),
         })
     }
 

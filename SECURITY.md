@@ -16,6 +16,14 @@ Include the affected revision, impact, expected behavior and minimal synthetic
 reproduction. Send no credentials, real databases, personal data or raw logs.
 For ordinary bugs, see [contributing](CONTRIBUTING.md).
 
+## Local database permissions
+
+The database can contain submitted file text. On Unix, Deliver creates new
+database files with mode 0600 and new data directories with mode 0700
+(subject to a more restrictive umask). It does not change permissions on
+existing files or directories. Check existing installations and backups
+and restrict their access before storing sensitive data.
+
 ## Scope
 
 Report unauthorized access, unintended network exposure, credential leaks,
