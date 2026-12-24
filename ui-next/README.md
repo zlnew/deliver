@@ -48,7 +48,7 @@ Both entries call `src/start.ts`. Nothing outside `src/mock/` imports that folde
 
 `npm run test:server` starts `../target/debug/deliver` (or `DELIVER_BIN`) with a database, token, home folder and port of its own, and removes them afterwards. The client runs against it directly, and the shipped app runs in a browser with it behind.
 
-Tests for parts that a server may lack always run. They are expected to fail until `DELIVER_HAS` names the part, and the run turns red if one passes unexpectedly. When the server has everything:
+Tests for parts that a server may lack always run. They are expected to fail until the server has the part, and the run turns red if one passes unexpectedly. By default only A3 is expected to be missing. When A3 is merged, the default in `tests/server/deliver.mjs` becomes `all`. Until then, against a server with A3:
 
 ```sh
 DELIVER_HAS=all npm run test:server
@@ -58,19 +58,11 @@ A list works too: `DELIVER_HAS=A1,A2`.
 
 ### Waiting on server
 
-This branch starts at `17eb135`, which has none of these.
+This branch starts at `1c7a35a`. That server has A1, A2, A4 to A8, and serves the strict policy, the manifest and the packed files. One part is left.
 
 | Part | Until then the app | Proven by (`tests/server/`) |
 |---|---|---|
-| A1 task titles and check states on rows | shows the task number, and no check bars | `additions.spec.ts` "A1: …" |
-| A2 versions and draft counts | knows only the newest version, and shows no draft count | "A2: …" |
-| A3 text of the submitted file | says "No copy of this file was handed in" | "A3: …" (2), `app.spec.ts` "… arrives with its text" |
-| A4 history and stream from now | **can be read, but never decides:** it never goes live | "A4: …" (2), `app.spec.ts` "the whole way …" (2) |
-| A5 preview of an approval | says that the affected tasks could not be loaded | "A5: …" |
-| A6 names in the message list | shows "Message" | "A6: …" |
-| A7 words of the report | shows the report as the server words it | "A7: …" |
-| A8 exact message | cannot look a message up | "A8: …" |
-| Strict policy, manifest and packed files | is not served by the server | the server's own asset tests, at the cut-over |
+| A3 text of the submitted file | says "No copy of this file was handed in" | `additions.spec.ts` "A3: …" (2), `app.spec.ts` "the whole way: live, a new file arrives with its text …" |
 
 The rule is that a missing member is null. The app shows less and invents nothing.
 
@@ -84,8 +76,10 @@ Allowed are only the removals for production and what the real server forces. "S
 | `size_bytes` is null when the server holds no copy, so "Size" is left out | §6.3 | `file-binary`, `file-pdf`, `file-in-receipt`, `ledger-receipt`, `detail-stale-check` |
 | The server cannot tell "too large" from "not sent". Both say "No copy of this file was handed in" | §6.3 | no |
 | File names follow the one algorithm of §6.3: decoded once, no query, no invisible characters | §6.3 | no |
-| A file that changes while it loads is read once more. After that the decision closes, and "Load it again" is offered. The note is kept | §6.3 | no |
+| A file that changes while it loads is read once more: one retry for the task and its text together. After that the decision closes, and "Load it again" is offered. The note is kept | §6.3 | no |
 | If the stored copy is broken, approving is refused with the reason and "Ask for changes" | §6.3 | no |
+| An exact message, record or text is never shown from memory. When it cannot be read again, or the connection dropped since, "Could not load the message" and "Try again" take its place | §6.8 | `ledger-message-failed`, `ledger-receipt-failed` |
+| "Send again" for a decision without an answer first reads the review and its file again. If the file changed, or the stored copy is broken and the decision was to approve, it cannot be sent. The banner says why, and "Review it again" leads back with the comment kept. "Ask for changes" can still be sent about a broken copy | §6.3 | `pending-changed`, `pending-broken`, `pending-unread` |
 | The server searches the history: words that only the UI uses ("receipt issued") do not match. Pick the type instead. The search starts when typing pauses | §6.4 | `ledger-events-search` |
 | The list of types shows all types. "Show 50 more" has no total | §6.4 | no |
 | All lists are read again once the stream has started. In a large project "Updating…" can show for a moment | §6.4 | `tasks-large` |
@@ -102,12 +96,14 @@ One bug of the mockup is fixed: a review opened from a link was not refreshed wh
 
 ### Screenshots compared
 
-499 pictures at the same sizes and states, with the clock stopped. In 421 no pixel differs. The other 78 were taken three more times from both versions, because some show a moving page: 51 of them have an identical pair. The 27 that are left are the ones named above. axe: 244 pages, 0 violations.
+499 pictures at the same sizes and states, with the clock stopped. In 421 no pixel differs. The other 78 were taken three more times from both versions, because some show a moving page: 51 of them have an identical pair. The 27 that are left are the ones named above.
+
+After the first review, the 499 pictures were taken again from the version before and after its fixes, several times each. 479 have an identical pair. The other 20 show moving pages (skeletons, or a section that was still opening): the content is the same. Five states are new, 15 pictures: `pending-changed`, `pending-broken`, `pending-unread`, `ledger-message-failed` and `ledger-receipt-failed`. axe: 254 pages, 0 violations.
 
 ### Changes to the mockup's tests
 
-None, except the port in `tests/smoke.spec.ts` (7492 is now 7502). In the simulated server, the stored record of a receipt event includes the receipt, as it is sent. The unchanged test of the exact message compares with that record.
+None, except the port in `tests/smoke.spec.ts` (7492 is now 7502). The word test in `tests/clarity.spec.ts` walks four more states. In the simulated server, the stored record of a receipt event includes the receipt, as it is sent. The unchanged test of the exact message compares with that record.
 
 ## Size
 
-First visit, page plus styles plus code: 106.0 KiB gzip, 90.9 KiB brotli. The mockup had 102.8 and 88.4 without its mock layer. The difference is the client for the real server.
+First visit, page plus styles plus code: 107.0 KiB gzip, 91.7 KiB brotli. The mockup had 102.8 and 88.4 without its mock layer. The difference is the client for the real server.
