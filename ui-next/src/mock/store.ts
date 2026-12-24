@@ -6,7 +6,7 @@ import { fileFor, fingerprint, sha256 } from './files.ts';
 import type { FileInput } from './files.ts';
 import type {
   Attestation, AttestationStatus, AttentionDetail, AttentionRow, Criterion, DeliverEvent, Grant, GrantMode, OutboxRow, OutboxStatus,
-  Project, RefDetail, RefMeta, Requirement, Risk, Source, SpecDetail, SpecImpact, SpecRow, SpecStatus, StopReason, SubmittedFile, TaskBundle, TaskRow, TaskState, VoidReason, Webhook, WebhookMessage,
+  Project, RefDetail, RefMeta, Requirement, Risk, Source, SpecDetail, SpecImpact, SpecRow, SpecStatus, StopReason, SubmittedFile, TaskBundle, TaskRow, TaskState, VoidReason, Webhook, WebhookMessage, WholeFile,
 } from '../lib/types.ts';
 
 /** A stable 64 character stand-in for the codes of receipts and specs. It is not cryptography. The
@@ -215,6 +215,12 @@ export class Store {
       task_key: key, ...about, lines: lines.length, content_hash: await fingerprint(text),
       text: lines.length > PREVIEW_LINES ? `${lines.slice(0, PREVIEW_LINES).join('\n')}\n` : text,
     };
+  }
+  async wholeFile(slug: string, key: string, hash: string): Promise<WholeFile> {
+    const p = this.project(slug);
+    if (this.#task(p, key).artifact_hash !== hash) throw new ApiError('ARTIFACT_HASH_MISMATCH', 'The file is no longer the one that you see here.', 409);
+    const text = p.files[key]?.text ?? this.#throw(missing(key));
+    return { text, content_hash: await fingerprint(text) };
   }
   /** Changes the stored copy behind Deliver's back, so it no longer fits its fingerprint. */
   spoilFile(slug: string, key: string, from: string, to: string): void {

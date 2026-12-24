@@ -11,7 +11,7 @@ The design, and why each screen is the way it is: [MOCKUP.md](MOCKUP.md) and [UX
 | `npm run dev` | Builds on simulated data and serves it at `http://127.0.0.1:7501`. Mock controls: Alt+D |
 | `npm run check` | svelte-check (warnings fail) and `tsc` |
 | `npm run build` | `dist/`, the files that ship |
-| `npm test` | Both builds, then all tests on simulated data and on the shipped files (ports 7502 and 7504) |
+| `npm test` | Both builds, then all tests on simulated data and on the shipped files (ports 7502 and 7504; with `UI_TEST_PORT=7540` 7540 and 7542) |
 | `npm run test:server` | Contract tests against a real `deliver serve` (ports 7510 to 7599) |
 | `npm run shoot` | All screenshots, with axe and overflow checks (port 7503) |
 
@@ -98,6 +98,42 @@ All 13 tests of `ui/e2e/offline.spec.ts`. The new ones run on the shipped files,
 | 12. Verify and export off until all is live | "writing is off without a connection and while the newest data loads", `offline.spec.ts` "the export stays off for as long as the newest data loads", `contract.spec.ts` "the report cannot be downloaded from memory when …" | |
 | 13. The worker keeps out of the API | "the worker never answers for the API, the event stream, a token, a write or itself" | |
 
+## Text that looks different from what a program reads
+
+`src/lib/marks.ts` finds it and `Marked.svelte` shows it: in the submitted file, its name, its address, the words of the agent, the file name beside Approve, and every exact text (record, message, report). Only marks are added. The characters stay in the page, so copying gives the exact text. Each mark has a visible word or box, a title, and the same words for screen readers (`role="img"` with a name), at its place in the line.
+
+**Hidden characters** (the mark says "hidden", or "direction"; several in a row share one mark with their number):
+
+- "direction": U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069 (Unicode `Bidi_Control`).
+- "hidden": every other character of these kinds: control characters (`Cc`: U+0000 to U+001F, U+007F to U+009F), format characters (`Cf`: among them U+00AD, U+200B to U+200D, U+2060 to U+2064, U+206A to U+206F, U+FEFF, U+FFF9 to U+FFFB, U+E0001, U+E0020 to U+E007F), everything else that is `Default_Ignorable_Code_Point` (among them U+034F, U+115F, U+1160, U+3164, U+FFA0, U+FE00 to U+FE0F, U+E0100 to U+E01EF), U+2028 and U+2029.
+- Not marked: tab, line break, U+000D at the end of a line (Windows files), and one U+FE0F right after a picture sign such as U+26A0, because it only asks for the coloured form.
+
+**A letter from another alphabet** is marked only when one word mixes alphabets. A word is letters, accents and digits in a row; a hidden character does not end it but is always a mark of its own and never a part of a letter, and the letter of a written `\n`, `\t`, `\r`, `\b`, `\f` or `\v` is no part of it. Only Latin, Greek, Cyrillic, Armenian and Cherokee count. The alphabet with most letters in the word is its own, at a tie the first in that list. The letters of the others are marked.
+
+**Every place is marked.** There is no limit, so no number of harmless characters can hide one that matters. Characters that change the reading direction are counted first and with their lines, apart from the others: "This file has 2 hidden characters that change the reading direction, in line 1,202. It also has 7,200 other hidden characters."
+
+What this does not find: a whole word in another alphabet, look-alikes inside one alphabet (`l` and `I`), wide or mathematical letters, unusual spaces such as U+00A0, and letters that are written right to left by nature, such as Hebrew, which still order themselves inside their own line. A few harmless things are marked too: "Δt", the invisible joiner inside some family pictures, and some rare Arabic signs for numbers.
+
+The text is isolated: each line runs left to right on its own, and quoted texts cannot change places. So nothing in it can turn the words around it.
+
+**Lines that are not shown.** A line beside "Make a decision" and beside "Approve and finish" says how many lines are on the screen now, 12 of a folded file, the first 200 or one page, and how many there are. "See all lines" reads the whole text again (`getWholeFile`, the endpoint of §6.3) and shows it only if its hash is the one that the review compared. If it is another one, `src/lib/changed.ts` notes that at once: every decision about this version stops, also in an open decision window, until a comparison that began later says that the copy is right. A slow or failed refresh ends nothing.
+
+**A long text has pages** (`src/lib/pages.ts`). Only one page is drawn: at most 500 lines and 20,000 characters. A line that is longer has pages of its own ("Line 1 of 1, part 2 of 14"). "Show the next 500 lines", "Show the previous …" and "Go to line" reach every line, by keyboard too, and the words above them say where the page is. "Go to line" puts the focus on that line. Together the pages are the text, character by character, and "Copy the file" always copies all of it. The search of the browser finds only what is on the page.
+
+Files of 256 KiB, in a window as wide as a phone (Chromium on a desktop computer, simulated data without delay, one measurement each):
+
+| File | Open the review | See all lines | Next page | Before pages: see all lines |
+|---|---|---|---|---|
+| Only line breaks (262,144 lines) | 0.1 s | 0.1 s | under 0.1 s | 22 s |
+| One letter in each line (131,072 lines) | 0.1 s | 0.1 s | under 0.1 s | 14 s |
+| One line, plain | 0.1 s | it is one line | under 0.1 s | not measured |
+| One line, every other character is U+0001 | 0.8 s | it is one line | 0.2 s | 2.1 s to open |
+| One line, every other character is U+202E | 0.7 s | it is one line | 0.2 s | not measured |
+| One line of JSON | 0.5 s | it is one line | 0.2 s | not measured |
+| 80 columns, every other character is U+0001 | 0.1 s | 1.2 s | 0.3 s | 2.4 s |
+| 80 columns, every other character is U+200B | 0.1 s | 0.9 s | 0.4 s | 1.0 s |
+| 80 columns, two alphabets | 0.1 s | 0.5 s | 0.2 s | 1.5 s |
+
 ## Contract tests
 
 `npm run test:server` starts `../target/debug/deliver` (or `DELIVER_BIN`) with a database, token, home folder and port of its own, and removes them afterwards. The client runs against it directly, and the shipped app runs in a browser with it behind.
@@ -129,6 +165,9 @@ Allowed are only the removals for production and what the real server forces. "S
 | The exact message includes the receipt (`grant`), as it is sent | §6.8 | `ledger-message-exact`, `ledger-message-copied` ("Show all 34 lines", was 16) |
 | Errors are plain sentences for each code, because the server sends only short technical ones. The reason why a task was not started does not name the other task | §1, §3 | no |
 | A write without an answer is always "we don't know yet if this was saved", also when the server was never reached. A browser cannot tell the two apart | §2 | no |
+| Hidden characters, letters from another alphabet and lines that are not shown are marked in the text and named beside the decision. See the section above | Security review | `marks-*`, and the line in every review of a file with more than 14 lines |
+| "Show all 4,120 lines" and "See all lines" read the whole file. `getFile` still keeps the first 200 lines | §6.3, security review | `marks-all`, `marks-failed`, `marks-changed` |
+| With large text on a phone, the bar with such a line stands under the file and does not stick, so it cannot cover it | Room | `marks-top`, `marks-approve` at 200% text |
 | `Doctor.wal_pages` is gone. No view used it | §6.10 | no |
 | The page background moved from `index.html` into the stylesheet | strict policy | no |
 | The offline copy has its own database name, `deliver-summaries` | Production | no |
@@ -139,6 +178,8 @@ Allowed are only the removals for production and what the real server forces. "S
 
 Bugs of the mockup that are fixed here:
 
+- A Markdown file with Windows line ends, or with U+2028 in a line, was shown with those lines empty. In code, a character outside the first 65,536 could be cut in two.
+- A byte order mark, spaces and empty lines at the end of a text were left out of the viewer.
 - A review opened from a link was not refreshed when only its task changed.
 - A first connection that took longer than 150 ms was announced to screen readers as "Updating." and "Everything is up to date.", as if something had been wrong. The word on the screen is the same as before.
 - Closing a view reported its old connection error again, which could drop a good connection.
@@ -149,20 +190,22 @@ Bugs of the mockup that are fixed here:
 
 After the first review, the 499 pictures were taken again from the version before and after its fixes, several times each. 479 have an identical pair. The other 20 show moving pages (skeletons, or a section that was still opening): the content is the same. Ten states are new, 30 pictures: `pending-changed`, `pending-broken`, `pending-unread`, `pending-overtaken`, `ledger-message-failed`, `ledger-receipt-failed`, `pulse-export-failed`, `pulse-export-offline`, `review-copy-broke` and `review-file-changed`. axe: 264 pages, 0 violations.
 
+With the marks, 30 pictures of 15 pages without a long file were taken from the version before and after, without motion: all are identical. Seventeen states are new, 62 pictures: twelve `marks-*` (44) and five `many-*` (18). Every review of a file with more than 14 lines has the new line above its button. All of it is 608 pictures now. axe: 308 pages, 0 violations. On a very busy machine `specs-skeleton-1440` can report the contrast of a `select`: then the picture came so late that it caught the version list in the first 20 ms of fading in. When it has arrived it has no violation.
+
 ### Changes to the mockup's tests
 
-No test was removed or skipped. `file.spec.ts`, `newcomer.spec.ts` and `helpers.ts` are the same. These differ:
+No test was removed or skipped. `file.spec.ts`, `newcomer.spec.ts` and `helpers.ts` are the same. The port comes from `tests/node.mjs`. These differ:
 
 - `smoke.spec.ts`, port: 7492 is now 7502.
 - `smoke.spec.ts`, "the skeleton waits 150 ms": its first part runs on the page's own clock, which the test moves in steps of 10 ms, so a busy machine cannot make it fail. It now expects that the skeleton was only ever `waiting`. Before, it expected only that it was never `shown`. The second part, with slow answers, is the same.
 - `connection.spec.ts`: one new test. A slow start shows "Updating…" but is not announced to screen readers; a real drop still is. The other tests are the same.
-- `clarity.spec.ts`: the word test walks thirteen more states.
+- `clarity.spec.ts`: the word test walks seventeen more states.
 - `playwright.config.ts`: port 7502, a second server on 7504 for the shipped build in `dist/`, and `tests/server` is left out because it has its own command.
 
-New here, without a counterpart in the mockup: `contract.spec.ts`, `offline.spec.ts`, `policy.spec.ts`, `production.spec.ts`, `update.spec.ts`, `worker.spec.ts`, `unit/` and `server/`. The offline and worker tests start their own server, on ports 7530 to 7535: requests of a service worker do not pass through the tools of the test.
+New here, without a counterpart in the mockup: `contract.spec.ts`, `marks.spec.ts`, `offline.spec.ts`, `policy.spec.ts`, `production.spec.ts`, `update.spec.ts`, `worker.spec.ts`, `unit/` and `server/`. The offline and worker tests start their own server, on ports 7530 to 7535: requests of a service worker do not pass through the tools of the test.
 
 In the simulated server, the stored record of a receipt event includes the receipt, as it is sent. The unchanged test of the exact message compares with that record.
 
 ## Size
 
-First visit, page plus styles plus code: 109.6 KiB gzip, 93.7 KiB brotli. The mockup had 102.8 and 88.4 without its mock layer. The difference is the client for the real server, and 1.2 KiB brotli for new versions and the offline start. `sw.js` comes after the page: 1.3 KiB brotli.
+First visit, page plus styles plus code: 115.5 KiB gzip, 98.8 KiB brotli. The marks, the pages of a long text and the line beside the decision are 5.9 and 5.1 of that. The mockup had 102.8 and 88.4 without its mock layer. The rest of the difference is the client for the real server, and 1.2 KiB brotli for new versions and the offline start. `sw.js` comes after the page: 1.3 KiB brotli.

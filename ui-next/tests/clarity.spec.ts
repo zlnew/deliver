@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
+import { handIn } from './handin.ts';
 import { FAST, live, signedIn } from './helpers.ts';
 
 /** Round 3: no word that names an audience or a department, no unexplained code, no raw text that
@@ -57,6 +58,10 @@ const SCREENS: [string, string, { query?: string; signedOut?: boolean }, ...Step
   ['out of date', 'billing/attention', {}, mock(() => { window.mock.controls.setScenario('failing'); window.mock.store.decideElsewhere('billing'); }), wait, click(/^Out of date/)],
   ['file, does not match', 'billing/attention/ATN-007', {}, primary],
   ['files, none match', 'billing/attention/ATN-003', { query: `${FAST}&scenario=mismatch` }],
+  ['file, looks different', 'billing/attention/ATN-003', {}, (p) => handIn(p), wait, click('See all lines'), wait],
+  ['file, looks different, name and record', 'billing/ledger/events', {}, (p) => handIn(p, 'one\n', 'p\u0430yee.txt', 'All \u202egood\u200b.'), wait, (p) => p.locator('details:has(.event) > summary').first().click(), (p) => p.getByText('Show exact record').first().click()],
+  ['approve, looks different', 'billing/attention/ATN-003', {}, (p) => handIn(p), wait, primary, click('Continue')],
+  ['whole file, not read', 'billing/attention/ATN-003', {}, (p) => handIn(p), wait, mock(() => { window.mock.controls.failNext = true; }), click('See all lines'), wait],
   ['review', 'billing/attention', {}],
   ['review, search', 'billing/attention?q=zebra', {}, click('Search')],
   ['review, decided', 'billing/attention?status=RESOLVED', {}],

@@ -184,6 +184,11 @@ export interface SubmittedFile {
   /** SHA-256 of the whole copy, computed by the server when it is read. */
   content_hash: string | null;
 }
+/** The whole text of a stored copy, read when somebody asks for all of it. */
+export interface WholeFile {
+  text: string;
+  content_hash: string;
+}
 
 export interface Grant {
   grant_key: string;

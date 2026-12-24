@@ -161,6 +161,16 @@ export function createServerApi(context: ApiContext, { base = '', send = (url, i
   const readTask = (slug: string, key: string, o?: ReadOptions): Promise<BundleSent> => get(within(slug, 'tasks', key), o, { key });
   const bundle = (t: BundleSent): TaskBundle => ({ ...task(t), attention: t.attention && attention(t.attention, t.title) });
 
+  const getWholeFile: Api['getWholeFile'] = (slug, key, artifact_hash, o) =>
+    request(within(slug, 'tasks', key, 'file'), { query: { artifact_hash }, signal: o?.signal, key }, async (response) => {
+      // Not response.text(): that would drop a byte order mark, and with it the exact content.
+      const text = new TextDecoder('utf-8', { ignoreBOM: true }).decode(await response.arrayBuffer());
+      const content_hash = response.headers.get('x-deliver-content-hash');
+      // Without it nobody can say that this is the file that was handed in.
+      if (!content_hash) throw say('INTERNAL_ERROR', 500);
+      return { text, content_hash };
+    });
+
   async function getFile(slug: string, key: string, o?: FileOptions): Promise<SubmittedFile | null> {
     const budget = o?.budget ?? textBudget();
     let gone: string | null = null;
@@ -175,11 +185,7 @@ export function createServerApi(context: ApiContext, { base = '', send = (url, i
       if (!budget.left) throw say('ARTIFACT_HASH_MISMATCH', 409);
       budget.left -= 1;
       try {
-        const [text, content_hash] = await request(within(slug, 'tasks', key, 'file'), { query: { artifact_hash }, signal: o?.signal, key }, async (response) =>
-          // Not response.text(): that would drop a byte order mark, and with it the exact content.
-          [new TextDecoder('utf-8', { ignoreBOM: true }).decode(await response.arrayBuffer()), response.headers.get('x-deliver-content-hash')] as const);
-        // Without it nobody can say that this is the file that was handed in.
-        if (!content_hash) throw say('INTERNAL_ERROR', 500);
+        const { text, content_hash } = await getWholeFile(slug, key, artifact_hash, o);
         return { ...known, size_bytes: file.size_bytes, text: firstLines(text, PREVIEW_LINES), lines: file.lines, content_hash };
       } catch (e) {
         if (!(e instanceof ApiError)) throw e;
@@ -206,6 +212,7 @@ export function createServerApi(context: ApiContext, { base = '', send = (url, i
     getTask: async (slug, key, o) => bundle(await readTask(slug, key, o)),
     listAttestations: (slug, key, o) => list<Attestation>(within(slug, 'tasks', key, 'attestations'), 'attestations', o, { include_voided: 'true' }),
     getFile,
+    getWholeFile,
     dispatch: async (slug, body, o) => {
       const report = await post<Awaited<ReturnType<Api['dispatch']>>>(within(slug, 'tasks', 'dispatch'), body, o);
       return { ...report, blocked: report.blocked.map((b) => ({ ...b, reason: BLOCKED[b.reason] ?? 'the server did not start it' })) };

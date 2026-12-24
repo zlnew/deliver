@@ -195,6 +195,12 @@ test('file: an answer without the hash of its content is not trusted', async () 
   const { result } = await file(task(HASH), new Response('x', { headers: { 'content-type': 'text/plain' } }));
   expect(result).toMatchObject({ code: 'INTERNAL_ERROR' });
 });
+test('file: the whole text is asked for by its fingerprint, and comes with every byte', async () => {
+  const body = `\uFEFF${'line\r\n'.repeat(300)}`;
+  const { api, path } = setup([text(body, OTHER)]);
+  expect(await api.getWholeFile('p', 'TASK-001', HASH)).toEqual({ text: body, content_hash: OTHER });
+  expect(path(0)).toBe(`/projects/p/tasks/TASK-001/file?artifact_hash=${HASH}`);
+});
 test('file: a server without this addition only knows the fingerprint', async () => {
   const { result, seen } = await file(ok({ task_key: 'TASK-001', title: 'T', artifact_hash: HASH }));
   expect(result).toMatchObject({ artifact_hash: HASH, media_type: 'application/octet-stream', size_bytes: null, submitted_at: null, text: null });

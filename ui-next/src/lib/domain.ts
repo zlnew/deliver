@@ -50,6 +50,30 @@ export const resultOf = (decision: Decision): TaskState => RESULT[decision];
 /** The stored copy is not the file that was handed in. Without a copy there is nothing to compare. */
 export const fileDiffers = (file: SubmittedFile | null, hash: string | null): boolean => file?.content_hash != null && file.content_hash !== hash;
 
+interface FileNow {
+  /** The whole file turned out to be another one, and no newer comparison has answered yet. */
+  latched: boolean;
+  /** Another file was handed in. */
+  replaced: boolean;
+  /** The server found that its copy is not the file that was handed in. */
+  refused: boolean;
+  handedIn: string | null;
+  opened: SubmittedFile | null;
+  now: SubmittedFile | null;
+}
+const another = (f: FileNow): boolean => (f.now?.content_hash ?? null) !== (f.opened?.content_hash ?? null);
+/** Several can be true at once. The first one counts, from the strictest down: "changed" stops every
+ *  decision, "broken" stops only approving. */
+const FILE_STATES: [state: 'changed' | 'broken', when: (f: FileNow) => boolean][] = [
+  ['changed', (f) => f.latched],
+  ['changed', (f) => f.replaced],
+  ['broken', (f) => f.refused],
+  ['broken', (f) => another(f) && fileDiffers(f.now, f.handedIn)],
+  ['changed', another],
+];
+/** What happened to the file while a decision was open. Null: it is still the same one. */
+export const fileState = (f: FileNow): 'changed' | 'broken' | null => FILE_STATES.find(([, when]) => when(f))?.[0] ?? null;
+
 /** Rules of REST §3.10. The server enforces them too; the UI uses them to explain a disabled choice. */
 export function decisionOptions(reasons: ReasonCode[], task: Pick<TaskRow, 'artifact_hash' | 'claimed_by'>, differs = false): DecisionOption[] {
   const option = (decision: Decision, blockers: string[] = [], override = false): DecisionOption =>
