@@ -30,6 +30,11 @@ test('§12 gate failures name the step', () => {
 test('§12 advisory refresh is independent of release', () => {
   const report = read('.github/workflows/ui-outdated.yml');
   assert.match(report, /workflow_dispatch:\n  schedule:\n    - cron:/);
-  assert.match(report, /npm outdated/);
+  assert.match(report, /npm outdated \|\| test "\$\?" -eq 1/);
   assert.doesNotMatch(report, /push:|pull_request|write|secrets/);
+});
+
+test('§12 next UI dist stays generated until cut-over', () => {
+  assert.match(read('ui-next/.gitignore'), /^dist\/$/m);
+  assert.match(read('ui-next/README.md'), /`dist` stays generated until cut-over/);
 });
