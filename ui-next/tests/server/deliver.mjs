@@ -96,6 +96,7 @@ export async function startSite(port, base, { serve }) {
 }
 
 export { serve } from '../../scripts/serve.mjs';
-/** Which parts of section 6 the server has: `DELIVER_HAS=all`, or a list such as `A1,A2`. */
-const has = (process.env.DELIVER_HAS ?? '').split(',').map((part) => part.trim());
+/** Which parts of section 6 the server has: `DELIVER_HAS=all`, or a list such as `A1,A2`. By
+ *  default everything that this branch starts from. When A3 is merged, the default becomes `all`. */
+const has = (process.env.DELIVER_HAS ?? 'A1,A2,A4,A5,A6,A7,A8').split(',').map((part) => part.trim());
 export const serverHas = (part) => has.includes('all') || has.includes(part);

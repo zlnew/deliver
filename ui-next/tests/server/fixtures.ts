@@ -10,7 +10,7 @@ export type Part =
   | 'A1 task titles and check states on rows' | 'A2 versions and draft counts' | 'A3 text of the submitted file' | 'A4 history and stream from now'
   | 'A5 preview of an approval' | 'A6 names in the message list' | 'A7 words of the report' | 'A8 exact message';
 /** A test that proves a part of section 6 which the server may not have yet. It runs every time,
- *  whole. Until DELIVER_HAS says that the server has the part, it is expected to fail, and the run
+ *  whole. Until `serverHas` in deliver.mjs says that the server has the part, it is expected to fail, and the run
  *  gets red when it passes: then the server has the part, and the mark must go. */
 export function needs(...parts: Part[]): void {
   const missing = parts.filter((part) => !serverHas(part.split(' ')[0]!));
