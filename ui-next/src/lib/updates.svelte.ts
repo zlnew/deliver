@@ -1,5 +1,8 @@
-/** Both words are part of what `sw.js` understands. The first one is also what the old UI sends. */
-const TAKE_OVER = 'DELIVER_SKIP_WAITING';
+import { untrack } from 'svelte';
+import { pendingDecisions } from './ui.svelte.ts';
+
+/** What `sw.js` understands. */
+const TAKE_OVER = 'DELIVER_TAKE_OVER';
 const FILES = 'DELIVER_FILES';
 /** If the new worker does not take over in this time, the page is loaded again all the same. */
 const PATIENCE_MS = 3000;
@@ -32,6 +35,18 @@ class Updates {
   ready = $state(false);
   loading = $state(false);
   #registration: ServiceWorkerRegistration | null = null;
+
+  /** A page that is loaded again loses what it did not finish. So this counts what is under way: writes
+   *  that wait for an answer, or that got none and can be sent again with the same key. */
+  #unfinished = $state(0);
+  get safe(): boolean {
+    return this.#unfinished === 0 && pendingDecisions.list.length === 0;
+  }
+  /** Called from an effect, returns the end of it. */
+  hold(): () => void {
+    untrack(() => (this.#unfinished += 1));
+    return () => untrack(() => (this.#unfinished -= 1));
+  }
 
   /** Called once by the real entry. The page works without a worker too, so a failure is no news. */
   start(): void {

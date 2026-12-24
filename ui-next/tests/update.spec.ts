@@ -34,6 +34,75 @@ test('without a connection only the connection is mentioned; the new version com
   await expect(message(page)).toBeVisible();
 });
 
+test('closing the message about the connection does not bring the new version forward', async ({ page }) => {
+  await signedIn(page, 'billing/attention');
+  await live(page);
+  await found(page);
+  await expect(message(page)).toBeVisible();
+  await set(page, { offline: true });
+  const connection = page.getByRole('region', { name: 'Connection' });
+  await expect(connection).toContainText('Offline: you can read');
+  await connection.getByRole('button', { name: 'Close this message' }).click();
+  await expect(connection).toHaveCount(0);
+  await page.waitForTimeout(500);
+  await expect(message(page)).toHaveCount(0);
+  // The stream is back, but the lists are not: still not the time for it.
+  let release = (): void => {};
+  await page.exposeFunction('released', () => new Promise<void>((done) => { release = done; }));
+  await page.evaluate(() => {
+    window.mock.controls.gate = (window as unknown as { released: () => Promise<void> }).released();
+    window.mock.controls.offline = false;
+  });
+  await expect(page.getByRole('banner')).toContainText('Updating…', { timeout: 10_000 });
+  await page.waitForTimeout(300);
+  await expect(message(page)).toHaveCount(0);
+  await page.evaluate(() => { window.mock.controls.gate = null; });
+  release();
+  await live(page);
+  await expect(message(page)).toBeVisible();
+});
+
+test('a new version is not offered while the page loads its first data', async ({ page }) => {
+  await signedIn(page, 'billing/attention', 'latency=0&start=1500');
+  await found(page);
+  await expect(page.locator('[data-row]').first()).toBeVisible();
+  await page.waitForTimeout(500);
+  await expect(page.locator('.app')).not.toHaveAttribute('data-connection', 'healthy');
+  await expect(message(page)).toHaveCount(0);
+  await live(page);
+  await expect(message(page)).toBeVisible();
+});
+
+test('a new version is not offered over a page that is out of date, also when that message is closed', async ({ page }) => {
+  await signedIn(page, 'billing/attention');
+  await live(page);
+  await page.evaluate(() => { window.mock.controls.setScenario('failing'); window.mock.store.decideElsewhere('billing', 'ATN-004'); });
+  const connection = page.getByRole('region', { name: 'Connection' });
+  await expect(connection).toBeVisible();
+  await found(page);
+  await connection.getByRole('button', { name: 'Close this message' }).click();
+  await expect(connection).toHaveCount(0);
+  await page.waitForTimeout(300);
+  await expect(message(page)).toHaveCount(0);
+});
+
+for (const end of ['sent again', 'given up'] as const) test(`while a notification was changed without an answer, a new version is not offered: ${end}`, async ({ page }) => {
+  await signedIn(page, 'billing/ledger/webhooks');
+  await live(page);
+  await set(page, { writeFault: 'lost-reply' });
+  await page.getByRole('button', { name: 'Turn off', exact: true }).first().click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Turn off this notification' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('we don’t know yet if this was saved');
+  await found(page);
+  await page.waitForTimeout(300);
+  await expect(message(page)).toHaveCount(0);
+  // After this the page has nothing left that a new start could lose.
+  await dialog.getByRole('button', { name: end === 'sent again' ? 'Turn off this notification' : 'Keep it on' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(message(page)).toBeVisible();
+});
+
 test('while nobody knows if a decision was saved, a new version is not offered', async ({ page }) => {
   await signedIn(page, 'billing/attention/ATN-003');
   await live(page);
@@ -66,5 +135,7 @@ for (const [width, height, size] of [[360, 740, '100%'], [390, 844, '200%'], [14
   const load = message(page).getByRole('button', { name: 'Load the new version' });
   await expect(load).toBeInViewport({ ratio: 1 });
   expect((await load.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  // Also with very large text, where the message is short.
+  await expect(message(page).getByText('Finish what you are writing first')).toBeInViewport({ ratio: 1 });
   expect(await message(page).evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
 });
