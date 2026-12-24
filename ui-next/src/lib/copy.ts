@@ -2,7 +2,7 @@ import { displayName } from './filename.ts';
 import type { CriterionKind, Decision, GateStatus, ReasonCode, VoidReason } from './types.ts';
 
 /** Plain words for every code the server sends. Starts from the UI Copy Mapping in
- *  04-web-ui-mockups.md. A raw code appears only in the exact-text viewer (list in README.md). */
+ *  04-web-ui-mockups.md. A raw code appears only in the exact-text viewer (list in MOCKUP.md). */
 const LABELS: Record<string, string> = {
   SPEC_DRIFT: 'Spec changed', GATE_FAILED: 'Check failed', LOW_RISK_REQUIRED: 'High risk',
   EVAL_BORDERLINE: 'Borderline score', HUMAN_CRITERION: 'Needs sign-off', AMBIGUITY_FLAGGED: 'Question for you',
