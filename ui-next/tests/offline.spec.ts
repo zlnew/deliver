@@ -67,7 +67,7 @@ test('a cold start with the network cut shows the saved list, says how old it is
   await healthy(cold);
 });
 
-test('the installed app starts without a project in its address: the last one that was open is shown, by name', async ({ site, page, context }) => {
+test('the installed app starts without a project in its address: the list that was saved last is shown, by name', async ({ site, page, context }) => {
   for (const slug of ['billing', 'editorial']) {
     await page.goto(`${site.url}#/${slug}/attention`);
     await healthy(page);
@@ -79,7 +79,7 @@ test('the installed app starts without a project in its address: the last one th
   await cold.goto(site.url);
   await expect(shownPage(cold).getByRole('listitem')).toHaveCount(1);
   await expect(shownPage(cold)).toContainText('Check the style guide');
-  await expect(shownPage(cold)).toContainText('This is the project that you opened last: “editorial”.');
+  await expect(shownPage(cold)).toContainText('The list saved most recently is for the project “editorial”.');
   await site.start();
   await cold.getByRole('button', { name: 'Reconnect' }).click();
   await healthy(cold);
@@ -121,6 +121,68 @@ test('writing is off without a connection and while the newest data loads, with 
   await expect(verify(page)).toBeEnabled();
   await page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: /^Review/ }).click();
   await expect(rows(page).first()).toContainText('Stop refunds over the new limit');
+});
+
+// Old test 12, for the export. The button is watched, so a short moment counts too.
+test('the export stays off for as long as the newest data loads', async ({ site, page }) => {
+  await visit(page, `${site.url}#/billing/pulse`);
+  await healthy(page);
+  const report = page.getByRole('button', { name: 'Export report' });
+  await expect(report).toBeEnabled();
+  site.stream = 'down';
+  site.drop();
+  await expect(word(page)).toHaveText('Offline');
+  await expect(report).toBeDisabled();
+  await report.evaluate((button) => {
+    const seen: boolean[] = [];
+    Object.assign(window, { seen });
+    new MutationObserver(() => seen.push((button as HTMLButtonElement).disabled)).observe(button, { attributeFilter: ['disabled'] });
+  });
+  const changes = () => page.evaluate(() => (window as unknown as { seen: boolean[] }).seen);
+  let answer = (): void => {};
+  site.gate = new Promise((done) => { answer = done; });
+  site.stream = 'on';
+  await page.getByRole('button', { name: 'Reconnect' }).click();
+  await expect(word(page)).toHaveText('Updating…');
+  await expect.poll(() => site.open()).toEqual(['billing']);
+  site.push('billing', 'evt-200');
+  await page.waitForTimeout(500);
+  await expect(word(page)).toHaveText('Updating…');
+  await expect(report).toBeDisabled();
+  expect(await changes()).not.toContain(false);
+  answer();
+  site.gate = null;
+  await healthy(page);
+  await expect(report).toBeEnabled();
+  expect(await changes()).toContain(false);
+});
+
+// Old test 8.
+test('a decision without an answer: after a look at the server it is sent again with the key of the first time', async ({ site, page }) => {
+  await visit(page, `${site.url}${REVIEW}/ATN-001`);
+  await healthy(page);
+  const path = '/api/v1/projects/billing/attention/ATN-001';
+  const sent = () => site.log.filter((r) => r.method === 'POST' && r.path === `${path}/resolve`).map((r) => r.key);
+  site.loseAnswer = true;
+  await page.getByRole('button', { name: 'Make a decision' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Continue' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Approve and finish' }).click();
+  const banner = shownPage(page).getByRole('region', { name: 'Pending decision' });
+  await expect(banner).toContainText('We don’t know yet if your decision was saved.');
+  expect(sent()).toHaveLength(1);
+  expect(sent()[0]).toMatch(/^web-[0-9a-f]{32}$/);
+  // The look at the server: the review is still open.
+  const reads = site.count('GET', path);
+  await healthy(page);
+  await banner.getByRole('button', { name: 'Check again' }).click();
+  await expect.poll(() => site.count('GET', path)).toBeGreaterThan(reads);
+  await expect(banner).toContainText('It still shows as waiting.');
+  // Reading never sends.
+  expect(sent()).toHaveLength(1);
+  await banner.getByRole('button', { name: 'Send again' }).click();
+  await expect(banner).toHaveCount(0);
+  expect(sent()).toHaveLength(2);
+  expect(sent()[1]).toBe(sent()[0]);
 });
 
 // Old test 4. The copy of the project that was left stays: see README.md.
@@ -204,4 +266,60 @@ test('nothing counts as new that was read before the stream was open', async ({ 
     expect(stream).toBeGreaterThan(-1);
     expect(site.log.slice(stream).filter((r) => r.path === `/api/v1/projects/${slug}/attention`), slug).not.toEqual([]);
   }
+});
+
+test('the page is not healthy before the stream is open and everything was read again after that', async ({ site, page }) => {
+  const reads = (from: number, area: string) => site.log.slice(from).filter((r) => r.method === 'GET' && r.path === `/api/v1/projects/billing${area}`).length;
+  let open = (): void => {};
+  let answer = (): void => {};
+  site.hold = new Promise((done) => { open = done; });
+  await page.goto(`${site.url}${REVIEW}`);
+  // The lists are there, and the server took the request for the stream, but sent no header yet.
+  await expect(rows(page)).toHaveCount(2);
+  await expect.poll(() => site.count('GET', '/api/v1/events')).toBe(1);
+  await expect(word(page)).toHaveText('Updating…');
+  await page.waitForTimeout(500);
+  await expect(word(page)).toHaveText('Updating…');
+  // It opens. One of the fresh answers is late.
+  const before = site.log.length;
+  expect(reads(0, '/attention')).toBeGreaterThan(0);
+  site.gate = new Promise((done) => { answer = done; });
+  site.work['billing']!.tasks[0] = 'Stop refunds over the new limit';
+  open();
+  site.hold = null;
+  await expect.poll(() => reads(before, '')).toBe(1);
+  await expect.poll(() => reads(before, '/attention')).toBe(1);
+  // What changed before the stream was open is on the screen, although no event told it.
+  await expect(rows(page).first()).toContainText('Stop refunds over the new limit');
+  await page.waitForTimeout(500);
+  await expect(page.locator('.app')).not.toHaveAttribute('data-connection', 'healthy');
+  await expect(word(page)).toHaveText('Updating…');
+  answer();
+  site.gate = null;
+  await healthy(page);
+});
+
+test('a server that takes requests and never answers: the saved list is there while the page goes on asking', async ({ site, page }) => {
+  await visit(page, `${site.url}${REVIEW}`);
+  await expect.poll(() => saved(page, 'billing')).toBe(true);
+  site.mode = 'silent';
+  await page.goto(`${site.url}?again#/billing/attention`);
+  await expect(shownPage(page).getByRole('heading', { name: 'The server does not answer yet' })).toBeVisible({ timeout: 10_000 });
+  await expect(shownPage(page).getByRole('listitem')).toHaveCount(2);
+  await expect(shownPage(page)).toContainText('You can read it, but you cannot decide until the server answers.');
+  await expect(shownPage(page).getByRole('button')).toHaveCount(0);
+});
+
+test('a slow server and nothing saved: only the empty lines of a page that loads', async ({ site, page }) => {
+  site.token = TOKEN;
+  await visit(page, `${site.url}${REVIEW}`);
+  await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
+  await signIn(page);
+  await healthy(page);
+  site.mode = 'silent';
+  await page.goto(`${site.url}?again#/billing/attention`);
+  await expect(page.locator('.app')).toBeVisible({ timeout: 10_000 });
+  await page.waitForTimeout(4000);
+  await expect(page.getByRole('heading', { name: 'The server does not answer yet' })).toHaveCount(0);
+  await expect(shownPage(page).locator('.waiting')).toBeVisible();
 });

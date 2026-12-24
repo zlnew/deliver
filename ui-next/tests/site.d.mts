@@ -5,8 +5,10 @@ export interface Site {
   token: string | null;
   stream: 'on' | 'down' | 'unknown position';
   gate: Promise<void> | null;
+  hold: Promise<void> | null;
+  loseAnswer: boolean;
   work: Record<string, { name: string; tasks: string[] }>;
-  log: { method: string; path: string; authorization: string | null; position: string | null; project: string | null }[];
+  log: { method: string; path: string; authorization: string | null; position: string | null; key: string | null; project: string | null }[];
   use(dir: string): Promise<void>;
   count(method: string, path: string): number;
   push(slug: string, id: string): void;

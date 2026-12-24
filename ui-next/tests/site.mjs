@@ -44,6 +44,10 @@ export async function startSite(port) {
     stream: 'on',
     /** While set, the answer about one project waits for it. */
     gate: null,
+    /** While set, the event stream waits for it before its first byte, headers too. */
+    hold: null,
+    /** The next decision arrives here, but the line is cut before the answer. */
+    loseAnswer: false,
     work: structuredClone(WORK),
     /** Every request, in order. */
     log: [],
@@ -70,11 +74,23 @@ export async function startSite(port) {
     const data = (value) => send(200, { ok: true, data: value, meta: { project: null, next_cursor: null } });
     const refuse = (status, code) => send(status, { ok: false, error: { code, message: code, details: {} } });
     if (site.token !== null && request.headers.authorization !== `Bearer ${site.token}`) return refuse(401, 'UNAUTHORIZED');
+    if (request.method === 'POST' && url.pathname.endsWith('/resolve')) {
+      if (site.loseAnswer) {
+        site.loseAnswer = false;
+        // The head of an answer goes out first. Without it the browser itself may send the request again.
+        response.writeHead(200, { 'content-type': 'application/json', 'content-length': '100' }).flushHeaders();
+        return void setTimeout(() => request.socket.destroy(), 50);
+      }
+      const review = url.pathname.split('/').at(-2);
+      return data({ attention_key: review, task_key: review.replace('ATN', 'TASK'), task_state: 'DELIVERED', grant_key: 'GRT-001', grant_mode: 'HUMAN_APPROVED' });
+    }
     if (request.method !== 'GET') return refuse(404, 'NOT_FOUND');
     if (url.pathname === '/api/v1/events') {
       const slug = url.searchParams.get('project');
       if (site.stream === 'down') return refuse(503, 'INTERNAL_ERROR');
       if (site.stream === 'unknown position' && request.headers['last-event-id']) return refuse(400, 'VALIDATION_ERROR');
+      await site.hold;
+      if (response.destroyed) return undefined;
       response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
       response.flushHeaders();
       if (url.searchParams.get('since') === 'now') response.write('id: evt-000\n\n');
@@ -101,6 +117,7 @@ export async function startSite(port) {
     if (area === 'tasks' && key) return data(whole(tasks.find((t) => t.task_key === key)));
     if (area === 'attention' && key) {
       const review = reviews.find((r) => r.attention_key === key);
+      if (!review) return refuse(404, 'NOT_FOUND');
       return data({ ...review, task: tasks.find((t) => t.task_key === review.task_key), attestations: [] });
     }
     const lists = { tasks: { tasks }, attention: { items: url.searchParams.get('status') === 'OPEN' ? reviews : [] }, specs: { specs: [] }, refs: { refs: [] }, grants: { grants: [receipt] }, events: { events: [] }, webhooks: { webhooks: [] } };
@@ -109,7 +126,7 @@ export async function startSite(port) {
 
   const server = createServer((request, response) => {
     const url = new URL(request.url, 'http://localhost');
-    site.log.push({ method: request.method, path: url.pathname, authorization: request.headers.authorization ?? null, position: request.headers['last-event-id'] ?? null, project: url.searchParams.get('project') });
+    site.log.push({ method: request.method, path: url.pathname, authorization: request.headers.authorization ?? null, position: request.headers['last-event-id'] ?? null, key: request.headers['idempotency-key'] ?? null, project: url.searchParams.get('project') });
     if (site.mode === 'silent') return;
     if (site.mode === 'gateway') return void response.writeHead(502, { 'content-type': 'text/html' }).end('<h1>Bad gateway</h1>');
     if (url.pathname.startsWith('/api/')) return void api(request, response, url);

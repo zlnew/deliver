@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte';
   import { clock } from '../lib/copy.ts';
   import { connection } from '../lib/connection.svelte.ts';
   import { href, router } from '../lib/router.svelte.ts';
@@ -6,7 +7,11 @@
   import Key from './Key.svelte';
   import type { Snapshot } from '../lib/snapshots.ts';
 
-  let { onretry = () => connection.retry() }: { onretry?: () => void } = $props();
+  let { onretry = () => connection.retry(), skeleton }: {
+    onretry?: () => void;
+    /** The page still waits for an answer. This is shown for as long as there is no saved list. */
+    skeleton?: Snippet;
+  } = $props();
   let copy = $state.raw<Snapshot | null>(null);
   /** The address names no project: that is how the installed app starts. */
   let chosen = $state(false);
@@ -22,16 +27,18 @@
   });
 </script>
 
+{#if skeleton && !copy}{@render skeleton()}{:else}
 <section class="panel">
-  <h2>You are offline</h2>
+  <h2>{skeleton ? 'The server does not answer yet' : 'You are offline'}</h2>
   {#if copy}
-    <p class="dim">This list was saved on this device {clock(copy.syncedAt)}. It may be out of date. You can read it, but you cannot decide until you are back.</p>
-    {#if chosen}<p class="dim">This is the project that you opened last: “{copy.slug}”.</p>{/if}
+    <p class="dim">This list was saved on this device {clock(copy.syncedAt)}. It may be out of date. You can read it, but you cannot decide until {skeleton ? 'the server answers' : 'you are back'}.</p>
+    {#if chosen}<p class="dim">The list saved most recently is for the project “{copy.slug}”.</p>{/if}
     <ul class="stack">
       {#each copy.rows as row (row.key)}<li><strong>{row.title}</strong><br /><span class="dim"><Key code={row.key} /> · {row.state}</span></li>{/each}
     </ul>
   {:else}
     <p>Nothing is saved on this device yet. Check your connection, then try again.</p>
   {/if}
-  <div><button class="primary" onclick={onretry}>Reconnect</button></div>
+  {#if !skeleton}<div><button class="primary" onclick={onretry}>Reconnect</button></div>{/if}
 </section>
+{/if}

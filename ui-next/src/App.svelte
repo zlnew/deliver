@@ -32,6 +32,8 @@
   import Specs from './views/Specs.svelte';
   import Tasks from './views/Tasks.svelte';
 
+  /** As long as the service worker waits for the page itself. */
+  const LATE_MS = 3000;
   const VIEW = { attention: Attention, specs: Specs, tasks: Tasks, ledger: Ledger, pulse: Pulse };
 
   const projects = useQuery(() => (session.locked ? null : projectsQuery()));
@@ -54,6 +56,16 @@
   const name = $derived(project.current?.data?.name ?? listed?.name ?? slug);
   // Every other phase is a whole page that says what is going on.
   $effect(() => notice.follow(phase === 'ready'));
+  /** The server takes the first request, but no answer comes. It is asked for up to 30 seconds more. */
+  let late = $state(false);
+  $effect(() => {
+    if (phase !== 'loading') return undefined;
+    const timer = setTimeout(() => (late = true), LATE_MS);
+    return () => {
+      clearTimeout(timer);
+      late = false;
+    };
+  });
   /** For screen readers: each change once. Nothing is said while nothing was ever wrong: a slow start
    *  shows "Updating", but it is not an interruption. */
   let spoken = $state('');
@@ -147,7 +159,8 @@
           {:else if phase === 'signed-out'}
             <SignIn />
           {:else if phase === 'loading'}
-            <Pane name="loading"><div class="intro"><h1 tabindex="-1">{VIEW_TITLE[view]}</h1></div><div class={['waiting', { shown: projects.current?.slow }]} aria-busy="true"><Skeleton shape="rows" /></div></Pane>
+            {#snippet skeleton()}<div class={['waiting', { shown: projects.current?.slow }]} aria-busy="true"><Skeleton shape="rows" /></div>{/snippet}
+            <Pane name="loading"><div class="intro"><h1 tabindex="-1">{VIEW_TITLE[view]}</h1></div>{#if late}<OfflineCopy {skeleton} />{:else}{@render skeleton()}{/if}</Pane>
           {:else if phase === 'offline'}
             <Pane name="offline"><h1 tabindex="-1">{VIEW_TITLE[view]}</h1><OfflineCopy onretry={() => projects.current?.refresh()} /></Pane>
           {:else if phase === 'failed'}
@@ -171,7 +184,7 @@
         </div>
       {/key}
     </main>
-    <div class="over"><ConnectionNotice /><UpdateNotice wait={phase === 'loading' || phase === 'offline'} /><Toasts /></div>
+    <div class="over"><ConnectionNotice /><UpdateNotice /><Toasts /></div>
   </div>
   {#if phase !== 'signed-out'}<Nav {slug} project={project.current?.data ?? listed} />{/if}
 </div>
