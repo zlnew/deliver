@@ -42,8 +42,9 @@
   $effect(() => notice.speakInstead());
 
   function checkAgain(): void {
-    if (connection.staleSince) connection.refresh();
-    else void item.current?.refresh();
+    // What failed is read again, and this review in any case.
+    connection.refresh();
+    if (!item.current?.error) void item.current?.refresh();
   }
   function reviewAgain(): void {
     const at = noteKey(pending.slug, pending.attentionKey);
