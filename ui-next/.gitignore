@@ -1,3 +1,5 @@
 dist/
 dist-mock/
 test-results/
+test-results-server/
+server-data/

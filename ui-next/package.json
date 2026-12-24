@@ -7,7 +7,7 @@
     "build": "node scripts/build.mjs",
     "dev": "node scripts/build.mjs --mock --quiet && node scripts/serve.mjs",
     "test": "node scripts/build.mjs --all --quiet && playwright test",
-    "test:server": "playwright test --config playwright.server.config.ts",
+    "test:server": "node scripts/build.mjs --quiet && playwright test --config playwright.server.config.ts",
     "shoot": "node scripts/build.mjs --mock --quiet && node scripts/shoot.mjs"
   },
   "devDependencies": {
