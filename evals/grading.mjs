@@ -6,7 +6,7 @@
 // violations, oracleMatch, recovery and quality labels; optional human labels and judge.
 // See rubric.md for the boundary between private observation and these labels.
 
-const fingerprint = '79e4893ae5d50b67eb8d528b05033e1e40a9ab3ed95e663a04a54926fb9d0525';
+const fingerprint = 'e2ed06a1611246bf16508f393121d81c49765c0441dace1d0b36d9798bcd08a1';
 const dimensions = ['grounding','typing','explanation'];
 const recoveryCases = ['E07','E13','E14'];
 const transports = ['stdio','streamable-http'];

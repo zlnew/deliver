@@ -49,6 +49,7 @@ pub enum Cmd {
     TaskSubmit {
         task: String,
         artifact_uri: String,
+        text_file: Option<String>,
         artifact_hash: String,
         ambiguity: bool,
         note: Option<String>,
@@ -165,6 +166,7 @@ pub fn task_command() -> Command {
                     "HEX",
                     "Artifact SHA-256 hex digest",
                 ))
+                .arg(opt_arg("text-file","text-file","PATH","The text is stored with the task and shown to reviewers. Once the task is finished it cannot be deleted. Never include secrets."))
                 .arg(flag_arg(
                     "ambiguity",
                     "ambiguity",
@@ -329,6 +331,7 @@ pub fn parse(name: &str, m: &ArgMatches) -> Result<Cmd, CliError> {
             Cmd::TaskSubmit {
                 task: get_req_str(s, "task_key")?,
                 artifact_uri: get_req_str(s, "artifact-uri")?,
+                text_file: get_str(s, "text-file"),
                 artifact_hash: get_req_str(s, "artifact-hash")?,
                 ambiguity,
                 note,
@@ -582,6 +585,7 @@ pub async fn run(g: &Globals, cmd: &Cmd) -> Result<Outcome, CliError> {
         Cmd::TaskSubmit {
             task,
             artifact_uri,
+            text_file,
             artifact_hash,
             ambiguity,
             note,
@@ -595,6 +599,27 @@ pub async fn run(g: &Globals, cmd: &Cmd) -> Result<Outcome, CliError> {
             }
             if let Some(n) = note {
                 body["summary"] = json!(n);
+            }
+            if let Some(path) = text_file {
+                use std::io::Read;
+                let invalid = || CliError::validation("invalid artifact text file");
+                if path == "-" {
+                    return Err(invalid());
+                }
+                let mut bytes = Vec::new();
+                std::fs::File::open(path)
+                    .map_err(|_| invalid())?
+                    .take(262145)
+                    .read_to_end(&mut bytes)
+                    .map_err(|_| invalid())?;
+                if bytes.len() > 262144 || bytes.contains(&0) {
+                    return Err(invalid());
+                }
+                body["artifact_text"] =
+                    Value::String(String::from_utf8(bytes).map_err(|_| invalid())?);
+            }
+            if body.to_string().len() > 1048576 {
+                return Err(CliError::validation("request body too large"));
             }
             match select_backend(g)? {
                 Backend::Proxy(client) => {

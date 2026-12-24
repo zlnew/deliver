@@ -134,6 +134,10 @@ pub fn api_router(state: AppState) -> Router {
             get(tasks::show_task),
         )
         .route(
+            "/api/v1/projects/{slug}/tasks/{task_key}/file",
+            get(tasks::task_file),
+        )
+        .route(
             "/api/v1/projects/{slug}/tasks/{task_key}/ready",
             post(tasks::ready_task),
         )

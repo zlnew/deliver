@@ -798,6 +798,7 @@ fn inner() {
         assert_eq!(key_set(item), keys(TASK_LIST_KEYS), "task list keys");
     }
     let mut task_detail_keys = keys(TASK_LIST_KEYS);
+    task_detail_keys.insert("file".to_owned());
     for extra in [
         "depends_on",
         "criteria",
@@ -1139,7 +1140,7 @@ fn inner() {
             "wal"
         ])
     );
-    assert_eq!(doctor["schema_version"], 1);
+    assert_eq!(doctor["schema_version"], 2);
     assert_eq!(doctor["quick_check"], "ok");
     assert_eq!(doctor["grant_chain_ok"], true);
     assert_eq!(
