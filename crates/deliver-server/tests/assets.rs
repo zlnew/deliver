@@ -10,6 +10,19 @@ use std::time::Duration;
 use support::*;
 use tokio::time::timeout;
 
+#[test]
+fn ac_dlv_025_build_manifest() {
+    let ui = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ui");
+    assert!(
+        std::process::Command::new("node")
+            .arg("ci/check-dist.mjs")
+            .current_dir(ui.parent().unwrap())
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+
 fn sha256_hex(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(bytes);
