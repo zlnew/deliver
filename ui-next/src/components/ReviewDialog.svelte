@@ -3,6 +3,7 @@
   import type { Snippet } from 'svelte';
   import { client } from '../lib/client.ts';
   import type { ResolveBody } from '../lib/api.ts';
+  import { changedCopies } from '../lib/changed.ts';
   import { connection } from '../lib/connection.svelte.ts';
   import { EXPLAIN, KIND_LABEL, fileName, label } from '../lib/copy.ts';
   import { criterionText, decisionOptions, fileDiffers } from '../lib/domain.ts';
@@ -25,7 +26,7 @@
   import Stamp from './Stamp.svelte';
 
   /** Choose a decision, read what it will do, confirm. `start` skips the first step. */
-  let { slug, item, start, beside, onclose, ondone }: { slug: string; item: ReviewItem; start?: Decision; /** What to know about the file, beside the button that approves it. Gets the way out of here. */ beside: Snippet<[leave: () => void]>; onclose: () => void; ondone: () => void } = $props();
+  let { slug, item, start, beside, onclose, ondone }: { slug: string; item: ReviewItem; start?: Decision; /** What to know about the file, beside the button that approves it. Gets the way out of here, and whether that is closed while the decision is being saved. */ beside: Snippet<[leave: () => void, busy: boolean]>; onclose: () => void; ondone: () => void } = $props();
 
   // The dialog is about the item as it was when it opened. If it changes underneath, the effect
   // below closes the dialog instead of confirming something the person did not read. A file can
@@ -41,6 +42,8 @@
   const altered = $derived.by((): 'changed' | 'broken' | null => {
     if (item.task.artifact_hash !== task.artifact_hash) return 'changed';
     if (broken) return 'broken';
+    // Known before the review could be read again.
+    if (changedCopies.has(slug, item.file)) return 'changed';
     if ((item.file?.content_hash ?? null) === (opened.file?.content_hash ?? null)) return null;
     return fileDiffers(item.file, task.artifact_hash) ? 'broken' : 'changed';
   });
@@ -247,7 +250,7 @@
       <button class="primary" disabled={option.blockers.length > 0} onclick={() => goTo('confirm')}>Continue</button>
     {:else}
       <Why float />
-      {#if option.decision === 'APPROVE'}{@render beside(leave)}{/if}
+      {#if option.decision === 'APPROVE'}{@render beside(leave, submission.busy)}{/if}
       <button disabled={submission.busy} onclick={() => (drift ? onclose() : goTo('choose'))}>{drift ? 'Not now' : 'Back'}</button>
       <button class={['primary', { stop: final }]} disabled={submission.busy || !connection.canWrite} onclick={confirm}>
         {submission.busy ? 'Saving…' : titleOf(option)}

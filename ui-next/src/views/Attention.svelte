@@ -14,6 +14,7 @@
   import Why from '../components/Why.svelte';
   import Stamp from '../components/Stamp.svelte';
   import Ticket from '../components/Ticket.svelte';
+  import { changedCopies } from '../lib/changed.ts';
   import { connection } from '../lib/connection.svelte.ts';
   import { DECIDED, dateTime, label } from '../lib/copy.ts';
   import { reasonList, who } from '../lib/facts.ts';
@@ -167,13 +168,14 @@
 {/snippet}
 {#snippet dock()}
   {const item = $derived(opened.current?.data)}
-  {const ready = $derived(item !== undefined && !item.moved && connection.canWrite)}
+  {const moved = $derived(item !== undefined && (item.moved || changedCopies.has(slug, item.file)))}
+  {const ready = $derived(item !== undefined && !moved && connection.canWrite)}
   {const differs = $derived(item !== undefined && item.status === 'OPEN' && fileDiffers(item.file, item.task.artifact_hash))}
   {const canAnswer = $derived((item ?? row)?.reasons[0]?.code === 'AMBIGUITY_FLAGGED' && item?.task.claimed_by !== null)}
   {#if (item ?? row)?.status === 'OPEN'}<Why float />{/if}
   {#if differs}<p class="stop-line"><strong class="bad">You cannot approve this.</strong> The file shown is not the one that was handed in.</p>
-  {:else if item?.moved && item.status === 'OPEN'}<p class="stop-line"><strong class="bad">You cannot decide yet.</strong> The file changed while it was loading.</p>
-  {:else if item?.status === 'OPEN' && !item.reasons.some((r) => r.code === 'SPEC_DRIFT')}{@render beside(() => {})}{/if}
+  {:else if moved && item?.status === 'OPEN'}<p class="stop-line"><strong class="bad">You cannot decide yet.</strong> The file changed while it was loading.</p>
+  {:else if item?.status === 'OPEN' && !item.reasons.some((r) => r.code === 'SPEC_DRIFT')}{@render beside(() => {}, false)}{/if}
   {#if (item ?? row)?.status === 'RESOLVED'}
     <a class="button" href={href(slug, 'tasks', [item?.task_key ?? ''])}>See the task</a>
   {:else if (item ?? row)?.reasons.some((r) => r.code === 'SPEC_DRIFT')}
@@ -187,9 +189,9 @@
   {/if}
 {/snippet}
 
-{#snippet beside(leave: () => void)}
+{#snippet beside(leave: () => void, busy: boolean)}
   {const file = $derived(opened.current?.data?.file)}
-  {#if file && file.text !== null}<FileNotice {slug} {file} {shown} onall={() => { show('all'); leave(); void showFile(); }} />{/if}
+  {#if file && file.text !== null}<FileNotice {slug} {file} {shown} disabled={busy} onall={() => { show('all'); leave(); void showFile(); }} />{/if}
 {/snippet}
 
 {#if review && opened.current?.data}

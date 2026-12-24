@@ -146,6 +146,93 @@ test('a stored copy that changes in between is not shown as the whole of this fi
   await dock(page).getByRole('button', { name: 'See all lines' }).click();
   await expect(dock(page)).toContainText('You cannot approve this.');
 });
+test('a hidden character beside a letter from another alphabet does not double the letter', async ({ page }) => {
+  const text = 'pay the p\u0430\u034F\u0430yee\n';
+  await open(page, text);
+  expect(await file(page).locator('pre').evaluate((e) => e.textContent)).toBe(text);
+  await expect(marks(page)).toHaveCount(3);
+});
+
+/** The whole text is read when `letGo` is called, and is another one by then. After that every answer waits, or fails. */
+const changeUnderneath = (page: Page, then: 'waits' | 'fails') => page.evaluate((after) => {
+  const { store, controls } = window.mock;
+  const read = store.wholeFile.bind(store);
+  const w = window as unknown as { letGo: () => void; answer: () => void };
+  const held = new Promise<void>((done) => { w.letGo = done; });
+  store.wholeFile = async (...at) => {
+    await held;
+    store.wholeFile = read;
+    store.spoilFile('billing', 'TASK-003', 'rule 300', 'RULE 300');
+    if (after === 'fails') controls.setScenario('failing');
+    else controls.gate = new Promise((done) => { w.answer = () => { controls.gate = null; done(); }; });
+    return read(...at);
+  };
+}, then);
+const call = (page: Page, what: 'letGo' | 'answer') => page.evaluate((name) => (window as unknown as Record<string, () => void>)[name]!(), what);
+const decide = (page: Page) => dock(page).getByRole('button', { name: 'Make a decision' });
+
+test('a changed copy stops the decision at once, also while the review is still being read again', async ({ page }) => {
+  await open(page);
+  await changeUnderneath(page, 'waits');
+  await dock(page).getByRole('button', { name: 'See all lines' }).click();
+  await expect(decide(page)).toBeEnabled();
+  await call(page, 'letGo');
+  await expect(dock(page)).toContainText('You cannot decide yet. The file changed while it was loading.');
+  await expect(decide(page)).toBeDisabled();
+  await expect(file(page)).not.toContainText('Fingerprint matches the file shown');
+  await page.waitForTimeout(600);
+  await expect(decide(page)).toBeDisabled();
+  await call(page, 'answer');
+  await expect(dock(page)).toContainText('You cannot approve this. The file shown is not the one that was handed in.');
+});
+test('a changed copy keeps the decision stopped when the review cannot be read again, until it can', async ({ page }) => {
+  await open(page);
+  await changeUnderneath(page, 'fails');
+  await dock(page).getByRole('button', { name: 'See all lines' }).click();
+  await call(page, 'letGo');
+  await expect(dock(page)).toContainText('You cannot decide yet.');
+  await page.waitForTimeout(600);
+  // The connection is live, where a page that is out of date can be decided on. Only the changed copy stops it.
+  await expect(page.getByRole('button', { name: /^Out of date/ })).toBeVisible();
+  await expect(decide(page)).toBeDisabled();
+  // Trying again while the server still fails changes nothing.
+  await file(page).getByRole('button', { name: 'Load it again' }).click();
+  await page.waitForTimeout(300);
+  await expect(decide(page)).toBeDisabled();
+  // The copy is right again, and only a new comparison may say so.
+  await page.evaluate(() => { window.mock.store.spoilFile('billing', 'TASK-003', 'RULE 300', 'rule 300'); window.mock.controls.setScenario('normal'); });
+  await expect(decide(page)).toBeDisabled();
+  await file(page).getByRole('button', { name: 'Load it again' }).click();
+  await expect(decide(page)).toBeEnabled();
+  await expect(file(page)).toContainText('Fingerprint matches the file shown');
+});
+for (const then of ['waits', 'fails'] as const) test(`a changed copy stops an open decision at once, when the new answer ${then}`, async ({ page }) => {
+  await open(page);
+  await changeUnderneath(page, then);
+  await dock(page).getByRole('button', { name: 'See all lines' }).click();
+  const dialog = await toApprove(page);
+  await dialog.getByRole('textbox').fill('Looks fine');
+  await call(page, 'letGo');
+  await expect(dialog.getByRole('alert')).toContainText('The file changed while you were deciding.');
+  await expect(dialog.getByRole('button', { name: 'Approve and finish' })).toHaveCount(0);
+  await page.waitForTimeout(600);
+  await expect(dialog.getByRole('button', { name: 'Approve and finish' })).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Review it again' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(decide(page)).toBeDisabled();
+  expect(await page.evaluate(() => window.mock.store.project('billing').tasks.find((t) => t.task_key === 'TASK-003')?.state)).toBe('NEEDS_ATTENTION');
+});
+test('while a decision is being saved, nothing leads away from it', async ({ page }) => {
+  await open(page);
+  const dialog = await toApprove(page);
+  await set(page, { latency: 1500, writeFault: 'conflict' });
+  await dialog.getByRole('button', { name: 'Approve and finish' }).click();
+  await expect(dialog.getByRole('button', { name: 'Saving…' })).toBeDisabled();
+  await expect(dialog.getByRole('button', { name: 'See all lines' })).toBeDisabled();
+  await dialog.getByRole('button', { name: 'See all lines' }).evaluate((b: HTMLButtonElement) => b.click());
+  await expect(dialog.getByRole('alert')).toContainText('Someone changed this first.');
+  await expect(dialog.getByRole('button', { name: 'See all lines' })).toBeEnabled();
+});
 test('a very long file is shown without colours, so a phone can draw it', async ({ page }) => {
   await signedIn(page, 'billing/attention/ATN-002');
   await live(page);

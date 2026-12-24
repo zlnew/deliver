@@ -44,7 +44,7 @@
 <div class="proof well">
   <Disclosure title="The submitted file" open={review}>
     {#if file && task.artifact_uri && task.artifact_hash}
-      <SubmittedFile {slug} {file} bind:shown uri={task.artifact_uri} hash={task.artifact_hash} use={review ? 'review' : 'task'} changed={old[0] && { since: old[0].created_at, results: old.length, show: showEarlier }} />
+      <SubmittedFile {slug} {file} {onreload} bind:shown uri={task.artifact_uri} hash={task.artifact_hash} use={review ? 'review' : 'task'} changed={old[0] && { since: old[0].created_at, results: old.length, show: showEarlier }} />
     {:else if moved}
       <p><strong class="gold">The file changed while it was loading.</strong> Load it again to see the newest version.</p>
       <div><button type="button" onclick={onreload}>Load it again</button></div>

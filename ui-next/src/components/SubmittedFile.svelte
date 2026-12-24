@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { changedCopies } from '../lib/changed.ts';
   import { dateTime, fileName, fileSize, mediaName, plural } from '../lib/copy.ts';
   import { fileDiffers } from '../lib/domain.ts';
   import { previewOf } from '../lib/preview.ts';
@@ -15,7 +16,7 @@
 
   /** The one exact file that a decision is about: who says what about it, which version it is, and
    *  what is in it. The text is shown as text. It is never rendered or run. */
-  let { slug, file, uri, hash, use, changed, shown = $bindable('start') }: {
+  let { slug, file, uri, hash, use, changed, onreload, shown = $bindable('start') }: {
     slug: string;
     file: SubmittedFile;
     uri: string;
@@ -24,12 +25,16 @@
     use: 'review' | 'task' | 'receipt';
     /** Set when results of an older version stopped counting. */
     changed?: { since: string; results: number; show: () => void } | undefined;
+    /** Reads the file again, with what it belongs to. */
+    onreload: () => void;
     /** How much of the text somebody asked for. */
     shown?: Shown;
   } = $props();
   const web = $derived(/^https?:\/\//.test(uri));
   const kind = $derived(mediaName(file.media_type));
   const differs = $derived(fileDiffers(file, hash));
+  /** The stored copy is another one by now, and nobody compared that one yet. */
+  const moved = $derived(!differs && changedCopies.has(slug, file));
   const whole = useQuery(() => (shown === 'all' && previewOf(file, 'part').cut ? wholeFileQuery(slug, file) : null));
   const seen = $derived(previewOf(file, shown, whole.current?.data));
   const cut = $derived(file.text !== null && seen.cut);
@@ -64,15 +69,17 @@
   ]} />
   {#if file.text !== null}
     <div class={['proof', { differs }]}>
-      <span class={differs ? 'bad' : 'ok'}><Icon name={differs ? 'attention' : 'check'} /></span>
+      <span class={differs ? 'bad' : moved ? 'gold' : 'ok'}><Icon name={differs || moved ? 'attention' : 'check'} /></span>
       {#if differs}
         <div><strong class="bad">Fingerprint does not match the file shown</strong>
           <p>The text below is not the file that was handed in. Somebody or something changed the stored copy. Do not approve it. Ask for changes, so the agent hands it in again.</p>
           <Facts rows={[{ name: 'Fingerprint of the text below', hash: file.content_hash ?? '' }]} />
         </div>
+      {:else if moved}
+        <div><strong class="gold">The file changed while it was loading.</strong><p>Load it again to see the newest version.</p><div><button type="button" onclick={onreload}>Load it again</button></div></div>
       {:else}<div><strong class="ok">Fingerprint matches the file shown</strong>{#if cut}<p>The whole file was compared, not only the part below.</p>{/if}</div>{/if}
     </div>
-    {#if cut && shown === 'all'}
+    {#if cut && shown === 'all' && !moved}
       <QueryView query={whole.current} what="the whole file">
         {#snippet skeleton()}<Skeleton shape="lines" count={2} />{/snippet}
         {#snippet children(_data)}{/snippet}
@@ -80,7 +87,7 @@
     {/if}
     <CodeView
       text={seen.text} language={painted} what={cut ? 'the part shown' : 'the file'}
-      caption={differs ? 'The stored copy. It is not the file that was handed in' : cut ? 'The first part of the file, exactly as it was submitted' : 'The file exactly as it was submitted'}
+      caption={differs ? 'The stored copy. It is not the file that was handed in' : moved ? 'The file as it was before it changed' : cut ? 'The first part of the file, exactly as it was submitted' : 'The file exactly as it was submitted'}
       note={cut ? `Showing the first ${seen.here.toLocaleString()} lines of ${seen.total.toLocaleString()}` : ''}
       bind:open={() => shown !== 'start', (open) => { shown = open ? 'part' : 'start'; }}
     />
