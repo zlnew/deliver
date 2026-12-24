@@ -1,0 +1,78 @@
+/* Values come from the approved mockup (docs/design/deliver-v1/mockups/deliver-ui-mockup.html).
+   Font sizes are rem, so the phone's text size setting works; 1rem is 16px by default. */
+:root {
+  color-scheme: dark;
+  interpolate-size: allow-keywords;
+  --sans: "Adwaita Sans", "Open Sans", "Cantarell", "Noto Sans", sans-serif;
+  --mono: "JetBrainsMono Nerd Font", "JetBrainsMono NL Nerd Font", "Adwaita Mono", ui-monospace, monospace;
+
+  --bg: #090908;
+  --ink: #ece8de;
+  --dim: #a49f94;
+  --quiet: #86827a;
+  --gold: #d4b85e;
+  --hover: #e0cb80;
+  --brass: #c9ae57;
+  --on-brass: #100f0c;
+  --green: #4cb882;
+  --red: #d96b62;
+  --bone: #d1ccc0;
+
+  /* Exact text. Each is at least 4.5:1 on --code; a test measures it. */
+  --code: #0d0d0c;
+  --code-key: #d9c077;
+  --code-string: #8fcfa9;
+  --code-number: #e3a77f;
+  --code-word: #bda9e6;
+  --code-mark: #a49f94;
+
+  --wash: rgba(212, 184, 94, .11);
+  --rim: rgba(212, 184, 94, .30);
+  --line: rgba(242, 236, 222, .12);
+  --edge: rgba(242, 236, 222, .15);
+  --raised: #1e1e1b;
+  --well: rgba(10, 10, 9, .72);
+  --well-edge: rgba(242, 236, 222, .09);
+  --chrome: rgba(22, 22, 20, .68);
+  --glass: rgba(24, 24, 22, .72);
+  --dock: rgba(29, 29, 26, .94);
+  --overlay: rgba(24, 24, 22, .92);
+  --sheen: inset 0 1px 0 rgba(255, 250, 238, .055);
+  --frost: blur(16px) saturate(110%);
+
+  --s11: .75rem;
+  --s12: .75rem;
+  --s13: .8125rem;
+  --body: .9375rem;
+  --list: .875rem;
+  --stamp: .75rem;
+  --h1: 1.5rem;
+  --h2: 1.125rem;
+  --h3: .9375rem;
+
+  /* The one spacing scale. Every gap, padding and margin uses a step. */
+  --sp1: 4px;
+  --sp2: 8px;
+  --sp3: 12px;
+  --sp4: 16px;
+  --sp5: 24px;
+  --sp6: 32px;
+  --sp7: 48px;
+  --pad: var(--sp4);
+  --inset: var(--sp4);
+
+  /* Same numbers as lib/motion.ts. */
+  --t-fast: 110ms;
+  --t-base: 180ms;
+  --t-slow: 240ms;
+  --ease: cubic-bezier(.215, .61, .355, 1);
+}
+@supports not (backdrop-filter: blur(1px)) {
+  :root { --chrome: #141412; --glass: #161614; --dock: #1d1d1a; --overlay: #181816; }
+}
+@media (min-width: 768px) {
+  :root { --pad: var(--sp5); --body: .9375rem; --list: .9375rem; --h1: 1.75rem; --h2: 1.3125rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root { --t-fast: 0ms; --t-base: 0ms; --t-slow: 0ms; }
+}
