@@ -1,44 +1,73 @@
-// Deliver service worker (REQ-DLV-020 / AC-DLV-020, REQ-DLV-024 /
-// AC-DLV-024). Precaches ONLY the exact public shell allowlist
-// (REST §3.11): /, manifest, versioned hashed JS/CSS, icons.
-// cache.addAll is atomic, so a missing asset fails install.
-// Older Deliver caches retire only on activate, which happens
-// after old clients close or after an explicit handover message
-// from a freshly loaded page; this worker never skipWaits on its
-// own. It NEVER intercepts /api/*, the SSE stream, any request
-// carrying Authorization, or any non-GET, and it does no
-// background sync.
-const CACHE = "deliver-shell-v3";
-const PRECACHE = ["/", "/manifest.webmanifest", "__JS_HREF__", "__CSS_HREF__", "/icons/192.v2.png", "/icons/512.v2.png"];
+// Keeps the files of the app on the device, so that it starts without a connection. The build writes
+// the three values below: scripts/manifest.mjs. The rules are in the REST contract §6.9.
+const CACHE = "__CACHE__";
+const PRECACHE = __PRECACHE__;
+const NETWORK_FIRST = __NETWORK_FIRST__;
+const WAIT_MS = 3000;
+// What a proxy answers while the server behind it is stopped.
+const NO_SERVER = [502, 503, 504];
 
+// The only place that writes: all files or none.
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(PRECACHE)));
+  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(PRECACHE.map((url) => new Request(url, { cache: "no-cache" })))));
 });
 
+// Runs once no page uses the worker before it, or after a page handed over.
 self.addEventListener("activate", (event) => {
   event.waitUntil(
-    Promise.all([
-      caches.keys().then((names) => Promise.all(names.filter((name) => name.startsWith("deliver-shell-") && name !== CACHE).map((name) => caches.delete(name)))),
-      self.clients.claim(),
-    ]),
+    caches.keys()
+      .then((names) => Promise.all(names.filter((name) => name.startsWith("deliver-shell-") && name !== CACHE).map((name) => caches.delete(name))))
+      .then(() => self.clients.claim()),
   );
 });
 
+// A tab of the old UI loads itself again as soon as another worker answers for it, and what is typed in
+// it is lost. So this worker takes over early only from one of its own kind, which answers a question
+// that the worker of the old UI does not know. No answer in time counts as old: then the browser
+// changes the worker when all tabs are closed. The caches say nothing about this, because they can be
+// deleted under a worker that goes on. The old page asks with a word of its own,
+// DELIVER_SKIP_WAITING: no answer to that.
+const ANSWER_MS = 1500;
+const ownKind = (worker) => new Promise((done) => {
+  const { port1, port2 } = new MessageChannel();
+  port1.onmessage = () => done(true);
+  setTimeout(done, ANSWER_MS, false);
+  worker.postMessage("DELIVER_FILES", [port2]);
+});
+const takeOver = async () => {
+  const { active } = self.registration;
+  if (!active || (await ownKind(active))) await self.skipWaiting();
+};
+
 self.addEventListener("message", (event) => {
-  if (event.data === "DELIVER_SKIP_WAITING") {
-    self.skipWaiting();
-  }
+  if (event.data === "DELIVER_TAKE_OVER") event.waitUntil(takeOver());
+  if (event.data === "DELIVER_FILES") event.ports[0]?.postMessage(PRECACHE);
 });
 
+const kept = (path) => caches.match(path, { cacheName: CACHE, ignoreVary: true });
+
+async function networkFirst(request, path) {
+  const answer = fetch(request);
+  let timer;
+  const late = new Promise((done) => { timer = setTimeout(done, WAIT_MS); });
+  try {
+    const first = await Promise.race([answer, late]);
+    if (first && !NO_SERVER.includes(first.status)) return first;
+    return (await kept(path)) ?? first ?? (await answer);
+  } catch (error) {
+    const saved = await kept(path);
+    if (saved) return saved;
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Everything that is not in the list goes to the server as if there were no worker: the API, the
+// event stream, this file. So does every write, and every request that carries a token.
 self.addEventListener("fetch", (event) => {
-  const url = new URL(event.request.url);
-  if (event.request.method !== "GET") return;
-  if (url.origin !== self.location.origin) return;
-  if (url.pathname === "/api" || url.pathname.startsWith("/api/")) return;
-  if (url.pathname === "/api/v1/events") return;
-  if (event.request.headers.has("authorization")) return;
-  const accept = event.request.headers.get("accept") ?? "";
-  if (accept.includes("text/event-stream")) return;
-  if (!PRECACHE.includes(url.pathname)) return;
-  event.respondWith(caches.match(event.request).then((cached) => cached ?? fetch(event.request)));
+  const { request } = event;
+  const { origin, pathname } = new URL(request.url);
+  if (request.method !== "GET" || origin !== self.location.origin || request.headers.has("authorization") || !PRECACHE.includes(pathname)) return;
+  event.respondWith(NETWORK_FIRST.includes(pathname) ? networkFirst(request, pathname) : kept(pathname).then((saved) => saved ?? fetch(request)));
 });

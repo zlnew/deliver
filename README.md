@@ -19,7 +19,8 @@ From the repository root, use Rust 1.88 or newer with Cargo, a C toolchain for
 bundled SQLite, and Node.js 22 or newer to rebuild the web UI or run the
 repository checks. The web UI build output in `ui/dist` is committed to the
 repository and embedded by the server at compile time, so building the CLI
-does not require running the UI build first.
+does not require running the UI build first. How to work on the web UI:
+[ui/README.md](ui/README.md).
 
 ```sh
 cargo build --locked -p deliver-cli

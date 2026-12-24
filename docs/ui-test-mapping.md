@@ -1,13 +1,15 @@
 # Where the tests of the old UI went
 
-The old UI (`ui/`) had 189 tests, a helper and a checklist for a person. This page says for each of them which test of the new UI (`ui-next/`) proves the same now, or why nothing has to any more. It belongs to section 13 of the design of the web UI v1.1.
+This page is history. Since the cut-over `ui/` is the new UI, which was built as `ui-next/`. The old UI is in the tag `ui-vanilla-final`: an old file that is named here, such as `ui/e2e/decisions.spec.ts` or `ui/scripts/perf.mjs`, is a path in that tag.
 
-- A name in the second column is a test in `ui-next/tests/`, or a Rust test when it starts with `crates/`. Names after `visual/visual.spec.ts` are pictures.
+The old UI had 189 tests, a helper and a checklist for a person. This page says for each of them which test of the new UI proves the same now, or why nothing has to any more. It belongs to section 13 of the design of the web UI v1.1.
+
+- A name in the second column is a test in today's `ui/tests/`, or a Rust test when it starts with `crates/`. Names after `visual/visual.spec.ts` are pictures.
 - "Retired" means that no test takes its place. The note says why.
 - "Card" means that another card has it. `docs/ui-test-mapping.cards` lists the cards that a row may name.
 - `${…}` in a name is filled in by the test, for example with a width.
 
-The list of old tests is not written by hand: `node ui-next/scripts/test-mapping.mjs` reads it from the old files. It fails when a test has no row, a row has no place or no reason, a new test that is named here does not exist (a comment or a helper function is none), a card is unknown, or the table below does not count the rows. `npm test` runs it too.
+The list of old tests is in `docs/ui-test-mapping.old.json`. It was read from the old files just before they were deleted. `node ui/scripts/test-mapping.mjs` compares. It fails when a test has no row, a row has no place or no reason, a new test that is named here does not exist (a comment or a helper function is none), a card is unknown, or the table below does not count the rows. `npm test` runs it too.
 
 | Old file | A new test | Another card | Retired |
 |---|---:|---:|---:|
@@ -179,7 +181,7 @@ Each row is counted once: under "A new test" if it has one, else under "Retired"
 
 | Old test | Now | Note |
 |---|---|---|
-| (the whole file) | Retired | Not a test: the helper that served the old build. `ui-next/scripts/serve.mjs` and `ui-next/tests/server/deliver.mjs` do that now. |
+| (the whole file) | Retired | Not a test: the helper that served the old build. `ui/scripts/serve.mjs` and `ui/tests/server/deliver.mjs` do that now. |
 
 ## ui/tests/budgets.test.mjs (48)
 

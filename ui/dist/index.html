@@ -1,76 +1,20 @@
 <!doctype html>
 <html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#090908">
-<title>Deliver</title>
-<link rel="manifest" href="/manifest.webmanifest">
-<link rel="stylesheet" href="/assets/d7750801d03dbb15c6053779c4231d2f5275df995879f42a415ca04ea8a65937.css">
-<script type="module" src="/assets/949d84e0f449762e0a3e3b4e4269569a018041c0800f5bb2231281ede92ad383.js"></script>
-</head>
-<body>
-<header class="app-header">
-  <button type="button" id="project-switcher" class="project-switcher" aria-haspopup="dialog" aria-expanded="false" aria-controls="project-switcher-panel">
-    <span class="brand-mark" aria-hidden="true"><i></i><i></i></span>
-    <span>Deliver</span>&nbsp;<span id="current-project-slug">select project</span><span aria-hidden="true">&#9662;</span>
-  </button>
-  <span id="connection-status" class="connection-status" aria-live="polite">Not signed in</span>
-</header>
-
-<div id="project-switcher-panel" class="overlay-panel" role="dialog" aria-label="Switch project" data-testid="project-switcher-panel" hidden>
-  <h2>Switch project</h2>
-  <div id="project-options"></div>
-</div>
-
-<main id="main" aria-busy="false">
-  <h1 id="view-title" tabindex="-1">Attention</h1>
-  <p id="view-status" class="view-status" role="status" aria-live="polite"></p>
-
-  <section id="signed-out" class="signed-out" aria-labelledby="signed-out-heading">
-    <h2 id="signed-out-heading">Signed out — enter access token</h2>
-    <form id="token-form" class="token-form">
-      <div>
-        <label for="token-input">Access token</label>
-        <input id="token-input" name="token" type="password" autocomplete="off" required>
-      </div>
-      <button type="submit" class="primary-button">Sign in</button>
-    </form>
-    <p id="token-error" class="form-error" role="alert" hidden></p>
-    <p>The token is kept in memory only for this session.</p>
-  </section>
-
-  <section id="empty-state" class="empty-state" hidden>
-    <h2 id="empty-heading">All caught up — nothing waiting</h2>
-    <p id="empty-copy"></p>
-  </section>
-
-  <p id="load-error" class="form-error" role="alert" hidden></p>
-  <button type="button" id="retry-button" class="primary-button" hidden>Retry</button>
-
-  <ul id="rows" class="attention-list" aria-label="Attention queue"></ul>
-
-  <section id="decision-slip" data-testid="decision-slip" aria-labelledby="slip-title" hidden>
-    <button type="button" id="back-button" class="back-button">Back</button>
-    <h2 id="slip-title"></h2>
-    <p id="slip-reason" class="row-reason"></p>
-    <dl id="slip-fields" class="slip-fields"></dl>
-    <div class="slip-well" id="slip-well">
-      <span class="visually-hidden">Decision details placeholder. Full decision content loads in a later view.</span>
-      <span aria-hidden="true">Decision content will appear here.</span>
-    </div>
-    <div class="slip-dock" aria-hidden="true"></div>
-  </section>
-
-  <section id="view-body" hidden></section>
-</main>
-
-<nav id="destinations" class="destinations" aria-label="Primary">
-  <a href="#/attention" data-destination="attention" aria-current="page"><span class="nav-icon" aria-hidden="true">&#9679;</span><span>Attention</span></a>
-  <a href="#/specs" data-destination="specs"><span class="nav-icon" aria-hidden="true">&#9776;</span><span>Specs</span></a>
-  <a href="#/tasks" data-destination="tasks"><span class="nav-icon" aria-hidden="true">&#9745;</span><span>Tasks</span></a>
-  <a href="#/ledger" data-destination="ledger"><span class="nav-icon" aria-hidden="true">&#9636;</span><span>Ledger</span></a>
-  <a href="#/pulse" data-destination="pulse"><span class="nav-icon" aria-hidden="true">&#9829;</span><span>Pulse</span></a>
-</nav>
-</body>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+    <meta name="theme-color" content="#090908" />
+    <meta name="color-scheme" content="dark" />
+    <title>Deliver</title>
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="./favicon.ico" sizes="16x16 32x32 48x48" />
+    <link rel="apple-touch-icon" href="./icons/apple-touch.png" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="stylesheet" href="./assets/main-OVRWMOIP.css" />
+    <script type="module" src="./assets/main-NXDHGFRC.js"></script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <noscript>Deliver needs JavaScript.</noscript>
+  </body>
 </html>

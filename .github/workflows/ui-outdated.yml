@@ -18,8 +18,8 @@ jobs:
         with:
           node-version: 24
       - run: npm ci --ignore-scripts
-        working-directory: ui-next
+        working-directory: ui
       - name: List outdated dependencies
-        working-directory: ui-next
+        working-directory: ui
         run: |
           npm outdated || test "$?" -eq 1

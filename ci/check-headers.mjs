@@ -1,7 +1,7 @@
-// Exercise the actual next-build response handler without opening a port.
+// Exercise the response handler of the UI's test server without opening a port.
 // The Rust assets suite separately checks the embedded build over HTTP.
 import assert from 'node:assert/strict';
-import { pages } from '../ui-next/scripts/serve.mjs';
+import { pages } from '../ui/scripts/serve.mjs';
 
 export const REVALIDATED = ['/', '/manifest.webmanifest', '/sw.js'];
 

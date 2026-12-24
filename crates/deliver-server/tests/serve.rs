@@ -27,7 +27,10 @@ async fn smoke() {
     assert_eq!(root.status().as_u16(), 200);
     assert_eq!(root.headers()["content-type"], "text/html; charset=utf-8");
     let html = root.text().await.unwrap();
-    assert!(html.contains("<main\"") || html.contains("<main"));
+    assert!(
+        html.contains(r#"<div id="app">"#),
+        "real shell markup: {html}"
+    );
 
     let health = client
         .get(format!("{}/api/v1/health", launched.base))

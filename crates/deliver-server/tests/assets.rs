@@ -1,4 +1,4 @@
-//! AC-DLV-025: embedded asset allowlist, caching, budgets, no-store API.
+//! AC-DLV-025: embedded asset allowlist, caching, strict CSP, no-store API.
 #[allow(dead_code)]
 #[path = "support/serve.rs"]
 mod support;
@@ -80,16 +80,10 @@ async fn ac_dlv_025_allowlist() {
 
 fn security(res: &reqwest::Response) {
     let h = res.headers();
-    let manifest: Value =
-        serde_json::from_str(include_str!("../../../ui/dist/manifest.json")).unwrap();
-    if manifest["csp"] == "strict" {
-        assert_eq!(
-            h["content-security-policy"],
-            "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
-        );
-    } else {
-        assert!(!h.contains_key("content-security-policy"));
-    }
+    assert_eq!(
+        h["content-security-policy"],
+        "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+    );
     assert_eq!(h["x-content-type-options"], "nosniff");
     assert_eq!(h["referrer-policy"], "no-referrer");
 }
@@ -242,7 +236,10 @@ async fn scenario() {
         "strong etag = sha256(bytes)"
     );
     let html = String::from_utf8(root_bytes.clone()).unwrap();
-    assert!(html.contains("<main"), "real shell markup: {html}");
+    assert!(
+        html.contains(r#"<div id="app">"#),
+        "real shell markup: {html}"
+    );
 
     // Discover hashed assets from the served HTML.
     let find_asset = |ext: &str| -> String {
@@ -422,11 +419,9 @@ async fn scenario() {
         assert_eq!(stale.bytes().await.unwrap(), root_bytes);
     }
 
-    // dist/manifest.json embedded: served bytes match its hashes/sizes,
-    // and budgets hold. Read it through the embedded dir listing route?
     // manifest.json is build metadata, not a public route: assert 404,
-    // then verify budgets from the on-disk committed dist via the
-    // workspace-relative path computed from CARGO_MANIFEST_DIR.
+    // then check the served bytes against the committed dist on disk.
+    // The size guard is ci/ui-policy.mjs (UI design v1.1 §12).
     let res = fetch(&client, &format!("{base}/manifest.json")).await;
     assert_eq!(res.status().as_u16(), 404);
     verify_dist_manifest(&entries);
@@ -641,41 +636,6 @@ fn verify_dist_manifest(entries: &[ManifestEntry]) {
         "allowlist exact"
     );
 
-    // Budgets: real gzip numbers computed by ui/build.mjs (node zlib),
-    // asserted here against the spec ceilings, plus raw-size recompute.
-    let budgets = &manifest["budgets"];
-    let shell = budgets["shell_gzip_bytes"]
-        .as_u64()
-        .expect("shell gzip budget");
-    let inline = budgets["inline_critical_css_gzip_bytes"]
-        .as_u64()
-        .expect("inline gzip budget");
-    let precache = budgets["precache_gzip_bytes"]
-        .as_u64()
-        .expect("precache gzip budget");
-    assert!(
-        shell > 0 && shell <= 60 * 1024,
-        "shell gzip {shell} <= 60KiB"
-    );
-    assert!(
-        inline <= 5 * 1024,
-        "inline critical css gzip {inline} <= 5KiB"
-    );
-    assert!(
-        precache > 0 && precache <= 180 * 1024,
-        "precache gzip {precache} <= 180KiB"
-    );
-    assert!(precache >= shell);
-    // Raw precache recompute (04 §5, 08 §6 item 6): the sum of the
-    // unique decoded precache bodies — every manifest file row,
-    // icons and manifest and sw.js included — must fit the raw
-    // 180 KiB ceiling. The shell's own ceiling is the gzip assert
-    // above; there is no separate raw-shell ceiling in the spec.
-    let raw_precache: u64 = files.iter().map(|f| f["size"].as_u64().unwrap()).sum();
-    assert!(
-        raw_precache > 0 && raw_precache <= 180 * 1024,
-        "raw precache {raw_precache}"
-    );
     // No sourcemaps or absolute host paths in dist text files.
     for f in files {
         let path = f["path"].as_str().unwrap();

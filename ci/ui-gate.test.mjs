@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { test } from 'node:test';
 
 const read = file => readFileSync(file, 'utf8');
@@ -26,7 +28,7 @@ test('§12 checks cannot disappear from the shared gate', () => {
   for (const command of [
     'npm ci --ignore-scripts', 'npm outdated', 'npm audit', 'npm audit signatures',
     'svelte-check --tsconfig ./tsconfig.json --fail-on-warnings', 'tsc --noEmit',
-    'npm run build', 'node ci/check-dist.mjs ui-next/dist', 'node ci/check-headers.mjs', 'clean_dist',
+    'npm run build', 'node ci/check-dist.mjs ui/dist', 'node ci/check-headers.mjs', 'clean_dist',
     'node ci/ui-policy.mjs size', 'node ci/ui-policy.mjs discovery',
     'ci/check-dist.test.mjs', 'ci/check-headers.test.mjs', 'ci/community.test.mjs',
     'cargo test --locked --workspace', 'npm test', 'npm run test:server', 'npm run shoot'
@@ -45,7 +47,35 @@ test('§12 advisory refresh is independent of release', () => {
   assert.doesNotMatch(report, /push:|pull_request|write|secrets/);
 });
 
-test('§12 next UI dist stays generated until cut-over', () => {
-  assert.match(read('ui-next/.gitignore'), /^dist\/$/m);
-  assert.match(read('ui-next/README.md'), /`dist` stays generated until cut-over/);
+test('§10 ui/dist is committed whole', () => {
+  const tracked = execFileSync('git', ['ls-files', '-z', '--', 'ui/dist'], { encoding: 'utf8' }).split('\0').filter(Boolean);
+  const { files } = JSON.parse(read('ui/dist/manifest.json'));
+  assert.deepEqual(tracked.sort(), ['manifest.json', ...files.flatMap(({ path }) => [path, path + '.br', path + '.gz'])]
+    .map(path => 'ui/dist/' + path).sort());
+});
+
+test('§10 the rebuild-diff runs after the build and sees changed, missing and new files', t => {
+  const gate = read('ci/ui-gate.sh');
+  const steps = gate.split('\n').filter(line => line.startsWith('step '));
+  assert(steps.findLastIndex(line => line.endsWith(' clean_dist')) > steps.findIndex(line => line.includes('npm run build')));
+  const clean = gate.match(/^clean_dist\(\) \{[\s\S]*?^\}/m)[0];
+  const dir = mkdtempSync(join(process.cwd(), 'dist-test-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const run = (command, ...args) => execFileSync(command, args, { cwd: dir, stdio: 'pipe' });
+  const status = () => spawnSync('bash', ['-c', clean + '\nclean_dist'], { cwd: dir }).status;
+  mkdirSync(join(dir, 'ui/dist'), { recursive: true });
+  const file = join(dir, 'ui/dist/a.js');
+  writeFileSync(file, 'a');
+  run('git', 'init', '-q');
+  run('git', 'add', '.');
+  run('git', '-c', 'user.name=t', '-c', 'user.email=t', 'commit', '-qm', 'x');
+  assert.equal(status(), 0);
+  writeFileSync(file, 'b');
+  assert.equal(status(), 1);
+  rmSync(file);
+  assert.equal(status(), 1);
+  writeFileSync(file, 'a');
+  assert.equal(status(), 0);
+  writeFileSync(join(dir, 'ui/dist/new.js'), '');
+  assert.equal(status(), 1);
 });
