@@ -83,7 +83,7 @@ One bug of the mockup is fixed: a review opened from a link was not refreshed wh
 
 499 pictures at the same sizes and states, with the clock stopped. In 421 no pixel differs. The other 78 were taken three more times from both versions, because some show a moving page: 51 of them have an identical pair. The 27 that are left are the ones named above.
 
-After the first review, the 499 pictures were taken again from the version before and after its fixes, several times each. 479 have an identical pair. The other 20 show moving pages (skeletons, or a section that was still opening): the content is the same. Six states are new, 18 pictures: `pending-changed`, `pending-broken`, `pending-unread`, `pending-overtaken`, `ledger-message-failed` and `ledger-receipt-failed`. axe: 254 pages, 0 violations.
+After the first review, the 499 pictures were taken again from the version before and after its fixes, several times each. 479 have an identical pair. The other 20 show moving pages (skeletons, or a section that was still opening): the content is the same. Six states are new, 18 pictures: `pending-changed`, `pending-broken`, `pending-unread`, `pending-overtaken`, `ledger-message-failed` and `ledger-receipt-failed`. axe: 256 pages, 0 violations.
 
 ### Changes to the mockup's tests
 
@@ -91,4 +91,4 @@ None, except the port in `tests/smoke.spec.ts` (7492 is now 7502). The word test
 
 ## Size
 
-First visit, page plus styles plus code: 107.0 KiB gzip, 91.7 KiB brotli. The mockup had 102.8 and 88.4 without its mock layer. The difference is the client for the real server.
+First visit, page plus styles plus code: 107.1 KiB gzip, 91.7 KiB brotli. The mockup had 102.8 and 88.4 without its mock layer. The difference is the client for the real server.
