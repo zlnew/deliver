@@ -138,6 +138,7 @@ fn ac_dlv_009_schema() {
 
     // --- hand-written object lists from 05 sections 4-5 ---
     let expected_tables = [
+        "artifact_copies",
         "schema_migrations",
         "projects",
         "project_counters",
@@ -160,6 +161,7 @@ fn ac_dlv_009_schema() {
         "webhook_outbox",
     ];
     let expected_indexes = [
+        "events_submissions",
         "idx_refs_project_created",
         "idx_specs_project_key",
         "idx_spec_revs_spec_status",
@@ -191,6 +193,11 @@ fn ac_dlv_009_schema() {
         "webhooks_page",
     ];
     let expected_triggers = [
+        "finished_task_binding",
+        "artifact_copies_binding",
+        "artifact_copies_no_UPDATE",
+        "artifact_copies_no_DELETE",
+        "artifact_copies_unbound",
         "refs_ai",
         "refs_ad",
         "refs_no_UPDATE",
@@ -551,7 +558,7 @@ fn ac_dlv_009_schema() {
         let mut w = Store::open(&path).unwrap().into_connection().unwrap();
         let err = migrate::apply_migration(
             &mut w,
-            2,
+            3,
             "CREATE TABLE partial_probe(x); INSERT INTO no_such_table_xyz VALUES(1);",
         )
         .expect_err("failing migration step must error");
@@ -567,7 +574,7 @@ fn ac_dlv_009_schema() {
             0
         );
         assert_eq!(
-            scalar_int(&w, "SELECT count(*) FROM schema_migrations WHERE version=2"),
+            scalar_int(&w, "SELECT count(*) FROM schema_migrations WHERE version=3"),
             0
         );
     }
@@ -2112,4 +2119,171 @@ fn grant_pin_and_canonical_proof_set() {
         (draft, superseded, reordered),
         (Err("GRT-001".into()), Ok(1), Ok(1))
     );
+}
+
+#[test]
+fn a3_first_starts() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("first.db");
+    let blocker = Connection::open(&path).unwrap();
+    exec_ok(&blocker, "PRAGMA journal_mode=WAL; BEGIN IMMEDIATE;");
+    let barrier = std::sync::Barrier::new(3);
+    std::thread::scope(|scope| {
+        for _ in 0..2 {
+            scope.spawn(|| {
+                barrier.wait();
+                Store::open(&path).unwrap();
+            });
+        }
+        barrier.wait();
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        exec_ok(&blocker, "COMMIT");
+    });
+    assert_eq!(
+        scalar_int(
+            &blocker,
+            "SELECT count(*) FROM schema_migrations WHERE version=2"
+        ),
+        1
+    );
+}
+
+#[test]
+fn a3_beta_upgrade() {
+    let (dir, s, source) = proof_fixture();
+    let k = claimed(&s, "low", &["AC-002"]);
+    bind(&s, &k, H1);
+    receipt(&s, &k, "AC-002", H1, "PASS", None).unwrap();
+    for state in [
+        "DRAFT",
+        "READY",
+        "DISPATCHED",
+        "IN_PROGRESS",
+        "SUBMITTED",
+        "EVALUATING",
+        "NEEDS_ATTENTION",
+        "REJECTED",
+        "CANCELED",
+    ] {
+        let key = claimed(&s, "high", &["AC-002"]);
+        source
+            .execute("UPDATE tasks SET state=? WHERE task_key=?", [state, &key])
+            .unwrap();
+    }
+    let path = dir.path().join("beta.db");
+    let mut c = Connection::open(&path).unwrap();
+    migrate::apply_migration(&mut c, 1, migrate::MIGRATION_0001_SQL).unwrap();
+    c.execute("ATTACH ? AS fixture", [s.path().unwrap().to_str().unwrap()])
+        .unwrap();
+    let tables = names(
+        &c,
+        "SELECT name FROM main.sqlite_master WHERE type='table' AND name NOT LIKE 'refs_fts%' AND name NOT IN ('schema_migrations','sqlite_sequence') ORDER BY rowid",
+    );
+    for table in &tables {
+        if table == "attestations" {
+            exec_ok(
+                &c,
+                "UPDATE tasks SET state='SUBMITTED' WHERE task_key='TASK-001'",
+            );
+        }
+        exec_ok(
+            &c,
+            &format!("INSERT INTO main.{table} SELECT * FROM fixture.{table}"),
+        );
+    }
+    exec_ok(
+        &c,
+        "UPDATE tasks SET state='DELIVERED' WHERE task_key='TASK-001'",
+    );
+    exec_ok(&c, "CREATE INDEX events_submissions ON events(id)");
+    assert!(migrate::apply_migrations(&mut c).is_err());
+    assert_eq!(
+        scalar_int(&c, "SELECT max(version) FROM schema_migrations"),
+        1
+    );
+    assert_eq!(
+        scalar_int(
+            &c,
+            "SELECT count(*) FROM main.sqlite_master WHERE name='artifact_copies'"
+        ),
+        0
+    );
+    exec_ok(&c, "DROP INDEX events_submissions");
+    for _ in 0..2 {
+        let upgraded = Store::open(&path).unwrap();
+        assert_eq!(upgraded.verify_grants("one", None).unwrap(), Ok(1));
+        assert_eq!(
+            scalar_int(&c, "SELECT max(version) FROM schema_migrations"),
+            2
+        );
+        assert_eq!(scalar_text(&c, "PRAGMA quick_check"), "ok");
+        for t in &tables {
+            for (a, b) in [("main", "fixture"), ("fixture", "main")] {
+                assert_eq!(
+                    scalar_int(
+                        &c,
+                        &format!(
+                            "SELECT count(*) FROM (SELECT * FROM {a}.{t} EXCEPT SELECT * FROM {b}.{t})"
+                        )
+                    ),
+                    0,
+                    "{t}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a3_copy_constraints() {
+    let (_dir, s, c) = proof_fixture();
+    let key = claimed(&s, "low", &["AC-002"]);
+    bind(&s, &key, H1);
+    let insert =
+        "INSERT INTO artifact_copies SELECT id,project_id,artifact_hash,?,'now' FROM tasks";
+    for bad in ["a\0".to_owned(), "é".repeat(131073)] {
+        assert!(c.execute(insert, [bad]).is_err());
+    }
+    assert!(c.execute(insert, [b"x"]).is_err());
+    exec_err_contains(
+        &c,
+        &format!("INSERT INTO artifact_copies SELECT id,project_id,'{H2}','x','now' FROM tasks"),
+        "binding",
+    );
+    for hash in ["a", "A".repeat(64).as_str()] {
+        c.execute("UPDATE tasks SET artifact_hash=?", [hash])
+            .unwrap();
+        assert!(c.execute(insert, ["x"]).is_err());
+    }
+    c.execute("UPDATE tasks SET artifact_hash=?", [H1]).unwrap();
+    c.execute(insert, ["é".repeat(131072)]).unwrap();
+    exec_err_contains(&c, "UPDATE artifact_copies SET content='x'", "immutable");
+    exec_err_contains(&c, "DELETE FROM artifact_copies", "immutable");
+    for state in ["DELIVERED", "CANCELED", "REJECTED"] {
+        c.execute("UPDATE tasks SET state=?", [state]).unwrap();
+        exec_err_contains(&c, "UPDATE tasks SET artifact_hash=NULL", "immutable");
+        exec_err_contains(
+            &c,
+            &format!("UPDATE tasks SET artifact_hash='{H2}'"),
+            "immutable",
+        );
+        exec_ok(&c, "UPDATE tasks SET title='other'");
+        assert_eq!(
+            scalar_int(&c, "SELECT length(content) FROM artifact_copies"),
+            131072
+        );
+    }
+    exec_ok(
+        &c,
+        "UPDATE tasks SET state='SUBMITTED'; UPDATE tasks SET artifact_hash=NULL",
+    );
+    assert_eq!(scalar_int(&c, "SELECT count(*) FROM artifact_copies"), 0);
+    for state in ["DELIVERED", "CANCELED", "REJECTED"] {
+        c.execute("UPDATE tasks SET state=?", [state]).unwrap();
+        exec_err_contains(
+            &c,
+            &format!("UPDATE tasks SET artifact_hash='{H2}'"),
+            "immutable",
+        );
+    }
 }
