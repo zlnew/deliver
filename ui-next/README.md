@@ -203,7 +203,7 @@ Allowed are only the removals for production and what the real server forces. "S
 | The saved list says "You can read it, but you cannot decide until you are back." | A page where nothing can be decided has to say why | `offline-copy` |
 | A start without a project in the address shows the list that was saved last, and names its project. The mockup said that nothing is saved | The installed app starts that way | new: `offline-copy-last` |
 | A start with a server that does not answer shows the saved list after a while, under "The server does not answer yet" | 30 seconds of empty lines are too long | new: `offline-copy-slow` |
-| "A new version of Deliver is ready.", with one new entry in the list of words | §6.9: an open page is not changed under the hands of a person | new: `update-ready`, `update-explained`, `update-loading`; `help-words` |
+| "A new version of Deliver is ready.", with one new entry in the list of words | §6.9: an open page is not changed under the hands of a person | new: `update-ready`, `update-explained`, `update-loading`; `help-words`, `help-counters` |
 
 Bugs of the mockup that are fixed here:
 

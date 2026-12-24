@@ -62,6 +62,31 @@ export const DEVIATIONS: Deviation[] = [
     pictures: at('ledger-events-search', 390, 820, 1440),
     edit: (page) => remove(page, '.audit details .event strong', /^Receipt issued$/),
   },
+  {
+    why: 'The saved list also says why nothing can be decided (README, "Deviations from the mockup").',
+    pictures: at('offline-copy', 390, 820, 1440),
+    edit: (page) => replace(
+      page, '.panel p', 'This list was saved on this device today at 05:00 PM. It may be out of date.',
+      'This list was saved on this device today at 05:00 PM. It may be out of date. You can read it, but you cannot decide until you are back.',
+    ),
+  },
+  {
+    why: 'The list of words has one more, for a new version of Deliver (REST §6.9).',
+    pictures: [...at('help-words', 390, 820, 1440), ...at('help-counters', 820, 1440)],
+    edit: (page, picture) => page.evaluate(([top, ...words]) => {
+      const next = document.querySelector('[data-term="webhook"]')!;
+      const entry = next.cloneNode(true) as HTMLElement;
+      entry.dataset.term = 'version';
+      [...entry.children].forEach((line, i) => (words[i] ? (line.textContent = words[i]) : line.remove()));
+      next.before(entry);
+      document.querySelector(top!)!.scrollIntoView({ block: 'start' });
+    }, [
+      picture.startsWith('help-words') ? '[data-term="outbox"]' : '#counters-title',
+      'New version of Deliver',
+      'Deliver itself was changed or repaired while this page was open. The page goes on as before until you load it again.',
+      'For example: A button had a wrong word on it. Load the new version, and the word is right.',
+    ]),
+  },
 ];
 
 async function replace(page: Page, selector: string, from: string, to: string): Promise<void> {

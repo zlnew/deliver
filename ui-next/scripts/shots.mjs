@@ -18,6 +18,7 @@ const pick = (name) => (page) => page.getByRole('radio', { name }).check();
 
 const offline = mock(() => { window.mock.controls.offline = true; });
 const slowDrop = mock(() => { window.mock.controls.latency = 4000; window.mock.controls.drop(); });
+const newVersion = mock(() => { window.mock.updates.ready = true; });
 /** Brings the section "The submitted file" to the top. In a review it is open already. */
 const file = async (page) => {
   const part = page.locator('details:has(> summary)', { has: page.getByText('The submitted file', { exact: true }) }).filter({ visible: true }).last();
@@ -76,6 +77,11 @@ export const SHOTS = [
   ['attention-offline', 'Review', 'offline, data kept', 'billing/attention', {}, steps(mock(() => { window.mock.controls.offline = true; }), settle(600))],
   ['offline-no-copy', 'Review', 'offline start, no copy', 'billing/attention', { offline: true }],
   ['offline-copy', 'Review', 'offline start, saved copy (server without token)', 'billing/attention', { auth: false, token: false }, steps(settle(500), async (p) => { await p.evaluate(() => { window.mock.controls.offline = true; }); await p.reload(); }, settle(700))],
+  ['offline-copy-last', 'Review', 'offline start without a project in the address', 'billing/attention', { auth: false, token: false }, steps(settle(500), async (p) => { await p.evaluate(() => { window.mock.controls.offline = true; history.replaceState(null, '', '/'); }); await p.reload(); }, settle(700))],
+  ['offline-copy-slow', 'Review', 'the server does not answer yet, saved copy', 'billing/attention', { auth: false, token: false }, steps(settle(500), async (p) => { await p.evaluate(() => history.replaceState(null, '', '/?auth=0&latency=90000#/billing/attention')); await p.reload(); }, settle(3700))],
+  ['update-ready', 'New version', 'ready', 'billing/attention/ATN-003', {}, steps(newVersion, settle())],
+  ['update-explained', 'New version', 'explained', 'billing/attention/ATN-003', {}, steps(newVersion, settle(), click('What is a new version'), settle())],
+  ['update-loading', 'New version', 'loading', 'billing/attention/ATN-003', {}, steps(newVersion, mock(() => { window.mock.updates.loading = true; }), settle())],
   ['detail-drift', 'Review detail', 'spec changed', 'billing/attention/ATN-001'],
   ['detail-asked', 'Review detail', 'request open', 'billing/attention/ATN-002', {}, steps(opened('What was asked'), settle())],
   ['file-json', 'The submitted file', 'JSON', 'billing/attention/ATN-001', {}, content],
@@ -194,11 +200,14 @@ const EXTRA = [
 export const NEW = new Set([
   'review-copy-broke', 'review-file-changed', 'pending-changed', 'pending-broken', 'pending-unread', 'pending-overtaken',
   'ledger-message-failed', 'ledger-receipt-failed', 'pulse-export-failed', 'pulse-export-offline',
+  'offline-copy-last', 'offline-copy-slow', 'update-ready', 'update-explained', 'update-loading',
 ]);
 /** [shot, size], each picture once. */
 export const JOBS = [
   ...WIDTHS.flatMap((size) => SHOTS.map((shot) => [shot, size])),
   ...EXTRA.flatMap(([size, names]) => SHOTS.filter((s) => names.includes(s[0])).map((shot) => [shot, size])),
+  // Shown where the states of the connection are, which the mockup's own list names.
+  ...EXTRA.filter(([, names]) => names.includes('connection-stale')).flatMap(([size]) => SHOTS.filter((s) => s[0] === 'update-ready').map((shot) => [shot, size])),
 ];
 export const pictureName = ([name], [width, height, mode]) => `${name}-${width}${height < 500 ? '-landscape' : ''}${mode ? `-${mode}` : ''}`;
 
