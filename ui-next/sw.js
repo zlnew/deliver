@@ -22,11 +22,21 @@ self.addEventListener("activate", (event) => {
 });
 
 // A tab of the old UI loads itself again as soon as another worker answers for it, and what is typed in
-// it is lost. So while the cache of the old UI is there, this worker waits until all its tabs are
-// closed. The page of the old UI asks with a word of its own, DELIVER_SKIP_WAITING: no answer to that.
+// it is lost. So this worker takes over early only from one of its own kind, which answers a question
+// that the worker of the old UI does not know. No answer in time counts as old: then the browser
+// changes the worker when all tabs are closed. The caches say nothing about this, because they can be
+// deleted under a worker that goes on. The old page asks with a word of its own,
+// DELIVER_SKIP_WAITING: no answer to that.
+const ANSWER_MS = 1500;
+const ownKind = (worker) => new Promise((done) => {
+  const { port1, port2 } = new MessageChannel();
+  port1.onmessage = () => done(true);
+  setTimeout(done, ANSWER_MS, false);
+  worker.postMessage("DELIVER_FILES", [port2]);
+});
 const takeOver = async () => {
-  const names = await caches.keys();
-  if (!names.some((name) => /^deliver-shell-v\d+$/.test(name))) await self.skipWaiting();
+  const { active } = self.registration;
+  if (!active || (await ownKind(active))) await self.skipWaiting();
 };
 
 self.addEventListener("message", (event) => {
