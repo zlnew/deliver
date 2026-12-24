@@ -308,17 +308,164 @@ for (const [what, breakIt, says] of [
   await expect(download).toBeVisible({ timeout: 10_000 });
 });
 
+/** The connection drops and comes back while nobody looks at the text, and then the server is slow. */
+const reconnectSlowly = async (page: Page): Promise<void> => {
+  await page.evaluate(() => { window.mock.controls.offline = true; });
+  await expect(page.locator('.app')).not.toHaveAttribute('data-connection', 'healthy');
+  await page.evaluate(() => { window.mock.controls.offline = false; });
+  await live(page);
+  await page.evaluate(() => { window.mock.controls.latency = 1500; });
+};
+const exact = (page: Page) => page.locator('main > div:not([inert]) figure').filter({ hasText: /exactly as|exact message/i });
+const waitsThenShows = async (page: Page): Promise<void> => {
+  await expect(page.locator('main > div:not([inert]) [aria-busy=true]').filter({ hasText: /Loading the (message|record)/ })).toBeVisible();
+  await expect(exact(page)).toHaveCount(0);
+  await expect(exact(page)).toBeVisible({ timeout: 8000 });
+};
+test('an exact message that was closed during a reconnect: reopened, it waits for the new answer', async ({ page }) => {
+  await openMessages(page, () => {});
+  await expect(exact(page)).toBeVisible();
+  await page.getByText('Hide exact message').click();
+  await reconnectSlowly(page);
+  await page.locator('.message', { hasText: 'Receipt issued' }).first().getByText('Show exact message').click();
+  await waitsThenShows(page);
+});
+for (const [what, hash, details] of [
+  ['record of a receipt', 'billing/ledger?task=TASK-010', 'summary:has-text("Receipt details")'],
+  ['record of the history', 'billing/ledger/events', '.audit details:has(.event) > summary'],
+] as const) test(`the exact ${what} that was closed during a reconnect: reopened, it waits for the new answer`, async ({ page }) => {
+  const open = async (): Promise<void> => {
+    await page.locator('main > div:not([inert])').locator(details).first().click();
+    await page.locator('main > div:not([inert])').getByText('Show exact record').filter({ visible: true }).first().click();
+  };
+  await signedIn(page, hash);
+  await live(page);
+  await open();
+  await expect(exact(page)).toBeVisible();
+  await page.evaluate(() => { location.hash = '#/billing/tasks'; });
+  await expect(page.locator('main > div:not([inert]) h1')).toContainText('Tasks');
+  await reconnectSlowly(page);
+  await page.evaluate((to) => { location.hash = `#/${to}`; }, hash);
+  await open();
+  await waitsThenShows(page);
+});
+for (const [when, between] of [
+  ['was closed during a reconnect', reconnectSlowly],
+  ['is opened a second time', (page: Page) => page.evaluate(() => { window.mock.controls.latency = 1500; })],
+] as const) test(`the report that ${when}: a new one is read before it can be downloaded`, async ({ page }) => {
+  await signedIn(page, 'billing/pulse');
+  await live(page);
+  await page.getByRole('button', { name: 'Export report' }).click();
+  const download = dialog(page).getByRole('link', { name: 'Download the report' });
+  await expect(download).toBeVisible();
+  const first = await download.getAttribute('href');
+  await dialog(page).getByRole('button', { name: 'Close' }).click();
+  await between(page);
+  await page.getByRole('button', { name: 'Export report' }).click();
+  await expect(dialog(page).getByText('Loading the report')).toBeAttached();
+  await expect(download).toHaveCount(0);
+  await expect(download).toBeVisible({ timeout: 8000 });
+  expect(await download.getAttribute('href')).not.toBe(first);
+});
+test('a record that somebody reads stays open and where it was when something else happens', async ({ page }) => {
+  await signedIn(page, 'billing/ledger/events');
+  await live(page);
+  await page.locator('.audit details:has(.event) > summary').first().click();
+  await page.getByText('Show exact record').filter({ visible: true }).first().click();
+  await exact(page).evaluate((e) => { e.dataset['mark'] = 'same'; });
+  await page.evaluate(() => {
+    window.mock.controls.latency = 700;
+    window.mock.store.emit(window.mock.store.project('billing'), 'task.artifact_changed', 'TASK-003', {});
+  });
+  // Not certain while it is read again: out of sight, but in place.
+  await expect(exact(page)).toBeHidden();
+  await expect(exact(page)).toBeVisible();
+  await expect(exact(page)).toHaveAttribute('data-mark', 'same');
+});
+
+// ---- the file changes under an open decision (§6.3)
+
+/** Tells the page to look again, without any change to the task itself. */
+const lookAgain = (page: Page): Promise<void> => page.evaluate(() => {
+  window.mock.store.emit(window.mock.store.project('billing'), 'attention.updated', 'ATN-003', { task_key: 'TASK-003' });
+});
+const decideWithNote = async (page: Page, choice = 'Approve and finish'): Promise<void> => {
+  await signedIn(page, 'billing/attention/ATN-003');
+  await live(page);
+  await review(page);
+  await dialog(page).getByRole('radio', { name: choice, exact: false }).check();
+  await dialog(page).getByRole('button', { name: 'Continue' }).click();
+  await dialog(page).getByRole('textbox').fill('My note');
+};
+test('the copy breaks while an approval is open: it cannot be confirmed, and the note is kept', async ({ page }) => {
+  await decideWithNote(page);
+  await page.evaluate(() => window.mock.store.spoilFile('billing', 'TASK-003', 'ORDER-100001', 'ORDER-999999'));
+  await lookAgain(page);
+  await expect(dialog(page).getByRole('alert')).toContainText('Somebody or something changed the stored copy. Do not approve it.');
+  await expect(dialog(page).getByRole('button', { name: 'Approve and finish' })).toHaveCount(0);
+  await expect(dialog(page).getByRole('textbox')).toHaveValue('My note');
+  await dialog(page).getByRole('button', { name: 'Review it again' }).click();
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(page.getByText('You cannot approve this.')).toBeVisible();
+  await review(page);
+  await expect(dialog(page).getByRole('radio', { name: 'Approve and finish' })).toBeDisabled();
+  await dialog(page).getByRole('radio', { name: 'Ask for changes' }).check();
+  await dialog(page).getByRole('button', { name: 'Continue' }).click();
+  await expect(dialog(page).getByRole('textbox')).toHaveValue('My note');
+});
+test('the copy breaks while an approval is open: asking for changes instead takes the note along', async ({ page }) => {
+  await decideWithNote(page);
+  await page.evaluate(() => window.mock.store.spoilFile('billing', 'TASK-003', 'ORDER-100001', 'ORDER-999999'));
+  await lookAgain(page);
+  await dialog(page).getByRole('button', { name: 'Ask for changes' }).click();
+  await expect(dialog(page).getByRole('textbox')).toHaveValue('My note');
+  await dialog(page).getByRole('button', { name: 'Ask for changes' }).click();
+  await expect(row(page, 'ATN-003')).toHaveCount(0);
+});
+for (const choice of ['Approve and finish', 'Reject the work']) test(`the file changes while "${choice}" is open: nothing can be confirmed, and the note is kept`, async ({ page }) => {
+  await decideWithNote(page, choice);
+  await page.evaluate(() => {
+    const p = window.mock.store.project('billing');
+    p.tasks.find((t) => t.task_key === 'TASK-003')!.artifact_hash = 'f'.repeat(64);
+    p.files['TASK-003']!.text = null;
+  });
+  await lookAgain(page);
+  await expect(dialog(page).getByRole('alert')).toContainText('The file changed while you were deciding.');
+  await expect(dialog(page).getByRole('button', { name: choice })).toHaveCount(0);
+  await expect(dialog(page).getByRole('textbox')).toHaveValue('My note');
+  await notApproved(page);
+  await dialog(page).getByRole('button', { name: 'Review it again' }).click();
+  // Back on the ticket, where the dialog was opened.
+  await expect(page.getByRole('button', { name: 'Make a decision' })).toBeFocused();
+  await review(page);
+  await dialog(page).getByRole('button', { name: 'Continue' }).click();
+  await expect(dialog(page).getByRole('textbox')).toHaveValue('My note');
+});
+test('the copy breaks while the choice is still open: approving is off at once, also "Approve anyway"', async ({ page }) => {
+  await signedIn(page, 'billing/attention/ATN-002');
+  await live(page);
+  await review(page);
+  await dialog(page).getByRole('radio', { name: 'Approve anyway' }).check();
+  await page.evaluate(() => {
+    window.mock.store.spoilFile('billing', 'TASK-002', 'North', 'Nowhere');
+    window.mock.store.emit(window.mock.store.project('billing'), 'attention.updated', 'ATN-002', { task_key: 'TASK-002' });
+  });
+  await expect(dialog(page).getByRole('radio', { name: 'Approve anyway' })).toBeDisabled();
+  await expect(dialog(page).getByRole('alert')).toContainText('Do not approve it.');
+  await expect(dialog(page).getByRole('button', { name: 'Review it again' })).toBeVisible();
+});
+
 // ---- a decision without an answer (§6.3)
 
 const banner = (page: Page) => page.locator('main > div:not([inert])').getByRole('region', { name: 'Pending decision' }).first();
 /** Decides about ATN-003 with a note, and the request gets lost. */
-const loseDecision = async (page: Page, choice = 'Approve and finish'): Promise<void> => {
+const loseDecision = async (page: Page, choice = 'Approve and finish', note = 'My note'): Promise<void> => {
   await signedIn(page, 'billing/attention/ATN-003');
   await live(page);
   await review(page);
   if (choice !== 'Approve and finish') await dialog(page).getByRole('radio', { name: choice }).check();
   await dialog(page).getByRole('button', { name: 'Continue' }).click();
-  await dialog(page).getByRole('textbox').fill('My note');
+  await dialog(page).getByRole('textbox').fill(note);
   await page.evaluate(() => { window.mock.controls.writeFault = 'lost-request'; });
   await dialog(page).getByRole('button', { name: choice, exact: true }).click();
   await expect(banner(page)).toBeVisible();
@@ -413,6 +560,48 @@ test('no answer, and somebody else decided something different: it is not called
   await expect(banner(page).getByRole('button', { name: 'Send again' })).toHaveCount(0);
   await banner(page).getByRole('button', { name: 'OK' }).click();
   await expect(page.getByRole('region', { name: 'Pending decision' })).toHaveCount(0);
+});
+test('no answer, and somebody else decided: both comments are shown, each with its owner, as plain text', async ({ page }) => {
+  await loseDecision(page, 'Approve and finish', '<b>mine</b>');
+  await page.evaluate(() => {
+    window.mock.store.resolve('billing', 'ATN-003', { decision: 'CANCEL', comment: '<i>theirs</i> & more', confirm: true }, { name: 'dewi', source: 'cli' });
+  });
+  await expect(banner(page)).toContainText('Their comment: “<i>theirs</i> & more”');
+  await expect(banner(page)).toContainText('Your comment was: “<b>mine</b>”');
+  await expect(banner(page).locator('b, i')).toHaveCount(0);
+});
+test('no answer, and somebody else decided without a comment: only your own is shown', async ({ page }) => {
+  await loseDecision(page);
+  await page.evaluate(() => {
+    window.mock.store.resolve('billing', 'ATN-003', { decision: 'CANCEL', confirm: true }, { name: 'dewi', source: 'cli' });
+  });
+  await expect(banner(page)).toContainText('Your comment was: “My note”');
+  await expect(banner(page)).not.toContainText('Their comment');
+});
+for (const [width, height] of [[390, 844], [820, 1180], [1440, 900]] as const) test(`no answer, and the page is out of date: nothing lies over the banner or says the opposite (${width})`, async ({ page }) => {
+  await page.setViewportSize({ width, height });
+  await loseDecision(page);
+  await page.evaluate(() => window.mock.controls.setScenario('failing'));
+  await lookAgain(page);
+  await expect(banner(page)).toContainText('nothing can be sent now');
+  // The top bar still says it, and the message would come right after.
+  await expect(page.getByRole('button', { name: /^Out of date/ })).toBeVisible();
+  await page.waitForTimeout(400);
+  await expect(page.getByText('You can still decide')).toHaveCount(0);
+  const covered = await banner(page).evaluate((section) => {
+    section.scrollIntoView({ block: 'nearest' });
+    return [...section.querySelectorAll('p, button')].filter((e) => (e.textContent ?? '').trim()).filter((e) => {
+      const r = e.getBoundingClientRect();
+      return [r.top + 4, r.bottom - 4].some((y) => !section.contains(document.elementFromPoint(r.left + 8, y)));
+    }).map((e) => e.textContent);
+  });
+  expect(covered).toEqual([]);
+  // "Check again" reads everything again that is out of date.
+  await page.evaluate(() => window.mock.controls.setScenario('normal'));
+  await banner(page).getByRole('button', { name: 'Check again' }).click();
+  await expect(banner(page).getByRole('button', { name: 'Send again' })).toBeEnabled();
+  await live(page);
+  await expect(page.getByRole('button', { name: /^Out of date/ })).toHaveCount(0);
 });
 test('no answer to "Ask for changes" about a broken copy: that can still be sent again', async ({ page }) => {
   await loseDecision(page, 'Ask for changes');

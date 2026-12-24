@@ -231,6 +231,8 @@ It is never shown by itself. Somebody has to press "Show exact message", "Show e
 | "Your comment is kept for you." | Do I have to write it again? | The sentence itself. The comment is there when the review opens again |
 | "Somebody decided this before you." | What happened to my decision? | Which decision is saved, that yours was not used, and the comment you wrote |
 | No "Download the report" button | Where did it go? | "Could not refresh the report" with "Try again", or the reason next to its place: "Reconnecting. This works again right after." |
+| "The file changed while you were deciding." | Is my decision lost? | "This decision cannot be saved. Look at the new file, then decide again", and that the comment is kept |
+| "Their comment" and "Your comment was" | Who wrote this? | The words themselves |
 | "Review it again" | Where does this go? | To the same review, with its heading in focus |
 | "The review could not be read again, so nothing can be sent now." | Why is "Send again" pale? | The sentence itself, and "Try “Check again”" |
 | "Could not load the message", "the record", "the text" | Where did the exact text go? | Why it cannot be read, that nothing was changed, and "Try again" |

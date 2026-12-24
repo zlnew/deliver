@@ -62,9 +62,11 @@ Allowed are only the removals for production and what the real server forces. "S
 | File names follow the one algorithm of §6.3: decoded once, no query, no invisible characters | §6.3 | no |
 | A file that changes while it loads is read once more: one retry for the task and its text together. After that the decision closes, and "Load it again" is offered. The note is kept | §6.3 | no |
 | If the stored copy is broken, approving is refused with the reason and "Ask for changes" | §6.3 | no |
-| An exact message, record or text is never shown from memory. When it cannot be read again, or the connection dropped since, "Could not load the message" and "Try again" take its place. "Download the report" follows the same rule and is not offered then | §6.8 | `ledger-message-failed`, `ledger-receipt-failed`, `pulse-export-failed`, `pulse-export-offline` |
+| An exact message, record or text is never shown from memory. When it cannot be read again, or the connection dropped since, "Could not load the message" and "Try again" take its place. "Download the report" follows the same rule and is not offered then. An old answer does not come back with the connection either: the text waits for a new one. The report is read again each time its dialog opens | §6.8 | `ledger-message-failed`, `ledger-receipt-failed`, `pulse-export-failed`, `pulse-export-offline` |
 | "Send again" for a decision without an answer first reads the review and its file again. If the file changed, or the stored copy is broken and the decision was to approve, it cannot be sent. The banner says why, and "Review it again" leads back with the comment kept. "Ask for changes" can still be sent about a broken copy | §6.3 | `pending-changed`, `pending-broken`, `pending-unread` |
-| When somebody else decided something different before a decision without an answer arrived, the banner says so. The mockup said "Decision confirmed" for every decided review. A real server takes a new file only after such a decision, and the new file gets a new review | §6.3 | `pending-overtaken` |
+| When somebody else decided something different before a decision without an answer arrived, the banner says so. The mockup said "Decision confirmed" for every decided review. A real server takes a new file only after such a decision, and the new file gets a new review. Both comments are shown, each with its owner | §6.3 | `pending-overtaken` |
+| If the file or its stored copy changes while somebody decides, approving stops at once in the open dialog, which says why. A changed file stops every decision; a broken copy stops only approving. The comment is kept | §6.3 | `review-copy-broke`, `review-file-changed` |
+| While a decision without an answer is on the page, the message about the connection does not lie over it. The banner says what works, and the word in the top bar stays | §6.3 | `pending-unread` |
 | The server searches the history: words that only the UI uses ("receipt issued") do not match. Pick the type instead. The search starts when typing pauses | §6.4 | `ledger-events-search` |
 | The list of types shows all types. "Show 50 more" has no total | §6.4 | no |
 | All lists are read again once the stream has started. In a large project "Updating…" can show for a moment | §6.4 | `tasks-large` |
@@ -83,12 +85,12 @@ One bug of the mockup is fixed: a review opened from a link was not refreshed wh
 
 499 pictures at the same sizes and states, with the clock stopped. In 421 no pixel differs. The other 78 were taken three more times from both versions, because some show a moving page: 51 of them have an identical pair. The 27 that are left are the ones named above.
 
-After the first review, the 499 pictures were taken again from the version before and after its fixes, several times each. 479 have an identical pair. The other 20 show moving pages (skeletons, or a section that was still opening): the content is the same. Eight states are new, 24 pictures: `pending-changed`, `pending-broken`, `pending-unread`, `pending-overtaken`, `ledger-message-failed`, `ledger-receipt-failed`, `pulse-export-failed` and `pulse-export-offline`. axe: 260 pages, 0 violations.
+After the first review, the 499 pictures were taken again from the version before and after its fixes, several times each. 479 have an identical pair. The other 20 show moving pages (skeletons, or a section that was still opening): the content is the same. Ten states are new, 30 pictures: `pending-changed`, `pending-broken`, `pending-unread`, `pending-overtaken`, `ledger-message-failed`, `ledger-receipt-failed`, `pulse-export-failed`, `pulse-export-offline`, `review-copy-broke` and `review-file-changed`. axe: 264 pages, 0 violations.
 
 ### Changes to the mockup's tests
 
-None, except the port in `tests/smoke.spec.ts` (7492 is now 7502). The word test in `tests/clarity.spec.ts` walks six more states. In the simulated server, the stored record of a receipt event includes the receipt, as it is sent. The unchanged test of the exact message compares with that record.
+None, except the port in `tests/smoke.spec.ts` (7492 is now 7502). The word test in `tests/clarity.spec.ts` walks eight more states. In the simulated server, the stored record of a receipt event includes the receipt, as it is sent. The unchanged test of the exact message compares with that record.
 
 ## Size
 
-First visit, page plus styles plus code: 107.1 KiB gzip, 91.8 KiB brotli. The mockup had 102.8 and 88.4 without its mock layer. The difference is the client for the real server.
+First visit, page plus styles plus code: 107.8 KiB gzip, 92.3 KiB brotli. The mockup had 102.8 and 88.4 without its mock layer. The difference is the client for the real server.
