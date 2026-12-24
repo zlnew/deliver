@@ -2424,7 +2424,8 @@ async fn corpus_phases() {
             row("GET", "/projects/demo/attention/ATN-003", 200).data(json!({
                 "attention_key":"ATN-003","task_key":"TASK-003","status":"OPEN",
                 "reasons":[{"code":"HUMAN_CRITERION"}],
-                "task":{"task_key":"TASK-003"},"attestations":[]})),
+                "task_title":"Human task","gates":{"HUMAN":"SIGN"},
+                "task":{"task_key":"TASK-003","gates":{"HUMAN":"SIGN"}},"attestations":[]})),
             row("GET", "/projects/demo/attention/ATN-999", 404).code("NOT_FOUND"),
             row("GET", "/projects/demo/attention/ATN-01", 400).code("VALIDATION_ERROR"),
             row("GET", "/projects/demo/attention/%ff", 400).code("VALIDATION_ERROR"),

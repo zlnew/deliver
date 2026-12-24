@@ -21,13 +21,38 @@ const ATTENTION: &str = "/api/v1/projects/{slug}/attention";
 const GRANTS: &str = "/api/v1/projects/{slug}/grants";
 const EVENTS: &str = "/api/v1/projects/{slug}/events";
 
-const TASK_OBJECT: &str = "json_object('id',t.id,'project',p.slug,'task_key',t.task_key,\
+// One expression shared by lists and details. MIN takes the highest priority
+// per kind; a void only counts when there is no active result for that pin.
+macro_rules! with_gates {
+    ($fields:literal) => {
+        concat!("json_object('gates',json_patch(
+        json_object('SPEC','NONE','DETERMINISTIC','NONE','EVAL','NONE','HUMAN','NONE'),
+        (SELECT json_group_object(kind,substr(worst,2)) FROM (
+          SELECT c.kind, min(CASE
+            WHEN c.kind='HUMAN' THEN iif(g.id IS NULL,'5SIGN','7CLEAR')
+            WHEN active.status='FAIL' THEN '1FAIL'
+            WHEN active.status='BORDERLINE' THEN '4BORDERLINE'
+            WHEN active.status='PASS' THEN '6PASS'
+            WHEN EXISTS (SELECT 1 FROM attestations old WHERE old.task_id=t.id
+              AND old.project_id=t.project_id AND old.criterion_id=c.id) THEN '2VOID'
+            ELSE '3WAIT' END) AS worst
+          FROM task_criteria tc JOIN criteria c ON c.id=tc.criterion_id AND c.project_id=t.project_id
+          LEFT JOIN attestations active ON active.task_id=t.id AND active.project_id=t.project_id
+            AND active.criterion_id=c.id AND active.voided_at IS NULL
+          LEFT JOIN delivery_grants g ON g.task_id=t.id AND g.project_id=t.project_id
+          WHERE tc.task_id=t.id GROUP BY c.kind))),", $fields)
+    };
+}
+
+const TASK_OBJECT: &str = with_gates!(
+    "'id',t.id,'project',p.slug,'task_key',t.task_key,\
 'spec_key',s.spec_key,'rev',v.rev,'title',t.title,'description',t.description,'risk',t.risk,\
 'state',t.state,'target_uri',t.target_uri,'claimed_by',t.claimed_by,\
 'artifact_uri',t.artifact_uri,'artifact_hash',t.artifact_hash,\
 'ambiguity_flag',json(iif(t.ambiguity_flag,'true','false')),'ambiguity_note',t.ambiguity_note,\
 'spec_drift_flag',json(iif(t.spec_drift_flag,'true','false')),'spec_drift_rev',t.spec_drift_rev,\
-'created_at',t.created_at,'updated_at',t.updated_at)";
+'created_at',t.created_at,'updated_at',t.updated_at)"
+);
 
 const ATT_OBJECT: &str = "json_object('id',a.id,'project',p.slug,'att_key',a.att_key,\
 'task_key',t.task_key,'ac_key',c.ac_key,'artifact_hash',a.artifact_hash,'status',a.status,\
@@ -35,10 +60,12 @@ const ATT_OBJECT: &str = "json_object('id',a.id,'project',p.slug,'att_key',a.att
 'attestor',a.attestor,'source',a.source,'voided_at',a.voided_at,'void_reason',a.void_reason,\
 'created_at',a.created_at)";
 
-const ATN_OBJECT: &str = "json_object('id',a.id,'project',p.slug,'attention_key',a.atn_key,\
+const ATN_OBJECT: &str = with_gates!(
+    "'task_title',t.title,'id',a.id,'project',p.slug,'attention_key',a.atn_key,\
 'task_key',t.task_key,'reasons',json(a.reasons_json),'status',a.status,'decision',a.decision,\
 'comment',a.comment,'resolved_by',a.resolved_by,'resolved_src',a.resolved_src,\
-'resolved_at',a.resolved_at,'created_at',a.created_at)";
+'resolved_at',a.resolved_at,'created_at',a.created_at)"
+);
 
 const GRANT_OBJECT: &str = "json_object('id',g.id,'project_id',g.project_id,'project',p.slug,\
 'grant_key',g.grant_key,'task_id',g.task_id,'task_key',t.task_key,'spec_rev_id',g.spec_rev_id,\

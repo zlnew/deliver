@@ -120,6 +120,23 @@ fn attest(s: &Store, slug: &str, k: &str, ac: &str, h: &str, summary: Option<&st
     s.attest(AUDIT, slug, k, &body).unwrap().body["data"].clone()
 }
 
+#[test]
+fn a1_task_and_attention_gates() {
+    let (_dir, s, _, _) = fixture();
+    let t = s.show_task("one", "TASK-002").unwrap();
+    let a = s.show_attention("one", "ATN-001").unwrap();
+    let gates = json!({"SPEC":"PASS","DETERMINISTIC":"PASS","EVAL":"NONE","HUMAN":"NONE"});
+    for row in [&t, &a, &t["attention"], &a["task"]] {
+        assert_eq!(row["gates"], gates);
+    }
+    assert_eq!(t["attention"]["task_title"], "Alpha review");
+    assert_eq!(a["task_title"], "Alpha review");
+    assert_eq!(
+        s.show_task("one", "TASK-003").unwrap()["gates"]["DETERMINISTIC"],
+        "WAIT"
+    );
+}
+
 fn fixture() -> (tempfile::TempDir, Store, Connection, std::path::PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("projections.db");
@@ -282,6 +299,7 @@ const SPEC_LIST_KEYS: &[&str] = &[
     "title",
 ];
 const TASK_LIST_KEYS: &[&str] = &[
+    "gates",
     "ambiguity_flag",
     "ambiguity_note",
     "artifact_hash",
@@ -320,6 +338,8 @@ const ATT_KEYS: &[&str] = &[
     "voided_at",
 ];
 const ATN_LIST_KEYS: &[&str] = &[
+    "gates",
+    "task_title",
     "attention_key",
     "comment",
     "created_at",
