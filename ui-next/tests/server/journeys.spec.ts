@@ -1,30 +1,10 @@
-import { expect, test as base } from '@playwright/test';
-import type { Page } from '@playwright/test';
 import { allPages } from '../../src/lib/api.ts';
 import { createServerApi } from '../../src/lib/server.ts';
 import type { AttentionRow } from '../../src/lib/types.ts';
-import { freePorts, serve, sha256, startDeliver, startSite } from './deliver.mjs';
-import type { Deliver } from './deliver.mjs';
-import { seedMockup } from './seed.ts';
-import type { Store } from '../../src/mock/store.ts';
+import { sha256 } from './deliver.mjs';
+import { approve, banner, decide, expect, grants, healthy, open, row, shown, test, word } from './world.ts';
 
-/** What people do with the shipped app, on a real `deliver serve` that has the data of the mockup.
- *  Every test has a server of its own, so the numbers are always those of the mockup. */
-interface World { deliver: Deliver; site: string; store: Store }
-const test = base.extend<{ world: World }>({
-  world: async ({}, use, info) => {
-    const [api, address, pagePort] = await freePorts(7528 + 8 * info.parallelIndex, 3);
-    const deliver = await startDeliver(api!);
-    let site: Awaited<ReturnType<typeof startSite>> | null = null;
-    try {
-      site = await startSite(address!, deliver.base, { serve, pagePort: pagePort! });
-      await use({ deliver, site: site.url, store: await seedMockup(deliver) });
-    } finally {
-      site?.close();
-      await deliver.remove();
-    }
-  },
-});
+/** What people do with the shipped app, on a real `deliver serve` that has the data of the mockup. */
 
 /** Where the server cannot be in the state of the mockup. See seed.ts. */
 const SERVER_RULE: Record<string, string> = {
@@ -44,27 +24,6 @@ test('the server has the data of the mockup, under the same numbers', async ({ w
     expect.soft(reviews.map(review).sort(), p.slug).toEqual(p.attention.map(review).map(byRule).sort());
   }
 });
-
-const shown = (page: Page) => page.locator('main > div:not([inert])');
-const heading = (page: Page) => shown(page).locator('h1');
-const row = (page: Page, key: string) => shown(page).locator(`[data-row="${key}"]`);
-const banner = (page: Page) => shown(page).getByRole('region', { name: 'Pending decision' });
-/** The word in the top bar. A healthy connection has none. */
-const word = (page: Page) => page.getByRole('banner').locator('.slot button');
-const healthy = (page: Page) => expect(page.locator('.app')).toHaveAttribute('data-connection', 'healthy', { timeout: 15_000 });
-const decide = (page: Page) => shown(page).getByRole('button', { name: 'Make a decision' });
-/** Somebody who signed in before and knows the guide. */
-async function open(page: Page, { deliver, site }: World, hash: string): Promise<void> {
-  await page.addInitScript((token) => { localStorage.setItem('deliver.guide', 'seen'); sessionStorage.setItem('deliver.token', token); }, deliver.token);
-  await page.goto(`${site}#/${hash}`);
-  await healthy(page);
-}
-async function approve(page: Page): Promise<void> {
-  await decide(page).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Continue' }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Approve and finish' }).click();
-}
-const grants = async ({ deliver }: World): Promise<number> => (await deliver.call<{ stats: { by_state: Record<string, number> } }>('GET', '/projects/billing')).stats.by_state['DELIVERED'] ?? 0;
 
 test('sign in: a wrong token is refused, the right one shows the reviews of the mockup', async ({ page, world }) => {
   await page.addInitScript(() => localStorage.setItem('deliver.guide', 'seen'));
@@ -214,8 +173,11 @@ test('a lost reply: "Check again" finds out that the decision was saved', async 
   await expect(banner(page)).toContainText('don’t know yet if your decision was saved');
   await expect(banner(page)).toContainText('The review could not be read again');
   await expect(banner(page).getByRole('button', { name: 'Send again' })).toBeDisabled();
-  await banner(page).getByRole('button', { name: 'Check again' }).click();
-  await expect(banner(page)).toContainText('Decision confirmed.');
+  // An event of the server can switch the button off for a moment, just when it is pressed.
+  await expect(async () => {
+    await banner(page).getByRole('button', { name: 'Check again' }).click({ timeout: 1000 });
+    await expect(banner(page)).toContainText('Decision confirmed.', { timeout: 2000 });
+  }).toPass({ timeout: 15_000 });
   expect([sent, await grants(world)]).toEqual([1, before + 1]);
 });
 
