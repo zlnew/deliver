@@ -52,12 +52,15 @@
   const name = $derived(project.current?.data?.name ?? listed?.name ?? slug);
   // Every other phase is a whole page that says what is going on.
   $effect(() => notice.follow(phase === 'ready'));
-  /** For screen readers: each change once. Nothing is said while nothing was ever wrong. */
+  /** For screen readers: each change once. Nothing is said while nothing was ever wrong: a slow start
+   *  shows "Updating", but it is not an interruption. */
   let spoken = $state('');
+  let interrupted = false;
   $effect(() => {
     const now = notice.shown;
-    if (now) spoken = { Updating: 'Updating.', Reconnecting: 'Reconnecting. You can read, but not decide.', Offline: 'Offline. You can read what is saved, but not decide.', 'Out of date': 'This page may be out of date.' }[now];
-    else if (untrack(() => spoken)) spoken = 'Everything is up to date.';
+    if (now ? now === 'Updating' && !interrupted : !interrupted) return;
+    interrupted = now !== null;
+    spoken = now === null ? 'Everything is up to date.' : { Updating: 'Updating.', Reconnecting: 'Reconnecting. You can read, but not decide.', Offline: 'Offline. You can read what is saved, but not decide.', 'Out of date': 'This page may be out of date.' }[now];
   });
   const page = $derived(phase === 'ready' ? `${slug}/${view}` : phase);
 

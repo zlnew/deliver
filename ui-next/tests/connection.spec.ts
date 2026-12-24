@@ -36,6 +36,29 @@ test('a healthy connection says nothing at all', async ({ page }) => {
   }
 });
 
+test('a slow start shows "Updating", but is not announced as if something had been wrong', async ({ page }) => {
+  await signedIn(page, 'billing/attention/ATN-003', 'latency=0&start=1000');
+  await listen(page);
+  await expect(word(page)).toHaveText('Updating…');
+  await expect(decide(page)).toBeDisabled();
+  await live(page);
+  await expect(word(page)).toHaveCount(0);
+  await expect(decide(page)).toBeEnabled();
+  expect(await said(page)).toEqual([]);
+  // After a real drop it is said, and the end of it once.
+  await drop(page, 1200);
+  await expect(word(page)).toHaveText('Updating…');
+  await live(page);
+  const all = ['Reconnecting. You can read, but not decide.', 'Updating.', 'Everything is up to date.'];
+  expect(await said(page)).toEqual(all);
+  // That drop is over. The start of another project is a start again.
+  await page.evaluate(() => { location.hash = '#/editorial/attention'; });
+  await expect(word(page)).toHaveText('Updating…');
+  await live(page);
+  await expect(word(page)).toHaveCount(0);
+  expect(await said(page)).toEqual(all);
+});
+
 test('ordinary loading and ordinary changes never flash a word', async ({ page }) => {
   await signedIn(page, 'billing/attention');
   await live(page);
