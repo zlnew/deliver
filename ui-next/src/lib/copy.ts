@@ -1,3 +1,4 @@
+import { displayName } from './filename.ts';
 import type { CriterionKind, Decision, GateStatus, ReasonCode, VoidReason } from './types.ts';
 
 /** Plain words for every code the server sends. Starts from the UI Copy Mapping in
@@ -101,7 +102,7 @@ export function clock(iso: string | number): string {
   return at.toDateString() === new Date().toDateString() ? `today at ${time}` : `${at.toLocaleDateString(undefined, { dateStyle: 'medium' })} at ${time}`;
 }
 /** `billing://artifacts/2.rs` reads as `2.rs`. The full address stays under the proof. */
-export const fileName = (uri: string | null): string => uri?.split('/').at(-1) || 'No file yet';
+export const fileName = (uri: string | null): string => (uri ? displayName(uri) : 'No file yet');
 const MEDIA_NAMES: Record<string, string> = {
   'application/json': 'Data file (JSON)', 'text/typescript': 'Code file (TypeScript)', 'text/csv': 'Table as text (CSV)', 'text/markdown': 'Text document (Markdown)',
   'text/plain': 'Plain text', 'application/pdf': 'PDF', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'Excel table',
