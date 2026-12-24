@@ -37,7 +37,12 @@ export class Query<T> {
    *  began after the drop ends it. Coming back does not: it makes everything stale, which starts
    *  such a request for what is on screen, and for the rest when it is shown again. */
   doubted = $state(false);
-  #drops = 0;
+  /** Goes up with every drop and every invalidation. An answer counts as fresh only when the request
+   *  began in the current one, so a late answer to an older request can never clear `stale`. */
+  #epoch = 0;
+  /** The epoch in which the running request began. */
+  #asked = 0;
+  #dropped = 0;
   #observers = 0;
   #abort: AbortController | null = null;
   #timer: ReturnType<typeof setTimeout> | undefined;
@@ -70,14 +75,25 @@ export class Query<T> {
   }
   /** The connection dropped. */
   doubt(): void {
-    this.#drops += 1;
+    this.#epoch += 1;
+    this.#dropped = this.#epoch;
     this.doubted = true;
+    this.stale = true;
+  }
+  /** Something may have changed. The next one who looks asks again. */
+  outdate(): void {
+    this.#epoch += 1;
+    this.stale = true;
+  }
+  /** Starts a request, unless the data is fresh or a request is running that can make it so. */
+  ensure(): void {
+    if (this.stale && (!this.fetching || this.#asked !== this.#epoch)) void this.refresh();
   }
 
   /** Called from an effect while a component shows this query. */
   observe(): () => void {
     this.#observers += 1;
-    if (this.stale && !this.fetching) void this.refresh();
+    this.ensure();
     return () => {
       this.#observers -= 1;
       if (!this.observed) this.settled(this);
@@ -90,7 +106,8 @@ export class Query<T> {
     const abort = new AbortController();
     this.#abort = abort;
     this.fetching = true;
-    const drops = this.#drops;
+    const asked = this.#epoch;
+    this.#asked = asked;
     // A first load that starts over keeps its skeleton and its delay.
     if (this.data === undefined) this.#timer ??= setTimeout(() => (this.slow = true), SKELETON_DELAY_MS);
     else this.slow = false;
@@ -99,8 +116,8 @@ export class Query<T> {
       if (this.#abort !== abort) return;
       this.data = data;
       this.error = null;
-      this.stale = false;
-      this.doubted = drops !== this.#drops;
+      this.stale = asked !== this.#epoch;
+      this.doubted = asked < this.#dropped;
       this.updatedAt = Date.now();
     } catch (e) {
       if (this.#abort !== abort) return;
@@ -150,8 +167,7 @@ class QueryCache {
 
   /** Starts loading before navigation, e.g. on pointerdown. */
   prefetch<T>(options: QueryOptions<T>): void {
-    const query = this.get(options);
-    if (query.stale && !query.fetching) void query.refresh();
+    this.get(options).ensure();
   }
 
   onSettled(fn: (q: Query<unknown>) => void): () => void {
@@ -184,7 +200,7 @@ class QueryCache {
   #refreshWhere(match: (q: Query<unknown>) => boolean): void {
     for (const q of this.#byKey.values()) {
       if (!match(q)) continue;
-      q.stale = true;
+      q.outdate();
       if (q.observed) void q.refresh();
     }
   }
