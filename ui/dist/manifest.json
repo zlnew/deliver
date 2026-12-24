@@ -2,7 +2,7 @@
   "csp": "strict",
   "files": [
     {
-      "path": "assets/main-ICGKXGEA.js",
+      "path": "assets/main-NXDHGFRC.js",
       "sha256": "8aa8dd20aad4bfff7fefce5e06a9439883c746d30e82c84893e0a2e6781e21a9",
       "size": 305024,
       "cache": "immutable",
@@ -115,16 +115,16 @@
     },
     {
       "path": "index.html",
-      "sha256": "b3de38db52f08a1022e03194d06a68ab46152f6142711006d14683bd94f6e306",
+      "sha256": "69a2c29f5f27863a4f3cf72c0c620068cab6edb8e76577cd84df1c5702e81213",
       "size": 834,
       "cache": "revalidate",
       "br": {
-        "sha256": "cc3f190a97bba625c7d81cb6c414683b0fe7f10af453e2993228997b0618d32c",
+        "sha256": "ecebb2f005beb2e8af44daf467ff0bd549a5db18fd8c69904b1da0da3f236440",
         "size": 285
       },
       "gzip": {
-        "sha256": "a90fbbee202a7271b9a9fab6ad266da7b21f7915e917ec4a4e39c9b490591985",
-        "size": 429
+        "sha256": "a942836ff52c3bb63c224ccaa284cce3176ffd84a5454cb80bb83445935b618b",
+        "size": 428
       }
     },
     {
@@ -143,16 +143,16 @@
     },
     {
       "path": "sw.js",
-      "sha256": "5ef2f315217cdc7d4bfbcfc84bc48e43d7307d91acef9a3d61d6a7c99ba09974",
+      "sha256": "144eff0bf8752045972c429fd81f04eb0703234c049f74e6382d3d8c7a74f0f6",
       "size": 3670,
       "cache": "revalidate",
       "br": {
-        "sha256": "f2fbb57cc23a3200053ec48b1e48ce6393a4f6a6f40c1ddf9656c520ee5c8592",
+        "sha256": "3e3b7c8867d156dcb7910b906a97a9f7715ec49ec7e1f8219f5d8606e3da9756",
         "size": 1324
       },
       "gzip": {
-        "sha256": "6dd5143b4147b0731c1f276d21f91d1504caa387807a7faeaec5404ee69b98e5",
-        "size": 1668
+        "sha256": "a631e14ff6e4b3f248e913a754fa97b36c8f1ee4e230278a07bc2793d6c23f86",
+        "size": 1670
       }
     }
   ]

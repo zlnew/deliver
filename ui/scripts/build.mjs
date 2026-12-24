@@ -1,5 +1,5 @@
 import { readFile, rm } from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as esbuild from 'esbuild';
 import sveltePlugin from 'esbuild-svelte';
@@ -14,6 +14,19 @@ const BUILDS = {
   mock: { entry: 'src/mock/main.ts', dir: 'dist-mock' },
 };
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+
+/** The plugin gives the styles of a component an absolute path. This makes it one from this folder. */
+const fromHere = (plugin) => ({
+  ...plugin,
+  setup: (build) => plugin.setup({
+    ...build,
+    onResolve: (options, find) => build.onResolve(options, async (args) => {
+      const found = await find(args);
+      return found?.namespace === 'fakecss' ? { ...found, path: relative(root, found.path) } : found;
+    }),
+    onLoad: (options, load) => build.onLoad(options, (args) => load(args.namespace === 'fakecss' ? { ...args, path: join(root, args.path) } : args)),
+  }),
+});
 
 async function build({ entry, dir, worker }) {
   const started = performance.now();
@@ -35,10 +48,14 @@ async function build({ entry, dir, worker }) {
     write: false,
     conditions: ['svelte', 'browser', 'production'],
     define: { 'process.env.NODE_ENV': '"production"' },
-    plugins: [sveltePlugin({ compilerOptions: { runes: true, dev: false, css: 'external' } })],
+    plugins: [fromHere(sveltePlugin({ compilerOptions: { runes: true, dev: false, css: 'external' } }))],
     logLevel: 'warning',
   });
 
+  // The path of every module counts for the names of the files. `dist/` is committed, so the names must
+  // not depend on the folder that it was built in.
+  const absolute = Object.keys(result.metafile.inputs).find((path) => path.includes(root));
+  if (absolute) throw new Error(`The build depends on its folder: ${absolute.replace(root, '…')}`);
   const outputs = result.metafile.outputs;
   const [mainPath, main] = Object.entries(outputs).find(([, o]) => o.entryPoint === entry) ?? [];
   if (!main) throw new Error('esbuild did not report the main entry');
