@@ -99,6 +99,8 @@ export async function startSite(port, base, { serve }) {
       response.writeHead(answer.statusCode, answer.headers);
       response.flushHeaders();
       answer.pipe(response);
+      // A server that is gone in the middle of an answer: the browser has to notice.
+      answer.on('close', () => { if (!answer.complete) response.destroy(); });
     });
     outgoing.on('error', () => response.destroy());
     response.on('close', () => outgoing.destroy());
