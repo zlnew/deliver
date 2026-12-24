@@ -1,8 +1,8 @@
 import { expect, test } from '@playwright/test';
 import { readBuild } from './build.mjs';
+import { SHIPPED_SITE as ORIGIN } from './node.mjs';
 
 /** About the files that ship, in `dist/`. Every other browser test uses the build with the mock. */
-const ORIGIN = 'http://127.0.0.1:7504';
 const shipped = () => readBuild('dist');
 const TEXT = /\.(html|js|css|webmanifest|svg)$/;
 /** Words that only the practice build may have. The second build proves that they would be found. */
