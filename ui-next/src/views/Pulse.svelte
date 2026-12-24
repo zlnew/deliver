@@ -13,11 +13,11 @@
   import Skeleton from '../components/Skeleton.svelte';
   import Why from '../components/Why.svelte';
   import { client } from '../lib/client.ts';
-  import { connection, isCertain } from '../lib/connection.svelte.ts';
+  import { connection } from '../lib/connection.svelte.ts';
   import { notice } from '../lib/notice.svelte.ts';
   import { label, plural } from '../lib/copy.ts';
   import { IN_FLIGHT, byUrgency } from '../lib/domain.ts';
-  import { useQuery } from '../lib/query.svelte.ts';
+  import { queries, useQuery } from '../lib/query.svelte.ts';
   import { attentionQuery, doctorQuery, grantsQuery, outboxQuery, projectQuery, projectsQuery, specsQuery, tasksQuery, webhooksQuery } from '../lib/resources.ts';
   import { href } from '../lib/router.svelte.ts';
   import type { GrantMode, Project } from '../lib/types.ts';
@@ -62,13 +62,19 @@
   const summaryReady = $derived(tasks.current?.data !== undefined || tasks.current?.error != null);
 
   let dialog = $state<'health' | 'export' | null>(null);
-  // The report is a file, not a cached resource: a fresh one is read each time the dialog opens.
-  const report = useQuery(() => (dialog === 'export' ? { key: `${slug}/export`, tags: ['tasks', 'specs', 'grants'], fetch: (signal: AbortSignal) => client.api.exportMarkdown(slug, { signal }) } : null));
+  // The report is a file, not a cached resource: opening the dialog forgets the last one, so a new
+  // one is read each time.
+  const reportKey = $derived(`${slug}/export`);
+  function openReport(): void {
+    queries.forget(reportKey);
+    dialog = 'export';
+  }
+  const report = useQuery(() => (dialog === 'export' ? { key: reportKey, tags: ['tasks', 'specs', 'grants'], fetch: (signal: AbortSignal) => client.api.exportMarkdown(slug, { signal }) } : null));
   let url: string | null = null;
   const download = $derived.by(() => {
     if (url) URL.revokeObjectURL(url);
     // Never an old report under the name of a new one.
-    const text = isCertain(report.current) ? report.current?.data : undefined;
+    const text = report.current?.certain ? report.current.data : undefined;
     url = text === undefined ? null : URL.createObjectURL(new Blob([text], { type: 'text/markdown;charset=utf-8' }));
     return url;
   });
@@ -79,7 +85,7 @@
   <PageHead title="Overview" lead={notice.why || 'Where this project stands right now.'}>
     {#snippet actions()}
       <button class={['health', { bad: healthy === false }]} onclick={() => (dialog = 'health')}>System: {health}</button>
-      <button disabled={!connection.canWrite} onclick={() => (dialog = 'export')}>Export report</button>
+      <button disabled={!connection.canWrite} onclick={openReport}>Export report</button>
     {/snippet}
   </PageHead>
   <QueryView query={project.current} what="the counts">

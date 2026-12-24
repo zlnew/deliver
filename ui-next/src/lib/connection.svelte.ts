@@ -3,7 +3,6 @@ import type { ApiError, Position } from './api.ts';
 import type { DeliverEvent } from './types.ts';
 import { client } from './client.ts';
 import { queries } from './query.svelte.ts';
-import type { Query } from './query.svelte.ts';
 
 export type ConnectionStatus = 'Syncing' | 'Live' | 'Reconnecting' | 'Offline';
 /** The server sends a keepalive every 15 s. Three missed ones mean the stream is dead. */
@@ -186,8 +185,3 @@ class Connection {
   }
 }
 export const connection = new Connection();
-
-/** Whether text may be offered as the exact one: the last read worked, and the connection did not
- *  drop since. Otherwise it would come from memory. */
-export const isCertain = (query: Pick<Query<unknown>, 'error' | 'healthy' | 'doubted'> | null): boolean =>
-  query != null && !query.error && (connection.canWrite || (query.healthy && !query.doubted));

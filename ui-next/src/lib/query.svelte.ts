@@ -32,8 +32,12 @@ export class Query<T> {
   updatedAt = $state(0);
 
   stale = $state(true);
-  /** Read before the connection dropped, and not since. It may have changed without a word. */
+  /** The data was asked for before the connection dropped, so a change may have been missed. An
+   *  answer that was on its way during the drop is doubted too. Only an answer to a request that
+   *  began after the drop ends it. Coming back does not: it makes everything stale, which starts
+   *  such a request for what is on screen, and for the rest when it is shown again. */
   doubted = $state(false);
+  #drops = 0;
   #observers = 0;
   #abort: AbortController | null = null;
   #timer: ReturnType<typeof setTimeout> | undefined;
@@ -59,6 +63,17 @@ export class Query<T> {
     return !this.stale && !this.fetching && this.error === null;
   }
 
+  /** Whether the data may be offered as exact: the last request worked, nothing asks for a newer
+   *  answer, and the connection did not drop since. A cached answer alone is never enough. */
+  get certain(): boolean {
+    return this.healthy && !this.doubted;
+  }
+  /** The connection dropped. */
+  doubt(): void {
+    this.#drops += 1;
+    this.doubted = true;
+  }
+
   /** Called from an effect while a component shows this query. */
   observe(): () => void {
     this.#observers += 1;
@@ -75,6 +90,7 @@ export class Query<T> {
     const abort = new AbortController();
     this.#abort = abort;
     this.fetching = true;
+    const drops = this.#drops;
     // A first load that starts over keeps its skeleton and its delay.
     if (this.data === undefined) this.#timer ??= setTimeout(() => (this.slow = true), SKELETON_DELAY_MS);
     else this.slow = false;
@@ -84,7 +100,7 @@ export class Query<T> {
       this.data = data;
       this.error = null;
       this.stale = false;
-      this.doubted = false;
+      this.doubted = drops !== this.#drops;
       this.updatedAt = Date.now();
     } catch (e) {
       if (this.#abort !== abort) return;
@@ -160,7 +176,7 @@ class QueryCache {
   }
   /** The connection dropped. This only marks: nothing is read before it is back. */
   doubtAll(): void {
-    for (const q of this.#byKey.values()) q.doubted = true;
+    for (const q of this.#byKey.values()) q.doubt();
   }
   invalidateAll(): void {
     this.#refreshWhere(() => true);
@@ -173,6 +189,11 @@ class QueryCache {
     }
   }
 
+  /** Forgets one answer, so that the next one who asks gets a new one and never the old. */
+  forget(key: string): void {
+    this.#byKey.get(key)?.dispose();
+    this.#byKey.delete(key);
+  }
   /** Session end or project switch: abort everything and forget private data. */
   clear(keep: (key: string) => boolean = () => false): void {
     clearTimeout(this.#timer);

@@ -2,7 +2,7 @@
   import type { Snippet } from 'svelte';
   import { slide } from 'svelte/transition';
   import { ms, settle } from '../lib/motion.ts';
-  import { connection, isCertain } from '../lib/connection.svelte.ts';
+  import { connection } from '../lib/connection.svelte.ts';
   import { clock } from '../lib/copy.ts';
   import type { Query } from '../lib/query.svelte.ts';
   import OfflineCopy from './OfflineCopy.svelte';
@@ -13,8 +13,9 @@
    *   no data, failed -> the cause and Retry
    *   data, refresh failed -> the old data; ConnectionNotice says that it may be out of date
    *   data -> the content
-   * `exact` is for text that is shown as the exact one. It is never shown from memory: when it could
-   * not be read again, or the connection dropped since, only the cause and Retry are left.
+   * `exact` is for text that is shown as the exact one. It is never shown from memory: see
+   * `Query.certain`. When it could not be read again, only the cause and Retry are left. While text
+   * that was on screen is read again, it is out of sight and out of reach, but keeps its place.
    */
   let { query, what, inline = false, exact = false, skeleton, children }: {
     query: Query<T> | null;
@@ -28,6 +29,16 @@
   } = $props();
 
   const offline = $derived(query?.error?.code === 'NETWORK');
+  let had = false;
+  const view = $derived.by((): 'shown' | 'held' | 'none' => {
+    if (query?.data === undefined) return 'none';
+    if (!exact || query.certain) {
+      had = true;
+      return 'shown';
+    }
+    had &&= query.fetching && !query.error && !query.doubted;
+    return had ? 'held' : 'none';
+  });
   const failed = $derived(query?.error != null || (exact && connection.lost && !query?.fetching));
   function again(): void {
     if (exact && connection.lost) connection.retry();
@@ -35,8 +46,8 @@
   }
 </script>
 
-{#if query?.data !== undefined && (!exact || isCertain(query))}
-  <div class="loaded" in:settle>
+{#if query?.data !== undefined && view !== 'none'}
+  <div class={['loaded', { held: view === 'held' }]} aria-busy={view === 'held'} in:settle>
     {#if inline && query.error && !offline}
       <div class="stale" role="alert" transition:slide={{ duration: ms('base') }}>
         <div class="spread">
@@ -58,7 +69,7 @@
     </section>
   {/if}
 {:else}
-  <div class={['waiting', { shown: query?.slow }]} aria-busy="true" data-skeleton={query?.slow ? 'shown' : 'waiting'}>
+  <div class={['waiting', { shown: query?.slow || query?.data !== undefined }]} aria-busy="true" data-skeleton={query?.slow ? 'shown' : 'waiting'}>
     <span class="sr">Loading {what}</span>
     <div aria-hidden="true">{@render skeleton()}</div>
   </div>
@@ -66,6 +77,7 @@
 
 <style>
   .loaded { display: grid; gap: inherit; grid-template-columns: minmax(0, 1fr); }
+  .held { visibility: hidden; }
   .stale { border: 1px solid var(--rim); border-radius: 12px; background: var(--glass); padding: var(--sp3) var(--sp4); }
   .stale .spread { flex-wrap: nowrap; gap: var(--sp3); }
   .stale button { flex: none; }
