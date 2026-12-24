@@ -33,5 +33,8 @@ async function run<T>(mode: IDBTransactionMode, work: (store: IDBObjectStore) =>
 export const snapshots = {
   save: (snapshot: Snapshot) => run('readwrite', (s) => s.put(snapshot)),
   read: (slug: string) => run<Snapshot | undefined>('readonly', (s) => s.get(slug)),
+  /** The one that was saved last, for a start that names no project. */
+  latest: async (): Promise<Snapshot | undefined> =>
+    (await run<Snapshot[]>('readonly', (s) => s.getAll()))?.reduce<Snapshot | undefined>((last, s) => (last && last.syncedAt >= s.syncedAt ? last : s), undefined),
   clear: () => run('readwrite', (s) => s.clear()),
 };
