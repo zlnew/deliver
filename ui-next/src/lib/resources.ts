@@ -3,7 +3,7 @@ import { client } from './client.ts';
 import type { Query, QueryOptions } from './query.svelte.ts';
 import type {
   Attestation, AttentionDetail, AttentionRow, AttentionStatus, DeliverEvent, Doctor, Grant, OutboxRow, Project, RefDetail,
-  RefMeta, SpecDetail, SpecImpact, SpecRow, SubmittedFile, TaskBundle, TaskRow, Webhook, WebhookMessage,
+  RefMeta, SpecDetail, SpecImpact, SpecRow, SubmittedFile, TaskBundle, TaskRow, Webhook, WebhookMessage, WholeFile,
 } from './types.ts';
 import type { View } from './router.svelte.ts';
 import { queries } from './query.svelte.ts';
@@ -33,6 +33,21 @@ export const attentionDetailQuery = (slug: string, row: Pick<AttentionRow, 'atte
 });
 export const fileQuery = (slug: string, key: string): QueryOptions<SubmittedFile | null> =>
   list(slug, `file/${key}`, [key], (signal) => client.api.getFile(slug, key, { signal }));
+
+/** The whole text of a file that is shown in part. It belongs to one exact copy, so a cached answer
+ *  is as good as a new one. When the stored copy is another by now, the review is read again too. */
+export const wholeFileQuery = (slug: string, { task_key, artifact_hash, content_hash }: SubmittedFile): QueryOptions<WholeFile> =>
+  list(slug, `whole/${task_key}/${artifact_hash}/${content_hash}`, [], async (signal) => {
+    const again = (e: ApiError): never => {
+      queries.invalidate(task_key);
+      throw e;
+    };
+    const whole = await client.api.getWholeFile(slug, task_key, artifact_hash, { signal }).catch((e: unknown) => {
+      if (e instanceof ApiError && e.code === 'ARTIFACT_HASH_MISMATCH') return again(e);
+      throw e;
+    });
+    return whole.content_hash === content_hash ? whole : again(new ApiError('ARTIFACT_HASH_MISMATCH', 'The stored copy is no longer the one that you see here.', 409));
+  });
 
 export const tasksQuery = (slug: string): QueryOptions<TaskRow[]> =>
   list(slug, 'tasks', ['tasks'], (signal) => allPages((o) => client.api.listTasks(slug, o), signal));
