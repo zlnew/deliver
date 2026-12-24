@@ -79,6 +79,16 @@ test(build + ': workspace inheritance and locked third-party inventory', () => {
   assert.match(read(notices), /JetBrainsMono Nerd Font/);
 });
 
+test(build + ': UI lock inventory includes platform and test dependencies', () => {
+  const { packages } = JSON.parse(read('ui-next/package-lock.json'));
+  const rows = Object.entries(packages).filter(([path]) => path).map(([path, pkg]) => {
+    const name = path.split('node_modules/').at(-1);
+    assert.ok(pkg.license, name);
+    return '| npm:' + name + ' | ' + pkg.version + ' | ' + pkg.license + ' |';
+  });
+  assert.deepEqual(read(notices).split('\n').filter(line => line.startsWith('| npm:')), rows.sort());
+});
+
 test(trace + ': private reporting and issue form structure (not a YAML parser)', () => {
   for (const path of ['SECURITY.md', 'CODE_OF_CONDUCT.md']) {
     assert.match(read(path), /Report a vulnerability/);
