@@ -53,6 +53,44 @@ test('colouring and marking never lose or change a character', () => {
     expect(tokenize(text, language).flat().filter((part) => /\p{Surrogate}/u.test(part.text))).toEqual([]);
   }
 });
+test('a hidden character inside a word is a mark of its own and never a part of a letter', () => {
+  for (const c of ['\u034f', '\ufe0f', '\u{e0100}', '\u200b', '\u200d', '\u2060', '\u202e', '\u{e0041}', '\u3164', '\u180b']) {
+    const kind = c === '\u202e' ? 'direction' : 'hidden';
+    expect(kinds(`p\u0430${c}\u0430yee`), code(c.codePointAt(0)!)).toEqual(['letter:\u0430', `${kind}:${c}`, 'letter:\u0430']);
+  }
+  // An accent belongs to its letter, unless something hidden stands between them.
+  expect(kinds('p\u0430\u0301yee')).toEqual(['letter:\u0430\u0301']);
+  expect(kinds('p\u0430\u034f\u0301yee')).toEqual(['letter:\u0430', 'hidden:\u034f']);
+});
+test('for any text, what is shown is the text: no character is lost, doubled or moved', () => {
+  const alphabet = [
+    'a', 'p', 'n', 'Z', '7', ' ', '_', '"', "'", '\\', '/', '-', '#', ':', '\t', '\n', '\r', '\r\n', '\u2028', '\u2029', '\0', '\x1b', '\x85', '\u0430', '\u0440', '\u03bf', '\u0585', '\u13aa', '\u05d0', '\u0627', '\u63a5',
+    '\u0301', '\u0338', '\u034f', '\ufe0e', '\ufe0f', '\u{e0100}', '\u200b', '\u200c', '\u200d', '\u2060', '\ufeff', '\xad', '\u3164', '\u115f', '\u180b', '\u202a', '\u202e', '\u202c', '\u2066', '\u2069', '\u200f', '\u061c',
+    '\u{e0001}', '\u{e0041}', '\u{e007f}', '\u{1f600}', '\u26a0', '\u{1f468}\u200d\u{1f4bb}', '\u{1d41a}', '\ud83d', '\ude00',
+  ];
+  // The same texts every time.
+  let seed = 20261224;
+  const next = (n: number): number => {
+    seed = (Math.imul(seed ^ (seed >>> 15), 2246822519) + 0x9e3779b9) >>> 0;
+    return seed % n;
+  };
+  const texts = ['p\u0430\u034F\u0430yee', '\u0430\u034f', '\u034f\u0430b', '"p\u0430\u034f": "\u0430\u200dyee"', '\ufe0f\ufe0f\u0430a\ufe0f'];
+  for (let i = 0; i < 6000; i += 1) texts.push(Array.from({ length: 1 + next(24) }, () => alphabet[next(alphabet.length)]).join(''));
+  const wrong: string[] = [];
+  for (const text of texts) {
+    for (const language of ['json', 'code', 'text', 'plain'] satisfies Language[]) {
+      const shown = tokenize(text, language).map((line) => splitMarks(line).map((t) => t.text).join('')).join('\n');
+      if (shown !== text.replace(/\n$/, '')) wrong.push(`${language}: ${JSON.stringify(text)}`);
+    }
+    let end = 0;
+    for (const m of findMarks(text)) {
+      if (m.at < end || !m.text || text.slice(m.at, m.at + m.text.length) !== m.text) wrong.push(`marks of ${JSON.stringify(text)}`);
+      if (m.kind === 'letter' && /[\p{Cf}\p{Default_Ignorable_Code_Point}]/u.test(m.text)) wrong.push(`hidden in a letter: ${JSON.stringify(text)}`);
+      end = m.at + m.text.length;
+    }
+  }
+  expect(wrong.slice(0, 5)).toEqual([]);
+});
 test('a sentence says how many there are and where', () => {
   expect(marksText(LOOKS_DIFFERENT)).toEqual({ what: '3 hidden characters and 1 letter from another alphabet', where: 'in lines 2, 5, 8 and 1 more', kinds: ['hidden', 'alphabet'] });
   expect(marksText('a\u200b')).toEqual({ what: '1 hidden character', where: '', kinds: ['hidden'] });

@@ -23,7 +23,11 @@ export interface Piece extends Token {
  * for lines and paragraphs. Not marked are a tab, a line break, the \r of a Windows line end, and the
  * one U+FE0F that asks for the coloured form of the picture before it.
  */
-const HIDDEN = /(?![\t\n]|\r(?:\n|$)|(?<=\p{Extended_Pictographic})\uFE0F)[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2028\u2029]/gu;
+const UNSEEN = String.raw`[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2028\u2029]`;
+const HIDDEN = new RegExp(String.raw`(?![\t\n]|\r(?:\n|$)|(?<=\p{Extended_Pictographic})\uFE0F)${UNSEEN}`, 'gu');
+/** What a letter carries. Unicode counts some characters that nobody can see as accents too, such as
+ *  U+034F and the variation selectors. Those never belong to a letter: they are marks of their own. */
+const ACCENT = new RegExp(String.raw`^(?!${UNSEEN})\p{M}$`, 'u');
 /** Those that change the reading direction. */
 const TURNS = /^\p{Bidi_Control}$/u;
 /** Letters, accents and digits in a row. A hidden character does not end a word. The letter of a
@@ -34,35 +38,29 @@ const PLAIN = /^[\t\n\x20-\x7e]*$/;
 /** Letters that are from another alphabet than most letters of their word. Only alphabets whose
  *  letters look alike count, so Chinese or Japanese beside Latin is not a mix. */
 function strangers(word: string, at: number): Mark[] {
-  const letters: { at: number; text: string; of: number }[] = [];
+  const letters: { at: number; text: string; of: number; count: number }[] = [];
   const count = ALPHABETS.map(() => 0);
   let end = at;
   for (const text of word) {
     const of = ALPHABETS.findIndex(([, letter]) => letter.test(text));
     const last = letters.at(-1);
+    const beside = last && last.at + last.text.length === end;
     if (of >= 0) {
-      letters.push({ at: end, text, of });
       count[of]! += 1;
-    } else if (last && last.at + last.text.length === end && /\p{M}/u.test(text)) last.text += text;
+      if (beside && last.of === of) {
+        last.text += text;
+        last.count += 1;
+      } else letters.push({ at: end, text, of, count: 1 });
+    } else if (beside && ACCENT.test(text)) last.text += text;
     end += text.length;
   }
   if (count.filter(Boolean).length < 2) return [];
   // The first of the largest: at a tie Latin, which stands first in the list.
   const main = count.indexOf(Math.max(...count));
-  const found: Mark[] = [];
-  for (const l of letters) {
-    if (l.of === main) continue;
-    const name = ALPHABETS[l.of]![0];
-    const last = found.at(-1);
-    if (last && last.at + last.text.length === l.at && last.title.endsWith(name)) {
-      last.text += l.text;
-      last.count += 1;
-      last.title = MARKS.letter.title(last.count, last.text, name);
-    } else found.push({ at: l.at, text: l.text, kind: 'letter', count: 1, title: MARKS.letter.title(1, l.text, name) });
-  }
-  return found;
+  return letters.filter((l) => l.of !== main).map((l) => ({ at: l.at, text: l.text, kind: 'letter', count: l.count, title: MARKS.letter.title(l.count, l.text, ALPHABETS[l.of]![0]) }));
 }
 
+/** In the order of the text. No two overlap: a hidden character is never part of a letter. */
 export function findMarks(text: string): Mark[] {
   if (PLAIN.test(text)) return [];
   const found: Mark[] = [];
@@ -79,28 +77,31 @@ export function findMarks(text: string): Mark[] {
   return found.sort((a, b) => a.at - b.at);
 }
 
-/** Cuts the parts of one line at its marks. Joined, the parts are still the line. */
+/** Cuts the parts of one line at its marks. Every piece is cut from the line where the piece before it
+ *  ended, so joined they are always the line. */
 export function splitMarks(parts: Token[]): Piece[] {
-  const marks = findMarks(parts.map((p) => p.text).join(''));
+  const line = parts.map((p) => p.text).join('');
+  const marks = findMarks(line);
   if (!marks.length) return parts;
   const pieces: Piece[] = [];
-  let start = 0;
-  let next = 0;
-  for (const { text, paint } of parts) {
-    const end = start + text.length;
-    let from = start;
-    for (; next < marks.length && marks[next]!.at < end; next += 1) {
-      const mark = marks[next]!;
-      if (mark.at > from) pieces.push({ text: text.slice(from - start, mark.at - start), paint });
-      pieces.push({ text: mark.text, paint, mark });
-      from = mark.at + mark.text.length;
+  let at = 0;
+  let part = 0;
+  let partEnd = parts[0]!.text.length;
+  const cut = (to: number, mark?: Mark): void => {
+    while (at < to) {
+      while (partEnd <= at) partEnd += parts[part += 1]!.text.length;
+      // A mark stays whole, also when it reaches into the parts after this one.
+      const end = mark ? to : Math.min(to, partEnd);
+      const piece = { text: line.slice(at, end), paint: parts[part]!.paint };
+      pieces.push(mark ? { ...piece, mark } : piece);
+      at = end;
     }
-    // A mark can reach into the parts after this one.
-    const last = pieces.at(-1)?.mark;
-    if (last) from = Math.max(from, last.at + last.text.length);
-    if (from < end) pieces.push({ text: text.slice(from - start), paint });
-    start = end;
+  };
+  for (const mark of marks) {
+    cut(mark.at);
+    cut(mark.at + mark.text.length, mark);
   }
+  cut(line.length);
   return pieces;
 }
 
