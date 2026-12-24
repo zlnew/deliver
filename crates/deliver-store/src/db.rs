@@ -94,7 +94,10 @@ const READER_PRAGMAS_NO_JOURNAL: &str = "PRAGMA synchronous=FULL; \
 fn configure_writer(conn: &Connection) -> Result<(), StoreError> {
     // Concurrent first opens can both hold a shared lock while switching
     // to WAL. SQLite returns BUSY immediately rather than deadlocking on
-    // that upgrade. Retry only this pragma, within the writer's busy budget.
+    // that upgrade. A late retry could then wait rusqlite's default 5s
+    // again (9.72s measured with an exclusive lock at 4.7s). Let only this
+    // loop wait; WRITER_PRAGMAS restores the 5s timeout after WAL setup.
+    conn.busy_timeout(std::time::Duration::ZERO)?;
     let start = std::time::Instant::now();
     loop {
         match conn.execute_batch("PRAGMA journal_mode=WAL") {

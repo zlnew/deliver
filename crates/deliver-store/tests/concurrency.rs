@@ -28,6 +28,28 @@ fn a3_private_database_creation() {
     assert_eq!(mode(&db), 0o640);
 }
 
+#[test]
+fn a3_wal_init_shares_one_busy_budget() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("busy.db");
+    let lock = Connection::open(&path).unwrap();
+    lock.execute_batch("CREATE TABLE probe(x); PRAGMA locking_mode=EXCLUSIVE; BEGIN IMMEDIATE; INSERT INTO probe VALUES (1)")
+        .unwrap();
+    let start = Instant::now();
+    let opener = thread::spawn(move || Store::open(path));
+    // First force immediate upgrade conflicts. Switch to an exclusive lock
+    // near the deadline so a late attempt invokes SQLite's busy handler.
+    thread::sleep(Duration::from_millis(4700));
+    // Exclusive locking mode retains the upgraded lock after commit.
+    lock.execute_batch("COMMIT").unwrap();
+    assert!(matches!(opener.join().unwrap(), Err(StoreError::Busy)));
+    let elapsed = start.elapsed();
+    assert!(
+        elapsed < Duration::from_secs(7),
+        "WAL init took {elapsed:?}"
+    );
+}
+
 const CLI: Audit<'static> = Audit {
     actor: "alice",
     source: ActorSource::Cli,
