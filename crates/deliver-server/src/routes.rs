@@ -102,6 +102,10 @@ pub fn api_router(state: AppState) -> Router {
             post(specs::approve_revision),
         )
         .route(
+            "/api/v1/projects/{slug}/specs/{spec_key}/revisions/{rev}/impact",
+            get(specs::impact),
+        )
+        .route(
             "/api/v1/projects/{slug}/specs/{spec_key}/revisions/{rev}/reqs",
             post(specs::upsert_requirement),
         )

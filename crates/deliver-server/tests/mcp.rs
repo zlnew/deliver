@@ -534,6 +534,81 @@ async fn ac_dlv_016_resources() {
         assert_eq!(result.0, "text/markdown");
         assert!(result.1.contains(needle));
     }
+    // REST §6.7 freezes the original Markdown, not the spec_get JSON result.
+    // Only generated ids, timestamps and hashes vary between fixtures.
+    let latest = f
+        .ok("spec_get", json!({"project":"demo","spec_key":"SPEC-001"}))
+        .await;
+    assert_eq!(latest["revisions"].as_array().unwrap().len(), 2);
+    let req = &latest["reqs"][0];
+    let ac = &req["criteria"][0];
+    let expected = format!(
+        r#"# Spec
+
+~~~json
+{{
+  "approval_note": null,
+  "approved_at": null,
+  "approved_by": null,
+  "content_hash": {},
+  "created_at": {},
+  "created_by": "planner",
+  "id": {},
+  "project": "demo",
+  "reqs": [
+    {{
+      "body": "Deliver",
+      "content_hash": {},
+      "created_at": {},
+      "criteria": [
+        {{
+          "ac_key": "AC-002",
+          "borderline_min": null,
+          "created_at": {},
+          "description": "Check",
+          "id": {},
+          "kind": "SPEC",
+          "lineage_id": {},
+          "project": "demo",
+          "req_key": "REQ-002",
+          "rule_json": {{}},
+          "threshold": null
+        }}
+      ],
+      "id": {},
+      "lineage_id": {},
+      "project": "demo",
+      "refs": [],
+      "req_key": "REQ-002",
+      "rev": 2,
+      "spec_key": "SPEC-001",
+      "title": "First"
+    }}
+  ],
+  "rev": 2,
+  "spec_key": "SPEC-001",
+  "status": "DRAFT",
+  "title": "Spec"
+}}
+~~~
+
+Latest"#,
+        latest["content_hash"],
+        latest["created_at"],
+        latest["id"],
+        req["content_hash"],
+        req["created_at"],
+        ac["created_at"],
+        ac["id"],
+        ac["lineage_id"],
+        req["id"],
+        req["lineage_id"]
+    );
+    let (_, markdown) = bounded(f.api.read("deliver://demo/specs/SPEC-001"))
+        .await
+        .unwrap();
+    assert_eq!(markdown, expected);
+    assert!(!markdown.contains(r#""revisions":"#));
     let (mime, body) = bounded(f.api.read("deliver://demo/refs?limit=%31"))
         .await
         .unwrap();

@@ -177,12 +177,57 @@ async fn ac_dlv_022_raw_body() {
                 .clone();
             assert_eq!(hit.headers["x-deliver-event"], event["type"]);
             event["grant"] = grant.clone();
+            assert_exact_message(&f, &row["event_id"], &hit.body);
             assert_eq!(serde_json::from_slice::<Value>(&hit.body).unwrap(), event);
         }
         assert_eq!(hits[0].body, hits[2].body);
         for name in ["x-deliver-timestamp", "x-deliver-signature"] {
             assert_ne!(hits[0].headers[name], hits[2].headers[name]);
         }
+    })
+    .await
+    .unwrap();
+}
+
+// REST §6.8: reconstruct from the outbox id without loading the history.
+fn assert_exact_message(f: &Fixture, event_id: &Value, bytes: &[u8]) {
+    let page =
+        f.db.search_events(
+            "one",
+            deliver_store::EventFilter {
+                event_id: Some(event_id.as_str().unwrap()),
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .unwrap();
+    assert_eq!(page["meta"]["next_cursor"], Value::Null);
+    assert_eq!(page["data"]["events"].as_array().unwrap().len(), 1);
+    let mut expected = page["data"]["events"][0].clone();
+    assert_eq!(expected["event_id"], *event_id);
+    assert_eq!(expected.as_object().unwrap().len(), 8);
+    if matches!(
+        expected["type"].as_str(),
+        Some("grant.issued" | "task.delivered")
+    ) {
+        let key = expected["payload"]["grant_key"].as_str().unwrap();
+        expected["grant"] = f.db.show_grant("one", key).unwrap();
+    }
+    assert!(!bytes.contains(&b'\n'));
+    assert_eq!(serde_json::from_slice::<Value>(bytes).unwrap(), expected);
+}
+
+#[tokio::test]
+async fn a8_non_grant_message_is_the_event_alone() {
+    timeout(LIMIT, async {
+        let mut rx = Receiver::start(vec![Reply::Status(200)]).await;
+        let f = Fixture::single(&rx);
+        let cfg = config(&rx);
+        let client = build_webhook_client(&cfg).unwrap();
+        assert_eq!(f.attempt(&client, &cfg).await.sent, 1);
+        let hit = rx.hits.try_recv().unwrap();
+        assert_exact_message(&f, &f.rows()[0]["event_id"], &hit.body);
     })
     .await
     .unwrap();

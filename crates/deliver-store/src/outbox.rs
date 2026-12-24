@@ -245,11 +245,15 @@ impl Store {
                 "outbox",
                 json!({"status":status}),
                 "SELECT json_object('id',o.id,'wh_key',h.wh_key,'event_id',o.event_id,
-                 'status',o.status,'attempts',o.attempts,
+                 'event_type',e.type,'task_key',coalesce(t.task_key,u.task_key),
+                 'task_title',coalesce(t.title,u.title),'status',o.status,'attempts',o.attempts,
                  'lease_until',o.lease_until,'next_attempt_at',o.next_attempt_at,
                  'last_error',o.last_error,'sent_at',o.sent_at,'created_at',o.created_at)
-                 FROM webhook_outbox o JOIN webhooks h ON h.id=o.webhook_id WHERE
-                 h.project_id=?1 AND o.id>?2 AND (?4 IS NULL OR o.status=?4) ORDER BY
+                 FROM webhook_outbox o JOIN webhooks h ON h.id=o.webhook_id
+                 JOIN events e ON e.id=o.event_id AND e.project_id=h.project_id
+                 LEFT JOIN tasks t ON t.project_id=e.project_id AND t.task_key=e.entity_key
+                 LEFT JOIN tasks u ON u.project_id=e.project_id AND u.task_key=json_extract(e.payload,'$.task_key')
+                 WHERE h.project_id=?1 AND o.id>?2 AND (?4 IS NULL OR o.status=?4) ORDER BY
                  o.id LIMIT ?3"
                     .to_owned(),
             )

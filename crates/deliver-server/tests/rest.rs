@@ -1069,10 +1069,15 @@ async fn corpus_phases() {
             row("POST", "/projects/demo/specs/SPEC-001/revisions/1/approve", 400)
                 .body(json!({"confirm":true,"note":123}))
                 .code("VALIDATION_ERROR"),
+            row("GET","/projects/demo/specs/SPEC-001/revisions/1/impact",200)
+                .data(json!({"spec_key":"SPEC-001","rev":1,"affected_tasks":[]})),
+            row("GET","/projects/demo/specs/SPEC-001/revisions/0/impact",400).code("VALIDATION_ERROR"),
+            row("GET","/projects/demo/specs/SPEC-001/revisions/3/impact",404).code("NOT_FOUND"),
             row("POST", "/projects/demo/specs/SPEC-001/revisions/1/approve", 200)
                 .hdr("idempotency-key", "approve-1")
                 .body(json!({"confirm":true,"note":"approved"}))
                 .data(json!({"spec_key":"SPEC-001","rev":1,"status":"APPROVED","drifted_tasks":[]})),
+            row("GET","/projects/demo/specs/SPEC-001/revisions/1/impact",409).code("INVALID_TRANSITION"),
             row("POST", "/projects/demo/specs/SPEC-001/revisions/1/approve", 409)
                 .body(json!({"confirm":true}))
                 .code("INVALID_TRANSITION"),
@@ -1096,7 +1101,8 @@ async fn corpus_phases() {
                 .body(json!({"content":"Spec body one revised"}))
                 .data(json!({"spec_key":"SPEC-001","rev":2,"status":"DRAFT"})),
             row("GET", "/projects/demo/specs/SPEC-001?rev=1", 200).data(json!({
-                "spec_key":"SPEC-001","rev":1,"status":"APPROVED","content":"Spec body one"
+                "spec_key":"SPEC-001","rev":1,"status":"APPROVED","content":"Spec body one",
+                "revisions":[{"rev":1,"status":"APPROVED"},{"rev":2,"status":"DRAFT","approved_at":null}]
             })),
             row("GET", "/projects/demo/specs/SPEC-001?rev=0", 400).code("VALIDATION_ERROR"),
             row("GET", "/projects/demo/specs/SPEC-001?rev=abc", 400).code("VALIDATION_ERROR"),
@@ -2424,7 +2430,8 @@ async fn corpus_phases() {
             row("GET", "/projects/demo/attention/ATN-003", 200).data(json!({
                 "attention_key":"ATN-003","task_key":"TASK-003","status":"OPEN",
                 "reasons":[{"code":"HUMAN_CRITERION"}],
-                "task":{"task_key":"TASK-003"},"attestations":[]})),
+                "task_title":"Human task","gates":{"HUMAN":"SIGN"},
+                "task":{"task_key":"TASK-003","gates":{"HUMAN":"SIGN"}},"attestations":[]})),
             row("GET", "/projects/demo/attention/ATN-999", 404).code("NOT_FOUND"),
             row("GET", "/projects/demo/attention/ATN-01", 400).code("VALIDATION_ERROR"),
             row("GET", "/projects/demo/attention/%ff", 400).code("VALIDATION_ERROR"),
@@ -2698,6 +2705,26 @@ async fn corpus_phases() {
                 400,
             )
             .code("VALIDATION_ERROR"),
+            row(
+                "GET",
+                &format!("/projects/demo/events?event_id={foreign_id}"),
+                200,
+            )
+            .data(json!({"events":[]})),
+            row(
+                "GET",
+                &format!(
+                    "/projects/demo/events?event_id={}&order=desc&type=project.created&q=PROJECT",
+                    event_ids[0]
+                ),
+                200,
+            )
+            .data(json!({"events":[{"event_id":event_ids[0]}]})),
+            row("GET", "/projects/demo/events?q=%FF", 400).code("VALIDATION_ERROR"),
+            row("GET", "/projects/demo/events?since=now", 400).code("VALIDATION_ERROR"),
+            row("GET", "/projects/demo/events?event_id=bad", 400).code("VALIDATION_ERROR"),
+            row("GET", "/projects/demo/events?order=bad", 400).code("VALIDATION_ERROR"),
+            row("GET", "/projects/demo/events?type=bad", 400).code("VALIDATION_ERROR"),
             row("GET", "/projects/demo/events?since=bogus", 400).code("VALIDATION_ERROR"),
             row(
                 "GET",
@@ -2759,7 +2786,7 @@ async fn corpus_phases() {
     assert_eq!(res.headers()["cache-control"], "no-store");
     let exported = res.text().await.unwrap();
     assert_eq!(exported, store.export_markdown("demo", None).unwrap());
-    assert!(exported.starts_with("# Deliver export: demo\n"));
+    assert!(exported.starts_with("# Report: Demo Project\n"));
     assert!(exported.contains("TASK-001") && exported.contains("GRT-001"));
     let res = client
         .get(format!(
@@ -2939,12 +2966,15 @@ async fn corpus_phases() {
             "attempts",
             "created_at",
             "event_id",
+            "event_type",
             "id",
             "last_error",
             "lease_until",
             "next_attempt_at",
             "sent_at",
             "status",
+            "task_key",
+            "task_title",
             "wh_key"
         ]
     );

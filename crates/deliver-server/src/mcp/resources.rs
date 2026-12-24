@@ -79,10 +79,13 @@ impl Mapping {
             return Err(-32603);
         }
         let data = &mut body["data"];
-        let text = data
-            .as_object_mut()
-            .and_then(|obj| obj.remove(field))
-            .ok_or(-32603)?;
+        let fields = data.as_object_mut().ok_or(-32603)?;
+        let text = fields.remove(field).ok_or(-32603)?;
+        // REST §6.7: revision history belongs to spec_get, not the frozen
+        // Markdown metadata for the latest revision.
+        if field == "content" {
+            fields.remove("revisions");
+        }
         let title = data["title"].as_str().ok_or(-32603)?;
         let content = text.as_str().unwrap_or_default();
         let metadata = serde_json::to_string_pretty(data).map_err(|_| -32603)?;

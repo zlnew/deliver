@@ -398,6 +398,22 @@ async fn scenario_main() {
     let hist_ids = ids(&hist);
     assert!(hist_ids.len() >= 2, "hist {hist:?}");
 
+    raw_conn(&path)
+        .execute(
+            "INSERT INTO projects VALUES('empty','empty','Empty',NULL,NULL,'x')",
+            [],
+        )
+        .unwrap();
+    for (slug, expected) in [("demo", hist_ids.last().unwrap().as_str()), ("empty", "")] {
+        let mut now = connect(
+            &stream_client,
+            &format!("{base}/api/v1/events?project={slug}&since=now"),
+        )
+        .await;
+        let start = now.next_frame_within(Duration::from_secs(2)).await.unwrap();
+        assert_eq!(start.id.as_deref(), Some(expected));
+        assert!(start.event.is_none() && start.data.is_empty() && start.comment.is_none());
+    }
     // Replay from beginning (no cursor), identical to historical GET.
     let mut reader = connect(
         &stream_client,

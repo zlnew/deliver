@@ -144,6 +144,20 @@ pub(crate) async fn draft_revision(
     Ok(write_response(response))
 }
 
+pub(crate) async fn impact(
+    State(state): State<AppState>,
+    JsonPath((slug, spec, rev)): JsonPath<(String, String, String)>,
+    query: QueryParams,
+) -> Result<HttpResponse, ApiError> {
+    query.ensure_only(&[])?;
+    check_slug(&slug)?;
+    check_key::<SpecKey>(&spec)?;
+    let rev = parse_rev(&rev)?;
+    let shown = slug.clone();
+    let data = blocking(move || state.store.spec_impact(&slug, &spec, rev)).await?;
+    Ok(detail_response(data, Some(&shown)))
+}
+
 pub(crate) async fn approve_revision(
     State(state): State<AppState>,
     JsonPath((slug, spec_key, rev_raw)): JsonPath<(String, String, String)>,

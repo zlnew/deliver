@@ -40,6 +40,10 @@ struct Revision {
     detail: Value,
 }
 
+pub(crate) const REVISIONS: &str = "(SELECT json_group_array(json_object(
+    'rev',h.rev,'status',h.status,'approved_at',h.approved_at) ORDER BY h.rev)
+    FROM spec_revisions h WHERE h.project_id=s.project_id AND h.spec_id=s.id)";
+
 fn revision(
     db: &Connection,
     project: &str,
@@ -48,14 +52,14 @@ fn revision(
 ) -> Result<Revision, Error> {
     let (spec_id, id, number, raw): (String, String, i64, String) = db
         .query_row(
-            "SELECT s.id,v.id,v.rev,json_object('project',p.slug,'spec_key',s.spec_key,'title',s.title,
+            &format!("SELECT s.id,v.id,v.rev,json_object('revisions',{REVISIONS},'project',p.slug,'spec_key',s.spec_key,'title',s.title,
           'id',v.id,'rev',v.rev,'status',v.status,'content',v.content,'content_hash',v.content_hash,
           'approval_note',v.approval_note,'approved_by',v.approved_by,'approved_at',v.approved_at,
           'created_by',v.created_by,'created_at',v.created_at)
          FROM specs s JOIN projects p ON p.id=s.project_id
          JOIN spec_revisions v ON v.spec_id=s.id AND v.project_id=s.project_id
          WHERE s.project_id=?1 AND s.spec_key=?2 AND (?3 IS NULL OR v.rev=?3)
-         ORDER BY v.rev DESC LIMIT 1",
+         ORDER BY v.rev DESC LIMIT 1"),
             params![project, spec, rev],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
