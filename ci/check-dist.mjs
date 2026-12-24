@@ -1,6 +1,7 @@
 // REST §6.9: verify the committed build independently of the generator.
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
+import { relative, join, sep } from "node:path";
 import { createHash } from "node:crypto";
 import { brotliDecompressSync, gunzipSync } from "node:zlib";
 
@@ -23,10 +24,15 @@ for (const row of files) {
   assert(!/^(\/|[a-z]:|api\/)|\.\.|\\|[?#{}]/i.test(path), path);
   assert.match(path, /\.(html|js|css|webmanifest|png|svg|ico)$/);
   const bytes = check(path, row);
-  const immutable = cache ?? (/^assets\/|^icons\/[^/]+\.v\d+\.png$/.test(path) ? "immutable" : "revalidate");
-  assert(["immutable", "revalidate"].includes(immutable));
-  if (immutable === "immutable") {
-    assert.match(path, /^(assets\/(?:.*[.-])?[\w-]{8,}\.\w+|icons\/[^/]+\.v\d+\.png)$/);
+  const policy = cache ?? (/^assets\/|^icons\/[^/]+\.v\d+\.png$/.test(path) ? "immutable" : "revalidate");
+  assert(["immutable", "revalidate"].includes(policy));
+  if (policy === "immutable") {
+    if (path.startsWith("assets/")) {
+      const stem = path.slice(path.lastIndexOf("/") + 1, path.lastIndexOf("."));
+      if (stem !== row.sha256) assert.match(stem, /[.-][\w-]{8,}$/);
+    } else {
+      assert.match(path, /^icons\/[^/]+\.v\d+\.png$/);
+    }
   }
   if (path !== "sw.js") urls.push(path === "index.html" ? "/" : "/" + path);
   for (const [key, suffix, decode] of [["br", ".br", brotliDecompressSync], ["gzip", ".gz", gunzipSync]]) {
@@ -43,6 +49,6 @@ const precache = read("sw.js").toString().match(/const PRECACHE = (\[[^\]]+\]);/
 assert.deepEqual(JSON.parse(precache[1]).sort(), urls.sort());
 const actual = readdirSync(dir, { recursive: true, withFileTypes: true })
   .filter(entry => !entry.isDirectory())
-  .map(entry => entry.parentPath.replace(/\/?$/, "/").slice(dir.length) + entry.name);
+  .map(entry => relative(dir, join(entry.parentPath, entry.name)).split(sep).join("/"));
 assert.deepEqual(actual.sort(), [...expected].sort());
 assert(files.some(row => row.br && row.gzip), "build emits both encodings");
