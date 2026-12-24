@@ -36,7 +36,17 @@ fn ac_dlv_025_weak_list() {
     h.append(header::IF_NONE_MATCH, r#""a,b""#.parse().unwrap());
     h.append(header::IF_NONE_MATCH, r#"W/"tag""#.parse().unwrap());
     assert!(if_none_match_matches(&h, r#""tag""#));
-    for invalid in [r#"*, "other""#, r#"W/ "tag""#, r#"bad, "tag""#] {
+    // §6.9: "one match is enough" and "A value that cannot be parsed does not match."
+    for valid in [r#"bad, "tag""#, r#""tag", bad"#, r#""tag"oops, W/"tag""#] {
+        h.insert(header::IF_NONE_MATCH, valid.parse().unwrap());
+        assert!(if_none_match_matches(&h, r#""tag""#), "{valid}");
+    }
+    for invalid in [
+        r#"*, "other""#,
+        r#"W/ "tag""#,
+        r#""tag"oops"#,
+        r#"*, "tag""#,
+    ] {
         h.insert(header::IF_NONE_MATCH, invalid.parse().unwrap());
         assert!(!if_none_match_matches(&h, r#""tag""#));
     }

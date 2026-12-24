@@ -162,28 +162,29 @@ fn if_none_match_matches(headers: &HeaderMap, etag: &str) -> bool {
     }
     let mut matched = false;
     for value in values {
-        let mut rest = value.as_bytes().trim_ascii();
+        let mut rest = value.as_bytes();
         while !rest.is_empty() {
-            if let Some(next) = rest.strip_prefix(b",") {
-                rest = next.trim_ascii_start();
-                continue;
-            }
-            // Commas inside quoted opaque tags aren't separators.
+            rest = rest.trim_ascii_start();
+            // Only a syntactically complete opaque tag can contain commas.
+            // On malformed input resume at the next list separator.
             let tag = rest.strip_prefix(b"W/").unwrap_or(rest);
-            let Some(inner) = tag.strip_prefix(b"\"") else {
-                return false;
-            };
-            let Some(end) = inner.iter().position(|b| *b == b'"') else {
-                return false;
-            };
-            if inner[..end].iter().any(|b| *b < 0x21 || *b == 0x7f) {
-                return false;
+            let quoted = tag.strip_prefix(b"\"").and_then(|inner| {
+                let end = inner.iter().position(|b| *b == b'"')?;
+                let tail = inner[end + 1..].trim_ascii_start();
+                (tail.is_empty() || tail.starts_with(b",")).then_some((&tag[..end + 2], tail))
+            });
+            if let Some((opaque, tail)) = quoted {
+                matched |= opaque == etag.as_bytes();
+                rest = tail;
+            } else {
+                let (entry, tail) =
+                    rest.split_at(rest.iter().position(|b| *b == b',').unwrap_or(rest.len()));
+                if entry.trim_ascii() == b"*" {
+                    return false; // Wildcard is only valid alone.
+                }
+                rest = tail;
             }
-            matched |= &tag[..end + 2] == etag.as_bytes();
-            rest = inner[end + 1..].trim_ascii_start();
-            if !rest.is_empty() && !rest.starts_with(b",") {
-                return false;
-            }
+            rest = rest.strip_prefix(b",").unwrap_or(rest);
         }
     }
     matched
