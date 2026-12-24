@@ -14,12 +14,12 @@ const TURNS = 'Hidden character that changes the reading direction';
 const LETTER = 'The letter “\u0430” is from another alphabet: Cyrillic';
 
 /** ATN-003 with this file instead of its own. */
-async function open(page: Page, text?: string, name?: string, summary?: string): Promise<void> {
+async function open(page: Page, text?: string, name?: string, summary?: string, timeout = 5000): Promise<void> {
   await signedIn(page, 'billing/attention');
   await live(page);
   await handIn(page, text, name, summary);
   await page.evaluate(() => { location.hash = '#/billing/attention/ATN-003'; });
-  await expect(file(page)).toContainText('Last changed');
+  await expect(file(page)).toContainText('Last changed', { timeout });
 }
 const toApprove = async (page: Page) => {
   await dock(page).getByRole('button', { name: 'Make a decision' }).click();
@@ -394,7 +394,8 @@ for (const [name, text, first, count] of [
   ['one line, every other character hidden', 'a\u0001'.repeat(MAX / 2), 'Line 1 of 1, part 1 of 14', 1],
   ['one line, every other character turns the direction', 'a\u202e'.repeat(MAX / 4), 'Line 1 of 1, part 1 of 7', 1],
 ] as const) test(`a file of the largest size is drawn in small pages: ${name}`, async ({ page }) => {
-  await open(page, text);
+  // About a second alone, more when many tests run at once. The speed itself is in the README.
+  await open(page, text, undefined, undefined, 20_000);
   const all = dock(page).getByRole('button', { name: 'See all lines' });
   if (count > 1) await all.click();
   await expect(pager(page).getByRole('status')).toHaveText(first);
