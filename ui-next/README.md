@@ -91,4 +91,4 @@ None, except the port in `tests/smoke.spec.ts` (7492 is now 7502). The word test
 
 ## Size
 
-First visit, page plus styles plus code: 107.1 KiB gzip, 91.7 KiB brotli. The mockup had 102.8 and 88.4 without its mock layer. The difference is the client for the real server.
+First visit, page plus styles plus code: 107.1 KiB gzip, 91.8 KiB brotli. The mockup had 102.8 and 88.4 without its mock layer. The difference is the client for the real server.
