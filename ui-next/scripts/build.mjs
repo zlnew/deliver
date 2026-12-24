@@ -1,0 +1,88 @@
+import { readFile, rm } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import * as esbuild from 'esbuild';
+import sveltePlugin from 'esbuild-svelte';
+import { ico, png, svg } from './icons.mjs';
+import { writeBuild } from './manifest.mjs';
+
+/** `dist/` is what ships. `dist-mock/` is the same app on simulated data, for work on the UI and for
+ *  the tests. They differ only in the entry: the real one imports nothing from `src/mock/`. */
+const BUILDS = {
+  dist: { entry: 'src/main.ts', dir: 'dist' },
+  mock: { entry: 'src/mock/main.ts', dir: 'dist-mock' },
+};
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+
+async function build({ entry, dir }) {
+  const started = performance.now();
+  const dist = join(root, dir);
+  await rm(dist, { recursive: true, force: true });
+  const result = await esbuild.build({
+    absWorkingDir: root,
+    entryPoints: [entry],
+    outdir: `${dir}/assets`,
+    entryNames: '[name]-[hash]',
+    chunkNames: '[name]-[hash]',
+    bundle: true,
+    splitting: true,
+    format: 'esm',
+    target: 'es2022',
+    minify: true,
+    legalComments: 'none',
+    metafile: true,
+    write: false,
+    conditions: ['svelte', 'browser', 'production'],
+    define: { 'process.env.NODE_ENV': '"production"' },
+    plugins: [sveltePlugin({ compilerOptions: { runes: true, dev: false, css: 'external' } })],
+    logLevel: 'warning',
+  });
+
+  const outputs = result.metafile.outputs;
+  const [mainPath, main] = Object.entries(outputs).find(([, o]) => o.entryPoint === entry) ?? [];
+  if (!main) throw new Error('esbuild did not report the main entry');
+  /** Loaded together with the entry, so the page asks for them at once. */
+  const early = new Set();
+  const follow = (path) => {
+    for (const i of outputs[path]?.imports ?? []) {
+      if (i.kind === 'import-statement' && i.path !== mainPath && !early.has(i.path)) {
+        early.add(i.path);
+        follow(i.path);
+      }
+    }
+  };
+  follow(mainPath);
+
+  const url = (path) => `./assets/${basename(path)}`;
+  const html = (await readFile(join(root, 'index.html'), 'utf8')).replace(
+    '<!--ASSETS-->',
+    [
+      `<link rel="stylesheet" href="${url(main.cssBundle)}" />`,
+      ...[...early].map((p) => `<link rel="modulepreload" href="${url(p)}" />`),
+      `<script type="module" src="${url(mainPath)}"></script>`,
+    ].join('\n    '),
+  );
+  const rows = await writeBuild(dist, {
+    'index.html': html,
+    'manifest.webmanifest': await readFile(join(root, 'manifest.webmanifest')),
+    'favicon.svg': svg(),
+    'favicon.ico': ico([16, 32, 48]),
+    'icons/apple-touch.png': png(180, 0.62),
+    'icons/192.png': png(192, 0.7),
+    'icons/512.png': png(512, 0.7),
+    'icons/512-maskable.png': png(512, 0.5),
+    ...Object.fromEntries(result.outputFiles.map((f) => [`assets/${basename(f.path)}`, f.contents])),
+  });
+  return { dir, rows, ms: Math.round(performance.now() - started) };
+}
+
+const args = process.argv.slice(2);
+const wanted = args.includes('--all') ? Object.values(BUILDS) : [BUILDS[args.includes('--mock') ? 'mock' : 'dist']];
+for (const { dir, rows, ms } of await Promise.all(wanted.map(build))) {
+  if (args.includes('--quiet')) continue;
+  console.table(rows.map((r) => ({ file: r.path, cache: r.cache, raw: r.size, gzip: r.gzip.size, brotli: r.br.size })));
+  // What the first visit loads: the page, its styles and its code.
+  const shell = rows.filter((r) => /\.(html|js|css)$/.test(r.path));
+  const kib = (part) => (shell.reduce((sum, r) => sum + r[part].size, 0) / 1024).toFixed(1);
+  console.log(`${dir}/ in ${ms} ms. App shell ${kib('gzip')} KiB gzip, ${kib('br')} KiB brotli.`);
+}
