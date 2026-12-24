@@ -119,6 +119,19 @@ test('a draft is compared with the version before it, rule by rule', async ({ pa
   await expect(rule('Old paper vouchers').locator('.stamp')).toHaveText('Removed in this draft');
 });
 
+test('the version before cannot be read: the page says so and calls nothing new', async ({ page }) => {
+  await signedIn(page, 'billing/attention');
+  await live(page);
+  await page.evaluate(() => {
+    const { store, refusal } = window.mock;
+    const read = store.specDetail.bind(store);
+    store.specDetail = (slug, key, rev) => { if (rev === 2) throw refusal('INTERNAL_ERROR', 500); return read(slug, key, rev); };
+    location.hash = '#/billing/specs/SPEC-001';
+  });
+  await expect(shown(page)).toContainText('Could not load version 2');
+  await expect(shown(page).locator('.requirements .stamp')).toHaveCount(0);
+});
+
 test('a reference is found by a word, opens to read only, and Escape goes back to the list', async ({ page }) => {
   await signedIn(page, 'billing/specs/references');
   await live(page);
@@ -230,6 +243,20 @@ test('another project starts clean: no ticks, no filter, no window', async ({ pa
   await expect(page.getByText(/\d selected/)).toHaveCount(0);
 });
 
+test('Back goes through the destinations in the order they were visited', async ({ page }) => {
+  await signedIn(page, 'billing/attention');
+  await live(page);
+  for (const name of ['Specs', 'Tasks', 'Records', 'Overview']) {
+    await page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: new RegExp(`^${name}`) }).click();
+    await expect(heading(page)).toContainText(name);
+  }
+  for (const name of ['Records', 'Tasks', 'Specs', 'Review']) {
+    await page.goBack();
+    await expect(heading(page)).toContainText(name);
+    await expect(page.locator('nav a[aria-current=page] .name')).toHaveText(name);
+  }
+});
+
 test('Back from a task keeps the filter of the list', async ({ page }) => {
   await signedIn(page, 'billing/tasks?state=READY');
   await live(page);
@@ -275,7 +302,7 @@ test('another review becomes more urgent: the list is in its new order, and the 
 });
 
 /** A known gap, here and in the mockup: the browser drops the focus when its own row is moved in the
- *  page. The old UI had no test for it either. When this passes, the run gets red and the mark must go. */
+ *  page. The design (v1.1 section 6) says that a live event never does that. When this passes, the run gets red and the mark must go. */
 test.fail('the review with the focus becomes more urgent: the focus goes with it', async ({ page }) => {
   await signedIn(page, 'billing/attention');
   await live(page);
@@ -422,6 +449,29 @@ test('back after a drop: nothing can be decided until what is on the page was re
   await expect(decide(page)).toBeEnabled();
   await page.getByRole('button', { name: 'Back to Review' }).click();
   await expect(row(page, 'ATN-004')).toHaveCount(0);
+});
+
+test('a decision without an answer waits too: "Send again" is off until the page is up to date, and then works once', async ({ page }) => {
+  await signedIn(page, 'billing/attention/ATN-003');
+  await live(page);
+  await set(page, { writeFault: 'lost-request' });
+  await decide(page).click();
+  await dialog(page).getByRole('button', { name: 'Continue' }).click();
+  await dialog(page).getByRole('button', { name: 'Approve and finish' }).click();
+  const again = shown(page).getByRole('region', { name: 'Pending decision' }).getByRole('button', { name: 'Send again' });
+  await expect(again).toBeEnabled();
+  await hold(page);
+  await page.evaluate(() => window.mock.controls.drop());
+  await expect.poll(() => page.evaluate(() => window.mock.controls.starts.length)).toBe(2);
+  await page.waitForTimeout(200);
+  await expect(again).toBeDisabled();
+  await release(page);
+  await live(page);
+  const receipts = () => page.evaluate(() => window.mock.store.project('billing').grants.length);
+  expect(await receipts()).toBe(3);
+  await again.click();
+  await expect(shown(page).getByRole('region', { name: 'Pending decision' })).toHaveCount(0);
+  expect(await receipts()).toBe(4);
 });
 
 test('new tries come after 1, 2, 4, 8, 15 and then every 30 seconds', async ({ page }) => {
