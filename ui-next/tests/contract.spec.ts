@@ -275,3 +275,108 @@ test('the exact text of the report is hidden without a connection', async ({ pag
   await expect(dialog(page).getByText(`${LOST} the text`)).toBeVisible();
 });
 
+// ---- a decision without an answer (§6.3)
+
+const banner = (page: Page) => page.locator('main > div:not([inert])').getByRole('region', { name: 'Pending decision' }).first();
+/** Decides about ATN-003 with a note, and the request gets lost. */
+const loseDecision = async (page: Page, choice = 'Approve and finish'): Promise<void> => {
+  await signedIn(page, 'billing/attention/ATN-003');
+  await live(page);
+  await review(page);
+  if (choice !== 'Approve and finish') await dialog(page).getByRole('radio', { name: choice }).check();
+  await dialog(page).getByRole('button', { name: 'Continue' }).click();
+  await dialog(page).getByRole('textbox').fill('My note');
+  await page.evaluate(() => { window.mock.controls.writeFault = 'lost-request'; });
+  await dialog(page).getByRole('button', { name: choice, exact: true }).click();
+  await expect(banner(page)).toBeVisible();
+  // The review is read again a moment after the request got lost. The tests start after that.
+  await page.waitForTimeout(200);
+  await expect(banner(page).getByRole('button', { name: 'Send again' })).toBeEnabled();
+};
+/** What the server holds: nobody has approved it. */
+const notApproved = async (page: Page): Promise<void> =>
+  expect(await page.evaluate(() => window.mock.store.project('billing').attention.find((a) => a.attention_key === 'ATN-003')?.status)).toBe('OPEN');
+const backToReview = async (page: Page): Promise<void> => {
+  await banner(page).getByRole('button', { name: 'Review it again' }).click();
+  await expect(page.getByRole('region', { name: 'Pending decision' })).toHaveCount(0);
+  await expect(page.locator('main > div:not([inert]) .ticket h2')).toHaveText('Pay out large refunds');
+  await review(page);
+  await dialog(page).getByRole('button', { name: 'Continue' }).click();
+  await expect(dialog(page).getByRole('textbox')).toHaveValue('My note');
+};
+test('no answer, then the file changes: the decision cannot be sent again, and the note goes back to the review', async ({ page }) => {
+  await loseDecision(page);
+  await page.evaluate(() => {
+    const p = window.mock.store.project('billing');
+    const t = p.tasks.find((x) => x.task_key === 'TASK-003')!;
+    t.artifact_hash = 'f'.repeat(64);
+    p.files['TASK-003']!.text = null;
+    window.mock.store.emit(p, 'task.artifact_changed', 'TASK-003', {});
+  });
+  await expect(banner(page)).toContainText('The file changed after you decided');
+  await expect(banner(page).getByRole('button', { name: 'Send again' })).toHaveCount(0);
+  await notApproved(page);
+  await backToReview(page);
+});
+test('no answer, then the file keeps changing: the decision cannot be sent again', async ({ page }) => {
+  await loseDecision(page, 'Ask for changes');
+  await page.evaluate(() => {
+    window.mock.controls.movingFile = true;
+    window.mock.store.emit(window.mock.store.project('billing'), 'task.artifact_changed', 'TASK-003', {});
+  });
+  await expect(banner(page)).toContainText('The file changed after you decided');
+  await expect(banner(page).getByRole('button', { name: 'Send again' })).toHaveCount(0);
+});
+test('no answer, then the copy breaks unnoticed: sending again reads it first, and says what to do', async ({ page }) => {
+  await loseDecision(page);
+  // No event tells about it.
+  await page.evaluate(() => window.mock.store.spoilFile('billing', 'TASK-003', 'ORDER-100001', 'ORDER-999999'));
+  await banner(page).getByRole('button', { name: 'Send again' }).click();
+  await expect(banner(page)).toContainText('Somebody or something changed the stored copy. Do not approve it.');
+  await expect(banner(page).getByRole('button', { name: 'Send again' })).toHaveCount(0);
+  await notApproved(page);
+  await banner(page).getByRole('button', { name: 'Review it again' }).click();
+  await expect(page.getByText('You cannot approve this.')).toBeVisible();
+  await review(page);
+  await dialog(page).getByRole('radio', { name: 'Ask for changes' }).check();
+  await dialog(page).getByRole('button', { name: 'Continue' }).click();
+  await expect(dialog(page).getByRole('textbox')).toHaveValue('My note');
+});
+for (const [field, words] of [['stored_copy', 'Somebody or something changed the stored copy. Do not approve it.'], [null, 'The file changed after you decided']] as const)
+  test(`no answer, then the server refuses because of the file (${field ?? 'another file'}): plain words and the way back`, async ({ page }) => {
+    await loseDecision(page);
+    // It breaks after the last look at it, so only the server knows.
+    await page.evaluate((name) => {
+      const make = window.mock.store.resolve.bind(window.mock.store);
+      window.mock.store.resolve = () => {
+        window.mock.store.resolve = make;
+        throw Object.assign(window.mock.refusal('ARTIFACT_HASH_MISMATCH', 409), { details: name ? { field: name } : {} });
+      };
+    }, field);
+    await banner(page).getByRole('button', { name: 'Send again' }).click();
+    await expect(banner(page)).toContainText(words);
+    await expect(banner(page).getByRole('button', { name: 'Send again' })).toHaveCount(0);
+    await backToReview(page);
+  });
+test('no answer, and the review cannot be read again: nothing can be sent until it can', async ({ page }) => {
+  await loseDecision(page);
+  await page.evaluate(() => {
+    window.mock.controls.setScenario('failing');
+    window.mock.store.emit(window.mock.store.project('billing'), 'attention.updated', 'ATN-003', { task_key: 'TASK-003' });
+  });
+  await expect(banner(page)).toContainText('The review could not be read again');
+  await expect(banner(page).getByRole('button', { name: 'Send again' })).toBeDisabled();
+  await page.evaluate(() => window.mock.controls.setScenario('normal'));
+  await banner(page).getByRole('button', { name: 'Check again' }).click();
+  await expect(banner(page).getByRole('button', { name: 'Send again' })).toBeEnabled();
+});
+test('no answer to "Ask for changes" about a broken copy: that can still be sent again', async ({ page }) => {
+  await loseDecision(page, 'Ask for changes');
+  await page.evaluate(() => {
+    window.mock.store.spoilFile('billing', 'TASK-003', 'ORDER-100001', 'ORDER-999999');
+    window.mock.store.emit(window.mock.store.project('billing'), 'attention.updated', 'ATN-003', { task_key: 'TASK-003' });
+  });
+  await expect(page.getByText('You cannot approve this.')).toBeVisible();
+  await banner(page).getByRole('button', { name: 'Send again' }).click();
+  await expect(row(page, 'ATN-003')).toHaveCount(0);
+});

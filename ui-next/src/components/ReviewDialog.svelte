@@ -12,7 +12,7 @@
   import type { ReviewItem } from '../lib/resources.ts';
   import { Submission } from '../lib/submission.svelte.ts';
   import type { Decision } from '../lib/types.ts';
-  import { focusOn, notes, pendingDecisions, toasts } from '../lib/ui.svelte.ts';
+  import { focusOn, noteKey, notes, pendingDecisions, toasts } from '../lib/ui.svelte.ts';
   import ActionError from './ActionError.svelte';
   import Dialog from './Dialog.svelte';
   import Facts from './Facts.svelte';
@@ -43,9 +43,9 @@
   // An override is never the starting choice. A person has to pick it.
   // The same for closing the task: those cannot be undone.
   let picked = $state(untrack(() => start ?? idOf(options.find((o) => !o.blockers.length && !o.override) ?? options[0]!)));
-  const noteKey = untrack(() => `${slug}/${opened.attention_key}`);
-  let comment = $state(notes.get(noteKey) ?? '');
-  notes.delete(noteKey);
+  const noteAt = untrack(() => noteKey(slug, opened.attention_key));
+  let comment = $state(notes.get(noteAt) ?? '');
+  notes.delete(noteAt);
   let problem = $state('');
   let chosen = $state<string[] | null>(null);
   const option = $derived(options.find((o) => idOf(o) === picked) ?? options[0]!);
@@ -61,7 +61,7 @@
   $effect(() => {
     const moved = item.moved || item.status !== opened.status || item.task.updated_at !== opened.task.updated_at;
     if (moved && !untrack(() => submission.busy)) {
-      if (item.status === 'OPEN' && untrack(() => comment)) notes.set(noteKey, untrack(() => comment));
+      if (item.status === 'OPEN' && untrack(() => comment)) notes.set(noteAt, untrack(() => comment));
       toasts.show(`“${opened.task_title}” changed while you were reviewing it. Check it again before you decide.`, 'bad');
       onclose();
     }
@@ -121,7 +121,7 @@
       onclose();
       ondone();
     } else if (submission.error?.code === 'UNKNOWN_OUTCOME' && submission.key) {
-      pendingDecisions.add({ slug, attentionKey: opened.attention_key, taskKey: opened.task_key, title: opened.task_title, body, idempotencyKey: submission.key });
+      pendingDecisions.add({ slug, attentionKey: opened.attention_key, taskKey: opened.task_key, title: opened.task_title, artifactHash: task.artifact_hash, body, idempotencyKey: submission.key });
       queries.invalidate(opened.attention_key);
       onclose();
     } else if (submission.error?.details['field'] === 'stored_copy') {

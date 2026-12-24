@@ -4,30 +4,60 @@
   import { client } from '../lib/client.ts';
   import { connection } from '../lib/connection.svelte.ts';
   import { DECIDED, label } from '../lib/copy.ts';
+  import { fileDiffers } from '../lib/domain.ts';
   import { ms } from '../lib/motion.ts';
   import { queries, useQuery } from '../lib/query.svelte.ts';
   import { attentionDetailQuery } from '../lib/resources.ts';
+  import { href, router } from '../lib/router.svelte.ts';
   import Why from './Why.svelte';
-  import { pendingDecisions, toasts } from '../lib/ui.svelte.ts';
+  import { focusOn, noteKey, notes, pendingDecisions, toasts } from '../lib/ui.svelte.ts';
   import type { PendingDecision } from '../lib/ui.svelte.ts';
 
   /** A decision was sent and no answer came back. Reads the item to learn what really happened, and
-   *  offers the same request again under the same key. It never resends by itself. */
+   *  offers the same request again under the same key. It never resends by itself, and only while the review is still about the file
+   *  that the person decided on. Otherwise the way goes back to the review. */
   let { pending }: { pending: PendingDecision } = $props();
   const item = useQuery(() => attentionDetailQuery(pending.slug, { attention_key: pending.attentionKey, task_key: pending.taskKey }));
   const saved = $derived(item.current?.data?.status === 'RESOLVED');
   const name = $derived(pending.body.override ? 'Approve anyway' : label(pending.body.decision));
   let sending = $state(false);
+  const review = $derived(item.current?.data);
+  /** The server knew it before this page did. */
+  let refused = $state<'changed' | 'broken' | null>(null);
+  /** Why this decision can never be sent again. Asking for changes is the way out of a broken copy,
+   *  so that one still can. */
+  const blocked = $derived(
+    refused ?? (!review || saved ? null
+      : review.moved || review.task.artifact_hash !== pending.artifactHash ? 'changed'
+        : pending.body.decision === 'APPROVE' && fileDiffers(review.file, pending.artifactHash) ? 'broken' : null),
+  );
+  const unread = $derived(item.current?.error != null && item.current.error.code !== 'NETWORK');
+  const ready = $derived(item.current?.healthy === true && blocked === null && connection.canWrite);
+
+  function reviewAgain(): void {
+    const at = noteKey(pending.slug, pending.attentionKey);
+    const text = [...new Set([notes.get(at), pending.body.comment].filter(Boolean))].join('\n');
+    if (text) notes.set(at, text);
+    pendingDecisions.remove(pending);
+    router.go(href(pending.slug, 'attention', [pending.attentionKey]));
+    void focusOn('.ticket h2');
+  }
 
   async function resend(): Promise<void> {
     sending = true;
     try {
+      // The file may have changed without a word. An event can cut the first look short.
+      await item.current?.refresh();
+      if (item.current && !item.current.healthy && !item.current.error) await item.current.refresh();
+      if (!ready || saved) return;
       const done = await client.api.resolveAttention(pending.slug, pending.attentionKey, pending.body, { idempotencyKey: pending.idempotencyKey });
       pendingDecisions.remove(pending);
       toasts.show(`“${pending.title}” is now: ${label(done.task_state)}.`);
       queries.invalidate('attention', 'tasks', 'project', 'grants', pending.attentionKey, pending.taskKey);
     } catch (e) {
-      toasts.show(e instanceof ApiError ? e.message : 'Sending failed.', 'bad');
+      const { code, details } = e instanceof ApiError ? e : { code: null, details: {} as Record<string, unknown> };
+      if (code === 'ARTIFACT_HASH_MISMATCH') refused = details['field'] === 'stored_copy' ? 'broken' : 'changed';
+      else toasts.show(e instanceof ApiError ? e.message : 'Sending failed.', 'bad');
       queries.invalidate(pending.attentionKey);
     } finally {
       sending = false;
@@ -39,11 +69,18 @@
   {#if saved}
     <p><strong class="ok">Decision confirmed.</strong> “{DECIDED[item.current?.data?.decision ?? pending.body.decision]}” is saved for “{pending.title}”.</p>
     <div class="row"><button onclick={() => pendingDecisions.remove(pending)}>OK</button></div>
+  {:else if blocked}
+    <p role="alert">
+      {#if blocked === 'changed'}<strong class="bad">The file changed after you decided.</strong> You chose “{name}” for “{pending.title}”, but that was about the file before it. So your decision cannot be sent again. Look at the new file, then decide again.
+      {:else}<strong class="bad">Your decision cannot be sent again.</strong> You chose “{name}” for “{pending.title}”. Somebody or something changed the stored copy. Do not approve it. Ask for changes, so the agent hands it in again.{/if}
+      {pending.body.comment ? 'Your comment is kept for you.' : ''}
+    </p>
+    <div class="row"><button class="primary" onclick={reviewAgain}>Review it again</button></div>
   {:else}
-    <p><strong class="gold">We don’t know yet if your decision was saved.</strong> You chose “{name}” for “{pending.title}”, but the connection dropped. {item.current?.data && !item.current.stale ? 'It still shows as waiting. ' : ''}Sending it again is safe: it counts only once.</p>
+    <p><strong class="gold">We don’t know yet if your decision was saved.</strong> You chose “{name}” for “{pending.title}”, but the connection dropped. {#if unread}The review could not be read again, so nothing can be sent now. Try “Check again”.{:else}{review && !item.current?.stale ? 'It still shows as waiting. ' : ''}Sending it again is safe: it counts only once.{/if}</p>
     <div class="send"><Why /><div class="row">
       <button onclick={() => item.current?.refresh()} disabled={item.current?.fetching}>{item.current?.fetching ? 'Checking…' : 'Check again'}</button>
-      <button class="primary" onclick={resend} disabled={sending || !connection.canWrite}>{sending ? 'Sending…' : 'Send again'}</button>
+      <button class="primary" onclick={resend} disabled={sending || !ready}>{sending ? 'Sending…' : 'Send again'}</button>
     </div></div>
   {/if}
 </section>

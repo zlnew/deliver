@@ -32,6 +32,8 @@ export interface PendingDecision {
   taskKey: string;
   /** Name of the task, for the banner. */
   title: string;
+  /** The file that the person decided about. */
+  artifactHash: string | null;
   body: ResolveBody;
   idempotencyKey: string;
 }
@@ -51,6 +53,7 @@ export const pendingDecisions = new PendingDecisions();
 
 /** Notes from a decision that closed because its file changed. Memory only, like the above. */
 export const notes = new Map<string, string>();
+export const noteKey = (slug: string, attentionKey: string): string => `${slug}/${attentionKey}`;
 
 const GUIDE_KEY = 'deliver.guide';
 /** The first-run guide opens by itself once per browser. Help can always open it again. */
