@@ -7,12 +7,12 @@ import type { Deliver } from './deliver.mjs';
 const none = new AbortController().signal;
 const NEXT = 'Invoice export\nrows: 43\n';
 /** The agent hands in TASK-002 again, with the text of the file. */
-async function handIn(deliver: Deliver, slug: string, text = NEXT): Promise<void> {
+async function handIn(deliver: Deliver, slug: string, text = NEXT, uri = 'billing://artifacts/invoice-export.txt'): Promise<void> {
   const { items } = await deliver.call<{ items: { attention_key: string; task_key: string }[] }>('GET', `/projects/${slug}/attention?status=OPEN`);
   const item = items.find((a) => a.task_key === 'TASK-002');
   if (item) await deliver.call('POST', `/projects/${slug}/attention/${item.attention_key}/resolve`, { decision: 'REQUEST_REVISION', confirm: true });
   await deliver.call('POST', `/projects/${slug}/tasks/TASK-002/claim`, { agent_name: 'writer' }).catch(() => null);
-  await deliver.call('POST', `/projects/${slug}/tasks/TASK-002/artifact`, { artifact_uri: 'billing://artifacts/invoice-export.txt', artifact_hash: sha256(text), summary: 'One more row.', artifact_text: text });
+  await deliver.call('POST', `/projects/${slug}/tasks/TASK-002/artifact`, { artifact_uri: uri, artifact_hash: sha256(text), summary: 'One more row.', artifact_text: text });
 }
 
 test('A1: rows have the states of the checks, and review rows the title of the task', async ({ api, slug }) => {
@@ -54,6 +54,38 @@ test('A3: a file that changes between two requests is read again, once', async (
   });
   expect(await api.getFile(slug, 'TASK-002')).toMatchObject({ artifact_hash: sha256(NEXT), text: NEXT });
   expect(asked).toBe(2);
+});
+test('A3: only the first lines of a long text are kept, and an empty text is still a text', async ({ deliver, api, slug }) => {
+  needs('A3 text of the submitted file');
+  const long = Array.from({ length: 4120 }, (_, i) => `row ${i + 1}`).join('\n');
+  await handIn(deliver, slug, long, 'out/rows.csv');
+  const file = (await api.getFile(slug, 'TASK-002'))!;
+  expect(file).toMatchObject({ media_type: 'text/csv', size_bytes: long.length, lines: 4120, content_hash: sha256(long) });
+  expect(long.startsWith(file.text!)).toBe(true);
+  expect(file.text!.length).toBeLessThan(long.length);
+  await handIn(deliver, slug, '', 'out/empty.md');
+  expect(await api.getFile(slug, 'TASK-002')).toMatchObject({ media_type: 'text/markdown', size_bytes: 0, text: '', content_hash: sha256('') });
+});
+test('A3: a file without a copy has no size and no text, and its kind comes from the name', async ({ deliver, api, slug }) => {
+  needs('A3 text of the submitted file');
+  await deliver.call('POST', `/projects/${slug}/tasks/dispatch`, { task_keys: ['TASK-003'] });
+  await deliver.call('POST', `/projects/${slug}/tasks/TASK-003/claim`, { agent_name: 'writer' });
+  await deliver.call('POST', `/projects/${slug}/tasks/TASK-003/artifact`, { artifact_uri: 'https://host/a/report.pdf?token=abc#p2', artifact_hash: sha256('pdf') });
+  expect(await api.getFile(slug, 'TASK-003')).toEqual({
+    task_key: 'TASK-003', artifact_hash: sha256('pdf'), content_hash: null, media_type: 'application/pdf', size_bytes: null, lines: null, text: null, submitted_at: expect.any(String), summary: null,
+  });
+});
+test('A3: a broken copy is shown as it is, cannot be approved, and can be sent back', async ({ deliver, api, slug }) => {
+  needs('A3 text of the submitted file');
+  await handIn(deliver, slug);
+  await deliver.call('POST', `/projects/${slug}/tasks/TASK-002/attestations`, { ac_key: 'AC-001', artifact_hash: sha256(NEXT), status: 'PASS' });
+  deliver.breakCopy(slug, 'TASK-002', TEXT);
+  expect(await api.getFile(slug, 'TASK-002')).toMatchObject({ artifact_hash: sha256(NEXT), content_hash: sha256(TEXT), text: TEXT });
+  const { attention_key } = (await api.listAttention(slug, 'OPEN')).items.find((a) => a.task_key === 'TASK-002')!;
+  await expect(api.resolveAttention(slug, attention_key, { decision: 'APPROVE', confirm: true }, write())).rejects.toMatchObject({
+    code: 'ARTIFACT_HASH_MISMATCH', status: 409, details: { field: 'stored_copy', expected: sha256(NEXT), received: sha256(TEXT) },
+  });
+  expect(await api.resolveAttention(slug, attention_key, { decision: 'REQUEST_REVISION', confirm: true }, write())).toMatchObject({ task_key: 'TASK-002' });
 });
 test('A4: the history is read newest first, searched, filtered, and by exact id', async ({ api, slug }) => {
   needs('A4 history and stream from now');

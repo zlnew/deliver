@@ -2,6 +2,8 @@ export interface Deliver {
   base: string;
   token: string;
   call<T = Record<string, unknown>>(method: string, path: string, body?: object): Promise<T>;
+  /** Changes the stored copy of a file in the database of the test. */
+  breakCopy(slug: string, taskKey: string, content: string): void;
   start(): Promise<void>;
   stop(): Promise<void>;
   remove(): Promise<void>;

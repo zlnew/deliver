@@ -47,3 +47,55 @@ for (const withText of [false, true]) test(`the whole way: live, a new file arri
   await page.goto(`${site}#/${slug}/ledger`);
   await expect(page.getByRole('article', { name: 'Receipt for Export invoices as a file' })).toBeVisible();
 });
+
+for (const what of ['changes', 'breaks'] as const) test(`a decision gets lost and then the file ${what}: it cannot be sent again`, async ({ page, deliver, site, slug }) => {
+  needs('A1 task titles and check states on rows', 'A3 text of the submitted file', 'A4 history and stream from now');
+  const at = `/projects/${slug}/tasks/TASK-002`;
+  const handIn = async (text: string): Promise<void> => {
+    await deliver.call('POST', `${at}/artifact`, { artifact_uri: 'out/rows.txt', artifact_hash: sha256(text), artifact_text: text });
+    await deliver.call('POST', `${at}/attestations`, { ac_key: 'AC-001', artifact_hash: sha256(text), status: 'PASS' });
+  };
+  /** The server takes a new file only after somebody sent the task back. The new file gets a new review. */
+  const again = async (text: string): Promise<void> => {
+    const { items } = await deliver.call<{ items: { attention_key: string; task_key: string }[] }>('GET', `/projects/${slug}/attention?status=OPEN`);
+    await deliver.call('POST', `/projects/${slug}/attention/${items.find((a) => a.task_key === 'TASK-002')!.attention_key}/resolve`, { decision: 'REQUEST_REVISION', confirm: true });
+    await deliver.call('POST', `${at}/claim`, { agent_name: 'writer' }).catch(() => null);
+    await handIn(text);
+  };
+  await again('rows: 43\n');
+  await page.addInitScript((token) => { localStorage.setItem('deliver.guide', 'seen'); sessionStorage.setItem('deliver.token', token); }, deliver.token);
+  await page.goto(`${site}#/${slug}/attention`);
+  await page.locator('[data-row]').filter({ hasText: 'Export invoices as a file' }).click();
+  await expect(page.locator('.file')).toContainText('rows: 43');
+  let sent = 0;
+  await page.route('**/resolve', (route) => { sent += 1; return route.abort(); });
+  await page.locator('.ticket footer button.primary').first().click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Continue' }).click();
+  await dialog.getByRole('textbox').fill('My note');
+  await dialog.getByRole('button', { name: 'Approve and finish' }).click();
+  const banner = page.locator('main > div:not([inert])').getByRole('region', { name: 'Pending decision' });
+  await expect(banner).toBeVisible();
+  // The review is read again a moment after the request got lost.
+  await page.waitForTimeout(400);
+  await expect(banner.getByRole('button', { name: 'Send again' })).toBeEnabled();
+  if (what === 'changes') {
+    await again('rows: 44\n');
+    await expect(banner).toContainText('Somebody decided this before you.');
+    await expect(banner.getByRole('button', { name: 'Send again' })).toHaveCount(0);
+    expect(sent).toBe(1);
+    await banner.getByRole('button', { name: 'OK' }).click();
+    await page.goto(`${site}#/${slug}/attention`);
+    await page.locator('[data-row]').filter({ hasText: 'Export invoices as a file' }).click();
+    await expect(page.locator('.file')).toContainText('rows: 44');
+    return;
+  } else {
+    deliver.breakCopy(slug, 'TASK-002', 'rows: 99\n');
+    await banner.getByRole('button', { name: 'Send again' }).click();
+    await expect(banner).toContainText('Somebody or something changed the stored copy. Do not approve it.');
+  }
+  expect(sent).toBe(1);
+  await banner.getByRole('button', { name: 'Review it again' }).click();
+  await expect(page.locator('.file')).toContainText('rows: 99');
+  await expect(page.getByText('You cannot approve this.')).toBeVisible();
+});

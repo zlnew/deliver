@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { request as forward } from 'node:http';
 import { createServer } from 'node:http';
 import { dirname, join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as wait } from 'node:timers/promises';
 
@@ -62,9 +63,24 @@ export async function startDeliver(port) {
     if (!response.ok) throw new Error(`${method} ${path}: ${response.status} ${JSON.stringify(answer.error)}`);
     return answer.data;
   }
+  /** Changes a stored copy behind the back of the server, which refuses to do that itself. */
+  function breakCopy(slug, taskKey, content) {
+    const file = new DatabaseSync(db, { timeout: 5000 });
+    try {
+      const { sql } = file.prepare("SELECT sql FROM sqlite_master WHERE name = 'artifact_copies_no_UPDATE'").get();
+      file.exec('BEGIN IMMEDIATE; DROP TRIGGER artifact_copies_no_UPDATE');
+      const { changes } = file.prepare(`UPDATE artifact_copies SET content = ? WHERE task_id =
+        (SELECT t.id FROM tasks t JOIN projects p ON p.id = t.project_id WHERE p.slug = ? AND t.task_key = ?)`).run(content, slug, taskKey);
+      file.exec(sql);
+      file.exec('COMMIT');
+      if (changes !== 1) throw new Error(`${taskKey} has no copy`);
+    } finally {
+      file.close();
+    }
+  }
   await start();
   return {
-    base, token, call, start, stop,
+    base, token, call, start, stop, breakCopy,
     remove: async () => {
       await stop();
       await rm(dir, { recursive: true, force: true });
@@ -97,6 +113,6 @@ export async function startSite(port, base, { serve }) {
 
 export { serve } from '../../scripts/serve.mjs';
 /** Which parts of section 6 the server has: `DELIVER_HAS=all`, or a list such as `A1,A2`. By
- *  default everything that this branch starts from. When A3 is merged, the default becomes `all`. */
-const has = (process.env.DELIVER_HAS ?? 'A1,A2,A4,A5,A6,A7,A8').split(',').map((part) => part.trim());
+ *  default it has all of them. */
+const has = (process.env.DELIVER_HAS ?? 'all').split(',').map((part) => part.trim());
 export const serverHas = (part) => has.includes('all') || has.includes(part);
