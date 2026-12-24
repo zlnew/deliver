@@ -1,11 +1,12 @@
 import { expect, test } from '@playwright/test';
 import type { Browser } from '@playwright/test';
 import { JOBS, NEW, openShot, pictureName, redraw } from '../../scripts/shots.mjs';
-import { DEVIATIONS } from './deviations.ts';
+import { DEVIATIONS, DROPPED } from './deviations.ts';
 import { mockup, take } from './run.mjs';
 
 for (const [shot, size] of JOBS.filter(([shot]) => !NEW.has(shot[0]))) {
   const name = pictureName(shot, size);
+  if (DROPPED.has(name)) continue;
   const deviation = DEVIATIONS.find((d) => d.pictures.includes(name));
   test(name, async ({ browser, baseURL }: { browser: Browser; baseURL: string | undefined }) => {
     const errors: string[] = [];

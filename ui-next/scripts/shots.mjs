@@ -1,3 +1,5 @@
+import { LOOKS_DIFFERENT } from '../tests/node.mjs';
+
 /** Every screen and state of the mockup's evidence script and how to get there. `shoot.mjs` makes the
  *  evidence of this folder with it; `tests/visual/` compares this folder with the mockup. */
 export const WIDTHS = [[390, 844], [820, 1180], [1440, 900]];
@@ -7,6 +9,8 @@ const opened = (text) => (page) => page.locator('summary', { hasText: text }).fi
 const mock = (fn, arg) => (page) => page.evaluate(fn, arg);
 /** What replaced something, in the middle of the picture. */
 const middle = (selector) => (page) => page.locator(selector).filter({ visible: true }).first().evaluate((e) => e.scrollIntoView({ block: 'center' }));
+/** The end of something, where the page or the window that holds it ends. */
+const end = (selector) => (page) => page.locator(selector).filter({ visible: true }).last().evaluate((e) => e.scrollIntoView({ block: 'end' }));
 const steps = (...list) => async (page) => { for (const s of list) await s(page); };
 const settle = (ms = 420) => (page) => page.waitForTimeout(ms);
 const review = async (page) => page.locator('.ticket footer button.primary').first().click();
@@ -31,6 +35,33 @@ const content = async (page) => {
   await file(page);
   await page.locator('.proof').filter({ visible: true }).last().evaluate((e) => e.scrollIntoView({ block: 'start' }));
 };
+
+/** A harmless-looking mass, and after it the line that matters. */
+const HIDES_ONE = `${'a\u200b'.repeat(6000)}\n${'a\u200b\n'.repeat(1200)}pay \u202E321\u202C euro\n`;
+const ROWS = Array.from({ length: 4120 }, (_, i) => `rule ${i + 1}: pay out at most ${(i * 37) % 900} euro\n`).join('');
+const goTo = (line) => async (page) => {
+  const field = page.locator('.file .pager input').filter({ visible: true }).first();
+  await field.fill(String(line));
+  await field.press('Enter');
+};
+/** The whole file is another one than the review compared, and the next answer about the review waits. */
+const changedCopy = mock(() => {
+  const { store, controls } = window.mock;
+  const read = store.wholeFile.bind(store);
+  store.wholeFile = (...at) => {
+    store.spoilFile('billing', 'TASK-003', 'rule 300', 'RULE 300');
+    controls.gate = new Promise(() => {});
+    return read(...at);
+  };
+});
+
+/** The agent of ATN-003 hands in a file that looks different from what a program reads. */
+const looksDifferent = (text = LOOKS_DIFFERENT) => steps(mock(({ text, uri, summary }) => {
+  const { store } = window.mock;
+  const p = store.project('billing');
+  store.bind(p, 'TASK-003', uri, { text, media: 'text/plain', summary });
+  store.move(p, 'TASK-003', 'NEEDS_ATTENTION');
+}, { text, uri: 'billing://artifacts/p\u0430yee-rules.txt', summary: 'I wrote the payout rules. All \u202egood\u200b.' }), settle(500));
 
 /** [file name, screen, state, hash, options, action]. The rows of the mockup are its own, letter by
  *  letter (tests/unit/shots.spec.ts). `NEW` names the ones it does not have. */
@@ -97,6 +128,23 @@ export const SHOTS = [
   ['file-mismatch-dialog', 'Review dialog', 'file does not match: approve is off', 'billing/attention/ATN-007', {}, steps(review, settle())],
   ['file-mismatch-scenario', 'Review detail', 'dev panel scenario: files do not match', 'billing/attention/ATN-003', { scenario: 'mismatch' }],
   ['file-in-receipt', 'The submitted file', 'in a receipt', 'billing/ledger?task=TASK-010', {}, steps(opened('Receipt details'), settle(), file)],
+  ['marks-top', 'Review detail', 'file looks different: name, line beside the decision', 'billing/attention/ATN-003', {}, steps(looksDifferent(), file)],
+  ['marks-content', 'The submitted file', 'hidden characters and a letter from another alphabet', 'billing/attention/ATN-003', {}, steps(looksDifferent(), content)],
+  ['marks-all', 'The submitted file', 'all 400 lines', 'billing/attention/ATN-003', {}, steps(looksDifferent(), click('See all lines'), settle(600))],
+  ['marks-all-end', 'The submitted file', 'all 400 lines, a mark near the end', 'billing/attention/ATN-003', {}, steps(looksDifferent(), click('See all lines'), settle(600), (p) => p.locator('.file pre [role=img]').last().evaluate((e) => e.scrollIntoView({ block: 'center' })))],
+  ['marks-failed', 'The submitted file', 'the whole file cannot be read', 'billing/attention/ATN-003', {}, steps(looksDifferent(), mock(() => { window.mock.controls.failNext = true; }), click('See all lines'), settle(600), middle('.file [role=alert]'))],
+  ['marks-word', 'Explained word', 'hidden character', 'billing/attention/ATN-003', {}, steps(looksDifferent(), content, explain('What is a hidden character?'), settle())],
+  ['marks-approve', 'Review dialog', 'confirm approve, file looks different', 'billing/attention/ATN-003', {}, steps(looksDifferent(), review, click('Continue'))],
+  ['marks-approve-end', 'Review dialog', 'confirm approve, the line beside Approve', 'billing/attention/ATN-003', {}, steps(looksDifferent(), review, click('Continue'), settle(), end('dialog footer'))],
+  ['marks-dock-end', 'Review detail', 'the line beside Make a decision', 'billing/attention/ATN-003', {}, steps(looksDifferent(), end('.ticket footer'))],
+  ['marks-changed', 'The submitted file', 'the stored copy changed, the review is not read again yet', 'billing/attention/ATN-003', {}, steps(looksDifferent(), changedCopy, click('See all lines'), settle(600), middle('.file .proof'))],
+  ['marks-many', 'The submitted file', 'thousands of hidden characters, and one line further down that changes the direction', 'billing/attention/ATN-003', {}, steps(looksDifferent(HIDES_ONE), click('See all lines'), settle(900), goTo(1202), middle('.file .at'))],
+  ['many-lines', 'The submitted file', '4,120 lines, the second page', 'billing/attention/ATN-003', {}, steps(looksDifferent(ROWS), click('See all lines'), settle(600), click('Show the next'), settle(200), end('.file figure'))],
+  ['many-lines-go', 'The submitted file', 'one line that somebody asked for', 'billing/attention/ATN-003', {}, steps(looksDifferent(ROWS), click('See all lines'), settle(600), goTo(2345), end('.file figure'))],
+  ['many-lines-wrong', 'The submitted file', 'a line that is not there', 'billing/attention/ATN-003', {}, steps(looksDifferent(ROWS), click('See all lines'), settle(600), goTo(9999), end('.file figure'))],
+  ['many-parts', 'The submitted file', 'one line that is longer than a page', 'billing/attention/ATN-003', {}, steps(looksDifferent('one long line '.repeat(9000)), end('.file figure'))],
+  ['many-lines-approve', 'Review dialog', 'confirm approve, another page is on the screen', 'billing/attention/ATN-003', {}, steps(looksDifferent(ROWS), click('See all lines'), settle(600), goTo(2345), review, click('Continue'), settle(), end('dialog footer'))],
+  ['marks-record', 'Exact text', 'record of the history with marks', 'billing/ledger/events', {}, steps(looksDifferent('one\n'), (p) => p.locator('details:has(.event) > summary').first().click(), settle(), opened('Show exact record'), settle(), figure)],
   ['detail-failed', 'Review detail', 'check failed, proof open', 'billing/attention/ATN-002', {}, steps(opened('Check results'), opened('Earlier results'), settle())],
   ['detail-high-risk', 'Review detail', 'high risk', 'billing/attention/ATN-003'],
   ['detail-borderline', 'Review detail', 'borderline', 'billing/attention/ATN-004'],
@@ -183,6 +231,7 @@ const MAIN = ['signin', 'guide-1', 'help', 'attention', 'detail-no-file', 'detai
 const EXACT = ['ledger-message-exact', 'ledger-message-copied', 'ledger-receipt-exact-open', 'pulse-export-exact', 'no-projects', 'detail-asked', 'ledger-events'];
 const FILE = ['file-json', 'file-code', 'file-code-content', 'file-long', 'file-markdown', 'file-web', 'file-binary', 'file-mismatch', 'file-mismatch-top', 'file-mismatch-dialog'];
 const STATES = ['topbar-healthy', 'connection-updating', 'connection-reconnecting', 'connection-offline', 'connection-stale', 'connection-in-dialog', 'connection-tasks'];
+const MARKS = ['marks-top', 'marks-content', 'marks-approve', 'marks-approve-end', 'marks-dock-end', 'marks-changed', 'marks-many', 'marks-record', 'many-lines', 'many-lines-wrong', 'many-lines-approve'];
 const EXTRA = [
   [[360, 740], [...MAIN, ...EXACT, ...STATES, 'review-repin', 'word', 'word-number']],
   [[360, 740, 'text200'], [...EXACT, ...FILE, ...STATES]],
@@ -201,13 +250,16 @@ export const NEW = new Set([
   'review-copy-broke', 'review-file-changed', 'pending-changed', 'pending-broken', 'pending-unread', 'pending-overtaken',
   'ledger-message-failed', 'ledger-receipt-failed', 'pulse-export-failed', 'pulse-export-offline',
   'offline-copy-last', 'offline-copy-slow', 'update-ready', 'update-explained', 'update-loading',
+  'marks-top', 'marks-content', 'marks-all', 'marks-all-end', 'marks-failed', 'marks-word', 'marks-approve', 'marks-approve-end', 'marks-dock-end',
+  'marks-changed', 'marks-many', 'many-lines', 'many-lines-go', 'many-lines-wrong', 'many-parts', 'many-lines-approve', 'marks-record',
 ]);
 /** [shot, size], each picture once. */
 export const JOBS = [
   ...WIDTHS.flatMap((size) => SHOTS.map((shot) => [shot, size])),
   ...EXTRA.flatMap(([size, names]) => SHOTS.filter((s) => names.includes(s[0])).map((shot) => [shot, size])),
-  // Shown where the states of the connection are, which the mockup's own list names.
+  // Only here: they stand beside the states and the files of the mockup's own list.
   ...EXTRA.filter(([, names]) => names.includes('connection-stale')).flatMap(([size]) => SHOTS.filter((s) => s[0] === 'update-ready').map((shot) => [shot, size])),
+  ...EXTRA.filter(([, names]) => names.includes('file-json')).flatMap(([size]) => SHOTS.filter((s) => MARKS.includes(s[0])).map((shot) => [shot, size])),
 ];
 export const pictureName = ([name], [width, height, mode]) => `${name}-${width}${height < 500 ? '-landscape' : ''}${mode ? `-${mode}` : ''}`;
 

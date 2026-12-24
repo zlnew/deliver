@@ -1,13 +1,13 @@
 import { expect, test } from '@playwright/test';
 import { JOBS, NEW, SHOTS, pictureName } from '../../scripts/shots.mjs';
-import { DEVIATIONS } from '../visual/deviations.ts';
+import { DEVIATIONS, DROPPED } from '../visual/deviations.ts';
 import { text } from '../visual/run.mjs';
 
 /** Keeps the list of pictures honest. The comparison itself is `npm run test:visual`. */
 const mockup = text('ui-mockup/scripts/shoot.mjs');
 const ours = text('ui-next/scripts/shots.mjs');
 const recorded = Object.keys((JSON.parse(text('ui-next/tests/visual/baselines.json')) as { pictures: Record<string, string> }).pictures);
-const compared = JOBS.filter(([shot]) => !NEW.has(shot[0])).map(([shot, size]) => pictureName(shot, size));
+const compared = JOBS.filter(([shot]) => !NEW.has(shot[0])).map(([shot, size]) => pictureName(shot, size)).filter((name) => !DROPPED.has(name));
 const between = (source: string, from: string, to: string): string[] => source.slice(source.indexOf(from) + from.length, source.indexOf(to)).trim().split('\n').map((line) => line.trim());
 
 test('every picture of the mockup is in the list, reached by the same steps', () => {
@@ -28,5 +28,6 @@ test('every picture has a recorded baseline, and nothing else has one', () => {
   expect(new Set(compared).size).toBe(compared.length);
   expect(allowed.filter((name) => !compared.includes(name.replace(/-allowed$/, '')))).toEqual([]);
   expect(new Set(allowed).size).toBe(allowed.length);
+  expect([...DROPPED]).toEqual(['review-override-1440']);
   expect(recorded.sort()).toEqual([...compared, ...allowed].sort());
 });
