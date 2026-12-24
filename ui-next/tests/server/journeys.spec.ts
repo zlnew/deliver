@@ -181,7 +181,7 @@ test('a lost reply: "Check again" finds out that the decision was saved', async 
   expect([sent, await grants(world)]).toEqual([1, before + 1]);
 });
 
-test('a lost request: "Check again" says that nothing was saved, and sending again uses the same key', async ({ page, world }) => {
+test('a lost request: after "Check again" it is still not known if it was saved, nothing is sent by itself, and sending again uses the same key', async ({ page, world }) => {
   await open(page, world, 'billing/attention/ATN-003');
   const before = await grants(world);
   const keys: (string | undefined)[] = [];

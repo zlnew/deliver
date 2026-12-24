@@ -4,10 +4,10 @@ The old UI (`ui/`) had 189 tests, a helper and a checklist for a person. This pa
 
 - A name in the second column is a test in `ui-next/tests/`, or a Rust test when it starts with `crates/`. Names after `visual/visual.spec.ts` are pictures.
 - "Retired" means that no test takes its place. The note says why.
-- "Card" means that another card has it.
+- "Card" means that another card has it. `docs/ui-test-mapping.cards` lists the cards that a row may name.
 - `${…}` in a name is filled in by the test, for example with a width.
 
-The list of old tests is not written by hand: `node ui-next/scripts/test-mapping.mjs` reads it from the old files. It fails when a test has no row, a row has no place or no reason, or a new test that is named here does not exist. `npm test` runs it too.
+The list of old tests is not written by hand: `node ui-next/scripts/test-mapping.mjs` reads it from the old files. It fails when a test has no row, a row has no place or no reason, a new test that is named here does not exist (a comment or a helper function is none), a card is unknown, or the table below does not count the rows. `npm test` runs it too.
 
 | Old file | A new test | Another card | Retired |
 |---|---:|---:|---:|
@@ -19,16 +19,16 @@ The list of old tests is not written by hand: `node ui-next/scripts/test-mapping
 | `ui/e2e/layout.spec.ts` | 15 | 0 | 1 |
 | `ui/e2e/live-gate.spec.ts` | 16 | 0 | 1 |
 | `ui/e2e/mobile.spec.ts` | 8 | 0 | 0 |
-| `ui/e2e/offline.spec.ts` | 0 | 13 | 0 |
+| `ui/e2e/offline.spec.ts` | 13 | 0 | 0 |
 | `ui/e2e/serve-helper.mjs` | 0 | 0 | 1 |
 | `ui/tests/budgets.test.mjs` | 17 | 0 | 31 |
 | `ui/tests/perf.test.mjs` | 0 | 13 | 0 |
 | `ui/tests/reducer.test.ts` | 16 | 0 | 0 |
 | `ui/tests/review.test.ts` | 12 | 0 | 0 |
 | `ui/tests/walkthrough.md` | 0 | 1 | 0 |
-| All | 130 | 27 | 34 |
+| All | 143 | 14 | 34 |
 
-A row that has a new test and also a card is counted under "A new test".
+Each row is counted once: under "A new test" if it has one, else under "Retired" if it says so, else under "Another card".
 
 ## ui/e2e/accessibility.spec.ts (14)
 
@@ -71,7 +71,7 @@ A row that has a new test and also a card is counted under "A new test".
 | AC-DLV-023 later cursor pages are covered by local filtering (REQ-DLV-023) | `carried.spec.ts`: the search looks through the whole list, also what the server sent on later pages<br>`server/client.spec.ts`: all pages are read, and none twice |  |
 | AC-DLV-023/024 project switch resets selection, filters, dialogs and returns to Attention (REQ-DLV-023) | `carried.spec.ts`: another project starts clean: no ticks, no filter, no window |  |
 | AC-DLV-024 offline decision attempt sends no request (REQ-DLV-024) | `server/journeys.spec.ts`: offline, then back: the page can be read, nothing can be decided, and what was missed is there |  |
-| AC-DLV-024 uncertain POST stays pending, no auto retry, explicit retry reuses original key (REQ-DLV-024) | `smoke.spec.ts`: a lost request leaves a pending banner; sending again applies it once<br>`server/journeys.spec.ts`: a lost request: "Check again" says that nothing was saved, and sending again uses the same key | Second one against the real server, with the keys compared. |
+| AC-DLV-024 uncertain POST stays pending, no auto retry, explicit retry reuses original key (REQ-DLV-024) | `smoke.spec.ts`: a lost request leaves a pending banner; sending again applies it once<br>`server/journeys.spec.ts`: a lost request: after "Check again" it is still not known if it was saved, nothing is sent by itself, and sending again uses the same key | Second one against the real server, with the keys compared. |
 | AC-DLV-024 conflicting SSE event dismisses an open confirmation and writes nothing (REQ-DLV-024) | `smoke.spec.ts`: a confirmation closes when the item changes underneath it |  |
 | AC-DLV-024 retry of a pending decision is refused while Offline, then reuses the original key when Live (REQ-DLV-024) | `server/carried.spec.ts`: a decision without an answer: not sent again while offline, then once, with the same key |  |
 | AC-DLV-024 retry of a pending decision is refused while Syncing, then reuses the original key when Live (REQ-DLV-024) | `carried.spec.ts`: a decision without an answer waits too: "Send again" is off until the page is up to date, and then works once | "Syncing" is called "Updating" now. |
@@ -238,19 +238,19 @@ A row that has a new test and also a card is counted under "A new test".
 
 | Old test | Now | Note |
 |---|---|---|
-| profile encodes the design section 4 phone profile exactly | Card `deliver-ui-ui-gate-and-ci` | Not decided yet. The profile of a slow phone. It tests the tool `ui/scripts/perf.mjs`, not the UI. The design (section 13) says that the gate keeps the speed measurements, but the gate card does not name them, and the tool goes with `ui/` at the cut-over. |
-| threshold constants match 08 section 3 item 6 / 04 section 5 ceilings | Card `deliver-ui-ui-gate-and-ci` | Not decided yet. The limits of the three times. It tests the tool `ui/scripts/perf.mjs`, not the UI. The design (section 13) says that the gate keeps the speed measurements, but the gate card does not name them, and the tool goes with `ui/` at the cut-over. |
-| percentile75 is nearest-rank, not the mean | Card `deliver-ui-ui-gate-and-ci` | Not decided yet. How the 75th percentile is taken. It tests the tool `ui/scripts/perf.mjs`, not the UI. The design (section 13) says that the gate keeps the speed measurements, but the gate card does not name them, and the tool goes with `ui/` at the cut-over. |
-| evaluateRuns passes at the ceiling and fails above it, with margins | Card `deliver-ui-ui-gate-and-ci` | Not decided yet. Pass and fail at the limit. It tests the tool `ui/scripts/perf.mjs`, not the UI. The design (section 13) says that the gate keeps the speed measurements, but the gate card does not name them, and the tool goes with `ui/` at the cut-over. |
-| evaluateRuns fails closed on missing, empty, or invalid values | Card `deliver-ui-ui-gate-and-ci` | Not decided yet. Missing values fail. It tests the tool `ui/scripts/perf.mjs`, not the UI. The design (section 13) says that the gate keeps the speed measurements, but the gate card does not name them, and the tool goes with `ui/` at the cut-over. |
-| formatSummary prints a PASS/FAIL table with p75 and ceilings | Card `deliver-ui-ui-gate-and-ci` | Not decided yet. The table that is printed. It tests the tool `ui/scripts/perf.mjs`, not the UI. The design (section 13) says that the gate keeps the speed measurements, but the gate card does not name them, and the tool goes with `ui/` at the cut-over. |
-| buildReport shape carries runs, summary, profile and pass flag | Card `deliver-ui-ui-gate-and-ci` | Not decided yet. The report file. It tests the tool `ui/scripts/perf.mjs`, not the UI. The design (section 13) says that the gate keeps the speed measurements, but the gate card does not name them, and the tool goes with `ui/` at the cut-over. |
-| parseArgs handles flags and env, rejects unknown arguments as usage errors | Card `deliver-ui-ui-gate-and-ci` | Not decided yet. The arguments of the command. It tests the tool `ui/scripts/perf.mjs`, not the UI. The design (section 13) says that the gate keeps the speed measurements, but the gate card does not name them, and the tool goes with `ui/` at the cut-over. |
-| CLI fixture mode exits 0 when every p75 is within ceiling | Card `deliver-ui-ui-gate-and-ci` | Not decided yet. The end code when all is well. It tests the tool `ui/scripts/perf.mjs`, not the UI. The design (section 13) says that the gate keeps the speed measurements, but the gate card does not name them, and the tool goes with `ui/` at the cut-over. |
-| CLI fixture mode exits 1 on any threshold miss (nested runs shape) | Card `deliver-ui-ui-gate-and-ci` | Not decided yet. The end code when a limit is missed. It tests the tool `ui/scripts/perf.mjs`, not the UI. The design (section 13) says that the gate keeps the speed measurements, but the gate card does not name them, and the tool goes with `ui/` at the cut-over. |
-| CLI exits 2 on usage errors (unknown arg, non-loopback BASE_URL) | Card `deliver-ui-ui-gate-and-ci` | Not decided yet. The end code for a wrong call. It tests the tool `ui/scripts/perf.mjs`, not the UI. The design (section 13) says that the gate keeps the speed measurements, but the gate card does not name them, and the tool goes with `ui/` at the cut-over. |
-| evaluateRuns requires exactly 20 measured runs per metric | Card `deliver-ui-ui-gate-and-ci` | Not decided yet. Twenty runs for each value. It tests the tool `ui/scripts/perf.mjs`, not the UI. The design (section 13) says that the gate keeps the speed measurements, but the gate card does not name them, and the tool goes with `ui/` at the cut-over. |
-| buildCdpCalls issues the exact design profile (4x CPU, 10 Mbps, 50 ms RTT) | Card `deliver-ui-ui-gate-and-ci` | Not decided yet. The calls that slow the browser down. It tests the tool `ui/scripts/perf.mjs`, not the UI. The design (section 13) says that the gate keeps the speed measurements, but the gate card does not name them, and the tool goes with `ui/` at the cut-over. |
+| profile encodes the design section 4 phone profile exactly | Card `deliver-ui-perf-metrics` | Decided: ported by that card after the cut-over (design section 13). The profile of a slow phone. It tests the tool `ui/scripts/perf.mjs`, not the UI. |
+| threshold constants match 08 section 3 item 6 / 04 section 5 ceilings | Card `deliver-ui-perf-metrics` | Decided: ported by that card after the cut-over (design section 13). The limits of the three times. It tests the tool `ui/scripts/perf.mjs`, not the UI. |
+| percentile75 is nearest-rank, not the mean | Card `deliver-ui-perf-metrics` | Decided: ported by that card after the cut-over (design section 13). How the 75th percentile is taken. It tests the tool `ui/scripts/perf.mjs`, not the UI. |
+| evaluateRuns passes at the ceiling and fails above it, with margins | Card `deliver-ui-perf-metrics` | Decided: ported by that card after the cut-over (design section 13). Pass and fail at the limit. It tests the tool `ui/scripts/perf.mjs`, not the UI. |
+| evaluateRuns fails closed on missing, empty, or invalid values | Card `deliver-ui-perf-metrics` | Decided: ported by that card after the cut-over (design section 13). Missing values fail. It tests the tool `ui/scripts/perf.mjs`, not the UI. |
+| formatSummary prints a PASS/FAIL table with p75 and ceilings | Card `deliver-ui-perf-metrics` | Decided: ported by that card after the cut-over (design section 13). The table that is printed. It tests the tool `ui/scripts/perf.mjs`, not the UI. |
+| buildReport shape carries runs, summary, profile and pass flag | Card `deliver-ui-perf-metrics` | Decided: ported by that card after the cut-over (design section 13). The report file. It tests the tool `ui/scripts/perf.mjs`, not the UI. |
+| parseArgs handles flags and env, rejects unknown arguments as usage errors | Card `deliver-ui-perf-metrics` | Decided: ported by that card after the cut-over (design section 13). The arguments of the command. It tests the tool `ui/scripts/perf.mjs`, not the UI. |
+| CLI fixture mode exits 0 when every p75 is within ceiling | Card `deliver-ui-perf-metrics` | Decided: ported by that card after the cut-over (design section 13). The end code when all is well. It tests the tool `ui/scripts/perf.mjs`, not the UI. |
+| CLI fixture mode exits 1 on any threshold miss (nested runs shape) | Card `deliver-ui-perf-metrics` | Decided: ported by that card after the cut-over (design section 13). The end code when a limit is missed. It tests the tool `ui/scripts/perf.mjs`, not the UI. |
+| CLI exits 2 on usage errors (unknown arg, non-loopback BASE_URL) | Card `deliver-ui-perf-metrics` | Decided: ported by that card after the cut-over (design section 13). The end code for a wrong call. It tests the tool `ui/scripts/perf.mjs`, not the UI. |
+| evaluateRuns requires exactly 20 measured runs per metric | Card `deliver-ui-perf-metrics` | Decided: ported by that card after the cut-over (design section 13). Twenty runs for each value. It tests the tool `ui/scripts/perf.mjs`, not the UI. |
+| buildCdpCalls issues the exact design profile (4x CPU, 10 Mbps, 50 ms RTT) | Card `deliver-ui-perf-metrics` | Decided: ported by that card after the cut-over (design section 13). The calls that slow the browser down. It tests the tool `ui/scripts/perf.mjs`, not the UI. |
 
 ## ui/tests/reducer.test.ts (16)
 
@@ -266,7 +266,7 @@ A row that has a new test and also a card is counted under "A new test".
 | AC-DLV-020 invalid cursor resets the cursor and reopens from the beginning (REQ-DLV-020) | `contract.spec.ts`: a position that the server does not know is forgotten at once<br>`server/client.spec.ts`: stream: a position that the server does not know is refused as such |  |
 | AC-DLV-024 unauthorized clears cursor, seen ids, snapshot flag and pending write (REQ-DLV-024) | `carried.spec.ts`: the token is refused: the page signs out and forgets the lists that it had saved<br>`smoke.spec.ts`: a 401 clears the token and asks to sign in, then returns to the same page |  |
 | AC-DLV-024 a late event from the old generation cannot mutate the new project (REQ-DLV-024) | `server/journeys.spec.ts`: switch project: only the other project is on the page, and the session stays<br>`server/carried.spec.ts`: a refusal that arrives after its project was left does not sign anybody out |  |
-| AC-DLV-024 uncertain POST stays pending; explicit same-key retry only after reconcile, within TTL (REQ-DLV-024) | `smoke.spec.ts`: a lost request leaves a pending banner; sending again applies it once<br>`smoke.spec.ts`: a lost reply is recognised as saved<br>`server/journeys.spec.ts`: a lost request: "Check again" says that nothing was saved, and sending again uses the same key |  |
+| AC-DLV-024 uncertain POST stays pending; explicit same-key retry only after reconcile, within TTL (REQ-DLV-024) | `smoke.spec.ts`: a lost request leaves a pending banner; sending again applies it once<br>`smoke.spec.ts`: a lost reply is recognised as saved<br>`server/journeys.spec.ts`: a lost request: after "Check again" it is still not known if it was saved, nothing is sent by itself, and sending again uses the same key |  |
 | AC-DLV-024 pending retry is refused after the 24h idempotency TTL (REQ-DLV-024) | `contract.spec.ts`: no answer, and somebody else decided something different: it is not called confirmed | There is no limit of 24 hours any more: a decision without an answer lives only as long as its tab. After that time the server may have forgotten the key, but the page reads the review first and a review that is closed cannot be decided again. |
 | AC-DLV-024 writeRetry is refused unless the sync state can write (REQ-DLV-024) | `carried.spec.ts`: a decision without an answer waits too: "Send again" is off until the page is up to date, and then works once<br>`server/carried.spec.ts`: a decision without an answer: not sent again while offline, then once, with the same key |  |
 | AC-DLV-024 offline banners use the exact design strings (REQ-DLV-024) | `connection.spec.ts`: offline appears, can be closed, is explained, and goes away<br>`newcomer.spec.ts`: without a token, the list is saved on the device and shown when offline | The new words are in the design and in the pictures. |
@@ -278,7 +278,7 @@ A row that has a new test and also a card is counted under "A new test".
 | Old test | Now | Note |
 |---|---|---|
 | canSendWrite: only Live with a settled pending slot may write (REQ-DLV-024) | `carried.spec.ts`: back after a drop: nothing can be decided until what is on the page was read again, also when something happens meanwhile<br>`connection.spec.ts`: every action that the connection switches off has its reason in the same bar |  |
-| newIdempotencyKey: fresh key per intent, never empty (REQ-DLV-012) | `server/carried.spec.ts`: approving sends exactly the decision, once, with a key of its own<br>`server/journeys.spec.ts`: a lost request: "Check again" says that nothing was saved, and sending again uses the same key |  |
+| newIdempotencyKey: fresh key per intent, never empty (REQ-DLV-012) | `server/carried.spec.ts`: approving sends exactly the decision, once, with a key of its own<br>`server/journeys.spec.ts`: a lost request: after "Check again" it is still not known if it was saved, nothing is sent by itself, and sending again uses the same key |  |
 | approveEligibility: complete fresh nonfailed machine evidence approves (REQ-DLV-012) | `unit/domain.spec.ts`: complete results: approving is open, and there is nothing to override |  |
 | approveEligibility: FAIL, missing, drift, ambiguity and no hash each block APPROVE (REQ-DLV-012) | `unit/domain.spec.ts`: a failed, missing or old result and an open question close approving, each with its reason, and open the override<br>`unit/domain.spec.ts`: no file, or another file than the one shown: neither approving nor the override<br>`unit/domain.spec.ts`: an older version of the spec: only update or stop, whatever else is open |  |
 | overrideEligibility: nonblank comment + bound hash + no drift required (REQ-DLV-013) | `unit/domain.spec.ts`: no file, or another file than the one shown: neither approving nor the override<br>`unit/domain.spec.ts`: an older version of the spec: only update or stop, whatever else is open<br>`smoke.spec.ts`: an override is never preselected and needs a comment |  |
