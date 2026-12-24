@@ -205,6 +205,8 @@ async function shoot([name, screen, state, hash, options = {}, action], [width, 
   if (options.token !== false) await context.addInitScript(() => sessionStorage.getItem('deliver.token') ?? sessionStorage.setItem('deliver.token', 'demo-token'));
   if (!options.guide) await context.addInitScript(() => localStorage.setItem('deliver.guide', 'seen'));
   if (mode === 'text200') await context.addInitScript(() => document.addEventListener('DOMContentLoaded', () => { document.documentElement.style.fontSize = '200%'; }));
+  // One moment for every picture, so that two sets differ only where the page differs. Timers still run.
+  await context.clock.setFixedTime(new Date('2026-12-24T10:00:00Z'));
   const page = await context.newPage();
   page.setDefaultTimeout(6000);
   const suffix = `${width}${height < 500 ? '-landscape' : ''}${mode ? `-${mode}` : ''}`;
