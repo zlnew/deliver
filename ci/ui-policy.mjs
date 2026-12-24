@@ -58,7 +58,7 @@ if (import.meta.main) {
     console.log('baseline', createHash('sha256').update(raw).digest('hex'), 'fingerprint', repository());
   } else {
     assert.equal(process.argv[2], 'size');
-    const { files } = JSON.parse(read('ui-next/dist/manifest.json'));
+    const { files } = JSON.parse(read('ui/dist/manifest.json'));
     const shell = files.filter(f => /\.(html|js|css)$/.test(f.path) && f.path !== 'sw.js');
     const bytes = key => shell.reduce((sum, f) => sum + f[key].size, 0);
     const actual = { gzip: bytes('gzip'), br: bytes('br') };

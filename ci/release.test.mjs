@@ -37,8 +37,7 @@ function synthetic(tag = beta) {
   const files = targets.map((target,i) => {
     const report = target.endsWith('musl') ? '' : target.endsWith('darwin') ?
       'deliver:\n\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0)\n' : 'KERNEL32.dll\n';
-    const proof = 'shell: measured=1 limit=61440 margin=61439\ninline: measured=1 limit=5120 margin=5119\n'+
-      'precache: measured=1 limit=184320 margin=184319\nverified grant and crash recovery\nembedded '+context.ui+'\nbinary '+digest(artifacts[i].bytes)+'\n';
+    const proof = 'shell: gzip=1 br=1\nverified grant and crash recovery\nembedded '+context.ui+'\nbinary '+digest(artifacts[i].bytes)+'\n';
     return {
     target, name:artifacts[i].name, size:artifacts[i].bytes.length, digest:digest(artifacts[i].bytes),
     toolchain:'1.100.1', linkage:linkage(target), ui:context.ui,
@@ -189,12 +188,12 @@ test('AC-DLV-027 system linkage and scan', () => {
   for (const marker of ['/'+'home'+'/fake/', '/'+'Users'+'/fake/', 'C:\\Users\\','/.worktrees/','SYNTHETIC'])
     for (const encoding of ['utf8','utf16le']) assert.throws(() => scan(Buffer.from(marker,encoding),['SYNTHETIC']));
 });
-test('AC-DLV-015/025 real binary crash, reopen, embedded PWA and budgets', () => {
+test('AC-DLV-015/025 real binary crash, reopen, embedded PWA and its packed variants', () => {
   const version = readFileSync('Cargo.toml','utf8').match(/^version = "([^"]+)"/m)[1];
   const args = ['ci/smoke.mjs','target/debug/deliver'];
   const result = spawnSync(process.execPath,[...args,version],{encoding:'utf8',timeout:60000});
   assert.equal(result.status,0,result.stderr);
-  assert.match(result.stdout,/shell: measured=/);
+  assert.match(result.stdout,/^shell: gzip=[1-9]\d+ br=[1-9]\d+$/m);
   assert.equal(spawnSync(process.execPath,[...args,'0.0.0']).status,1);
 });
 

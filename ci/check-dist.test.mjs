@@ -11,7 +11,7 @@ const describe = bytes => ({
 });
 
 function check(t, { csp = 'strict', name = 'app-ABCDEFG2.js', maskable = true,
-  badEncoding, missingWorker, cache = 'revalidate', script = 'app()', drop } = {}) {
+  badEncoding, noVariant, missingWorker, cache = 'revalidate', script = 'app()', drop } = {}) {
   const dir = mkdtempSync(join(process.cwd(), 'dist-test-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   for (const sub of ['assets', 'icons']) mkdirSync(join(dir, sub));
@@ -28,6 +28,7 @@ function check(t, { csp = 'strict', name = 'app-ABCDEFG2.js', maskable = true,
     const row = { path, ...describe(bytes), cache: path.startsWith('assets/') ? 'immutable' : cache };
     writeFileSync(join(dir, path), bytes);
     for (const [key, suffix, compress] of [['br', '.br', brotliCompressSync], ['gzip', '.gz', gzipSync]]) {
+      if (key === noVariant) continue;
       const encoded = compress(key === badEncoding ? 'wrong' : bytes);
       writeFileSync(join(dir, path + suffix), encoded);
       row[key] = describe(encoded);
@@ -46,6 +47,9 @@ for (const [name, change, message] of [
   ['missing CSP', { csp: '' }, /strict CSP/],
   ['loose CSP', { csp: 'loose' }, /strict CSP/],
   ['unhashed immutable', { name: 'app.js' }, /immutable/],
+  ['a bare hash as immutable name', { name: 'a'.repeat(64) + '.js' }, /immutable/],
+  ['missing Brotli variant', { noVariant: 'br' }, /missing compressed variant/],
+  ['missing gzip variant', { noVariant: 'gzip' }, /missing compressed variant/],
   ['missing maskable', { maskable: false }, /maskable/],
   ['missing 192 icon', { drop: 'icons/192.png' }, /icons\/192\.png/],
   ['missing manifest.webmanifest', { drop: 'manifest.webmanifest' }, /manifest\.webmanifest/],

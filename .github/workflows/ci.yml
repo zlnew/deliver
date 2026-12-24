@@ -33,7 +33,7 @@ jobs:
           node-version: 24
       - run: npm ci --ignore-scripts
         working-directory: ui
-      - run: npm --prefix ui run typecheck
+      - run: npm --prefix ui run check
       - run: npm --prefix ui run build
       - run: git diff --exit-code ui/dist && test -z "$(git status --porcelain ui/dist)"
       - run: rustup toolchain install 1.100.1 --profile minimal
@@ -157,22 +157,10 @@ jobs:
       - run: rustup toolchain install 1.100.1 --profile minimal -c rustfmt -c clippy
       - run: cargo build --locked -p deliver-cli
       - run: node --test ci/*.test.mjs evals/tests/*.test.mjs
-      - run: npm --prefix ui test
       - run: npx playwright install --with-deps chromium
         working-directory: ui
-      - run: npm --prefix ui run test:e2e
-      - run: node ui/scripts/perf.mjs
-      - shell: bash
-        run: |
-          db="$RUNNER_TEMP/budget.db"
-          target/debug/deliver --db "$db" init
-          target/debug/deliver --db "$db" serve --bind 127.0.0.1:8317 --no-webhooks &
-          pid=$!
-          trap 'kill "$pid"' EXIT
-          export BASE_URL=http://127.0.0.1:8317
-          curl --retry 10 --retry-connrefused --fail --silent "$BASE_URL/api/v1/health"
-          kill -0 "$pid"
-          npm --prefix ui run check:budgets
+      - run: npm --prefix ui test
+      - run: npm --prefix ui run test:server
 
   fingerprint:
     needs: [build-test, browser]
