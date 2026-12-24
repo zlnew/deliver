@@ -254,8 +254,24 @@ test('at 200% zoom nothing runs off the side, and a window can be read and close
     expect.soft(await page.evaluate(() => [...document.querySelectorAll('html, .app, .pane:not([inert] *)')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => `${e.className || e.tagName} ${e.scrollWidth}`)), hash).toEqual([]);
   }
   await DIALOGS['confirm']!.open(page);
-  const body = dialog(page).locator('.body');
-  expect(await body.evaluate((e) => [e.scrollWidth - e.clientWidth <= 1, e.scrollHeight > e.clientHeight, getComputedStyle(e).overflowY])).toEqual([true, true, 'auto']);
+  // Which part moves is up to the page: the middle of the window, or all of it when lines about the
+  // file stand beside the buttons. One of them has to, and it has to bring every part into sight.
+  const parts = await dialog(page).evaluate((window) => {
+    const all = [window, window.querySelector('.body')!];
+    const moves = all.filter((e) => e.scrollHeight > e.clientHeight + 1 && ['auto', 'scroll'].includes(getComputedStyle(e).overflowY));
+    const inSight = (e: Element): boolean => {
+      e.scrollIntoView({ block: 'nearest' });
+      const { top, bottom } = e.getBoundingClientRect();
+      const box = window.getBoundingClientRect();
+      return top >= box.top - 1 && bottom <= box.bottom + 1 && bottom <= innerHeight + 1;
+    };
+    return {
+      wide: all.filter((e) => e.scrollWidth > e.clientWidth + 1).length,
+      moves: moves.length,
+      hidden: [...window.querySelectorAll('h2, p, textarea, button')].filter((e) => e.checkVisibility() && !e.matches('.sr') && !inSight(e)).map((e) => e.textContent),
+    };
+  });
+  expect(parts).toEqual({ wide: 0, moves: 1, hidden: [] });
   await dialog(page).getByRole('button', { name: 'Back' }).click();
   await dialog(page).getByRole('button', { name: 'Close' }).click();
   await expect(dialog(page)).toHaveCount(0);
