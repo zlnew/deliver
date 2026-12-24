@@ -11,7 +11,7 @@ const describe = bytes => ({
 });
 
 function check(t, { csp = 'strict', name = 'app-ABCDEFG2.js', maskable = true,
-  badEncoding, missingWorker, cache = 'revalidate', script = 'app()' } = {}) {
+  badEncoding, missingWorker, cache = 'revalidate', script = 'app()', drop } = {}) {
   const dir = mkdtempSync(join(process.cwd(), 'dist-test-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   for (const sub of ['assets', 'icons']) mkdirSync(join(dir, sub));
@@ -21,6 +21,7 @@ function check(t, { csp = 'strict', name = 'app-ABCDEFG2.js', maskable = true,
     'index.html': 'page', 'manifest.webmanifest': JSON.stringify({ icons }),
     ['assets/' + name]: script, ...Object.fromEntries(icons.map(i => [i.src.slice(1), 'png']))
   };
+  if (drop) delete entries[drop];
   const urls = Object.keys(entries).map(p => p === 'index.html' ? '/' : '/' + p);
   if (!missingWorker) entries['sw.js'] = 'const PRECACHE = ' + JSON.stringify(urls) + ';';
   const files = Object.entries(entries).map(([path, bytes]) => {
@@ -46,6 +47,8 @@ for (const [name, change, message] of [
   ['loose CSP', { csp: 'loose' }, /strict CSP/],
   ['unhashed immutable', { name: 'app.js' }, /immutable/],
   ['missing maskable', { maskable: false }, /maskable/],
+  ['missing 192 icon', { drop: 'icons/192.png' }, /icons\/192\.png/],
+  ['missing manifest.webmanifest', { drop: 'manifest.webmanifest' }, /manifest\.webmanifest/],
   ['missing worker', { missingWorker: true }, /sw.js/],
   ['wrong cache', { cache: 'immutable' }, /index.html/],
   ['wrong Brotli identity', { badEncoding: 'br' }, /index.html.br/],
