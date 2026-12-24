@@ -27,6 +27,15 @@ export class ApiError extends Error {
 export interface ReadOptions {
   signal?: AbortSignal;
 }
+/** How often the text of a file may still be asked for. A review and its file are read side by side
+ *  and share one: the first request, and one more after a refresh. */
+export interface TextBudget {
+  left: number;
+}
+export const textBudget = (): TextBudget => ({ left: 2 });
+export interface FileOptions extends ReadOptions {
+  budget?: TextBudget;
+}
 export interface PageOptions extends ReadOptions {
   cursor?: string | null;
   limit?: number;
@@ -108,7 +117,7 @@ export interface Api {
   listAttestations(slug: string, key: string, o?: PageOptions): Promise<Page<Attestation>>;
   /** The content is plain text, never rendered as HTML. Null while no file was handed in. Fails with
    *  ARTIFACT_HASH_MISMATCH when the file kept changing while it was read. */
-  getFile(slug: string, taskKey: string, o?: ReadOptions): Promise<SubmittedFile | null>;
+  getFile(slug: string, taskKey: string, o?: FileOptions): Promise<SubmittedFile | null>;
   dispatch(slug: string, body: { task_keys: string[] }, o: WriteOptions): Promise<DispatchReport>;
   cancelTask(slug: string, key: string, body: { reason: string; confirm: true }, o: WriteOptions): Promise<{ task_key: string; state: TaskState }>;
 

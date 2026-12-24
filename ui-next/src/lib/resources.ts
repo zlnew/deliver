@@ -7,6 +7,8 @@ import type {
 } from './types.ts';
 import type { View } from './router.svelte.ts';
 import { queries } from './query.svelte.ts';
+import { withFile } from './withfile.ts';
+import type { WithFile } from './withfile.ts';
 
 /** Every read the UI does, with its cache key and the tags that make it stale. */
 const list = <T>(slug: string, name: string, tags: string[], read: (signal: AbortSignal) => Promise<T>): QueryOptions<T> =>
@@ -21,35 +23,12 @@ export const projectQuery = (slug: string): QueryOptions<Project> =>
 
 export const attentionQuery = (slug: string, status: AttentionStatus): QueryOptions<AttentionRow[]> =>
   list(slug, `attention:${status}`, ['attention'], (signal) => allPages((o) => client.api.listAttention(slug, status, o), signal));
-/** The submitted file beside what it belongs to. */
-interface WithFile {
-  file: SubmittedFile | null;
-  /** The file changed faster than it could be read. Then there is no file here, and nothing may be
-   *  decided until both are loaded again. */
-  moved: boolean;
-}
-/** Reads a task and its file so that both are about the same version. The two are separate requests,
- *  so the file can change in between: then both are read once more, and after that it is given up. */
-async function withFile<T>(slug: string, signal: AbortSignal, read: () => Promise<T>, taskOf: (found: T) => TaskBundle, known: string): Promise<T & WithFile> {
-  for (let last = false; ; last = true) {
-    const found = read();
-    try {
-      // From a link the task is not known yet. Then the file waits for the item itself.
-      const [item, file] = await Promise.all([found, client.api.getFile(slug, known || taskOf(await found).task_key, { signal })]);
-      if ((file?.artifact_hash ?? null) === taskOf(item).artifact_hash) return { ...item, file, moved: false };
-      if (last) return { ...item, file: null, moved: true };
-    } catch (e) {
-      if (!(e instanceof ApiError) || e.code !== 'ARTIFACT_HASH_MISMATCH') throw e;
-      return { ...(await read()), file: null, moved: true };
-    }
-  }
-}
 /** A review with the file it is about, so nobody decides before the file is there. */
 export type ReviewItem = AttentionDetail & WithFile;
 export const attentionDetailQuery = (slug: string, row: Pick<AttentionRow, 'attention_key' | 'task_key'>): QueryOptions<ReviewItem> =>
 ({
   ...list(slug, `attention/${row.attention_key}`, [row.attention_key, 'attention'], (signal) =>
-    withFile(slug, signal, () => client.api.getAttention(slug, row.attention_key, { signal }), (item) => item.task, row.task_key)),
+    withFile((key, o) => client.api.getFile(slug, key, o), signal, () => client.api.getAttention(slug, row.attention_key, { signal }), (item) => item.task, row.task_key)),
   tagsOf: (item) => [item.task_key],
 });
 export const fileQuery = (slug: string, key: string): QueryOptions<SubmittedFile | null> =>
@@ -62,7 +41,7 @@ export interface TaskDetail extends WithFile {
   attestations: Attestation[];
 }
 export const taskDetailQuery = (slug: string, key: string): QueryOptions<TaskDetail> =>
-  list(slug, `task/${key}`, [key], (signal) => withFile(slug, signal, async () => {
+  list(slug, `task/${key}`, [key], (signal) => withFile((key, o) => client.api.getFile(slug, key, o), signal, async () => {
     const [task, attestations] = await Promise.all([client.api.getTask(slug, key, { signal }), allPages((o) => client.api.listAttestations(slug, key, o), signal)]);
     return { task, attestations };
   }, (found) => found.task, key));

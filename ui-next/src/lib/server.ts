@@ -1,5 +1,5 @@
-import { ApiError } from './api.ts';
-import type { Api, ApiContext, ErrorCode, PageOptions, ReadOptions, WriteOptions } from './api.ts';
+import { ApiError, textBudget } from './api.ts';
+import type { Api, ApiContext, ErrorCode, FileOptions, PageOptions, ReadOptions, WriteOptions } from './api.ts';
 import { keyLabel } from './copy.ts';
 import { SseParser } from './sse.ts';
 import type {
@@ -161,8 +161,8 @@ export function createServerApi(context: ApiContext, { base = '', send = (url, i
   const readTask = (slug: string, key: string, o?: ReadOptions): Promise<BundleSent> => get(within(slug, 'tasks', key), o, { key });
   const bundle = (t: BundleSent): TaskBundle => ({ ...task(t), attention: t.attention && attention(t.attention, t.title) });
 
-  async function getFile(slug: string, key: string, o?: ReadOptions): Promise<SubmittedFile | null> {
-    let retried = false;
+  async function getFile(slug: string, key: string, o?: FileOptions): Promise<SubmittedFile | null> {
+    const budget = o?.budget ?? textBudget();
     let gone: string | null = null;
     for (;;) {
       const { artifact_hash, file } = await readTask(slug, key, o);
@@ -171,6 +171,9 @@ export function createServerApi(context: ApiContext, { base = '', send = (url, i
         task_key: key, artifact_hash, media_type: file?.media_type ?? 'application/octet-stream', submitted_at: file?.submitted_at ?? null, summary: file?.summary ?? null,
       };
       if (!file?.has_copy || gone === artifact_hash) return { ...known, size_bytes: null, text: null, lines: null, content_hash: null };
+      // The file keeps changing. It is not asked for again.
+      if (!budget.left) throw say('ARTIFACT_HASH_MISMATCH', 409);
+      budget.left -= 1;
       try {
         const [text, content_hash] = await request(within(slug, 'tasks', key, 'file'), { query: { artifact_hash }, signal: o?.signal, key }, async (response) =>
           // Not response.text(): that would drop a byte order mark, and with it the exact content.
@@ -180,9 +183,8 @@ export function createServerApi(context: ApiContext, { base = '', send = (url, i
         return { ...known, size_bytes: file.size_bytes, text: firstLines(text, PREVIEW_LINES), lines: file.lines, content_hash };
       } catch (e) {
         if (!(e instanceof ApiError)) throw e;
-        if (e.code === 'ARTIFACT_HASH_MISMATCH' && !retried) retried = true;
-        else if (e.code === 'NOT_FOUND' && gone === null) gone = artifact_hash;
-        else throw e;
+        if (e.code === 'NOT_FOUND') gone = artifact_hash;
+        else if (e.code !== 'ARTIFACT_HASH_MISMATCH' || !budget.left) throw e;
       }
     }
   }
