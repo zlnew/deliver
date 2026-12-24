@@ -17,6 +17,8 @@ const axePath = createRequire(import.meta.url).resolve('axe-core/axe.min.js');
 const click = (name, role = 'button') => (page) => page.getByRole(role, { name, exact: false }).first().click();
 const opened = (text) => (page) => page.locator('summary', { hasText: text }).filter({ visible: true }).first().click();
 const mock = (fn, arg) => (page) => page.evaluate(fn, arg);
+/** What replaced something, in the middle of the picture. */
+const middle = (selector) => (page) => page.locator(selector).filter({ visible: true }).first().evaluate((e) => e.scrollIntoView({ block: 'center' }));
 const steps = (...list) => async (page) => { for (const s of list) await s(page); };
 const settle = (ms = 420) => (page) => page.waitForTimeout(ms);
 const review = async (page) => page.locator('.ticket footer button.primary').first().click();
@@ -119,6 +121,9 @@ const SHOTS = [
   ['review-repin-done', 'Review', 'after the update', 'billing/attention/ATN-001', {}, steps(review, settle(), (p) => p.getByRole('dialog').getByRole('button', { name: 'Update to latest spec', exact: true }).click(), settle(600))],
   ['review-conflict', 'Review dialog', '409 conflict', 'billing/attention/ATN-003', {}, steps(mock(() => { window.mock.controls.writeFault = 'conflict'; }), review, click('Continue'), (p) => p.getByRole('dialog').getByRole('button', { name: 'Approve and finish' }).click(), settle())],
   ['pending', 'Review', 'pending decision after a lost request', 'billing/attention/ATN-003', {}, steps(mock(() => { window.mock.controls.writeFault = 'lost-request'; }), review, click('Continue'), (p) => p.getByRole('dialog').getByRole('button', { name: 'Approve and finish' }).click(), settle(600))],
+  ['pending-changed', 'Review', 'pending decision, the file changed since', 'billing/attention/ATN-003', {}, steps(mock(() => { window.mock.controls.writeFault = 'lost-request'; }), review, click('Continue'), (p) => p.getByRole('dialog').getByRole('button', { name: 'Approve and finish' }).click(), settle(600), mock(() => { window.mock.controls.movingFile = true; window.mock.store.emit(window.mock.store.project('billing'), 'attention.updated', 'ATN-003', { task_key: 'TASK-003' }); }), settle(500), middle('.pending'))],
+  ['pending-broken', 'Review', 'pending decision, the stored copy is broken', 'billing/attention/ATN-003', {}, steps(mock(() => { window.mock.controls.writeFault = 'lost-request'; }), review, click('Continue'), (p) => p.getByRole('dialog').getByRole('button', { name: 'Approve and finish' }).click(), settle(600), mock(() => window.mock.store.spoilFile('billing', 'TASK-003', 'ORDER-100001', 'ORDER-999999')), click('Send again'), settle(500))],
+  ['pending-unread', 'Review', 'pending decision, the review cannot be read again', 'billing/attention/ATN-003', {}, steps(mock(() => { window.mock.controls.writeFault = 'lost-request'; }), review, click('Continue'), (p) => p.getByRole('dialog').getByRole('button', { name: 'Approve and finish' }).click(), settle(600), mock(() => { window.mock.controls.setScenario('failing'); window.mock.store.emit(window.mock.store.project('billing'), 'attention.updated', 'ATN-003', { task_key: 'TASK-003' }); }), settle(500), middle('.pending'))],
   ['pending-confirmed', 'Review', 'pending decision turned out saved', 'billing/attention/ATN-003', {}, steps(mock(() => { window.mock.controls.writeFault = 'lost-reply'; }), review, click('Continue'), (p) => p.getByRole('dialog').getByRole('button', { name: 'Approve and finish' }).click(), settle(700))],
 
   ['specs', 'Specs', 'draft', 'billing/specs'],
@@ -153,6 +158,8 @@ const SHOTS = [
   ['ledger-webhooks', 'Records', 'notifications, message list open', 'billing/ledger/webhooks', {}, steps(opened('Message list'), settle())],
   ['ledger-message-exact', 'Exact text', 'message, scrolled into view', 'billing/ledger/webhooks', {}, steps(opened('Message list'), settle(), opened('Show exact message'), settle(), figure)],
   ['ledger-message-copied', 'Exact text', 'message, copied and scrolled sideways', 'billing/ledger/webhooks', {}, steps(opened('Message list'), settle(), opened('Show exact message'), settle(), figure, (p) => p.locator('figure .box').evaluate((e) => { e.scrollLeft = 90; }), click('Copy the exact message'), settle(200))],
+  ['ledger-message-failed', 'Exact text', 'message, cannot be read again', 'billing/ledger/webhooks', {}, steps(opened('Message list'), settle(), opened('Show exact message'), settle(), figure, mock(() => { window.mock.controls.offline = true; }), settle(500), middle('.pane [role=alert]'))],
+  ['ledger-receipt-failed', 'Exact text', 'receipt, cannot be read again', 'billing/ledger?task=TASK-010', {}, steps(opened('Receipt details'), settle(), opened('Show exact record'), settle(), figure, mock(() => { window.mock.controls.offline = true; }), settle(500), middle('.pane [role=alert]'))],
   ['ledger-receipt-exact', 'Exact text', 'receipt, folded', 'billing/ledger?task=TASK-010', {}, steps(opened('Receipt details'), settle(), opened('Show exact record'), settle(), figure)],
   ['ledger-receipt-exact-open', 'Exact text', 'receipt, all lines', 'billing/ledger?task=TASK-010', {}, steps(opened('Receipt details'), settle(), opened('Show exact record'), settle(), click('Show all'), settle(200), figure)],
   ['ledger-webhook-off', 'Records', 'turn off dialog', 'billing/ledger/webhooks', {}, click('Turn off')],

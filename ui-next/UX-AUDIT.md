@@ -222,6 +222,17 @@ It is never shown by itself. Somebody has to press "Show exact message", "Show e
 | "Showing the first 200 lines of 4,120" | Is the rest checked? | "The whole file was compared, not only the part below" |
 | "This file is a PDF and cannot be previewed here" | Is it checked then? | "Deliver has its fingerprint, but not its content, so it cannot compare the two", and in a review what to do before you decide |
 
+## Added in the new build
+
+| Text | Question | Answer on the screen |
+|---|---|---|
+| "The file changed after you decided." | What happens to my decision? | "That was about the file before it. So your decision cannot be sent again", and what to do: "Look at the new file, then decide again" |
+| "Your decision cannot be sent again." | Why, and what now? | "Somebody or something changed the stored copy. Do not approve it. Ask for changes, so the agent hands it in again" |
+| "Your comment is kept for you." | Do I have to write it again? | The sentence itself. The comment is there when the review opens again |
+| "Review it again" | Where does this go? | To the same review, with its heading in focus |
+| "The review could not be read again, so nothing can be sent now." | Why is "Send again" pale? | The sentence itself, and "Try “Check again”" |
+| "Could not load the message", "the record", "the text" | Where did the exact text go? | Why it cannot be read, that nothing was changed, and "Try again" |
+
 ## Questions I could not remove
 
 1. **"Why can I not see this Excel table or PDF?"** Round 4 shows text files, and says in one sentence why others cannot be shown. The person still has to open such a file where it is stored.
