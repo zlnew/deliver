@@ -173,6 +173,8 @@ const SHOTS = [
   ['pulse-export', 'Overview', 'export report', 'billing/pulse', {}, steps(click('Export report'), settle())],
   ['pulse-export-exact', 'Exact text', 'report, folded', 'billing/pulse', {}, steps(click('Export report'), settle(), opened('Show exact text'), settle(), figure)],
   ['pulse-export-exact-open', 'Exact text', 'report, all lines', 'billing/pulse', {}, steps(click('Export report'), settle(), opened('Show exact text'), settle(), click('Show all'), settle(200), figure)],
+  ['pulse-export-failed', 'Overview', 'export report, cannot be read again', 'billing/pulse', {}, steps(click('Export report'), settle(), mock(() => { window.mock.controls.setScenario('failing'); window.mock.store.emit(window.mock.store.project('billing'), 'task.artifact_changed', 'TASK-003', {}); }), settle(500))],
+  ['pulse-export-offline', 'Overview', 'export report, connection dropped', 'billing/pulse', {}, steps(click('Export report'), settle(), mock(() => { window.mock.controls.offline = true; }), settle(500))],
   ['pulse-skeleton', 'Overview', 'loading skeleton', 'billing/pulse', { latency: 4000, bootFast: true, wait: 700 }],
 
   ['no-projects', 'No projects', 'empty database', '', { scenario: 'empty-db' }],

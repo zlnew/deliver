@@ -11,8 +11,9 @@
   import Receipt from '../components/Receipt.svelte';
   import Row from '../components/Row.svelte';
   import Skeleton from '../components/Skeleton.svelte';
+  import Why from '../components/Why.svelte';
   import { client } from '../lib/client.ts';
-  import { connection } from '../lib/connection.svelte.ts';
+  import { connection, isCertain } from '../lib/connection.svelte.ts';
   import { notice } from '../lib/notice.svelte.ts';
   import { label, plural } from '../lib/copy.ts';
   import { IN_FLIGHT, byUrgency } from '../lib/domain.ts';
@@ -66,7 +67,8 @@
   let url: string | null = null;
   const download = $derived.by(() => {
     if (url) URL.revokeObjectURL(url);
-    const text = report.current?.data;
+    // Never an old report under the name of a new one.
+    const text = isCertain(report.current) ? report.current?.data : undefined;
     url = text === undefined ? null : URL.createObjectURL(new Blob([text], { type: 'text/markdown;charset=utf-8' }));
     return url;
   });
@@ -159,7 +161,7 @@
     </QueryView>
   </Dialog>
 {:else if dialog === 'export'}
-  <Dialog title="Export report" onclose={() => (dialog = null)}>
+  <Dialog title="Export report" onclose={() => (dialog = null)} footer={report.current?.error && !connection.lost ? undefined : exportFooter}>
     <QueryView query={report.current} what="the report" inline>
       {#snippet skeleton()}<Skeleton shape="lines" count={3} />{/snippet}
       {#snippet children(text)}
@@ -173,11 +175,12 @@
         <Exact what="text" caption="The text of the report, exactly as in the file" data={text} query={report.current} />
       {/snippet}
     </QueryView>
-    {#snippet footer()}
-      {#if download}<a class="button primary" download="{slug}-report.md" href={download}>Download the report</a>{/if}
-    {/snippet}
   </Dialog>
 {/if}
+{#snippet exportFooter()}
+  {#if download}<a class="button primary" download="{slug}-report.md" href={download}>Download the report</a>
+  {:else if connection.lost}<Why />{/if}
+{/snippet}
 
 <style>
   .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr)); gap: var(--sp3); }

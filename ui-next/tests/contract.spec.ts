@@ -282,6 +282,31 @@ test('the exact text of the report is hidden without a connection', async ({ pag
   await expect(dialog(page).locator('figure')).toHaveCount(0);
   await expect(dialog(page).getByText(`${LOST} the text`)).toBeVisible();
 });
+for (const [what, breakIt, says] of [
+  ['the report cannot be read again', () => {
+    window.mock.controls.setScenario('failing');
+    window.mock.store.emit(window.mock.store.project('billing'), 'task.artifact_changed', 'TASK-003', {});
+  }, 'Could not refresh the report.'],
+  ['the connection drops', () => { window.mock.controls.offline = true; }, 'This works'],
+] as const) test(`the report cannot be downloaded from memory when ${what}`, async ({ page }) => {
+  await signedIn(page, 'billing/pulse');
+  await live(page);
+  await page.getByRole('button', { name: 'Export report' }).click();
+  const download = dialog(page).getByRole('link', { name: 'Download the report' });
+  await expect(download).toBeVisible();
+  await page.evaluate(breakIt);
+  await expect(download).toHaveCount(0);
+  await expect(dialog(page)).toContainText(says);
+  if (what === 'the connection drops') {
+    // The page tries again by itself.
+    await page.evaluate(() => { window.mock.controls.offline = false; });
+  } else {
+    await expect(dialog(page).locator('footer')).toHaveCount(0);
+    await page.evaluate(() => window.mock.controls.setScenario('normal'));
+    await dialog(page).getByRole('button', { name: 'Try again' }).click();
+  }
+  await expect(download).toBeVisible({ timeout: 10_000 });
+});
 
 // ---- a decision without an answer (§6.3)
 

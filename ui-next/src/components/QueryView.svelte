@@ -2,7 +2,7 @@
   import type { Snippet } from 'svelte';
   import { slide } from 'svelte/transition';
   import { ms, settle } from '../lib/motion.ts';
-  import { connection } from '../lib/connection.svelte.ts';
+  import { connection, isCertain } from '../lib/connection.svelte.ts';
   import { clock } from '../lib/copy.ts';
   import type { Query } from '../lib/query.svelte.ts';
   import OfflineCopy from './OfflineCopy.svelte';
@@ -28,7 +28,6 @@
   } = $props();
 
   const offline = $derived(query?.error?.code === 'NETWORK');
-  const certain = $derived(query != null && !query.error && (connection.canWrite || (query.healthy && !query.doubted)));
   const failed = $derived(query?.error != null || (exact && connection.lost && !query?.fetching));
   function again(): void {
     if (exact && connection.lost) connection.retry();
@@ -36,7 +35,7 @@
   }
 </script>
 
-{#if query?.data !== undefined && (!exact || certain)}
+{#if query?.data !== undefined && (!exact || isCertain(query))}
   <div class="loaded" in:settle>
     {#if inline && query.error && !offline}
       <div class="stale" role="alert" transition:slide={{ duration: ms('base') }}>

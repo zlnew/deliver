@@ -98,6 +98,7 @@ const SCREENS: [string, string, { query?: string; signedOut?: boolean }, ...Step
   ['overview, clear', 'emergency/pulse', {}],
   ['health', 'billing/pulse', {}, click(/^System/)],
   ['export', 'billing/pulse', {}, click('Export report')],
+  ['export, connection dropped', 'billing/pulse', {}, click('Export report'), mock(() => { window.mock.controls.offline = true; }), wait],
   ['no projects', '', { query: `${FAST}&scenario=empty-db` }],
   ['start failed', '', { query: `${FAST}&scenario=failing` }],
   ['unknown project', 'nowhere/tasks', {}],
