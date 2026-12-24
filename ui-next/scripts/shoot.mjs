@@ -4,6 +4,7 @@ import { availableParallelism } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
+import { LOOKS_DIFFERENT } from '../tests/node.mjs';
 import { serve } from './serve.mjs';
 
 /** Every screen and state at three widths, plus the narrow, sideways and large-text cases.
@@ -43,6 +44,14 @@ const content = async (page) => {
   await file(page);
   await page.locator('.proof').filter({ visible: true }).last().evaluate((e) => e.scrollIntoView({ block: 'start' }));
 };
+
+/** The agent of ATN-003 hands in a file that looks different from what a program reads. */
+const looksDifferent = (text = LOOKS_DIFFERENT) => steps(mock(({ text, uri, summary }) => {
+  const { store } = window.mock;
+  const p = store.project('billing');
+  store.bind(p, 'TASK-003', uri, { text, media: 'text/plain', summary });
+  store.move(p, 'TASK-003', 'NEEDS_ATTENTION');
+}, { text, uri: 'billing://artifacts/p\u0430yee-rules.txt', summary: 'I wrote the payout rules. All \u202egood\u200b.' }), settle(500));
 
 /** [file name, screen, state, hash, options, action] */
 const SHOTS = [
@@ -108,6 +117,14 @@ const SHOTS = [
   ['file-mismatch-dialog', 'Review dialog', 'file does not match: approve is off', 'billing/attention/ATN-007', {}, steps(review, settle())],
   ['file-mismatch-scenario', 'Review detail', 'dev panel scenario: files do not match', 'billing/attention/ATN-003', { scenario: 'mismatch' }],
   ['file-in-receipt', 'The submitted file', 'in a receipt', 'billing/ledger?task=TASK-010', {}, steps(opened('Receipt details'), settle(), file)],
+  ['marks-top', 'Review detail', 'file looks different: name, line beside the decision', 'billing/attention/ATN-003', {}, steps(looksDifferent(), file)],
+  ['marks-content', 'The submitted file', 'hidden characters and a letter from another alphabet', 'billing/attention/ATN-003', {}, steps(looksDifferent(), content)],
+  ['marks-all', 'The submitted file', 'all 400 lines', 'billing/attention/ATN-003', {}, steps(looksDifferent(), click('See all lines'), settle(600))],
+  ['marks-all-end', 'The submitted file', 'all 400 lines, a mark near the end', 'billing/attention/ATN-003', {}, steps(looksDifferent(), click('See all lines'), settle(600), (p) => p.locator('.file pre [role=img]').last().evaluate((e) => e.scrollIntoView({ block: 'center' })))],
+  ['marks-failed', 'The submitted file', 'the whole file cannot be read', 'billing/attention/ATN-003', {}, steps(looksDifferent(), mock(() => { window.mock.controls.failNext = true; }), click('See all lines'), settle(600), middle('.file [role=alert]'))],
+  ['marks-word', 'Explained word', 'hidden character', 'billing/attention/ATN-003', {}, steps(looksDifferent(), content, explain('What is a hidden character?'), settle())],
+  ['marks-approve', 'Review dialog', 'confirm approve, file looks different', 'billing/attention/ATN-003', {}, steps(looksDifferent(), review, click('Continue'))],
+  ['marks-record', 'Exact text', 'record of the history with marks', 'billing/ledger/events', {}, steps(looksDifferent('one\n'), (p) => p.locator('details:has(.event) > summary').first().click(), settle(), opened('Show exact record'), settle(), figure)],
   ['detail-failed', 'Review detail', 'check failed, proof open', 'billing/attention/ATN-002', {}, steps(opened('Check results'), opened('Earlier results'), settle())],
   ['detail-high-risk', 'Review detail', 'high risk', 'billing/attention/ATN-003'],
   ['detail-borderline', 'Review detail', 'borderline', 'billing/attention/ATN-004'],
@@ -193,10 +210,11 @@ const SHOTS = [
 const MAIN = ['signin', 'guide-1', 'help', 'attention', 'detail-no-file', 'detail-failed', 'review-choose', 'review-answer', 'specs', 'tasks-selected', 'tasks-detail', 'ledger', 'ledger-webhooks', 'pulse'];
 const EXACT = ['ledger-message-exact', 'ledger-message-copied', 'ledger-receipt-exact-open', 'pulse-export-exact', 'no-projects', 'detail-asked', 'ledger-events'];
 const FILE = ['file-json', 'file-code', 'file-code-content', 'file-long', 'file-markdown', 'file-web', 'file-binary', 'file-mismatch', 'file-mismatch-top', 'file-mismatch-dialog'];
+const MARKS = ['marks-top', 'marks-content', 'marks-approve', 'marks-record'];
 const STATES = ['topbar-healthy', 'update-ready', 'connection-updating', 'connection-reconnecting', 'connection-offline', 'connection-stale', 'connection-in-dialog', 'connection-tasks'];
 const EXTRA = [
   [[360, 740], [...MAIN, ...EXACT, ...STATES, 'review-repin', 'word', 'word-number']],
-  [[360, 740, 'text200'], [...EXACT, ...FILE, ...STATES]],
+  [[360, 740, 'text200'], [...EXACT, ...FILE, ...MARKS, ...STATES]],
   [[412, 915], MAIN],
   [[768, 1024], MAIN],
   [[1280, 800], MAIN],
