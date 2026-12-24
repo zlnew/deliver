@@ -39,7 +39,7 @@ jobs:
       - run: rustup toolchain install 1.100.1 --profile minimal
       - run: bash ci/ui-gate.sh
         env:
-          UI_BASE_SHA: ${{ github.event.before || github.event.pull_request.base.sha }}
+          UI_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
 
   lint:
     needs: [ui]

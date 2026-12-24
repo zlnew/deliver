@@ -10,6 +10,17 @@ for (const name of ['ci', 'release']) test('§12 ' + name + ' gates the reviewed
   assert.match(job, /UI_BASE_SHA/);
 });
 
+test('§12 base revision prefers pull request base over push before', () => {
+  const ci = read('.github/workflows/ci.yml');
+  const expected = '${{ github.event.pull_request.base.sha || github.event.before }}';
+  const uses = [...ci.matchAll(/^\s*(?:UI_)?BASE_SHA: (.+)$/gm)].map(match => match[1]);
+  assert.ok(uses.length >= 4, 'ci BASE_SHA uses: ' + uses.length);
+  for (const value of uses) assert.equal(value, expected);
+  assert.doesNotMatch(ci, /github\.event\.before \|\| github\.event\.pull_request\.base\.sha/);
+  assert.deepEqual([...read('.github/workflows/release.yml').matchAll(/^\s*UI_BASE_SHA: (.+)$/gm)].map(match => match[1]),
+    ['${{ needs.preflight.outputs.base }}']);
+});
+
 test('§12 checks cannot disappear from the shared gate', () => {
   const gate = read('ci/ui-gate.sh');
   for (const command of [
