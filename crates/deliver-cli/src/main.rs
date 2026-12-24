@@ -49,7 +49,10 @@ pub(crate) fn success_envelope(g: &Globals, data: Value) -> String {
 }
 
 fn error_envelope(err: &CliError, broken: Option<&deliver_core::types::GrtKey>) -> String {
-    let details = broken.map_or_else(|| json!({}), |key| json!({"grant_key":key.to_string()}));
+    let details = broken.map_or_else(
+        || err.details.clone().unwrap_or_else(|| json!({})),
+        |key| json!({"grant_key":key.to_string()}),
+    );
     match serde_json::to_string(&json!({
         "ok": false,
         "error": {"code": err.code, "message": err.message, "details": details},
@@ -57,6 +60,43 @@ fn error_envelope(err: &CliError, broken: Option<&deliver_core::types::GrtKey>) 
         Ok(s) => s,
         Err(_) => "{\"ok\":false,\"error\":{\"code\":\"INTERNAL_ERROR\",\"message\":\"internal error\",\"details\":{}}}".to_string(),
     }
+}
+
+#[test]
+fn a3_safe_error_details() {
+    use deliver_server::client::ClientError;
+    let render = |status, code: &str, details| {
+        let err = ClientError::Api {
+            status,
+            code: code.to_owned(),
+            message: "untrusted".into(),
+            details: Some(details),
+        };
+        let value: Value =
+            serde_json::from_str(&error_envelope(&CliError::from_client(&err), None)).unwrap();
+        assert!(!value.to_string().contains("untrusted"));
+        value["error"]["details"].clone()
+    };
+    for field in ["artifact_text", "stored_copy"] {
+        let details = json!({"field":field,"expected":"a".repeat(64),"received":"b".repeat(64)});
+        assert_eq!(
+            render(409, "ARTIFACT_HASH_MISMATCH", details.clone()),
+            details
+        );
+    }
+    let size = json!({"field":"artifact_text","limit_bytes":262144});
+    assert_eq!(render(400, "VALIDATION_ERROR", size.clone()), size);
+    assert_eq!(
+        render(
+            409,
+            "CONFLICT",
+            json!({
+                "grant_key":"GRT-001","other":"untrusted","expected":["untrusted"],
+                "field":"x".repeat(1024),"limit_bytes":false,"received":{"nested":1}
+            })
+        ),
+        json!({"grant_key":"GRT-001"})
+    );
 }
 
 fn emit_error(json_mode: bool, err: &CliError) -> u8 {
@@ -126,7 +166,6 @@ fn emit_outcome(g: &Globals, outcome: &backend::Outcome) -> u8 {
 
 fn cmd_init(g: &Globals) -> Result<u8, CliError> {
     let path = g.db_path.clone();
-    backend::ensure_parent_dir(&path)?;
     let store = backend::open_store(&path)?;
     let schema_version = match store.doctor() {
         Ok(v) => match v.get("schema_version") {
@@ -283,7 +322,6 @@ async fn http_server(
             "a non-empty token is required for non-loopback bind",
         ));
     }
-    backend::ensure_parent_dir(&g.db_path)?;
     let store = Arc::new(backend::open_store(&g.db_path)?);
 
     let listener = match tokio::net::TcpListener::bind(requested).await {

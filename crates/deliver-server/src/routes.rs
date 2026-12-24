@@ -133,10 +133,7 @@ pub fn api_router(state: AppState) -> Router {
             "/api/v1/projects/{slug}/tasks/{task_key}",
             get(tasks::show_task),
         )
-        .route(
-            "/api/v1/projects/{slug}/tasks/{task_key}/file",
-            get(tasks::task_file),
-        )
+        .route(crate::wire::TASK_FILE, get(tasks::task_file))
         .route(
             "/api/v1/projects/{slug}/tasks/{task_key}/ready",
             post(tasks::ready_task),

@@ -441,6 +441,55 @@ fn shaped(resp_outcome: Outcome, f: fn(Value) -> Value) -> Outcome {
     fresh
 }
 
+fn open_text_file(path: impl AsRef<std::path::Path>) -> Result<std::fs::File, CliError> {
+    let invalid = || CliError::validation("invalid artifact text file");
+    let mut options = std::fs::File::options();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // A FIFO must not block before we can inspect the handle. Regular files ignore this flag.
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.open(path).map_err(|_| invalid())?;
+    if !file.metadata().map_err(|_| invalid())?.is_file() {
+        return Err(invalid());
+    }
+    Ok(file)
+}
+
+#[test]
+fn text_file_reads_the_regular_file_from_one_lookup() {
+    use std::{cell::Cell, io::Read, path::Path};
+
+    // Model a replacement between a path-based metadata check and open.
+    struct SwappedPath<'a> {
+        current: Cell<&'a Path>,
+        replacement: &'a Path,
+    }
+    impl AsRef<Path> for SwappedPath<'_> {
+        fn as_ref(&self) -> &Path {
+            self.current.replace(self.replacement)
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let original = dir.path().join("copy");
+    let replacement = dir.path().join("replacement");
+    std::fs::write(&original, "original").unwrap();
+    std::fs::write(&replacement, "replacement").unwrap();
+    let path = SwappedPath {
+        current: Cell::new(&original),
+        replacement: &replacement,
+    };
+    let mut text = String::new();
+    open_text_file(path)
+        .unwrap()
+        .read_to_string(&mut text)
+        .unwrap();
+    assert_eq!(text, "original");
+}
+
 pub async fn run(g: &Globals, cmd: &Cmd) -> Result<Outcome, CliError> {
     let slug = require_project(g)?;
     match cmd {
@@ -607,13 +656,14 @@ pub async fn run(g: &Globals, cmd: &Cmd) -> Result<Outcome, CliError> {
                     return Err(invalid());
                 }
                 let mut bytes = Vec::new();
-                std::fs::File::open(path)
-                    .map_err(|_| invalid())?
+                open_text_file(path)?
                     .take(262145)
                     .read_to_end(&mut bytes)
                     .map_err(|_| invalid())?;
                 if bytes.len() > 262144 || bytes.contains(&0) {
-                    return Err(invalid());
+                    return Err(CliError::from_store(
+                        &deliver_store::StoreError::InvalidCopy,
+                    ));
                 }
                 body["artifact_text"] =
                     Value::String(String::from_utf8(bytes).map_err(|_| invalid())?);

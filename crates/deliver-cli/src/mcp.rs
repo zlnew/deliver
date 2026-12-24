@@ -13,7 +13,6 @@ pub async fn stdio(g: &Globals) -> Result<u8, CliError> {
     let restriction = g.project.as_deref();
     let mapping = match backend::select_backend(g)? {
         Backend::Direct(path) => {
-            backend::ensure_parent_dir(&path)?;
             Mapping::new(Arc::new(backend::open_store(&path)?), restriction, "")
         }
         Backend::Proxy(client) => {
