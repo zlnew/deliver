@@ -436,11 +436,12 @@ async fn ac_dlv_027_body() {
                 assert!(contains_value(&parsed, &text_art), "artifact uri in events");
             }
             if path == "export/markdown" {
-                // The export renders req body, serialised rule_json and
-                // the artifact URI raw; spec content and artifact
-                // summary are not part of the export (asserted nowhere).
+                // REST §6.7 includes the spec verbatim; every line of the
+                // requirement body (including hostile text) is indented.
                 let exported = body.clone();
-                assert!(exported.contains(&text_req), "req body in export");
+                assert!(exported.contains(&markdown), "spec content in export");
+                let indented = format!("  {}", text_req.replace('\n', "\n  "));
+                assert!(exported.contains(&indented), "req body in export");
                 assert!(exported.contains(&text_art), "artifact uri in export");
                 assert!(
                     exported.contains(&marker("marker-rule").display().to_string()),

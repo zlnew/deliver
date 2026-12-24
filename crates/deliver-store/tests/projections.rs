@@ -32,60 +32,35 @@ fn scalar_int(c: &Connection, sql: &str) -> i64 {
     c.query_row(sql, [], |r| r.get(0)).unwrap()
 }
 
-/// Grant hashes bind random ULIDs, so normalize the 12-char prefix token.
-fn normalize_prefixes(md: &str) -> String {
-    md.lines()
-        .map(|line| match line.split_once("grant_hash: ") {
-            Some((head, tail)) => {
-                let token: String = tail.chars().take_while(|c| !c.is_whitespace()).collect();
-                assert_eq!(token.len(), 12, "grant hash prefix: {line}");
-                assert!(token.bytes().all(|b| b.is_ascii_hexdigit()));
-                format!("{head}grant_hash: <prefix>")
-            }
-            None => line.to_owned(),
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-        + "\n"
-}
-
-/// Oracle for export grant prefixes: each raw (un-normalized) export line's
-/// 12-char token must equal the first 12 chars of that grant's stored
-/// `grant_hash` (via `show_grant`), be lowercase hex, and not be all zeros.
-/// Returns how many grant lines were checked.
-fn assert_grant_prefixes(s: &Store, slug: &str, md: &str) -> usize {
-    let mut checked = 0;
-    for line in md.lines() {
-        let Some(tail) = line.split_once(" grant_hash: ").map(|(_, t)| t) else {
-            continue;
-        };
-        let token: String = tail.chars().take_while(|c| !c.is_whitespace()).collect();
-        let grant_key = line
-            .trim_start_matches("- ")
-            .split_whitespace()
-            .next()
-            .expect("grant key token");
-        let stored = s.show_grant(slug, grant_key).unwrap()["grant_hash"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        assert!(stored.len() >= 12, "stored grant_hash for {grant_key}");
-        assert_eq!(token.len(), 12, "export prefix length: {line}");
-        assert_eq!(
-            token,
-            stored[..12],
-            "export prefix vs stored grant_hash for {grant_key}: {line}"
-        );
-        assert_ne!(token, "000000000000", "constant zero prefix: {line}");
-        assert!(
-            token
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
-            "lowercase hex prefix: {line}"
-        );
-        checked += 1;
+/// Validate all 64 digits against the stored grant before normalizing random hashes.
+fn check_codes(s: &Store, slug: &str, md: &str, count: usize) -> String {
+    let mut grant = None;
+    let mut seen = 0;
+    let mut normalized = String::new();
+    for line in md.split_inclusive('\n') {
+        if let Some((_, key)) = line.split_once("(receipt number ") {
+            grant = Some(key.trim_end_matches(")\n"));
+        }
+        if let Some(code) = line.strip_prefix("  Code of this receipt: ") {
+            let code = code.trim_end_matches('\n');
+            assert_eq!(code.len(), 64);
+            assert!(
+                code.bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            );
+            assert_ne!(code, "0".repeat(64));
+            assert_eq!(
+                code,
+                s.show_grant(slug, grant.take().unwrap()).unwrap()["grant_hash"]
+            );
+            normalized.push_str("  Code of this receipt: <hash>\n");
+            seen += 1;
+        } else {
+            normalized.push_str(line);
+        }
     }
-    checked
+    assert_eq!(seen, count);
+    normalized
 }
 
 fn claimed(s: &Store, slug: &str, spec: &str, rev: i64, task: Value) -> String {
@@ -118,6 +93,178 @@ fn attest(s: &Store, slug: &str, k: &str, ac: &str, h: &str, summary: Option<&st
         body["summary"] = json!(text);
     }
     s.attest(AUDIT, slug, k, &body).unwrap().body["data"].clone()
+}
+
+#[test]
+fn a1_task_and_attention_gates() {
+    let (_dir, s, _, _) = fixture();
+    let t = s.show_task("one", "TASK-002").unwrap();
+    let a = s.show_attention("one", "ATN-001").unwrap();
+    let gates = json!({"SPEC":"PASS","DETERMINISTIC":"PASS","EVAL":"NONE","HUMAN":"NONE"});
+    for row in [&t, &a, &t["attention"], &a["task"]] {
+        assert_eq!(row["gates"], gates);
+    }
+    assert_eq!(t["attention"]["task_title"], "Alpha review");
+    assert_eq!(a["task_title"], "Alpha review");
+    assert_eq!(
+        s.show_task("one", "TASK-003").unwrap()["gates"]["DETERMINISTIC"],
+        "WAIT"
+    );
+}
+
+#[test]
+fn a4_search() {
+    use deliver_store::EventFilter;
+    let (_dir, s, db, _) = fixture();
+    let search = |slug, q: &str, cursor: Option<&str>| {
+        s.search_events(
+            slug,
+            EventFilter {
+                q: Some(q),
+                order: Some("desc"),
+                ..Default::default()
+            },
+            Some(1),
+            cursor,
+        )
+    };
+    let first = search("one", "  ALPHA\u{2003}alice ", None).unwrap();
+    let cursor = first["meta"]["next_cursor"].as_str().unwrap();
+    let next = search("one", "alpha alice", Some(cursor)).unwrap();
+    assert!(
+        first["data"]["events"][0]["event_id"].as_str()
+            > next["data"]["events"][0]["event_id"].as_str()
+    );
+    assert!(search("one", "alice", Some(cursor)).is_err());
+    for q in [" ", "a\0b", &"é".repeat(201)] {
+        assert!(search("one", q, None).is_err());
+    }
+    for q in ["%", "*", "x' OR 1=1 --"] {
+        assert_eq!(search("one", q, None).unwrap()["data"]["events"], json!([]));
+    }
+    db.execute("INSERT INTO events SELECT '00000000000000000000000001',id,'task.ready','TASK-001','a','cli','{}','x' FROM projects WHERE slug='two'",[]).unwrap();
+    assert_eq!(
+        search("two", "Alpha", None).unwrap()["data"]["events"],
+        json!([])
+    );
+    let title = s
+        .search_events(
+            "one",
+            EventFilter {
+                q: Some("build"),
+                kind: Some("task.ready"),
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .unwrap();
+    assert_eq!(title["data"]["events"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn a4_measured_search() {
+    use deliver_store::EventFilter;
+    use std::time::Instant;
+    let (_dir, s, db, _) = fixture();
+    db.execute_batch("INSERT INTO projects VALUES('perf','perf','Benchmark',NULL,NULL,'x');
+        WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<100000)
+        INSERT INTO events SELECT printf('%026d',i),'perf','task.created','TASK-001','writer','cli',
+        json_object('task_key','TASK-001','summary',printf('%0470d',i)),'2026-12-19T14:00:00.000Z' FROM n;").unwrap();
+    for order in ["asc", "desc"] {
+        let mut times = Vec::new();
+        for i in 0..if cfg!(debug_assertions) { 1 } else { 20 } {
+            std::thread::scope(|scope| {
+                let reader = scope.spawn(|| {
+                    let start = Instant::now();
+                    let page = s
+                        .search_events(
+                            "perf",
+                            EventFilter {
+                                order: Some(order),
+                                q: Some("task writer absent"),
+                                ..Default::default()
+                            },
+                            None,
+                            None,
+                        )
+                        .unwrap();
+                    assert_eq!(page["data"]["events"], json!([]));
+                    start.elapsed()
+                });
+                if i == 0 {
+                    std::thread::sleep(Duration::from_millis(20));
+                    db.execute("UPDATE projects SET name='Updated' WHERE slug='perf'", [])
+                        .unwrap();
+                    assert!(!reader.is_finished(), "writer blocked until scan completed");
+                }
+                times.push(reader.join().unwrap());
+            });
+        }
+        times.sort();
+        eprintln!(
+            "{order} runs={} median={:?} slowest={:?}",
+            times.len(),
+            (times[(times.len() - 1) / 2] + times[times.len() / 2]) / 2,
+            times.last().unwrap()
+        );
+    }
+}
+
+#[test]
+fn a5_preview_matches_approval_without_writes() {
+    let (_dir, s, db, _) = fixture();
+    s.draft_spec(AUDIT, "one", "SPEC-001", "changed").unwrap();
+    let version = scalar_int(&db, "PRAGMA data_version");
+    let data = s.spec_impact("one", "SPEC-001", 2).unwrap();
+    assert_eq!(scalar_int(&db, "PRAGMA data_version"), version);
+    assert_eq!(
+        data["affected_tasks"],
+        json!([
+            {"task_key":"TASK-002","state":"NEEDS_ATTENTION","title":"Alpha review","rev":1},
+            {"task_key":"TASK-003","state":"DRAFT","title":"Alpha followup","rev":1}
+        ])
+    );
+    let approved = s
+        .approve_spec(AUDIT, "one", "SPEC-001", 2, true, None)
+        .unwrap();
+    assert_eq!(
+        approved.body["data"]["drifted_tasks"],
+        json!(["TASK-002", "TASK-003"])
+    );
+}
+
+#[test]
+fn a6_outbox_event_and_task() {
+    let (_dir, s, _, _) = fixture();
+    s.add_webhook(
+        AUDIT,
+        "one",
+        "https://example.invalid:8443/events",
+        &["spec.drafted", "grant.issued", "task.created"],
+        "env:DUMMY",
+    )
+    .unwrap();
+    s.create_spec(AUDIT, "one", "New", "content").unwrap();
+    let task = claimed(
+        &s,
+        "one",
+        "SPEC-002",
+        1,
+        json!({"title":"New task","risk":"low","ac_keys":["AC-004"]}),
+    );
+    bind(&s, "one", &task, "urn:build:test", H1);
+    attest(&s, "one", &task, "AC-004", H1, None);
+    let page = s.list_outbox("one", None, 50, None).unwrap();
+    let rows = &page["data"]["outbox"];
+    assert_eq!(rows[0]["event_type"], "spec.drafted");
+    assert_eq!(rows[0].get("task_key"), Some(&Value::Null));
+    assert_eq!(rows[0].get("task_title"), Some(&Value::Null));
+    for (i, kind) in [(1, "task.created"), (2, "grant.issued")] {
+        assert_eq!(rows[i]["event_type"], kind);
+        assert_eq!(rows[i]["task_key"], task);
+        assert_eq!(rows[i]["task_title"], "New task");
+    }
 }
 
 fn fixture() -> (tempfile::TempDir, Store, Connection, std::path::PathBuf) {
@@ -266,7 +413,26 @@ fn fixture() -> (tempfile::TempDir, Store, Connection, std::path::PathBuf) {
     (dir, s, c, path)
 }
 
+#[test]
+fn a2_all_revisions_independent_of_filters() {
+    let (_dir, s, _, _) = fixture();
+    assert_eq!(s.show_project("one").unwrap()["stats"]["draft_specs"], 0);
+    s.draft_spec(AUDIT, "one", "SPEC-001", "Revised").unwrap();
+    let old = s.show_spec("one", "SPEC-001", Some(1)).unwrap();
+    let revisions = json!([{"rev":1,"status":"APPROVED","approved_at":old["approved_at"]},{"rev":2,"status":"DRAFT","approved_at":null}]);
+    assert_eq!(old["revisions"], revisions);
+    assert_eq!(
+        s.list_specs("one", Some("DRAFT"), None, None).unwrap()["data"]["specs"][0]["revisions"],
+        revisions
+    );
+    assert_eq!(
+        s.list_projects(None, 1, None).unwrap()["data"]["projects"][0]["stats"]["draft_specs"],
+        1
+    );
+}
+
 const SPEC_LIST_KEYS: &[&str] = &[
+    "revisions",
     "approval_note",
     "approved_at",
     "approved_by",
@@ -282,6 +448,7 @@ const SPEC_LIST_KEYS: &[&str] = &[
     "title",
 ];
 const TASK_LIST_KEYS: &[&str] = &[
+    "gates",
     "ambiguity_flag",
     "ambiguity_note",
     "artifact_hash",
@@ -320,6 +487,8 @@ const ATT_KEYS: &[&str] = &[
     "voided_at",
 ];
 const ATN_LIST_KEYS: &[&str] = &[
+    "gates",
+    "task_title",
     "attention_key",
     "comment",
     "created_at",
@@ -366,7 +535,7 @@ const EVENT_KEYS: &[&str] = &[
 
 /// TASK-016 gaps: a HUMAN_OVERRIDE grant exercises the decoded
 /// `override_reasons_json` array path (read.rs `json(...)` wrapper and
-/// export.rs `override_reasons:` branch), and seeded outbox rows exercise
+/// report override reason branch), and seeded outbox rows exercise
 /// doctor's per-status counts and `wal_bytes`.
 fn override_and_outbox_projections() {
     let (_dir, s, c, _path) = fixture();
@@ -454,26 +623,14 @@ fn override_and_outbox_projections() {
     let t6_detail = s.show_task("one", "TASK-006").unwrap();
     assert_eq!(t6_detail["grant"], grant);
 
-    // Markdown export: prefix oracle for every grant line, and the
-    // override line carries the exact compact JSON of the reasons.
-    let all_raw = s.export_markdown("one", None).unwrap();
-    assert_eq!(assert_grant_prefixes(&s, "one", &all_raw), 3);
-    let scoped_raw = s.export_markdown("one", Some("SPEC-001")).unwrap();
-    assert_eq!(assert_grant_prefixes(&s, "one", &scoped_raw), 2);
-    let line = all_raw
-        .lines()
-        .find(|l| l.contains("GRT-003"))
-        .unwrap()
-        .to_owned();
-    let compact = serde_json::to_string(&expected_reasons).unwrap();
-    assert!(
-        line.starts_with("- GRT-003 TASK-006 HUMAN_OVERRIDE grant_hash: "),
-        "override export line: {line}"
-    );
-    assert!(
-        line.contains(&format!(" override_reasons: {compact}")),
-        "override export line: {line}"
-    );
+    for (scope, count) in [(None, 3), (Some("SPEC-001"), 2)] {
+        let md = s.export_markdown("one", scope).unwrap();
+        check_codes(&s, "one", &md, count);
+        assert!(md.contains("- Alpha override: Approved anyway (receipt number GRT-003)\n"));
+        assert!(
+            md.contains("  Point that was open: High risk. Automatic delivery requires low risk\n")
+        );
+    }
 
     // Outbox: seed distinct per-status counts so swapping any two in
     // doctor still fails: PENDING=3, DELIVERING=2, SENT=1, DEAD=0.
@@ -560,12 +717,10 @@ fn inner() {
 
     // --- (a) scoped golden exports -------------------------------------
     let all_raw = s.export_markdown("one", None).unwrap();
-    assert_eq!(assert_grant_prefixes(&s, "one", &all_raw), 2);
-    let all = normalize_prefixes(&all_raw);
+    let all = check_codes(&s, "one", &all_raw, 2);
     assert_eq!(all, include_str!("golden/export-all.md"));
     let scoped_raw = s.export_markdown("one", Some("SPEC-001")).unwrap();
-    assert_eq!(assert_grant_prefixes(&s, "one", &scoped_raw), 1);
-    let scoped = normalize_prefixes(&scoped_raw);
+    let scoped = check_codes(&s, "one", &scoped_raw, 1);
     assert_eq!(scoped, include_str!("golden/export-spec-alpha.md"));
     assert!(
         !scoped.contains("SPEC-002")

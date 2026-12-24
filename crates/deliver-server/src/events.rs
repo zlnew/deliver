@@ -8,16 +8,20 @@ use crate::routes::{AppState, QueryParams, blocking, check_slug, internal, valid
 use crate::wire::ApiError;
 use axum::{
     Router,
+    body::Body,
     extract::State,
     http::HeaderMap,
-    response::sse::{Event, KeepAlive, KeepAliveStream, Sse},
+    response::{
+        IntoResponse, Response,
+        sse::{Event, KeepAlive, Sse},
+    },
     routing::get,
 };
 use deliver_store::Store;
 use serde_json::Value;
 use std::{convert::Infallible, sync::Arc, time::Duration};
 use tokio::sync::{Semaphore, mpsc};
-use tokio_stream::wrappers::ReceiverStream;
+use tokio_stream::{StreamExt, wrappers::ReceiverStream};
 
 /// Bounds for one SSE stream. Defaults: poll the store every 250 ms,
 /// `: keepalive` every 15 s, at most 16 buffered frames per stream
@@ -82,7 +86,7 @@ async fn stream_events(
     State(inner): State<Inner>,
     headers: HeaderMap,
     query: QueryParams,
-) -> Result<Sse<KeepAliveStream<ReceiverStream<Result<Event, Infallible>>>>, ApiError> {
+) -> Result<Response, ApiError> {
     query.ensure_only(&["project", "since"])?;
     let project = query
         .opt("project")?
@@ -94,7 +98,9 @@ async fn stream_events(
         .map_err(|_| validation())?
         .map(str::to_owned);
     // Last-Event-ID wins over since; both absent replays from the start.
-    let cursor = last_id.or(since);
+    let last_id = last_id.filter(|id| !id.is_empty());
+    let now = last_id.is_none() && since.as_deref() == Some("now");
+    let mut cursor = last_id.or(since).filter(|_| !now);
 
     // Validate project and cursor BEFORE any stream headers: the store
     // probe answers NOT_FOUND for an unknown project and
@@ -102,8 +108,30 @@ async fn stream_events(
     let store = inner.store.clone();
     let probe_slug = project.clone();
     let probe_cursor = cursor.clone();
-    blocking(move || store.list_events(&probe_slug, probe_cursor.as_deref(), Some(1), None))
-        .await?;
+    let page = blocking(move || {
+        store.search_events(
+            &probe_slug,
+            deliver_store::EventFilter {
+                since: probe_cursor.as_deref(),
+                order: now.then_some("desc"),
+                ..Default::default()
+            },
+            Some(1),
+            None,
+        )
+    })
+    .await?;
+    let start = if now {
+        cursor = page["data"]["events"][0]["event_id"]
+            .as_str()
+            .map(str::to_owned);
+        Some(match &cursor {
+            Some(id) => format!("id: {id}\n\n"),
+            None => "id:\n\n".to_owned(),
+        })
+    } else {
+        None
+    };
 
     let permit = inner
         .permits
@@ -111,7 +139,7 @@ async fn stream_events(
         .try_acquire_owned()
         .map_err(|_| internal())?;
 
-    let (sender, receiver) = mpsc::channel(inner.config.buffer.max(1));
+    let (sender, receiver) = mpsc::channel::<Result<Event, Infallible>>(inner.config.buffer.max(1));
     let config = inner.config.clone();
     let producer_store = inner.store.clone();
     tokio::spawn(async move {
@@ -151,9 +179,18 @@ async fn stream_events(
         }
     });
 
-    Ok(Sse::new(ReceiverStream::new(receiver)).keep_alive(
-        KeepAlive::new()
-            .interval(inner.config.heartbeat)
-            .text("keepalive"),
-    ))
+    let response = Sse::new(ReceiverStream::new(receiver))
+        .keep_alive(
+            KeepAlive::new()
+                .interval(inner.config.heartbeat)
+                .text("keepalive"),
+        )
+        .into_response();
+    // Prefix the body before polling the stream (even a keepalive must come second).
+    Ok(match start {
+        None => response,
+        Some(frame) => response.map(|body| {
+            Body::from_stream(tokio_stream::once(Ok(frame.into())).chain(body.into_data_stream()))
+        }),
+    })
 }

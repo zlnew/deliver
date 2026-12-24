@@ -1,43 +1,50 @@
-# Deliver export: one
+# Report: One
 
-## SPEC-001: Alpha
+## Spec: Alpha, version 1
 
-- Revision: 1
-- Status: APPROVED
+Spec number SPEC-001. Approved.
 
-### Requirements
+Alpha intent.
 
-#### REQ-001: Alpha req
+- Alpha req (requirement number REQ-001)
+  Alpha body.
+  - Reference: Alpha Reference, version v1 (reference number REF-001)
+    Address: urn:ref:alpha
+    Fingerprint: 1111111111111111111111111111111111111111111111111111111111111111
+  - Follows the rules: alpha spec gate (check number AC-001)
+  - Automatic test: alpha test gate (check number AC-002)
+    Rule: {"strict":true}
+  - Quality score: alpha quality (check number AC-003)
+    Needs a score above 0.9.
+    Borderline from 0.8 to 0.9.
 
-Alpha body.
+## Tasks and their check results
 
-- Refs:
-  - REF-001 "Alpha Reference" v1 urn:ref:alpha sha256:1111111111111111111111111111111111111111111111111111111111111111
-- Criteria:
-  - AC-001 [SPEC] alpha spec gate
-  - AC-002 [DETERMINISTIC] alpha test gate (rule: {"strict":true})
-  - AC-003 [EVAL] alpha quality (threshold: 0.9, borderline_min: 0.8)
+- Alpha build: Completed (task number TASK-001)
+  Follows “Alpha”, version 1.
+  Risk: Low
+  Checks it has to pass: AC-001, AC-002
+  Address of the file: urn:build:alpha
+  Fingerprint of the file: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  - alpha spec gate: Passed (result number ATT-001)
+  - alpha test gate: Passed (result number ATT-002)
+- Alpha review: Needs review (task number TASK-002)
+  Follows “Alpha”, version 1.
+  Risk: Medium
+  Checks it has to pass: AC-001, AC-002
+  Address of the file: urn:build:review
+  Fingerprint of the file: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  - alpha spec gate: Passed. No longer counts: the check ran again (result number ATT-003)
+  - alpha spec gate: Passed (result number ATT-004)
+  - alpha test gate: Passed (result number ATT-005)
+- Alpha followup: Draft (task number TASK-003)
+  Follows “Alpha”, version 1.
+  Risk: Low
+  Checks it has to pass: AC-002
+  Starts after: Alpha build (task number TASK-001)
 
-### Tasks
+## Receipts
 
-- TASK-001: Alpha build [DELIVERED] risk=low
-  - Pinned: AC-001, AC-002
-  - Artifact: urn:build:alpha aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-- TASK-002: Alpha review [NEEDS_ATTENTION] risk=medium
-  - Pinned: AC-001, AC-002
-  - Artifact: urn:build:review bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
-- TASK-003: Alpha followup [DRAFT] risk=low
-  - Pinned: AC-002
-  - Depends on: TASK-001
-
-### Receipts
-
-- ATT-001 TASK-001 AC-001 PASS score: -
-- ATT-002 TASK-001 AC-002 PASS score: -
-- ATT-003 TASK-002 AC-001 PASS score: - voided: SUPERSEDED
-- ATT-004 TASK-002 AC-001 PASS score: -
-- ATT-005 TASK-002 AC-002 PASS score: -
-
-### Grants
-
-- GRT-001 TASK-001 AUTO grant_hash: <prefix>
+- Alpha build: Approved automatically (receipt number GRT-001)
+  Issued: 1970-01-01T00:00:00.000Z
+  Code of this receipt: <hash>
