@@ -67,7 +67,8 @@ async function smoke(dir) {
       if (base) break;
     }
     check(base,'loopback server unavailable');
-    const request = (route,init) => fetch(base+route,{redirect:'error',signal:AbortSignal.timeout(10000),...init});
+    // The manifest identities below are the uncompressed bytes, so ask for identity.
+    const request = (route,{headers = {},...init} = {}) => fetch(base+route,{redirect:'error',signal:AbortSignal.timeout(10000),...init,headers:{'accept-encoding':'identity',...headers}});
     for (const {path,sha256,size} of JSON.parse(manifest).files) {
       const route = path === 'index.html' ? '/' : '/'+path;
       const response = await request(route);
