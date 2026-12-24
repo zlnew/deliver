@@ -236,6 +236,29 @@ fn a4_measured_search() {
     }
 }
 
+#[test]
+fn a5_preview_matches_approval_without_writes() {
+    let (_dir, s, db, _) = fixture();
+    s.draft_spec(AUDIT, "one", "SPEC-001", "changed").unwrap();
+    let version = scalar_int(&db, "PRAGMA data_version");
+    let data = s.spec_impact("one", "SPEC-001", 2).unwrap();
+    assert_eq!(scalar_int(&db, "PRAGMA data_version"), version);
+    assert_eq!(
+        data["affected_tasks"],
+        json!([
+            {"task_key":"TASK-002","state":"NEEDS_ATTENTION","title":"Alpha review","rev":1},
+            {"task_key":"TASK-003","state":"DRAFT","title":"Alpha followup","rev":1}
+        ])
+    );
+    let approved = s
+        .approve_spec(AUDIT, "one", "SPEC-001", 2, true, None)
+        .unwrap();
+    assert_eq!(
+        approved.body["data"]["drifted_tasks"],
+        json!(["TASK-002", "TASK-003"])
+    );
+}
+
 fn fixture() -> (tempfile::TempDir, Store, Connection, std::path::PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("projections.db");

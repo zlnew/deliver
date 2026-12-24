@@ -1069,10 +1069,15 @@ async fn corpus_phases() {
             row("POST", "/projects/demo/specs/SPEC-001/revisions/1/approve", 400)
                 .body(json!({"confirm":true,"note":123}))
                 .code("VALIDATION_ERROR"),
+            row("GET","/projects/demo/specs/SPEC-001/revisions/1/impact",200)
+                .data(json!({"spec_key":"SPEC-001","rev":1,"affected_tasks":[]})),
+            row("GET","/projects/demo/specs/SPEC-001/revisions/0/impact",400).code("VALIDATION_ERROR"),
+            row("GET","/projects/demo/specs/SPEC-001/revisions/3/impact",404).code("NOT_FOUND"),
             row("POST", "/projects/demo/specs/SPEC-001/revisions/1/approve", 200)
                 .hdr("idempotency-key", "approve-1")
                 .body(json!({"confirm":true,"note":"approved"}))
                 .data(json!({"spec_key":"SPEC-001","rev":1,"status":"APPROVED","drifted_tasks":[]})),
+            row("GET","/projects/demo/specs/SPEC-001/revisions/1/impact",409).code("INVALID_TRANSITION"),
             row("POST", "/projects/demo/specs/SPEC-001/revisions/1/approve", 409)
                 .body(json!({"confirm":true}))
                 .code("INVALID_TRANSITION"),

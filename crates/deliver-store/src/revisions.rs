@@ -10,6 +10,30 @@ use serde_json::{Value, json};
 use std::collections::HashSet;
 
 impl Store {
+    pub fn spec_impact(&self, slug: &str, spec: &str, rev: i64) -> Result<Value, Error> {
+        if rev < 1 || spec.parse::<SpecKey>().is_err() {
+            return Err(Error::Validation);
+        }
+        let mut db = self.read_connection()?;
+        let tx = db.transaction()?;
+        let project: String = tx
+            .query_row("SELECT id FROM projects WHERE slug=?", [slug], |row| {
+                row.get(0)
+            })
+            .optional()?
+            .ok_or(Error::NotFound)?;
+        let plan = Approval {
+            db: &tx,
+            project_id: &project,
+        }
+        .plan(spec, rev)?;
+        let tasks: Vec<_> = plan
+            .affected
+            .into_iter()
+            .map(|t| json!({"task_key":t.key,"title":t.title,"state":t.state,"rev":t.rev}))
+            .collect();
+        Ok(json!({"spec_key":spec,"rev":rev,"affected_tasks":tasks}))
+    }
     pub fn approve_spec(
         &self,
         audit: Audit<'_>,
@@ -106,16 +130,42 @@ fn digest(input: Value) -> Result<String, Error> {
         .map_err(|_| Error::InvalidData)
 }
 
-impl Write<'_> {
+struct Approval<'a> {
+    db: &'a rusqlite::Connection,
+    project_id: &'a str,
+}
+
+struct DraftHashes {
+    revision: String,
+    // lineage -> (draft requirement id, computed hash)
+    requirements: std::collections::HashMap<String, (String, String)>,
+}
+
+struct AffectedTask {
+    id: String,
+    key: String,
+    title: String,
+    state: String,
+    rev: i64,
+}
+struct Plan {
+    sid: String,
+    id: String,
+    hashes: DraftHashes,
+    affected: Vec<AffectedTask>,
+}
+
+impl Approval<'_> {
     // Recompute the draft only. Locked pins retain the canonical digests sealed
     // at their own approval. Read REAL directly, never via SQLite JSON text.
-    fn seal_tree(&self, id: &str, content: &str) -> Result<String, Error> {
+    fn hash_tree(&self, id: &str, content: &str) -> Result<DraftHashes, Error> {
         let mut reqs = self.db.prepare(
             "SELECT id,lineage_id,title,body,project_id FROM requirements WHERE spec_rev_id=?
                 ORDER BY lineage_id",
         )?;
         let mut rows = reqs.query([id])?;
         let mut pairs = Vec::new();
+        let mut requirements = std::collections::HashMap::new();
         while let Some(row) = rows.next()? {
             if row.get::<_, String>(4)? != self.project_id {
                 return Err(Error::InvalidData);
@@ -164,19 +214,21 @@ impl Write<'_> {
                 return Err(Error::Validation);
             }
             let hash = digest(json!([title, body, ids, rules]))?;
-            self.db.execute(
-                "UPDATE requirements SET content_hash=? WHERE id=? AND project_id=?",
-                params![hash, req, self.project_id],
-            )?;
-            pairs.push(json!([row.get::<_, String>(1)?, hash]));
+            let lineage: String = row.get(1)?;
+            pairs.push(json!([lineage, hash]));
+            requirements.insert(lineage, (req, hash));
         }
         if pairs.is_empty() || content.trim().is_empty() {
             return Err(Error::Validation);
         }
-        digest(json!([content, pairs]))
+        Ok(DraftHashes {
+            revision: digest(json!([content, pairs]))?,
+            requirements,
+        })
     }
 
-    fn approve(&self, spec: &str, rev: i64, note: Option<&str>) -> Result<Value, Error> {
+    // Both callers compare before sealing the draft or superseding the previous approval.
+    fn plan(&self, spec: &str, rev: i64) -> Result<Plan, Error> {
         let (sid, id, status, content): (String, String, String, String) = self
             .db
             .query_row(
@@ -191,7 +243,68 @@ impl Write<'_> {
         if status != "DRAFT" {
             return Err(Error::InvalidTransition);
         }
-        let hash = self.seal_tree(&id, &content)?;
+
+        let hashes = self.hash_tree(&id, &content)?;
+        let mut q=self.db.prepare(
+            "SELECT t.id,t.task_key,t.title,t.state,v.rev,t.spec_drift_flag OR v.content<>?1,
+                v.project_id=t.project_id AND v.spec_id=t.spec_id AND v.rev<?2 AND
+                v.status IN ('APPROVED','SUPERSEDED'),r.lineage_id,r.content_hash
+             FROM tasks t JOIN spec_revisions v ON v.id=t.spec_rev_id
+             LEFT JOIN task_criteria tc ON tc.task_id=t.id
+             LEFT JOIN criteria c ON c.id=tc.criterion_id AND c.project_id=t.project_id
+             LEFT JOIN requirements r ON r.id=c.requirement_id AND r.project_id=t.project_id AND r.spec_rev_id=v.id
+             WHERE t.project_id=?3 AND t.spec_id=?4 AND t.state NOT IN ('DELIVERED','REJECTED','CANCELED')
+             ORDER BY t.id")?;
+        let mut rows = q.query(params![content, rev, self.project_id, sid])?;
+        let mut affected: Vec<AffectedTask> = Vec::new();
+        while let Some(row) = rows.next()? {
+            if !row.get::<_, bool>(6)? {
+                return Err(Error::InvalidData);
+            }
+            let lineage = row.get::<_, Option<String>>(7)?.ok_or(Error::InvalidData)?;
+            let old: String = row.get(8)?;
+            let changed = hashes
+                .requirements
+                .get(&lineage)
+                .is_none_or(|(_, hash)| *hash != old);
+            let task: String = row.get(0)?;
+            if (row.get::<_, bool>(5)? || changed) && affected.last().is_none_or(|t| t.id != task) {
+                affected.push(AffectedTask {
+                    id: task,
+                    key: row.get(1)?,
+                    title: row.get(2)?,
+                    state: row.get(3)?,
+                    rev: row.get(4)?,
+                });
+            }
+        }
+        Ok(Plan {
+            sid,
+            id,
+            hashes,
+            affected,
+        })
+    }
+}
+
+impl Write<'_> {
+    fn approve(&self, spec: &str, rev: i64, note: Option<&str>) -> Result<Value, Error> {
+        let Plan {
+            sid,
+            id,
+            hashes,
+            affected,
+        } = Approval {
+            db: self.db,
+            project_id: &self.project_id,
+        }
+        .plan(spec, rev)?;
+        for (req, hash) in hashes.requirements.values() {
+            self.db.execute(
+                "UPDATE requirements SET content_hash=? WHERE id=? AND project_id=?",
+                params![hash, req, self.project_id],
+            )?;
+        }
         self.db.execute(
             "UPDATE spec_revisions SET status='SUPERSEDED' WHERE spec_id=? AND project_id=? AND
                 status='APPROVED'",
@@ -201,43 +314,13 @@ impl Write<'_> {
             "UPDATE spec_revisions SET
                 status='APPROVED',content_hash=?,approved_at=?,approved_by=?,approval_note=? WHERE
                 id=? AND status='DRAFT'",
-            params![hash, self.now, self.audit.actor, note, id],
+            params![hashes.revision, self.now, self.audit.actor, note, id],
         )?;
 
-        // Snapshot before updating tasks: never scan a table while moving its rows.
-        let mut q = self.db.prepare(
-            "SELECT t.id,t.task_key,t.state,t.spec_rev_id,t.spec_drift_flag OR v.content<>?1,
-                v.project_id=t.project_id AND v.spec_id=t.spec_id AND v.rev<?2 AND
-                v.status='SUPERSEDED'
-                FROM tasks t JOIN spec_revisions v ON v.id=t.spec_rev_id WHERE t.project_id=?3 AND
-                t.spec_id=?4 ORDER BY t.id",
-        )?;
-        let pins = q
-            .query_map(params![content, rev, self.project_id, sid], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, bool>(4)?,
-                    r.get::<_, bool>(5)?,
-                ))
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
         let mut drifted = Vec::new();
-        for (task, key, state, pin, flag, valid) in pins {
-            match state.parse::<TaskState>().map_err(|_| Error::InvalidData)? {
-                TaskState::Delivered | TaskState::Rejected | TaskState::Canceled => continue,
-                _ => {}
-            }
-            if !valid {
-                return Err(Error::InvalidData);
-            }
-            let (_, changed) = self.compare_pin(&task, &pin, &id)?;
-            if flag || changed {
-                self.flag_drift(&task, &key, spec, rev)?;
-                drifted.push(key);
-            }
+        for task in affected {
+            self.flag_drift(&task.id, &task.key, spec, rev)?;
+            drifted.push(task.key);
         }
         let data = json!({"spec_key":spec,"rev":rev,"status":"APPROVED","drifted_tasks":drifted});
         self.event("spec.approved", spec, &data)?;
