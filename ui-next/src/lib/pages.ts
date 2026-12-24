@@ -19,6 +19,19 @@ export interface Page {
   part?: { n: number; of: number; start: number; end: number };
 }
 
+/** The other half of a character, or an accent: it belongs to what stands before it. */
+const BELONGS = /^(?:[\udc00-\udfff]|\p{M})/u;
+/** Where the page ends that begins at `from`. A letter that would lose its accents goes to the next page
+ *  with all of them. Only when there are more accents than a page can hold, they are cut. */
+function endOf(line: string, from: number): number {
+  const last = from + PAGE_CHARACTERS;
+  if (last >= line.length) return line.length;
+  let end = last;
+  while (end > from && BELONGS.test(line.slice(end, end + 2))) end -= 1;
+  if (end > from) return end;
+  return /^[\ud800-\udbff][\udc00-\udfff]/.test(line.slice(last - 1, last + 1)) ? last - 1 : last;
+}
+
 /** Together the pages are the text: each begins where the one before it ends. */
 export function cutPages(lines: string[]): Page[] {
   const pages: Page[] = [];
@@ -33,11 +46,7 @@ export function cutPages(lines: string[]): Page[] {
     if (line.length > PAGE_CHARACTERS) {
       end(i);
       const cuts = [0];
-      while (cuts.at(-1)! < line.length) {
-        const next = Math.min(cuts.at(-1)! + PAGE_CHARACTERS, line.length);
-        // Never between the two halves of one character.
-        cuts.push(/^[\udc00-\udfff]/.test(line.slice(next, next + 1)) && /[\ud800-\udbff]$/.test(line.slice(next - 1, next)) ? next + 1 : next);
-      }
+      while (cuts.at(-1)! < line.length) cuts.push(endOf(line, cuts.at(-1)!));
       const of = cuts.length - 1;
       for (let n = 1; n <= of; n += 1) pages.push({ from: i, to: i + 1, part: { n, of, start: cuts[n - 1]!, end: cuts[n]! } });
       from = i + 1;

@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { paintLine } from '../../src/lib/highlight.ts';
 import type { Language } from '../../src/lib/highlight.ts';
-import { findMarks, marksIn, marksText, splitMarks } from '../../src/lib/marks.ts';
+import { cutPieces, findMarks, marksIn, marksText, splitMarks } from '../../src/lib/marks.ts';
 import { PAGE_CHARACTERS, PAGE_LINES, cutPages, drawPage, onlyPart, placeOf } from '../../src/lib/pages.ts';
 import { linesOf } from '../../src/lib/preview.ts';
 import { LOOKS_DIFFERENT } from '../node.mjs';
@@ -95,6 +95,8 @@ test('for any text, what is shown is the text: no character is lost, doubled or 
   expect(wrong.slice(0, 5)).toEqual([]);
 });
 test('the pages of a text are the text, each is small, and every mark is on one', () => {
+  // Many texts of the largest size, each drawn completely.
+  test.slow();
   const texts = [
     '', 'a', '\n', '\n'.repeat(262144), 'a\n'.repeat(131072), 'a\u0001'.repeat(131072), 'a\u202e'.repeat(65536), '\u200b'.repeat(87000), 'a\u200b\n'.repeat(9000),
     `${'a\u200b'.repeat(5001)}${'b\u{1f600}'.repeat(25000)}\nend`, `x${'\u{1f600}'.repeat(30000)}`, `${'x'.repeat(PAGE_CHARACTERS - 1)}p\u0430yee`, `${'ab\u0430'.repeat(20000)}\n\n${'c'.repeat(PAGE_CHARACTERS)}\n`,
@@ -128,6 +130,42 @@ test('the pages of a text are the text, each is small, and every mark is on one'
     for (const line of lines) for (const m of findMarks(line)) all[m.kind] += m.count;
     expect(count, `${i} ${language}`).toEqual(all);
   }
+});
+test('a letter and its accents stay on one page', () => {
+  const rows = (line: string) => cutPages([line]).map((page) => drawPage([line], page, 'plain')[0]!);
+  const textOf = (row: { text: string }[]) => row.map((p) => p.text).join('');
+  const lettersOf = (row: ReturnType<typeof rows>[number]) => row.flatMap((p) => (p.mark ? [`${p.mark.text} ${p.mark.count}`] : []));
+  // The page would end between the letter and its accent, or between two accents, or inside an accent of two halves.
+  for (const [before, letter] of [[19_998, '\u0430\u0301'], [19_997, '\u0430\u0301\u0308'], [19_998, '\u0430\u{1d165}'], [19_997, '\u0430\u{1d165}']] as const) {
+    const line = `${'x'.repeat(before)}p${letter}yee${'z'.repeat(50)}`;
+    const [first, second, ...more] = rows(line);
+    expect(more).toEqual([]);
+    expect(textOf(first!)).toBe(`${'x'.repeat(before)}p`);
+    expect(textOf(second!)).toBe(`${letter}yee${'z'.repeat(50)}`);
+    expect(lettersOf(first!)).toEqual([]);
+    expect(lettersOf(second!)).toEqual([`${letter} 1`]);
+  }
+  // Not only a marked letter: no page begins with an accent, and none is too large.
+  for (const line of ['e\u0301'.repeat(30_000), `x${'e\u0301\u0302'.repeat(20_000)}`, `x${'\u26a0\ufe0f'.repeat(20_000)}`]) {
+    const all = rows(line);
+    expect(all.map(textOf).join('') === line).toBe(true);
+    for (const row of all) {
+      expect(/^\p{M}/u.test(textOf(row))).toBe(false);
+      expect(textOf(row).length).toBeLessThanOrEqual(PAGE_CHARACTERS);
+    }
+  }
+});
+test('a page of accents without their letter is not called a letter', () => {
+  // More accents than a page can hold: this cannot be kept together.
+  const line = `p\u0430${'\u0301'.repeat(45_000)}yee`;
+  const all = cutPages([line]).map((page) => drawPage([line], page, 'plain')[0]!);
+  expect(all.length).toBeGreaterThan(2);
+  expect(all.map((row) => row.map((p) => p.text).join('')).join('') === line).toBe(true);
+  const labelled = all.flat().filter((p) => p.mark);
+  expect(labelled.map((p) => [p.mark!.kind, p.mark!.count, p.text.startsWith('\u0430')])).toEqual([['letter', 1, true]]);
+  const row = splitMarks([{ text: 'p\u0430\u0301\u0430yee', paint: 'plain' }]);
+  expect(cutPieces(row, 2, 3)).toEqual([{ text: '\u0301', paint: 'plain' }]);
+  expect(cutPieces(row, 2, 7).map((p) => [p.text, p.mark?.count])).toEqual([['\u0301\u0430', 1], ['yee', undefined]]);
 });
 test('a page says where it is', () => {
   const lines = ['a', ...Array<string>(499).fill('b'), 'c', 'd'.repeat(PAGE_CHARACTERS + 5), 'e'];

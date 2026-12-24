@@ -121,7 +121,12 @@ export function cutPieces(pieces: Piece[], start: number, end: number): Piece[] 
     const text = piece.text.slice(from, to);
     if (!mark) return [{ ...piece, text }];
     const place = mark.at + from;
-    if (mark.kind === 'letter') return [{ ...piece, text, mark: letterMark(place, text, text.replace(/\p{M}/gu, '').match(/./gsu)?.length ?? 1, mark.of!) }];
+    if (mark.kind === 'letter') {
+      // Accents alone are no letter. Theirs is marked where it stands.
+      if (!/\p{L}/u.test(text)) return [{ text, paint: piece.paint }];
+      const letter = ALPHABETS.find(([name]) => name === mark.of)![1];
+      return [{ ...piece, text, mark: letterMark(place, text, [...text].filter((c) => letter.test(c)).length, mark.of!) }];
+    }
     const count = [...text].length;
     return [{ ...piece, text, mark: { ...mark, at: place, text, count, title: MARKS[mark.kind].title(count) } }];
   });
