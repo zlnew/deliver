@@ -30,10 +30,6 @@ pub enum UiMode {
 
 #[derive(Deserialize)]
 struct Manifest {
-    // Compatibility until UI cut-over: the legacy probe uses a blob worker
-    // blocked by §6.9. Only the new build emits top-level "csp":"strict".
-    // Remove this field and make the CSP unconditional at cut-over.
-    csp: Option<String>,
     files: Vec<Asset>,
 }
 
@@ -268,11 +264,7 @@ pub fn assets_router(mode: UiMode) -> Router {
 /// Outermost serve layer: every `/api/*` response (success, error
 /// envelope, health, and the SSE stream head) is `no-store`; unknown
 /// non-API paths collapse to the small plain 404.
-async fn api_headers(
-    State(manifest): State<&'static Manifest>,
-    req: Request,
-    next: Next,
-) -> Response {
+async fn api_headers(req: Request, next: Next) -> Response {
     let path = req.uri().path().to_owned();
     let is_api = path == "/api" || path.starts_with("/api/");
     let mut response = next.run(req).await;
@@ -286,11 +278,9 @@ async fn api_headers(
         response = plain_not_found();
     }
     let h = response.headers_mut();
-    if manifest.csp.as_deref() == Some("strict") {
-        h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(
-            "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
-        ));
-    }
+    h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(
+        "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+    ));
     h.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
@@ -309,5 +299,5 @@ pub fn serve_router(config: ServerConfig, state: AppState, sse: SseConfig, ui: U
     let inner = api_router(state.clone())
         .merge(events_router(state, sse))
         .merge(assets_router(ui));
-    boundary_router(config, inner).layer(middleware::from_fn_with_state(&*MANIFEST, api_headers))
+    boundary_router(config, inner).layer(middleware::from_fn(api_headers))
 }

@@ -1,0 +1,159 @@
+{
+  "csp": "strict",
+  "files": [
+    {
+      "path": "assets/main-OVRWMOIP.css",
+      "sha256": "093d5a41f42eebcbd6e415f59b59d927d285fec10a4a46c6472ff09e466400bb",
+      "size": 48560,
+      "cache": "immutable",
+      "br": {
+        "sha256": "534983c481482272fa38d34751a3b6a927bc6b8c3773ac9e0de8f3f5eab975b1",
+        "size": 8827
+      },
+      "gzip": {
+        "sha256": "117bad6b61a96a02bb8342f8a14c777760cc315d939e502b9553b2880b94be37",
+        "size": 9775
+      }
+    },
+    {
+      "path": "assets/main-QCNCLAOA.js",
+      "sha256": "31288eceb7f9f9703362e89333473892c4db51c8bcd2bdf2dc601cd47eb6b9e4",
+      "size": 304949,
+      "cache": "immutable",
+      "br": {
+        "sha256": "4626ddaaf0e82d9e8739786a333457b2f4242da8413a714cd4bd5651e78ccaa1",
+        "size": 92085
+      },
+      "gzip": {
+        "sha256": "e9760061d6b970cc64881a256e59ac67855f7bd3dc3ddcd795828d8ec17e2241",
+        "size": 108100
+      }
+    },
+    {
+      "path": "favicon.ico",
+      "sha256": "27765db220e6d479e55ab2759cb5ebda2ea21e1218926b4c14000e862484a5e5",
+      "size": 649,
+      "cache": "revalidate",
+      "br": {
+        "sha256": "6a91c3df61ec3078bcc48cc07bc6e81b3954a17ebd9b3d237790a7fe5cb13dfb",
+        "size": 557
+      },
+      "gzip": {
+        "sha256": "70a35b9974fd6a5ac880a194ce39b8f46d789d219b296fa216fde18f76174cbb",
+        "size": 591
+      }
+    },
+    {
+      "path": "favicon.svg",
+      "sha256": "b9ad2bc0bbfdb7e39e7a47a587e8609a7f6cabaa1c99cc1068135afd182d6a38",
+      "size": 206,
+      "cache": "revalidate",
+      "br": {
+        "sha256": "97c9e1bb238967f3bafa593d16758cd362842ef0991e5511d4d6669670b60890",
+        "size": 151
+      },
+      "gzip": {
+        "sha256": "de47b70c843f3ba3f503b28aed030ef918bef3d29e722ae79d8de99df37ce786",
+        "size": 178
+      }
+    },
+    {
+      "path": "icons/192.png",
+      "sha256": "941aef21727d54e8093d398da7d53eccea2b4c0e9252888b1f3cfd7d13ec049d",
+      "size": 850,
+      "cache": "revalidate",
+      "br": {
+        "sha256": "de40f6250580d46dcf49029b69f1c367f4951ad4b635ae80e9e2d63098ee0e44",
+        "size": 616
+      },
+      "gzip": {
+        "sha256": "982681c4c431b3f1cb9d24e755d3fe2490861a69777409151acb8b04f73ff861",
+        "size": 730
+      }
+    },
+    {
+      "path": "icons/512-maskable.png",
+      "sha256": "d934b9ea76d366418fec8aff7df98a12e72f7321cbea11bcc662b7833140ed4c",
+      "size": 2047,
+      "cache": "revalidate",
+      "br": {
+        "sha256": "d18d11fcddf1e9bbf69208c559c5b37747ef3909361295e2500ce4688555b5e1",
+        "size": 512
+      },
+      "gzip": {
+        "sha256": "40e5b481646b6c90e75d27ef1f139e916e313ce8b694aca8b7943959d515305f",
+        "size": 540
+      }
+    },
+    {
+      "path": "icons/512.png",
+      "sha256": "4c9d47d19f2e3c97876f9f5130d49751986702efedfa06cd83ce02281aff7129",
+      "size": 2191,
+      "cache": "revalidate",
+      "br": {
+        "sha256": "7ded2654d832d61a06a3c972a929885ae0773f1ba6ab3e25eb0f4a688d6aa602",
+        "size": 453
+      },
+      "gzip": {
+        "sha256": "10df08b91f71b0c311eb4069aa17e6167591a71c640d60469249d7dbfaca81cf",
+        "size": 473
+      }
+    },
+    {
+      "path": "icons/apple-touch.png",
+      "sha256": "8489af8a5f20381ced3c40278e5a9faaca12f958163f799581a9238e86bff422",
+      "size": 630,
+      "cache": "revalidate",
+      "br": {
+        "sha256": "5c3275b9bf82e212966376679c1f66a689aa37f00beae9832d75ce1e0b0d735d",
+        "size": 421
+      },
+      "gzip": {
+        "sha256": "b783ccbee89e8296fe414e67f49b22a672dc69cafd06f2eb0340b4d2c333b325",
+        "size": 459
+      }
+    },
+    {
+      "path": "index.html",
+      "sha256": "07eee8c2a4e0136f6bb1dcc12a87af16b85adcf731fa05e6b7ecf46bdeed3905",
+      "size": 834,
+      "cache": "revalidate",
+      "br": {
+        "sha256": "bae6af65d0d1ef2d6428390cf556c73373dc26c407dae0b1c488d2b405906a09",
+        "size": 286
+      },
+      "gzip": {
+        "sha256": "1eeee1c8f412ef79d3891c7e9ed0ef4d689ca0822d626b2f470763d8165923ef",
+        "size": 428
+      }
+    },
+    {
+      "path": "manifest.webmanifest",
+      "sha256": "bb781ed2c693a28e7b4b1a148de1bfaacd62da16878922cbc3bb8dfeb89d97e3",
+      "size": 495,
+      "cache": "revalidate",
+      "br": {
+        "sha256": "1d1f0597dc00aad782e771d5a0b244d8827957bf769d12e7680a4167dfe00b46",
+        "size": 189
+      },
+      "gzip": {
+        "sha256": "4da11ad9551c972ea88f43328f58c94b826b57f9c24fc6ba2086d72c2e98d175",
+        "size": 224
+      }
+    },
+    {
+      "path": "sw.js",
+      "sha256": "1a5606ab7c847165c86a03cea835564c2a6e42762427fe7c07fe9e155ebd2aec",
+      "size": 3670,
+      "cache": "revalidate",
+      "br": {
+        "sha256": "03f50e08f4893f166936ca3abe11ef50ee310ed7bfbb588fa40a11a44b7eb41a",
+        "size": 1318
+      },
+      "gzip": {
+        "sha256": "30bd1648cc9cefa2a61bd452dfeb9deea15810cb2295ed3d0e8156f7073d18bd",
+        "size": 1669
+      }
+    }
+  ]
+}
