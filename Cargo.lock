@@ -401,6 +401,7 @@ dependencies = [
  "deliver-core",
  "deliver-server",
  "deliver-store",
+ "libc",
  "serde_json",
  "tempfile",
  "tokio",

@@ -645,6 +645,7 @@ fn a3_nonregular_text_file() {
             2,
         );
         assert_eq!(result["error"]["code"], "VALIDATION_ERROR");
+        assert_eq!(result["error"]["message"], "invalid artifact text file");
     }
 }
 
