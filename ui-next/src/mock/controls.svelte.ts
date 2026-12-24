@@ -53,6 +53,8 @@ export class Controls {
   forgetPosition = false;
   /** For the tests. The start frame waits this many milliseconds longer. */
   startDelay = Number(new URLSearchParams(location.search).get('start') ?? 0);
+  /** For the tests. A read that starts while this is set gets its answer only when it resolves. */
+  gate: Promise<void> | null = null;
   /** For the tests. Where each stream wanted to start. Null is "now". */
   readonly starts: (string | null)[] = [];
   readonly #onOffline = new Set<() => void>();

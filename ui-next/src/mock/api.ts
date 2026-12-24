@@ -48,7 +48,9 @@ export function createMockApi(store: Store, controls: Controls, context: ApiCont
 
   async function read<T>(work: () => T, o?: ReadOptions): Promise<T> {
     const token = context.token();
+    const { gate } = controls;
     await wait(o?.signal);
+    await gate;
     if (controls.offline) throw offline();
     authorize(token);
     readFault(token);
