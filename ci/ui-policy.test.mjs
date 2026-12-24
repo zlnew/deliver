@@ -27,5 +27,8 @@ test('MCP §7 renewal keeps dated history, updates every pin and explains fixtur
   assert.throws(() => checkDiscovery(read, baseline, plan, previous, history), /history/);
   assert.throws(() => checkDiscovery(read, baseline, history, previous, history), /dated/);
   assert.throws(() => checkDiscovery(() => previous.interfaceSha256, baseline, updated, previous, history), /pin/);
+  assert.throws(() => checkDiscovery(path => path === 'evals/grading.mjs' ? read(path) + '\n' + previous.interfaceSha256 : read(path),
+    baseline, updated, previous, history), /stale discovery pin/);
+  assert.throws(() => checkDiscovery(read, { ...baseline, status: 'approved' }, updated, previous, history), /pending_human_approval/);
   assert.throws(() => checkDiscovery(read, baseline, updated, { ...previous, fixtureSha256: 'b'.repeat(64) }, history), /fixture/);
 });
