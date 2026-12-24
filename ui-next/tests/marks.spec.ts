@@ -492,6 +492,8 @@ test('a long word of two alphabets never makes the page wider than a phone, and 
   await wraps(dialog.getByRole('img', { name: /^The letters/ }));
   expect(await sideways()).toEqual([]);
 });
+/** Everything that moves has arrived. Something that moves for ever does not count. */
+const still = (page: Page) => expect.poll(() => page.evaluate(() => document.getAnimations().filter((a) => a.playState !== 'finished' && a.effect?.getComputedTiming().endTime !== Infinity).length)).toBe(0);
 for (const [name, width, height, scale] of [['200% text on a phone', 360, 740, '200%'], ['a phone on its side', 844, 390, '100%'], ['200% text on a phone on its side', 844, 390, '200%']] as const) {
   test(`the lines beside the decision never cover the file, the comment or Approve: ${name}`, async ({ page }) => {
     await page.addInitScript((size) => document.addEventListener('DOMContentLoaded', () => { document.documentElement.style.fontSize = size; }), scale);
@@ -505,7 +507,7 @@ for (const [name, width, height, scale] of [['200% text on a phone', 360, 740, '
     });
     for (const target of [file(page).locator('pre .line').nth(4), file(page).getByText('Kind', { exact: true }), dock(page).getByRole('button', { name: 'Make a decision' })]) expect(await free(target)).toBe(true);
     const dialog = await toApprove(page);
-    await page.waitForTimeout(300);
+    await still(page);
     for (const target of [dialog.getByRole('textbox'), dialog.getByRole('button', { name: 'See all lines' }), dialog.getByRole('button', { name: 'Approve and finish' })]) {
       expect(await free(target)).toBe(true);
       await expect(target).toBeInViewport({ ratio: 1 });
@@ -517,7 +519,7 @@ for (const width of [390, 820, 1440]) test(`no accessibility violation and no si
   const context = await browser.newContext({ baseURL, bypassCSP: true, viewport: { width, height: 900 } });
   const page = await context.newPage();
   const check = async (state: string) => {
-    await page.waitForTimeout(350);
+    await still(page);
     await page.addScriptTag({ path: AXE });
     const found = await page.evaluate(async () => (await (window as unknown as { axe: { run(d: Document): Promise<{ violations: { id: string }[] }> } }).axe.run(document)).violations.map((v) => v.id));
     expect(found, state).toEqual([]);
