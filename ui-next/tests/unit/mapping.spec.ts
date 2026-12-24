@@ -71,6 +71,15 @@ test('a wrong row in the real list is found', ({}, info) => {
   // A test that is only a comment now.
   expect(found('ui-next/tests/access.spec.ts', "test('every state is a word, never only a colour'", "// test('every state is a word, never only a colour'\nvoid ((..._: unknown[]) => {})(''"))
     .toEqual([expect.stringContaining('access.spec.ts has no test "every state is a word, never only a colour"')]);
+  // A test in a group that is skipped, at any depth. In a group that runs it still counts.
+  const state = "test('every state is a word, never only a colour', ";
+  const group = (open: string): string[] => found('ui-next/tests/access.spec.ts', state, `${open} () => { test('every state is a word, never only a colour', () => {}); });\ntest('another', `);
+  for (const open of ["test.describe.skip('all',", "describe.skip('all',", "test.describe.fixme('all',", "test.skip('outer',", "describe.fixme('all',", "test.fixme('outer',"]) {
+    expect(group(open), open).toEqual([expect.stringContaining('access.spec.ts has no test "every state is a word, never only a colour"')]);
+  }
+  expect(group("test.describe('all',")).toEqual([]);
+  expect(newTests("test.describe.skip('a', () => { test.describe('b', () => { test('deep', f); }); });\ntest.describe('x', () => { test('real', f); });")).toEqual(['real']);
+  expect(oldTests('a.ts', "test.describe.skip('a', () => { test('old', f); });")).toEqual(['old']);
   // A function in a Rust file that is not a test.
   const rust = 'crates/deliver-server/tests/isolation.rs';
   const undo = spoil(rust, 'fn ac_dlv_027_inert_data', 'fn ac_dlv_027_inert_data() {}\nfn a_helper() {}\nfn the_rest');

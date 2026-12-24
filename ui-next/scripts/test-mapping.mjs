@@ -4,7 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { parse } from 'svelte/compiler';
 
 /** Checks docs/ui-test-mapping.md against the tests of the old UI (`ui/e2e`, `ui/tests`) and against
- *  the tests that it names. `node scripts/test-mapping.mjs` prints what is wrong, and ends with 1. */
+ *  the tests that it names. `node scripts/test-mapping.mjs` prints what is wrong, and ends with 1.
+ *  It does not run the code: a test behind `if (false)` or in a function that nobody calls counts too. */
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const DOC = 'docs/ui-test-mapping.md';
 const CARDS = 'docs/ui-test-mapping.cards';
@@ -14,8 +15,9 @@ const WHOLE = '(the whole file)';
 
 const plain = (text) => text.replace(/\\(.)/g, '$1');
 /** The first argument of each call of one of these functions, as it is written; undefined if it is not a
- *  plain text. Reads the code and not the characters, so comments and texts do not count. */
-function titles(source, names) {
+ *  plain text. Reads the code and not the characters, so comments and texts do not count. What is inside
+ *  a call of one of `without`, at any depth, does not count either. */
+function titles(source, names, without = []) {
   // The compiler of Svelte reads TypeScript. The end of its element must not be in a text.
   const head = '<script lang="ts">\n';
   const code = `${head}${source.replaceAll('</script', '<\\/script')}\n</script>`;
@@ -23,7 +25,9 @@ function titles(source, names) {
   const walk = (node) => {
     if (Array.isArray(node)) return node.forEach(walk);
     if (!node || typeof node !== 'object') return;
-    if (node.type === 'CallExpression' && names.includes(code.slice(node.callee.start, node.callee.end))) {
+    const callee = node.type === 'CallExpression' ? code.slice(node.callee.start, node.callee.end) : '';
+    if (without.includes(callee)) return;
+    if (names.includes(callee)) {
       const [title] = node.arguments;
       found.push(title && (title.type === 'TemplateLiteral' || typeof title.value === 'string') ? plain(code.slice(title.start + 1, title.end - 1)) : undefined);
     }
@@ -37,7 +41,8 @@ export function oldTests(name, source) {
   if (found.includes(undefined)) throw new Error(`${name}: a test whose title is not a plain text`);
   return found.length ? found : [WHOLE];
 }
-export const newTests = (source) => titles(source, ['test', 'test.fail']).filter((title) => title !== undefined);
+const SKIPPED = ['describe', 'test.describe', 'test'].flatMap((f) => [`${f}.skip`, `${f}.fixme`]);
+export const newTests = (source) => titles(source, ['test', 'test.fail'], SKIPPED).filter((title) => title !== undefined);
 /** Functions with `#[test]`, `#[tokio::test]` or the like, unless they are ignored. */
 export function rustTests(source) {
   const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
