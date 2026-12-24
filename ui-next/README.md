@@ -12,7 +12,11 @@ The design, and why each screen is the way it is: [MOCKUP.md](MOCKUP.md) and [UX
 | `npm run check` | svelte-check (warnings fail) and `tsc` |
 | `npm run build` | `dist/`, the files that ship |
 | `npm test` | Both builds, then all tests on simulated data and on the shipped files (ports 7502 and 7504; with `UI_TEST_PORT=7540` 7540 and 7542) |
-| `npm run test:server` | Contract tests against a real `deliver serve` (ports 7510 to 7599) |
+| `npm run test:server` | Contract tests and whole journeys against a real `deliver serve` (ports 7510 to 7559) |
+| `npm run test:mockup` | The tests of the mockup, byte for byte, against this folder (port 7507) |
+| `npm run test:visual` | Every picture of the mockup against the same picture of this folder (ports 7505 and 7506) |
+| `npm run baseline` | Records the pictures of the mockup again. Only after a change of the list of pictures that was agreed on |
+| `node scripts/test-mapping.mjs` | Checks that every test of the old UI has a row in `docs/ui-test-mapping.md`. `npm test` does it too |
 | `npm run shoot` | All screenshots, with axe and overflow checks (port 7503) |
 
 ## Shared gate
@@ -138,7 +142,32 @@ Files of 256 KiB, in a window as wide as a phone (Chromium on a desktop computer
 
 `npm run test:server` starts `../target/debug/deliver` (or `DELIVER_BIN`) with a database, token, home folder and port of its own, and removes them afterwards. The client runs against it directly, and the shipped app runs in a browser with it behind.
 
+`journeys.spec.ts` and `carried.spec.ts` go through whole tasks of a person in the shipped app. Each of their tests has a server of its own with the data of the mockup: `seed.ts` runs the mockup's own `seed('normal')`, writes down each step, and sends the same steps to the REST API in the same order. So the numbers are the same, for example `ATN-003`. Where the rules of the real server do not allow a state of the mockup, `seed.ts` says so and the first journey names it.
+
 The server has every part of section 6 (A1 to A8), so no test is expected to fail. For an older server, `DELIVER_HAS=A1,A2` names the parts that it has.
+
+## Conformance
+
+The mockup in `ui-mockup/` is frozen, and this UI has to be the same. Three things prove it.
+
+**Pictures.** `scripts/shots.mjs` has the list of the mockup's own evidence script, row by row: every screen and state at 390, 820 and 1440, and the main ones also at 360, 412, 768 and 1280, on a phone on its side, and with text at 200%. Together 499, of which 498 are compared. `npm run test:visual` opens each one in both builds, with the same simulated data, the same clock, the same time zone and language (`PLACE` in `scripts/shots.mjs`: Asia/Jakarta and en-US, not what the machine has), the same browser and the same fonts, and without movement.
+
+- The tolerance is zero: not one pixel, and no other shade.
+- Where this folder is meant to look different, `tests/visual/deviations.ts` has the one allowed change. The test makes that change on the page of the mockup, and then every pixel has to be the same. The unchanged picture still has to be different, so a deviation that is gone must leave the list.
+- Known gap: `review-override-1440` is not compared. The line beside the decision moves its button under the resting mouse, so only here the button is drawn as pointed at. The same dialog is compared at 390 and 820.
+- No picture gets a second try. What once depended on the moment a frame came is fixed in `openShot`: every layer is drawn again when the page has settled, and the page is laid out after every change.
+- The pictures are 80 MB, so they are not in git. `tests/visual/baselines.json` has the SHA-256 of each one, and what they depend on: the browser, the fonts, the time zone, the language, the mockup and the list. A list that was recorded with another time zone or language is refused. The mockup, which is in git, makes them again, and they have to give the recorded hashes. Run `npm ci` in `ui-mockup/` once before.
+- A machine with other fonts or another browser gets other hashes. There the baselines are taken from the mockup on that machine, and the comparison is just as strict.
+
+**Tests.** `npm run test:mockup` copies `ui-mockup/tests` to `.mockup-tests`, checks that no byte differs, and runs them on this build. They name port 7492 in one place; the browser is told that it is 7507.
+
+**Journeys.** See above.
+
+The tests of the old UI are a second measure: [docs/ui-test-mapping.md](../docs/ui-test-mapping.md) says for each of them where it went.
+
+### Known gap
+
+When a review gets more urgent while its own row has the keyboard focus, the row moves and the focus is lost. The mockup does the same. The design (v1.1 section 6) says that a live event never does that. `carried.spec.ts` has a test for it that is marked as failing, and goes red when it is fixed.
 
 ## Deviations from the mockup
 
@@ -147,7 +176,7 @@ Allowed are only the removals for production and what the real server forces. "S
 | What | Why | Seen |
 |---|---|---|
 | No "Demo" badge, demo door, demo notes or mock controls. "Sign in" is the main button | Production | only in `dist/` |
-| `size_bytes` is known only when the server holds a copy, and null when it does not. Then "Size" is left out | §6.3 | `file-binary`, `file-pdf`, `file-in-receipt`, `ledger-receipt`, `detail-stale-check` |
+| `size_bytes` is known only when the server holds a copy, and null when it does not. Then "Size" is left out | §6.3 | `file-binary`, `file-pdf`, `file-in-receipt`, `ledger-receipt`, `ledger-receipt-exact` at 1440, `detail-stale-check` |
 | The server cannot tell "too large" from "not sent". Both say "No copy of this file was handed in" | §6.3 | no |
 | File names follow the one algorithm of §6.3: decoded once, no query, no invisible characters | §6.3 | no |
 | A file that changes while it loads is read once more: one retry for the task and its text together. After that the decision closes, and "Load it again" is offered. The note is kept | §6.3 | no |
@@ -163,6 +192,7 @@ Allowed are only the removals for production and what the real server forces. "S
 | The approve dialog lists exactly the tasks that will pause, and says so | §6.5 | `specs-approve` |
 | A message that is not about a task shows only its type | §6.6 | no |
 | The exact message includes the receipt (`grant`), as it is sent | §6.8 | `ledger-message-exact`, `ledger-message-copied` ("Show all 34 lines", was 16) |
+| The sentence about a decision without an answer has a second wording, so it is two pieces of text. The words are the same; a few letters are drawn a fraction of a pixel further | §6.3 | `pending` at 1440 |
 | Errors are plain sentences for each code, because the server sends only short technical ones. The reason why a task was not started does not name the other task | §1, §3 | no |
 | A write without an answer is always "we don't know yet if this was saved", also when the server was never reached. A browser cannot tell the two apart | §2 | no |
 | Hidden characters, letters from another alphabet and lines that are not shown are marked in the text and named beside the decision. See the section above | Security review | `marks-*`, and the line in every review of a file with more than 14 lines |
@@ -174,7 +204,7 @@ Allowed are only the removals for production and what the real server forces. "S
 | The saved list says "You can read it, but you cannot decide until you are back." | A page where nothing can be decided has to say why | `offline-copy` |
 | A start without a project in the address shows the list that was saved last, and names its project. The mockup said that nothing is saved | The installed app starts that way | new: `offline-copy-last` |
 | A start with a server that does not answer shows the saved list after a while, under "The server does not answer yet" | 30 seconds of empty lines are too long | new: `offline-copy-slow` |
-| "A new version of Deliver is ready.", with one new entry in the list of words | §6.9: an open page is not changed under the hands of a person | new: `update-ready`, `update-explained`, `update-loading`; `help-words` |
+| "A new version of Deliver is ready.", with one new entry in the list of words | §6.9: an open page is not changed under the hands of a person | new: `update-ready`, `update-explained`, `update-loading`; `help-words`, `help-counters` |
 
 Bugs of the mockup that are fixed here:
 
@@ -185,6 +215,8 @@ Bugs of the mockup that are fixed here:
 - Closing a view reported its old connection error again, which could drop a good connection.
 
 ### Screenshots compared
+
+`npm run test:visual` does this now, without a tolerance. What follows is how it was compared before, by hand.
 
 499 pictures at the same sizes and states, with the clock stopped. In 421 no pixel differs. The other 78 were taken three more times from both versions, because some show a moving page: 51 of them have an identical pair. The 27 that are left are the ones named above.
 
@@ -202,7 +234,7 @@ No test was removed or skipped. `file.spec.ts`, `newcomer.spec.ts` and `helpers.
 - `clarity.spec.ts`: the word test walks seventeen more states.
 - `playwright.config.ts`: port 7502, a second server on 7504 for the shipped build in `dist/`, and `tests/server` is left out because it has its own command.
 
-New here, without a counterpart in the mockup: `contract.spec.ts`, `marks.spec.ts`, `offline.spec.ts`, `policy.spec.ts`, `production.spec.ts`, `update.spec.ts`, `worker.spec.ts`, `unit/` and `server/`. The offline and worker tests start their own server, on ports 7530 to 7535: requests of a service worker do not pass through the tools of the test.
+New here, without a counterpart in the mockup: `contract.spec.ts`, `marks.spec.ts`, `offline.spec.ts`, `policy.spec.ts`, `production.spec.ts`, `update.spec.ts`, `worker.spec.ts`, `unit/`, `server/` and `visual/`. `access.spec.ts` and `carried.spec.ts` have what the old UI proved and the mockup does not. The offline and worker tests start their own server, on ports 7530 to 7535: requests of a service worker do not pass through the tools of the test.
 
 In the simulated server, the stored record of a receipt event includes the receipt, as it is sent. The unchanged test of the exact message compares with that record.
 
