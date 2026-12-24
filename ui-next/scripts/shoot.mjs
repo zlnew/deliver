@@ -89,6 +89,7 @@ const SHOTS = [
   ['offline-no-copy', 'Review', 'offline start, no copy', 'billing/attention', { offline: true }],
   ['offline-copy', 'Review', 'offline start, saved copy (server without token)', 'billing/attention', { auth: false, token: false }, steps(settle(500), async (p) => { await p.evaluate(() => { window.mock.controls.offline = true; }); await p.reload(); }, settle(700))],
   ['offline-copy-last', 'Review', 'offline start without a project in the address', 'billing/attention', { auth: false, token: false }, steps(settle(500), async (p) => { await p.evaluate(() => { window.mock.controls.offline = true; history.replaceState(null, '', '/'); }); await p.reload(); }, settle(700))],
+  ['offline-copy-slow', 'Review', 'the server does not answer yet, saved copy', 'billing/attention', { auth: false, token: false }, steps(settle(500), async (p) => { await p.evaluate(() => history.replaceState(null, '', '/?auth=0&latency=90000#/billing/attention')); await p.reload(); }, settle(3700))],
   ['update-ready', 'New version', 'ready', 'billing/attention/ATN-003', {}, steps(newVersion, settle())],
   ['update-explained', 'New version', 'explained', 'billing/attention/ATN-003', {}, steps(newVersion, settle(), click('What is a new version'), settle())],
   ['update-loading', 'New version', 'loading', 'billing/attention/ATN-003', {}, steps(newVersion, mock(() => { window.mock.updates.loading = true; }), settle())],

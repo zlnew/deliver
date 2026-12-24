@@ -27,6 +27,13 @@ const coldStart = (open: string, again: string): Step => async (page) => {
   await page.reload();
 };
 
+/** The same, but with a server that takes the request and does not answer. */
+const slowStart: Step = async (page) => {
+  await coldStart('#/billing/attention', '#/billing/attention')(page);
+  await page.evaluate(() => { window.mock.controls.offline = false; history.replaceState(null, '', '/?auth=0&latency=90000#/billing/attention'); });
+  await page.reload();
+};
+
 /** [screen, address, options, steps] */
 const SCREENS: [string, string, { query?: string; signedOut?: boolean }, ...Step[]][] = [
   ['sign-in', '', { signedOut: true }],
@@ -43,6 +50,7 @@ const SCREENS: [string, string, { query?: string; signedOut?: boolean }, ...Step
   ['offline', 'billing/attention', {}, mock(() => { window.mock.controls.offline = true; }), wait, (p) => p.waitForTimeout(1200), click(/^Offline/)],
   ['offline start, saved list', '', { signedOut: true }, coldStart('#/billing/attention', '#/billing/attention')],
   ['offline start, no project named', '', { signedOut: true }, coldStart('#/billing/attention', '')],
+  ['slow start, saved list', '', { signedOut: true }, slowStart, (p) => p.waitForTimeout(3300)],
   ['offline start, nothing saved', '', { signedOut: true }, coldStart('#/billing/attention', '#/editorial/attention')],
   ['new version', 'billing/attention', {}, mock(() => { window.mock.updates.ready = true; }), wait, click('What is a new version of Deliver?')],
   ['offline, deciding', 'billing/attention/ATN-003', {}, primary, mock(() => { window.mock.controls.offline = true; }), (p) => p.waitForTimeout(1600)],

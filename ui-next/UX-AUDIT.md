@@ -237,11 +237,12 @@ It is never shown by itself. Somebody has to press "Show exact message", "Show e
 | "The review could not be read again, so nothing can be sent now." | Why is "Send again" pale? | The sentence itself, and "Try “Check again”" |
 | "Could not load the message", "the record", "the text" | Where did the exact text go? | Why it cannot be read, that nothing was changed, and "Try again" |
 | "A new version of Deliver is ready." | Do I have to do something? | "You can go on as before", and an "i" that says what a new version is |
-| "Finish what you are writing first" | What happens to my text? | "It is lost when the new version loads" |
+| "Finish what you are writing first" | What happens to my text? | "It is lost when the new version loads". With very large text only the first part is shown, so that the page stays in sight |
 | "Load the new version", then "Loading…" | Is something happening? | The button says it, and the page starts again |
-| No message about a new version while a decision has no answer | none: nothing is missing to a person | The message comes when the decision is settled |
+| No message about a new version while a change has no answer, or while the page is not up to date | none: nothing is missing to a person | The message comes when that is over |
 | "You can read it, but you cannot decide until you are back." on the saved list | Where are the buttons? | The sentence itself |
-| "This is the project that you opened last" | Which project is this? | Its name in the address. The full name is not saved on the device |
+| "The list saved most recently is for the project “billing”." | Which project is this, and why this one? | The sentence itself, with its name in the address. The full name is not saved on the device |
+| "The server does not answer yet", with the saved list | Is it broken? Can I work? | "You can read it, but you cannot decide until the server answers." The page goes on by itself |
 
 ## Questions I could not remove
 
