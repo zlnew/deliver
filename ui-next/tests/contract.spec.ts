@@ -368,10 +368,16 @@ for (const [when, between] of [
   expect(await download.getAttribute('href')).not.toBe(first);
 });
 
+const holdReads = (page: Page): Promise<void> => page.evaluate(() => {
+  window.mock.controls.gate = new Promise((answer, fail) => { Object.assign(window, { answer, fail }); });
+});
+/** The held request ends without an answer, as after a timeout. */
+const loseHeld = (page: Page): Promise<void> => page.evaluate(() =>
+  (window as unknown as { fail: (e: Error) => void }).fail(window.mock.refusal('NETWORK', 0)));
 const DROPPED = 'exact message, asked for before the drop';
 /** Opens the exact message while the server holds its answer back, before or during a drop, closes
- *  it, and lets the connection come back. `answer` then lets the first answer through. */
-const lateAnswer = async (page: Page, when: string): Promise<{ open: () => Promise<void>; answer: () => Promise<void> }> => {
+ *  it, and lets the connection come back. `answer` then lets the first answer through, `fail` loses it. */
+const lateAnswer = async (page: Page, when: string): Promise<{ open: () => Promise<void>; answer: () => Promise<void>; fail: () => Promise<void> }> => {
   await signedIn(page, 'billing/ledger/webhooks');
   await live(page);
   await page.locator('summary', { hasText: 'Message list' }).click();
@@ -379,9 +385,7 @@ const lateAnswer = async (page: Page, when: string): Promise<{ open: () => Promi
   const open = (): Promise<void> => message.getByText('Show exact message').click();
   const offline = (value: boolean): Promise<void> => page.evaluate((v) => { window.mock.controls.offline = v; }, value);
   const ask = async (): Promise<void> => {
-    await page.evaluate(() => {
-      window.mock.controls.gate = new Promise((done) => { Object.assign(window, { answer: done }); });
-    });
+    await holdReads(page);
     await open();
     await page.waitForTimeout(50);
     await message.getByText('Hide exact message').click();
@@ -400,6 +404,7 @@ const lateAnswer = async (page: Page, when: string): Promise<{ open: () => Promi
       await page.evaluate(() => (window as unknown as { answer: () => void }).answer());
       await page.waitForTimeout(150);
     },
+    fail: () => loseHeld(page),
   };
 };
 for (const when of [DROPPED, 'exact message, asked for during the drop']) {
@@ -428,6 +433,59 @@ for (const when of [DROPPED, 'exact message, asked for during the drop']) {
     await expect(exact(page)).toBeVisible();
   });
 }
+for (const when of [DROPPED, 'exact message, asked for during the drop']) test(`${when}: it fails after the reconnect, and the good connection does not notice`, async ({ page }) => {
+  const { open, fail } = await lateAnswer(page, when);
+  const write = page.getByRole('button', { name: 'Send failed again' });
+  await expect(write).toBeEnabled();
+  const before = await starts(page);
+  await page.evaluate(() => {
+    const seen: (string | null)[] = [];
+    Object.assign(window, { seen });
+    const app = document.querySelector('.app')!;
+    new MutationObserver(() => seen.push(app.getAttribute('data-connection'))).observe(app, { attributes: true, attributeFilter: ['data-connection'] });
+  });
+  await fail();
+  // Longer than the wait before a reconnect.
+  await page.waitForTimeout(1300);
+  expect(await page.evaluate(() => (window as unknown as { seen: string[] }).seen)).toEqual([]);
+  expect(await starts(page)).toEqual(before);
+  await expect(write).toBeEnabled();
+  await open();
+  await expect(exact(page)).toBeVisible();
+  await live(page);
+});
+test('a request of now that fails is still reported: the connection drops and comes back', async ({ page }) => {
+  await signedIn(page, 'billing/ledger/webhooks');
+  await live(page);
+  await page.locator('summary', { hasText: 'Message list' }).click();
+  const before = await starts(page);
+  await holdReads(page);
+  await page.locator('.message', { hasText: 'Receipt issued' }).first().getByText('Show exact message').click();
+  await page.waitForTimeout(50);
+  await page.evaluate(() => { window.mock.controls.gate = null; });
+  await loseHeld(page);
+  await expect(page.locator('.app')).not.toHaveAttribute('data-connection', 'healthy');
+  await expect(page.getByRole('button', { name: 'Send failed again' })).toBeDisabled();
+  await expect(page.locator('.message').getByRole('alert')).toContainText(`${LOST} the message`);
+  await live(page);
+  expect((await starts(page)).length).toBe(before.length + 1);
+  await expect(exact(page)).toBeVisible();
+});
+test('a page that was still loading when the connection dropped says so, and does not load forever', async ({ page }) => {
+  await signedIn(page, 'billing/attention');
+  await live(page);
+  await holdReads(page);
+  await page.evaluate(() => { location.hash = '#/billing/ledger/events'; });
+  await expect(page.locator('main > div:not([inert]) [data-skeleton]')).toHaveCount(1);
+  await page.evaluate(() => {
+    window.mock.controls.gate = null;
+    window.mock.controls.offline = true;
+  });
+  await expect(page.locator('.app')).not.toHaveAttribute('data-connection', 'healthy');
+  await loseHeld(page);
+  await expect(page.locator('main > div:not([inert])').getByRole('heading', { name: 'You are offline' })).toBeVisible();
+  await expect(page.locator('main > div:not([inert]) [data-skeleton]')).toHaveCount(0);
+});
 test('a record that somebody reads stays open and where it was when something else happens', async ({ page }) => {
   await signedIn(page, 'billing/ledger/events');
   await live(page);

@@ -120,7 +120,8 @@ export class Query<T> {
       this.doubted = asked < this.#dropped;
       this.updatedAt = Date.now();
     } catch (e) {
-      if (this.#abort !== abort) return;
+      // The failure of an older request says nothing about the connection of now.
+      if (this.#abort !== abort || asked !== this.#epoch) return;
       this.error = asApiError(e);
       this.stale = true;
     } finally {
@@ -128,7 +129,9 @@ export class Query<T> {
         this.#abort = null;
         this.fetching = false;
         this.#quiet();
-        this.settled(this);
+        if (asked === this.#epoch) this.settled(this);
+        // Somebody waits for a first answer: only a request of now can say what is wrong.
+        else if (this.observed && this.data === undefined) this.ensure();
       }
     }
   }
