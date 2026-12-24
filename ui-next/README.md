@@ -15,6 +15,27 @@ The design, and why each screen is the way it is: [MOCKUP.md](MOCKUP.md) and [UX
 | `npm run test:server` | Contract tests against a real `deliver serve` (ports 7510 to 7599) |
 | `npm run shoot` | All screenshots, with axe and overflow checks (port 7503) |
 
+## Shared gate
+
+From the repository root, rebuild the committed legacy UI with `npm --prefix ui ci --ignore-scripts`
+and `npm --prefix ui run build`, then run `bash ci/ui-gate.sh` with Node 24, Rust and Playwright
+Chromium available. The gate checks that `ui/dist` is clean, including new files. This folder's
+`dist` stays generated until cut-over: two builds must have identical manifests and every file
+and encoded variant must match its manifest. CI runs the same gate in the release staging job.
+At cut-over move the next paths to `ui`, keep the committed rebuild check and retire legacy CSP mode.
+
+Size is the first-visit HTML, CSS and JS excluding the worker. Record both encodings in
+`ci/ui-shell.json`. Above 15% Brotli growth, update the measured bytes with a new `note`
+and include a line `Shell size: <reason>` in the PR body. The comparison revision is the PR
+base or the previous main commit in CI, locally the merge base with origin/main (override:
+`UI_BASE_SHA`). The scheduled dependency report is advisory; the gate still requires current pins.
+
+On discovery changes, append a dated `## Frozen interface — YYYY-MM-DD` note to
+`docs/eval-plan.md`, referencing the prior date or hash and explaining the change.
+Review the actual discovery diff on both transports, all pins, the baseline checksum and
+fingerprint. Explain changed fixtures separately with `Fixture change: <reason>`.
+Passing checks do not approve eval evidence.
+
 ## Two builds
 
 | | `dist/` | `dist-mock/` |
