@@ -79,7 +79,11 @@ Allowed are only the removals for production and what the real server forces. "S
 | The page background moved from `index.html` into the stylesheet | strict policy | no |
 | The offline copy has its own database name, `deliver-summaries` | Production | no |
 
-One bug of the mockup is fixed: a review opened from a link was not refreshed when only its task changed.
+Bugs of the mockup that are fixed here:
+
+- A review opened from a link was not refreshed when only its task changed.
+- A first connection that took longer than 150 ms was announced to screen readers as "Updating." and "Everything is up to date.", as if something had been wrong. The word on the screen is the same as before.
+- Closing a view reported its old connection error again, which could drop a good connection.
 
 ### Screenshots compared
 
@@ -89,7 +93,17 @@ After the first review, the 499 pictures were taken again from the version befor
 
 ### Changes to the mockup's tests
 
-None, except the port in `tests/smoke.spec.ts` (7492 is now 7502). The word test in `tests/clarity.spec.ts` walks eight more states. In the simulated server, the stored record of a receipt event includes the receipt, as it is sent. The unchanged test of the exact message compares with that record.
+No test was removed or skipped. `file.spec.ts`, `newcomer.spec.ts` and `helpers.ts` are the same. These differ:
+
+- `smoke.spec.ts`, port: 7492 is now 7502.
+- `smoke.spec.ts`, "the skeleton waits 150 ms": its first part runs on the page's own clock, which the test moves in steps of 10 ms, so a busy machine cannot make it fail. It now expects that the skeleton was only ever `waiting`. Before, it expected only that it was never `shown`. The second part, with slow answers, is the same.
+- `connection.spec.ts`: one new test. A slow start shows "Updating…" but is not announced to screen readers; a real drop still is. The other tests are the same.
+- `clarity.spec.ts`: the word test walks eight more states.
+- `playwright.config.ts`: port 7502, a second server on 7504 for the shipped build in `dist/`, and `tests/server` is left out because it has its own command.
+
+New here, without a counterpart in the mockup: `contract.spec.ts`, `policy.spec.ts`, `production.spec.ts`, `unit/` and `server/`.
+
+In the simulated server, the stored record of a receipt event includes the receipt, as it is sent. The unchanged test of the exact message compares with that record.
 
 ## Size
 
