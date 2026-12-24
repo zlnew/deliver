@@ -551,21 +551,18 @@ async fn ac_dlv_018_public_shell_private_transports() {
         let (_dir, _, db) = temp_db();
         let app = launch(db.clone()).await;
         let client = http_client();
-        let mut paths = vec![
-            "/".to_owned(),
-            "/manifest.webmanifest".into(),
-            "/sw.js".into(),
-            "/icons/192.v2.png".into(),
-            "/icons/512.v2.png".into(),
-            "/api/v1/health".into(),
-        ];
-        for entry in
-            std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/dist/assets")).unwrap()
-        {
-            paths.push(format!(
-                "/assets/{}",
-                entry.unwrap().file_name().to_str().unwrap()
-            ));
+        let manifest: serde_json::Value = serde_json::from_str(include_str!("../../../ui/dist/manifest.json")).unwrap();
+        let mut paths = vec!["/api/v1/health".to_owned()];
+        for row in manifest["files"].as_array().unwrap() {
+            let name=row["path"].as_str().unwrap();
+            let path=if name=="index.html" {"/".to_owned()} else {format!("/{name}")};
+            paths.push(path);
+            for (key,suffix) in [("br",".br"),("gzip",".gz")] {
+                if row.get(key).is_some() {
+                    let url=format!("{}/{name}{suffix}",app.base);
+                    assert_eq!(client.get(url).send().await.unwrap().status(),404);
+                }
+            }
         }
         assert!(paths.len() >= 8);
         for path in paths {

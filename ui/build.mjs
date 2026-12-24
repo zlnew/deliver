@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { deflateSync, gzipSync } from "node:zlib";
+import { brotliCompressSync, deflateSync, gzipSync } from "node:zlib";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -122,20 +122,24 @@ const files = [
   ["icons/192.v2.png", icon192],
   ["icons/512.v2.png", icon512],
 ];
-for (const [name, bytes] of files) {
-  await writeFile(join(dist, name), bytes);
+const describe = bytes => ({ sha256: sha256(bytes), size: bytes.length });
+const rows = [];
+for (const [path, bytes] of files) {
+  const br = brotliCompressSync(bytes);
+  const gzip = gzipSync(bytes, { level: 9 });
+  await writeFile(join(dist, path), bytes);
+  await writeFile(join(dist, path + ".br"), br);
+  await writeFile(join(dist, path + ".gz"), gzip);
+  rows.push({ path, ...describe(bytes), br: describe(br), gzip: describe(gzip) });
 }
 
 const gz = (bytes) => gzipSync(bytes, { level: 9 }).length;
-const byName = new Map(files);
 const inline = [...indexText.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)]
   .reduce((sum, m) => sum + gz(Buffer.from(m[1], "utf8")), 0);
 const shellGzip = gz(index) + gz(css) + gz(js);
 const precacheGzip = files.reduce((sum, [, bytes]) => sum + gz(bytes), 0);
 const manifestJson = {
-  files: files
-    .map(([path, bytes]) => ({ path, sha256: sha256(bytes), size: bytes.length }))
-    .sort((a, b) => a.path.localeCompare(b.path)),
+  files: rows.sort((a, b) => a.path.localeCompare(b.path)),
   budgets: {
     shell_gzip_bytes: shellGzip,
     inline_critical_css_gzip_bytes: inline,
@@ -146,4 +150,3 @@ await writeFile(
   join(dist, "manifest.json"),
   `${JSON.stringify(manifestJson, null, 2)}\n`,
 );
-void byName;
