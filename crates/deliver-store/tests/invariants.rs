@@ -1384,6 +1384,7 @@ fn ac_dlv_005_skipped_revisions() {
     }
     exec_ok(&db,"INSERT INTO task_criteria SELECT 'TASK-007',id FROM criteria WHERE ac_key='AC-002';
     UPDATE tasks SET claimed_by='agent',artifact_uri='file:out',artifact_hash=printf('%064d',1) WHERE task_key='TASK-007';
+    INSERT INTO artifact_copies SELECT id,project_id,artifact_hash,'copy','then' FROM tasks WHERE task_key='TASK-007';
     INSERT INTO attestations(id,project_id,att_key,task_id,criterion_id,artifact_hash,status,attestor,source,created_at)
     SELECT 'proof',t.project_id,'ATT-001',t.id,c.id,t.artifact_hash,'PASS','agent','cli','then'
     FROM tasks t, criteria c WHERE t.task_key='TASK-007' AND c.ac_key='AC-002';
@@ -1554,10 +1555,12 @@ fn ac_dlv_005_skipped_revisions() {
         ),
         1
     );
+    assert_eq!(scalar_int(&db, "SELECT count(*) FROM artifact_copies"), 1);
     assert_eq!(
         resolve(RepinSpec, true, Some(5), keys).unwrap().body["data"]["task_state"],
         "DRAFT"
     );
+    assert_eq!(scalar_int(&db, "SELECT count(*) FROM artifact_copies"), 0);
     assert!(matches!(
         resolve(Cancel, true, None, None),
         Err(StoreError::Conflict)
@@ -2387,4 +2390,22 @@ fn a3_submit_and_guard() {
         assert_eq!(snapshot(&c), before);
     }
     assert_eq!(s.verify_grants("one", None).unwrap(), Ok(1));
+}
+
+#[test]
+fn a3_simultaneous_open_new_file() {
+    for _ in 0..8 {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("new.db");
+        let barrier = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            for _ in 0..2 {
+                scope.spawn(|| {
+                    barrier.wait();
+                    let store = Store::open(&path).unwrap();
+                    assert_eq!(store.doctor().unwrap()["schema_version"], 2);
+                });
+            }
+        });
+    }
 }

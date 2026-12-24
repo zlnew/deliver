@@ -78,8 +78,7 @@ impl From<rusqlite::Error> for StoreError {
     }
 }
 
-const WRITER_PRAGMAS: &str = "PRAGMA journal_mode=WAL; \
-    PRAGMA synchronous=FULL; \
+const WRITER_PRAGMAS: &str = "PRAGMA synchronous=FULL; \
     PRAGMA recursive_triggers=ON; \
     PRAGMA foreign_keys=ON; \
     PRAGMA busy_timeout=5000; \
@@ -91,6 +90,21 @@ const READER_PRAGMAS_NO_JOURNAL: &str = "PRAGMA synchronous=FULL; \
     PRAGMA temp_store=MEMORY;";
 
 fn configure_writer(conn: &Connection) -> Result<(), StoreError> {
+    // Concurrent first opens can both hold a shared lock while switching
+    // to WAL. SQLite returns BUSY immediately rather than deadlocking on
+    // that upgrade. Retry only this pragma, within the writer's busy budget.
+    let start = std::time::Instant::now();
+    loop {
+        match conn.execute_batch("PRAGMA journal_mode=WAL") {
+            Err(e)
+                if e.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy)
+                    && start.elapsed() < std::time::Duration::from_secs(5) =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            result => break result?,
+        }
+    }
     conn.execute_batch(WRITER_PRAGMAS)?;
     Ok(())
 }

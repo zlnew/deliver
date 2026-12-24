@@ -364,10 +364,7 @@ impl Store {
         finish_page(rows, limit, binding, "tasks", slug)
     }
 
-    /// Task bundle: scalar fields plus depends_on, gate-ordered criteria,
-    /// active attestations, the OPEN attention item (or null), the grant
-    /// (or null) and missing machine gates. With no machine criteria the
-    /// HUMAN keys are the missing gates (mirrors the triage oracle).
+    /// Read the current binding and raw bytes in one snapshot, even on corruption.
     pub fn task_file(
         &self,
         slug: &str,
@@ -400,6 +397,10 @@ impl Store {
         ))
     }
 
+    /// Task bundle: scalar fields plus depends_on, gate-ordered criteria,
+    /// active attestations, the OPEN attention item (or null), the grant
+    /// (or null) and missing machine gates. With no machine criteria the
+    /// HUMAN keys are the missing gates (mirrors the triage oracle).
     pub fn show_task(&self, slug: &str, task_key: &str) -> Result<Value, Error> {
         validate_slug(slug)?;
         task_key.parse::<TaskKey>().map_err(|_| Error::Validation)?;
