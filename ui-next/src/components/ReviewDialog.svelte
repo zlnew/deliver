@@ -66,6 +66,11 @@
   const keepNote = (): void => {
     if (comment) notes.set(noteAt, comment);
   };
+  let again = $state<HTMLButtonElement>();
+  $effect(() => {
+    // The button that was just taken away may have had the focus. The comment box keeps it.
+    if (stopped && (!document.activeElement || document.activeElement === document.body || document.activeElement.matches(':disabled'))) again?.focus();
+  });
   function close(): void {
     if (altered) keepNote();
     onclose();
@@ -231,7 +236,7 @@
   {/if}
   {#snippet footer()}
     {#if stopped}
-      <button class={{ primary: altered === 'changed' }} disabled={submission.busy} onclick={close}>Review it again</button>
+      <button bind:this={again} class={{ primary: altered === 'changed' }} disabled={submission.busy} onclick={close}>Review it again</button>
       {#if altered === 'broken'}<button class="primary" disabled={!task.claimed_by} onclick={askForChanges}>{label('REQUEST_REVISION')}</button>{/if}
     {:else if step === 'choose'}
       <button class="primary" disabled={option.blockers.length > 0} onclick={() => goTo('confirm')}>Continue</button>
