@@ -18,10 +18,16 @@ pub struct Migration {
     pub sql: &'static str,
 }
 
-pub const MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    sql: MIGRATION_0001_SQL,
-}];
+pub const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        sql: MIGRATION_0001_SQL,
+    },
+    Migration {
+        version: 2,
+        sql: include_str!("../migrations/0002_artifact_copies.sql"),
+    },
+];
 
 /// Lowercase SHA-256 hex of the migration SQL bytes (via deliver-core).
 pub fn checksum(sql: &str) -> String {
@@ -45,15 +51,26 @@ fn table_exists(conn: &Connection, name: &str) -> Result<bool, StoreError> {
 /// recording a version newer than this binary knows, or a checksum that
 /// differs from the embedded migration.
 pub fn apply_migrations(conn: &mut Connection) -> Result<(), StoreError> {
+    let recorded = validated_versions(conn)?;
+    for m in MIGRATIONS {
+        if !recorded.contains(&m.version) {
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if !validated_versions(&tx)?.contains(&m.version) {
+                install(&tx, m.version, m.sql)?;
+            }
+            tx.commit()?;
+        }
+    }
+    Ok(())
+}
+
+fn validated_versions(conn: &Connection) -> Result<Vec<i64>, StoreError> {
     let latest = match MIGRATIONS.last() {
         Some(m) => m.version,
         None => 0,
     };
     if !table_exists(conn, "schema_migrations")? {
-        for m in MIGRATIONS {
-            apply_migration(conn, m.version, m.sql)?;
-        }
-        return Ok(());
+        return Ok(vec![]);
     }
     let recorded: Vec<(i64, String)> = {
         let mut stmt =
@@ -81,25 +98,25 @@ pub fn apply_migrations(conn: &mut Connection) -> Result<(), StoreError> {
             }
         }
     }
-    for m in MIGRATIONS {
-        if !recorded.iter().any(|(v, _)| *v == m.version) {
-            apply_migration(conn, m.version, m.sql)?;
-        }
-    }
-    Ok(())
+    Ok(recorded.into_iter().map(|(v, _)| v).collect())
 }
 
 /// Apply one migration step atomically: SQL and bookkeeping row commit
 /// together or not at all.
 pub fn apply_migration(conn: &mut Connection, version: i64, sql: &str) -> Result<(), StoreError> {
-    let digest = checksum(sql);
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    install(&tx, version, sql)?;
+    tx.commit()?;
+    Ok(())
+}
+
+fn install(tx: &rusqlite::Transaction<'_>, version: i64, sql: &str) -> Result<(), StoreError> {
+    let digest = checksum(sql);
     tx.execute_batch(sql)?;
     tx.execute(
         "INSERT INTO schema_migrations(version, applied_at, checksum) \
          VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ','now'), ?2)",
         params![version, digest],
     )?;
-    tx.commit()?;
     Ok(())
 }

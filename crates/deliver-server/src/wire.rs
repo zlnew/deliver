@@ -47,7 +47,7 @@ pub struct ApiError {
     status: StatusCode,
     message: &'static str,
     /// Optional machine-readable `error.details` object. Set only where
-    /// the REST contract names one (grants verify: `details.grant_key`);
+    /// the REST contract names one (grant verification and artifact copies);
     /// all other errors keep the fixed generic message and no details.
     details: Option<Value>,
 }
@@ -102,6 +102,22 @@ impl From<StoreError> for ApiError {
     fn from(error: StoreError) -> Self {
         use StoreError::*;
         match error {
+            InvalidCopy => {
+                return Self::with_details(
+                    ApiCode::ValidationError,
+                    json!({"field":"artifact_text","limit_bytes":262144}),
+                );
+            }
+            CopyMismatch {
+                field,
+                expected,
+                received,
+            } => {
+                return Self::with_details(
+                    ApiCode::ArtifactHashMismatch,
+                    json!({"field":field,"expected":expected,"received":received}),
+                );
+            }
             Validation => ApiCode::ValidationError,
             ConfirmRequired => ApiCode::ConfirmRequired,
             NotFound => ApiCode::NotFound,

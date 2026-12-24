@@ -306,9 +306,18 @@ async fn qualify(mut peer: Peer, f: &Fixture) {
     let patterns = templates["result"]["resourceTemplates"].as_array().unwrap();
     assert_eq!(patterns.len(), 7);
     let frozen = json!([tools["result"], resources["result"], templates["result"]]);
+    let submission = list
+        .iter()
+        .find(|t| t["name"] == "task_submit_artifact")
+        .unwrap();
+    assert_eq!(
+        submission["inputSchema"]["properties"]["artifact_text"],
+        json!({"type":"string","maxLength":262144})
+    );
+    assert!(submission["description"].as_str().unwrap().contains("The text is stored with the task and shown to reviewers. Once the task is finished it cannot be deleted. Never include secrets."));
     assert_eq!(
         hex::encode(Sha256::digest(frozen.to_string())),
-        "79e4893ae5d50b67eb8d528b05033e1e40a9ab3ed95e663a04a54926fb9d0525"
+        "e2ed06a1611246bf16508f393121d81c49765c0441dace1d0b36d9798bcd08a1"
     );
     error(
         peer.call(20, "tools/call", json!({"name":"task_list","arguments":[]}))
@@ -402,6 +411,20 @@ async fn qualify(mut peer: Peer, f: &Fixture) {
     )
     .await;
     ok!("attention_resolve",{"attention_key":"ATN-001","decision":"CANCEL","confirm":true});
+    for (text, code) in [
+        (Value::Null, "VALIDATION_ERROR"),
+        (json!("a\0"), "VALIDATION_ERROR"),
+        (json!("é".repeat(131073)), "VALIDATION_ERROR"),
+        (json!("\u{1}".repeat(262144)), "VALIDATION_ERROR"),
+        (json!("bad"), "ARTIFACT_HASH_MISMATCH"),
+    ] {
+        tool(&mut peer,"task_submit_artifact",json!({"task_key":"TASK-001","artifact_uri":"out/test","artifact_hash":"c".repeat(64),"artifact_text":text}),Some(code)).await;
+    }
+    let text = "é".repeat(131072);
+    ok!("task_submit_artifact",{"task_key":"TASK-001","artifact_uri":"out/test","artifact_hash":hex::encode(Sha256::digest(text.as_bytes())),"artifact_text":text});
+    let shown = ok!("task_get",{"task_key":"TASK-001"});
+    assert_eq!(shown["file"]["size_bytes"], 262144);
+    assert!(!shown.to_string().contains("ééé"));
     ok!("task_submit_artifact",{"task_key":"TASK-001","artifact_uri":"https://example.invalid/proof","artifact_hash":"c".repeat(64)});
     assert_eq!(
         ok!("attest_submit",{"task_key":"TASK-001","ac_key":"AC-001","artifact_hash":"c".repeat(64),"status":"PASS"})

@@ -270,14 +270,18 @@ fn route(input: Input) -> Result<(Method, String, Value), ApiError> {
         TaskSubmitArtifact {
             task_key,
             artifact_uri,
+            artifact_text,
             artifact_hash,
             ambiguity,
             summary,
-        } => (
-            Method::POST,
-            format!("tasks/{task_key}/artifact"),
-            fields!(artifact_uri, artifact_hash, ambiguity, summary),
-        ),
+        } => (Method::POST, format!("tasks/{task_key}/artifact"), {
+            // Preserve the old body when the optional copy was omitted.
+            let mut body = fields!(artifact_uri, artifact_hash, ambiguity, summary);
+            if let Some(text) = artifact_text {
+                body["artifact_text"] = Value::String(text);
+            }
+            body
+        }),
         TaskFlagAmbiguity { task_key, reason } => (
             Method::POST,
             format!("tasks/{task_key}/ambiguity"),

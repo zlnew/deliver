@@ -116,6 +116,9 @@ impl Write<'_> {
             issued_at: parse(&self.now)?,
         };
         let digest = grant_hash(&grant).map_err(|_| Error::InvalidData)?;
+        if let Some(content) = crate::submit::stored_copy(self.db, task)? {
+            crate::submit::check_copy("stored_copy", &hash, &content)?;
+        }
         self.db.execute(
             "INSERT INTO delivery_grants(id,project_id,grant_key,task_id,spec_rev_id,
              artifact_uri,artifact_hash,attestation_ids,mode,override_reasons_json,approved_by,

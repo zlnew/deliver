@@ -5,7 +5,29 @@ use deliver_core::{
     transition::{Action, Decision, RejectReason, TaskSnapshot, transition},
     types::{TaskKey, TaskState},
 };
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
+
+pub(crate) fn stored_copy(db: &rusqlite::Connection, task: &str) -> Result<Option<Vec<u8>>, Error> {
+    Ok(db
+        .query_row(
+            "SELECT CAST(content AS BLOB) FROM artifact_copies WHERE task_id=?",
+            [task],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+pub(crate) fn check_copy(field: &'static str, expected: &str, bytes: &[u8]) -> Result<(), Error> {
+    let received = deliver_core::canonical::sha256_hex(bytes).to_string();
+    if received != expected {
+        return Err(Error::CopyMismatch {
+            field,
+            expected: expected.to_owned(),
+            received,
+        });
+    }
+    Ok(())
+}
 use serde_json::{Value, json};
 
 pub(crate) fn request<'a>(
@@ -168,7 +190,13 @@ impl Store {
             key,
             "/api/v1/projects/{slug}/tasks/{task_key}/artifact",
             body,
-            &["artifact_uri", "artifact_hash", "ambiguity", "summary"],
+            &[
+                "artifact_uri",
+                "artifact_hash",
+                "ambiguity",
+                "summary",
+                "artifact_text",
+            ],
         )?;
         let uri = string(body, "artifact_uri", 1024)?
             .filter(|u| !u.trim().is_empty())
@@ -180,6 +208,19 @@ impl Store {
             .map(|v| v.as_bool().ok_or(Error::Validation))
             .transpose()?
             .unwrap_or(false);
+        if ambiguity && summary.is_none_or(|s| s.trim().is_empty()) {
+            return Err(Error::Validation);
+        }
+        let text = body
+            .get("artifact_text")
+            .map(|v| v.as_str().ok_or(Error::Validation))
+            .transpose()?;
+        if let Some(text) = text {
+            if text.len() > 262144 || text.contains('\0') {
+                return Err(Error::InvalidCopy);
+            }
+            check_copy("artifact_text", hash, text.as_bytes())?;
+        }
         self.write(req, |w| {
             let task = w.proof_task(key)?;
             let hash_changed = task.hash.as_deref().is_some_and(|old| old != hash);
@@ -188,9 +229,19 @@ impl Store {
                 ambiguity,
                 summary_nonblank: summary.is_some_and(|s| !s.trim().is_empty()),
             })?;
+            let prior=if text.is_some() && task.hash.as_deref()==Some(hash) {
+                stored_copy(w.db,&task.id)?
+            } else {None};
+            let repair=prior.as_ref().is_some_and(|bytes|check_copy("stored_copy",hash,bytes).is_err());
             let mut count = 0;
-            if hash_changed {
+            if hash_changed || repair {
                 count = w.void_receipts(&task, key, None, "ARTIFACT_HASH_CHANGED")?;
+            }
+            if repair {
+                // Unbind first: the migration trigger removes only an unbound copy.
+                w.db.execute("UPDATE tasks SET artifact_hash=NULL WHERE id=?",[&task.id])?;
+            }
+            if hash_changed {
                 let change = json!({
                     "task_key": key,
                     "previous_hash": task.hash,
@@ -203,6 +254,9 @@ impl Store {
                  WHERE id=? AND project_id=?",
                 params![state.to_string(), uri, hash, w.now, task.id, w.project_id],
             )?;
+            if let Some(content)=text.filter(|_|prior.is_none() || repair){
+                w.db.execute("INSERT INTO artifact_copies(task_id,project_id,artifact_hash,content,created_at) VALUES(?,?,?,?,?)",params![task.id,w.project_id,hash,content,w.now])?;
+            }
             let submitted = json!({
                 "task_key":key,
                 "artifact_hash":hash,

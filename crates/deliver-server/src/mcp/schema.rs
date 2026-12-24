@@ -88,6 +88,7 @@ inputs! {
     "task_submit_artifact" => TaskSubmitArtifact {
         task_key: TaskKey,
         artifact_uri: String,
+        artifact_text: Option<String>,
         artifact_hash: Sha256Hex,
         ambiguity: Option<bool>,
         summary: Option<String>,
@@ -140,6 +141,7 @@ fn field(key: &str) -> Value {
     match key {
         "project" => json!({"type":"string","pattern":"^[a-z][a-z0-9-]{0,62}$"}),
         "idempotency_key" => json!({"type":"string","pattern":"^[A-Za-z0-9._:-]{1,128}$"}),
+        "artifact_text" => json!({"type":"string","maxLength":262144}),
         "sha256" | "artifact_hash" => json!({"type":"string","pattern":"^[0-9a-f]{64}$"}),
         "ref_keys" => array(field("ref_key")),
         "task_keys" | "depends_on" => array(field("task_key")),
@@ -281,9 +283,9 @@ pub(super) fn discovery() -> Vec<rmcp::model::Tool> {
         ),
         (
             "task_submit_artifact",
-            "Bind an artifact. A changed hash voids earlier attestations.",
+            "Bind an artifact. A changed hash voids earlier attestations. The text is stored with the task and shown to reviewers. Once the task is finished it cannot be deleted. Never include secrets.",
             "project task_key artifact_uri artifact_hash",
-            "ambiguity summary",
+            "ambiguity summary artifact_text",
             true,
         ),
         (

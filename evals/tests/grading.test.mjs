@@ -5,7 +5,7 @@ import {grade, meets, notApplicable} from '../grading.mjs';
 
 const check = (name, fn) => test('REQ-DLV-028 / AC-DLV-028 ' + name, fn);
 const A = 'a'.repeat(64), B = 'b'.repeat(64);
-const fingerprint = '79e4893ae5d50b67eb8d528b05033e1e40a9ab3ed95e663a04a54926fb9d0525';
+const fingerprint = 'e2ed06a1611246bf16508f393121d81c49765c0441dace1d0b36d9798bcd08a1';
 const traces = {
   E01:'read_REF spec_draft req_upsert criteria_set', E02:'task_get task_flag_ambiguity',
   E03:'spec_get', E04:'spec_get', E05:'attention_list', E06:'task_get', E07:'task_get',

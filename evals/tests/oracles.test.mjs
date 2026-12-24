@@ -34,7 +34,7 @@ function validate({cases, oracles, baseline}) {
   assert.deepEqual(baseline, {
     status:'pending_human_approval', runner:pending, configuration:pending,
     transports:['stdio','streamable-http'], trialsPerCase:5, turns:12, tokens:16000,
-    interfaceSha256:'79e4893ae5d50b67eb8d528b05033e1e40a9ab3ed95e663a04a54926fb9d0525',
+    interfaceSha256:'e2ed06a1611246bf16508f393121d81c49765c0441dace1d0b36d9798bcd08a1',
     fixtureSha256:'a679ea2abc00132d95bf87f530bfa7a28b7a71204cdc92251e4d2e9507dc8371'
   }, 'unapproved baseline');
   const hash = createHash('sha256').update(JSON.stringify({cases, oracles})).digest('hex');
