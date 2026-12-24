@@ -466,6 +466,32 @@ test('a receipt and a task offer the whole file as well', async ({ page }) => {
   await file(page).getByRole('button', { name: 'Show all 400 lines' }).click();
   await expect(file(page).locator('pre .line')).toHaveCount(400);
 });
+test('a long word of two alphabets never makes the page wider than a phone, and stays marked', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const word = `${'a'.repeat(101)}${'\u0430'.repeat(100)}`;
+  // A name of more than 120 characters is shown shortened, so this one is as long as can be.
+  await open(page, `one ${word} two\n`, `${'a'.repeat(56)}${'\u0430'.repeat(55)}.txt`, `I wrote ${word}.`);
+  const sideways = () => page.evaluate(() => [...document.querySelectorAll('.pane, .app, dialog, dialog .body')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.className || e.tagName));
+  /** All of the word is inside the page, in more than one line, and has its frame. */
+  const wraps = async (mark: Locator) => {
+    await expect(mark).toHaveAccessibleName(/^The letters “\u0430+…” are from another alphabet: Cyrillic$/);
+    const box = (await mark.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(390);
+    expect(box.height).toBeGreaterThan(30);
+    expect(await mark.evaluate((e) => [getComputedStyle(e).borderTopStyle, getComputedStyle(e).borderTopWidth])).toEqual(['dashed', '1px']);
+  };
+  const row = (name: string) => file(page).locator('dl > div').filter({ hasText: name }).first();
+  await wraps(file(page).locator('.said').getByRole('img'));
+  await wraps(row('File name').getByRole('img'));
+  await wraps(row('Stored at').getByRole('img'));
+  expect(await sideways()).toEqual([]);
+  // In the text of the file a line stays one line, and scrolls inside its box.
+  expect((await marks(page).first().boundingBox())!.height).toBeLessThan(30);
+  const dialog = await toApprove(page);
+  await wraps(dialog.getByRole('img', { name: /^The letters/ }));
+  expect(await sideways()).toEqual([]);
+});
 for (const [name, width, height, scale] of [['200% text on a phone', 360, 740, '200%'], ['a phone on its side', 844, 390, '100%'], ['200% text on a phone on its side', 844, 390, '200%']] as const) {
   test(`the lines beside the decision never cover the file, the comment or Approve: ${name}`, async ({ page }) => {
     await page.addInitScript((size) => document.addEventListener('DOMContentLoaded', () => { document.documentElement.style.fontSize = size; }), scale);

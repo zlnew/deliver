@@ -17,7 +17,8 @@
   .seen:not(.letter) { padding-inline: 4px; font: 500 .85em/1.35 var(--sans); }
   .seen:not(.letter)::before { content: attr(data-word); }
   .seen:not(.letter) > span { font-size: 0; }
-  .letter { padding-inline: 1px; line-height: 1.25; border-style: dashed; }
+  /* Letters can be many, and somebody else chose them. They break like any long word, inside their frame. */
+  .letter { max-width: 100%; padding-inline: 1px; line-height: 1.25; border-style: dashed; white-space: normal; overflow-wrap: anywhere; }
   .key { color: var(--code-key); }
   .string { color: var(--code-string); }
   .number { color: var(--code-number); }
