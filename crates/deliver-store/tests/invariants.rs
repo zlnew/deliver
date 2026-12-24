@@ -2287,3 +2287,104 @@ fn a3_copy_constraints() {
         );
     }
 }
+
+fn snapshot(c: &Connection) -> Vec<Vec<Vec<rusqlite::types::Value>>> {
+    names(
+        c,
+        "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name",
+    )
+    .iter()
+    .map(|t| {
+        let mut st = c.prepare(&format!("SELECT * FROM {t} ORDER BY 1")).unwrap();
+        let n = st.column_count();
+        st.query_map([], |r| (0..n).map(|i| r.get(i)).collect())
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    })
+    .collect()
+}
+#[test]
+fn a3_submit_and_guard() {
+    let (_dir, s, c) = proof_fixture();
+    let h = &deliver_core::canonical::sha256_hex("é\n".as_bytes()).to_string();
+    let submit = |k: &str, hash: &str, text: &str| {
+        s.submit_artifact(REF_AUDIT,"one",k,&json!({"artifact_uri":"out/a.md","artifact_hash":hash,"artifact_text":text,"summary":"new"}))
+    };
+    let k = claimed(&s, "low", &["AC-002", "AC-003"]);
+    let before = snapshot(&c);
+    for (text, code) in [
+        ("x".to_owned(), "ARTIFACT_HASH_MISMATCH"),
+        ("a\0".to_owned(), "VALIDATION_ERROR"),
+        ("é".repeat(131073), "VALIDATION_ERROR"),
+    ] {
+        assert_eq!(submit(&k, h, &text).unwrap_err().to_string(), code);
+        assert_eq!(snapshot(&c), before);
+    }
+    bind(&s, &k, h);
+    submit(&k, h, "é\n").unwrap();
+    receipt(&s, &k, "AC-002", h, "PASS", None).unwrap();
+    assert_eq!(
+        submit(&k, h, "é\n").unwrap().body["data"]["voided_attestations"],
+        0
+    );
+    exec_ok(
+        &c,
+        "DROP TRIGGER artifact_copies_no_UPDATE; UPDATE artifact_copies SET content='tampered'",
+    );
+    bind(&s, &k, h);
+    let before = snapshot(&c);
+    assert_eq!(
+        receipt(&s, &k, "AC-003", h, "PASS", None)
+            .unwrap_err()
+            .to_string(),
+        "ARTIFACT_HASH_MISMATCH"
+    );
+    assert_eq!(snapshot(&c), before);
+    assert_eq!(
+        submit(&k, h, "é\n").unwrap().body["data"]["voided_attestations"],
+        1
+    );
+    assert_eq!(
+        scalar_text(&c, "SELECT content FROM artifact_copies"),
+        "é\n"
+    );
+    assert_eq!(
+        scalar_int(
+            &c,
+            "SELECT count(*) FROM events WHERE type='task.artifact_changed'"
+        ),
+        0
+    );
+    bind(&s, &k, H1);
+    assert_eq!(scalar_int(&c, "SELECT count(*) FROM artifact_copies"), 0);
+    submit(&k, h, "é\n").unwrap();
+    receipt(&s, &k, "AC-002", h, "PASS", None).unwrap();
+    receipt(&s, &k, "AC-003", h, "PASS", None).unwrap();
+    assert_eq!(s.verify_grants("one", None).unwrap(), Ok(1));
+    let k = claimed(&s, "high", &["AC-002"]);
+    submit(&k, h, "é\n").unwrap();
+    receipt(&s, &k, "AC-002", h, "PASS", None).unwrap();
+    exec_ok(&c, "UPDATE artifact_copies SET content='changed'");
+    let before = snapshot(&c);
+    for flag in [None, Some(true)] {
+        let err = s
+            .resolve_attention(
+                REF_AUDIT,
+                "one",
+                "ATN-001",
+                deliver_store::ResolveRequest {
+                    decision: deliver_core::types::AttentionDecision::Approve,
+                    confirm: true,
+                    override_flag: flag,
+                    comment: Some("checked"),
+                    to_rev: None,
+                    ac_keys: None,
+                },
+            )
+            .unwrap_err();
+        assert_eq!(err.to_string(), "ARTIFACT_HASH_MISMATCH");
+        assert_eq!(snapshot(&c), before);
+    }
+    assert_eq!(s.verify_grants("one", None).unwrap(), Ok(1));
+}

@@ -52,7 +52,9 @@ impl CliError {
     }
     pub fn from_store(err: &StoreError) -> Self {
         match err {
-            StoreError::Validation => Self::validation("validation failed"),
+            StoreError::InvalidCopy | StoreError::Validation => {
+                Self::validation("validation failed")
+            }
             StoreError::NotFound => Self {
                 code: "NOT_FOUND",
                 message: "not found".to_string(),
@@ -78,7 +80,7 @@ impl CliError {
                 message: "dependency unmet".to_string(),
                 exit: 6,
             },
-            StoreError::ArtifactHashMismatch => Self {
+            StoreError::CopyMismatch { .. } | StoreError::ArtifactHashMismatch => Self {
                 code: "ARTIFACT_HASH_MISMATCH",
                 message: "artifact hash mismatch".to_string(),
                 exit: 6,

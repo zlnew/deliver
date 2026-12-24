@@ -32,6 +32,14 @@ pub enum StoreError {
     InvalidTransition,
     #[error("ARTIFACT_HASH_MISMATCH")]
     ArtifactHashMismatch,
+    #[error("ARTIFACT_HASH_MISMATCH")]
+    CopyMismatch {
+        field: &'static str,
+        expected: String,
+        received: String,
+    },
+    #[error("VALIDATION_ERROR")]
+    InvalidCopy,
     #[error("CONFLICT")]
     Conflict,
     #[error("project archived")]
