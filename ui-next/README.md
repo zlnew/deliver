@@ -149,7 +149,7 @@ Allowed are only the removals for production and what the real server forces. "S
 | A write without an answer is always "we don't know yet if this was saved", also when the server was never reached. A browser cannot tell the two apart | §2 | no |
 | Hidden characters, letters from another alphabet and lines that are not shown are marked in the text and named beside the decision. See the section above | Security review | `marks-*`, and the line in every review of a file with more than 14 lines |
 | "Show all 4,120 lines" and "See all lines" read the whole file. `getFile` still keeps the first 200 lines | §6.3, security review | `marks-all`, `marks-failed` |
-| With large text, or on a phone on its side, the bar with such a line stands under the file and does not stick, so it cannot cover it | Room | `marks-top`, `marks-approve` at 200% text |
+| With large text on a phone, the bar with such a line stands under the file and does not stick, so it cannot cover it | Room | `marks-top`, `marks-approve` at 200% text |
 | `Doctor.wal_pages` is gone. No view used it | §6.10 | no |
 | The page background moved from `index.html` into the stylesheet | strict policy | no |
 | The offline copy has its own database name, `deliver-summaries` | Production | no |
