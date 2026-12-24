@@ -10,7 +10,7 @@ import { chromium } from '@playwright/test';
  *  `node scripts/visual.mjs --take`   takes the baselines from the mockup again and compares them with the committed list.
  *  `node scripts/visual.mjs --record` the same, and writes the list. Only for a change that was agreed on.
  *
- *  The pictures (about 70 MB) are not in git. tests/visual/baselines.json has the SHA-256 of each and
+ *  The pictures (about 80 MB) are not in git. tests/visual/baselines.json has the SHA-256 of each and
  *  what they depend on; the mockup, which is in git, makes them again. */
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const mockup = join(root, '..', 'ui-mockup');
