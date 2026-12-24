@@ -32,6 +32,8 @@ export class Query<T> {
   updatedAt = $state(0);
 
   stale = $state(true);
+  /** Read before the connection dropped, and not since. It may have changed without a word. */
+  doubted = $state(false);
   #observers = 0;
   #abort: AbortController | null = null;
   #timer: ReturnType<typeof setTimeout> | undefined;
@@ -82,6 +84,7 @@ export class Query<T> {
       this.data = data;
       this.error = null;
       this.stale = false;
+      this.doubted = false;
       this.updatedAt = Date.now();
     } catch (e) {
       if (this.#abort !== abort) return;
@@ -154,6 +157,10 @@ class QueryCache {
       this.#pending = new Set();
       this.#refreshWhere((q) => q.tagged(hit));
     }, 40);
+  }
+  /** The connection dropped. This only marks: nothing is read before it is back. */
+  doubtAll(): void {
+    for (const q of this.#byKey.values()) q.doubted = true;
   }
   invalidateAll(): void {
     this.#refreshWhere(() => true);

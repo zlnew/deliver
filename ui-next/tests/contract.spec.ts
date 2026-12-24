@@ -239,6 +239,14 @@ test('an exact message is hidden as soon as the connection is gone, and comes ba
   await page.locator('.message').getByRole('button', { name: 'Try again' }).click();
   await expect(page.locator('figure')).toBeVisible();
 });
+test('an exact message is hidden without a connection, also when the clock of the computer stands still', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-24T10:00:00Z'));
+  await openMessages(page, () => {});
+  await expect(page.locator('figure')).toBeVisible();
+  await page.evaluate(() => { window.mock.controls.offline = true; });
+  await expect(page.locator('figure')).toHaveCount(0);
+  await expect(page.locator('.message').getByRole('alert')).toContainText(`${LOST} the message`);
+});
 test('an exact message without a connection from the start: the line with Try again, not the offline page', async ({ page }) => {
   await signedIn(page, 'billing/ledger/webhooks');
   await live(page);

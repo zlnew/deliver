@@ -28,7 +28,7 @@
   } = $props();
 
   const offline = $derived(query?.error?.code === 'NETWORK');
-  const certain = $derived(query != null && !query.error && (connection.canWrite || (query.healthy && (!connection.lost || query.updatedAt >= connection.lostAt))));
+  const certain = $derived(query != null && !query.error && (connection.canWrite || (query.healthy && !query.doubted)));
   const failed = $derived(query?.error != null || (exact && connection.lost && !query?.fetching));
   function again(): void {
     if (exact && connection.lost) connection.retry();

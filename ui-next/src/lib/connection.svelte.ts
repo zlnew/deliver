@@ -34,8 +34,6 @@ class Connection {
   /** Oldest time of a visible resource whose last refresh failed on the server. 0 when all are fresh. */
   staleSince = $state(0);
   lastSynced = $state(0);
-  /** When the connection dropped. What was read before that may have changed since. */
-  lostAt = $state(0);
   /** Events after this one are still needed. Null while nobody knows. Only an event that was applied
    *  moves it. */
   #position: Position | null = null;
@@ -170,7 +168,7 @@ class Connection {
   #drop(): void {
     if (!this.#slug || (this.#failed && !this.#close)) return;
     this.#teardown();
-    if (!this.#failed) this.lostAt = Date.now();
+    if (!this.#failed) queries.doubtAll();
     this.#failed = true;
     this.#gaveUp = this.#attempt > 0 || !navigator.onLine;
     const wait = BACKOFF_MS[Math.min(this.#attempt, BACKOFF_MS.length - 1)];
