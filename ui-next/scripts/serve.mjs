@@ -1,8 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { dirname, extname, join } from 'node:path';
+import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { MANIFEST } from './manifest.mjs';
+import { MANIFEST, cacheOf } from './manifest.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const TYPES = {
@@ -18,28 +18,35 @@ const SECURITY = {
   'referrer-policy': 'no-referrer',
 };
 
-/** Serves a finished build from its manifest, nothing else. No API: a page of `dist/` gets 404 there. */
-export async function serve(port, { dir = 'dist-mock', host = '127.0.0.1' } = {}) {
-  const { files } = JSON.parse(await readFile(join(root, dir, MANIFEST), 'utf8'));
+/** Answers requests from a finished build and its manifest, nothing else. No API: that is 404 here. */
+export async function pages(dir) {
+  const { csp, files } = JSON.parse(await readFile(resolve(root, dir, MANIFEST), 'utf8'));
+  const { 'content-security-policy': policy, ...rest } = SECURITY;
+  // As the server does: the old UI in `ui/` does not ask for the strict policy.
+  const security = { ...(csp === 'strict' ? { 'content-security-policy': policy } : {}), ...rest };
   const known = new Map(files.map((f) => [f.path === 'index.html' ? '/' : `/${f.path}`, f]));
-  const server = createServer(async (request, response) => {
+  return async (request, response) => {
     const file = known.get(new URL(request.url, 'http://localhost').pathname);
     if (!file) {
-      response.writeHead(404, { 'content-type': 'text/plain; charset=utf-8', ...SECURITY }).end('Not Found');
+      response.writeHead(404, { 'content-type': 'text/plain; charset=utf-8', ...security }).end('Not Found');
       return;
     }
     const accepted = request.headers['accept-encoding'] ?? '';
     const [encoding, suffix] = accepted.includes('br') ? ['br', '.br'] : accepted.includes('gzip') ? ['gzip', '.gz'] : [null, ''];
-    const body = await readFile(join(root, dir, file.path + suffix));
+    const body = await readFile(resolve(root, dir, file.path + suffix));
     response.writeHead(200, {
-      'content-type': TYPES[extname(file.path)], 'cache-control': CACHE[file.cache], vary: 'Accept-Encoding',
-      ...(encoding ? { 'content-encoding': encoding } : {}), ...SECURITY,
+      'content-type': TYPES[extname(file.path)], 'cache-control': CACHE[file.cache ?? cacheOf(file.path)], vary: 'Accept-Encoding',
+      ...(encoding ? { 'content-encoding': encoding } : {}), ...security,
     });
     response.end(body);
-  });
-  return new Promise((resolve, reject) => {
+  };
+}
+
+export async function serve(port, { dir = 'dist-mock', host = '127.0.0.1' } = {}) {
+  const server = createServer(await pages(dir));
+  return new Promise((done, reject) => {
     server.once('error', reject);
-    server.listen(port, host, () => resolve(server));
+    server.listen(port, host, () => done(server));
   });
 }
 

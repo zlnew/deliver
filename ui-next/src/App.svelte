@@ -12,6 +12,7 @@
   import ProjectSwitcher from './components/ProjectSwitcher.svelte';
   import Skeleton from './components/Skeleton.svelte';
   import Toasts from './components/Toasts.svelte';
+  import UpdateNotice from './components/UpdateNotice.svelte';
   import { connection } from './lib/connection.svelte.ts';
   import { label } from './lib/copy.ts';
   import { arrive, leave } from './lib/motion.ts';
@@ -21,6 +22,7 @@
   import { VIEWS, VIEW_TITLE, href, router } from './lib/router.svelte.ts';
   import { session } from './lib/session.svelte.ts';
   import { snapshots } from './lib/snapshots.ts';
+  import { updates } from './lib/updates.svelte.ts';
   import { PAGE_HEADING, focusOn, guide, notes, overlay, pendingDecisions } from './lib/ui.svelte.ts';
   import Attention from './views/Attention.svelte';
   import Ledger from './views/Ledger.svelte';
@@ -91,6 +93,11 @@
   // The first visit starts with the short guide, once the page behind it is there.
   $effect(() => {
     if (phase === 'ready' && !guide.seen && untrack(() => overlay.current) === null) overlay.current = 'guide';
+  });
+
+  // A server that is replaced drops the stream. So a stream that is back is the time to look.
+  $effect(() => {
+    if (connection.status === 'Live') updates.check();
   });
 
   // Offline copy: only when the server asks for no token.
@@ -164,7 +171,7 @@
         </div>
       {/key}
     </main>
-    <div class="over"><ConnectionNotice /><Toasts /></div>
+    <div class="over"><ConnectionNotice /><UpdateNotice /><Toasts /></div>
   </div>
   {#if phase !== 'signed-out'}<Nav {slug} project={project.current?.data ?? listed} />{/if}
 </div>

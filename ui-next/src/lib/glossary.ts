@@ -42,6 +42,11 @@ export const GLOSSARY = {
     text: 'While it works, you see nothing about it. Updating: the newest data is loading. Reconnecting: it dropped and comes back by itself. Offline: you can read, but not decide. Out of date: the last update failed, so the page may show old facts.',
     example: 'You lose signal in a lift. The page stays, and the buttons wait until you are back.',
   },
+  version: {
+    term: 'New version of Deliver', ask: 'What is a new version of Deliver?',
+    text: 'Deliver itself was changed or repaired while this page was open. The page goes on as before until you load it again.',
+    example: 'A button had a wrong word on it. Load the new version, and the word is right.',
+  },
   webhook: {
     term: 'Notification', ask: 'What is a notification?', also: 'webhook',
     text: 'An automatic message from Deliver to another system of yours.',

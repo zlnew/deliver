@@ -1,5 +1,6 @@
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { brotliDecompressSync, gunzipSync } from 'node:zlib';
@@ -23,4 +24,22 @@ export function readBuild(name) {
       return brotliDecompressSync(readFileSync(join(dir, `${path}.br`))).equals(plain) && gunzipSync(readFileSync(join(dir, `${path}.gz`))).equals(plain);
     },
   };
+}
+
+export const sha256 = (text) => createHash('sha256').update(text).digest('hex');
+
+/** Runs the check of the repository, which looks at `ui/dist`, on a build of this folder. Returns
+ *  what it complains about. */
+export function releaseCheck(name) {
+  const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+  mkdirSync(join(root, 'test-results'), { recursive: true });
+  const dir = mkdtempSync(join(root, 'test-results', 'check-'));
+  try {
+    mkdirSync(join(dir, 'ui'));
+    symlinkSync(join(root, name), join(dir, 'ui', 'dist'));
+    const { status, stderr } = spawnSync(process.execPath, [join(root, '..', 'ci', 'check-dist.mjs')], { cwd: dir, encoding: 'utf8' });
+    return status === 0 ? '' : stderr || `ended with ${status}`;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }

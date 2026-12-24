@@ -15,3 +15,5 @@ export function readBuild(name: string): {
   describe(path: string): Described | null;
   same(path: string): boolean;
 };
+export function sha256(text: string): string;
+export function releaseCheck(name: string): string;

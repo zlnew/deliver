@@ -6,11 +6,12 @@ import { Controls } from './controls.svelte.ts';
 import DevPanel from './DevPanel.svelte';
 import { seed } from './seed.ts';
 import type { Store } from './store.ts';
+import { updates } from '../lib/updates.svelte.ts';
 
 declare global {
   interface Window {
     /** For the tests and the screenshot script only. */
-    mock: { controls: Controls; store: Store; refusal: (code: ErrorCode, status: number) => ApiError };
+    mock: { controls: Controls; store: Store; refusal: (code: ErrorCode, status: number) => ApiError; updates: typeof updates };
   }
 }
 
@@ -21,7 +22,7 @@ export const DEMO_TOKEN = 'demo';
 export function startMock(context: ApiContext, currentSlug: () => string | null): Api {
   const controls = new Controls();
   const store = seed(controls.scenario === 'failing' ? 'normal' : controls.scenario);
-  window.mock = { controls, store, refusal: (code, status) => new ApiError(code, 'The server refused this.', status) };
+  window.mock = { controls, store, updates, refusal: (code, status) => new ApiError(code, 'The server refused this.', status) };
   const host = document.createElement('div');
   document.body.append(host);
   mount(DevPanel, { target: host, props: { controls, store, currentSlug } });
