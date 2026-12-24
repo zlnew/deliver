@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tokenize } from '../lib/highlight.ts';
   import type { Language } from '../lib/highlight.ts';
-  import { marksText } from '../lib/marks.ts';
+  import { marksText, splitLines } from '../lib/marks.ts';
   import { folded } from '../lib/preview.ts';
   import CopyButton from './CopyButton.svelte';
   import Info from './Info.svelte';
@@ -24,6 +24,7 @@
   const foldable = $derived(folded(lines.length) < lines.length);
   const shown = $derived(foldable && !open ? lines.slice(0, folded(lines.length)) : lines);
 
+  const pieces = $derived(splitLines(shown));
   const marks = $derived(marksText(text));
 
   let box: HTMLElement;
@@ -46,9 +47,9 @@
 <figure>
   <figcaption><span tabindex="-1">{caption}</span><CopyButton {text} {what} /></figcaption>
   {#if note}<p class="note">{note}</p>{/if}
-  {#if marks}<p class="note">{note ? 'This part' : 'This text'} has {marks.what}{marks.where && `, ${marks.where}`}.{#each marks.kinds as id (id)}<Info {id} />{/each}</p>{/if}
+  {#if marks}<p class="note">{note ? 'This part' : 'This text'} has {marks.what}{marks.where && `, ${marks.where}`}.{marks.only && ` ${marks.only}.`}{#each marks.kinds as id (id)}<Info {id} />{/each}</p>{/if}
   <div class="box" role="group" aria-label={caption} bind:this={box} style:--digits="{String(lines.length).length}ch">
-    <pre class={{ single: lines.length === 1 }}>{#each shown as line, i (i)}<span class="line"><Marked parts={line} />{'\n'}</span>{/each}</pre>
+    <pre class={{ single: lines.length === 1 }}>{#each pieces as line, i (i)}<span class="line"><Marked pieces={line} />{'\n'}</span>{/each}</pre>
   </div>
   {#if wide}<p class="hint">Some lines are longer than this box. Scroll sideways to read them.</p>{/if}
   {#if foldable}<button type="button" class="flat more" aria-expanded={open} onclick={() => (open = !open)}>{open ? 'Show fewer lines' : note ? `Show the first ${lines.length} lines` : `Show all ${lines.length} lines`}</button>{/if}

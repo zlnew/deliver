@@ -21,7 +21,7 @@
     {#if seen.visible < seen.total}
       <p><strong class="gold">Only the first {seen.visible.toLocaleString()} of {seen.total.toLocaleString()} lines are shown.</strong> <button type="button" class="flat link" {disabled} onclick={all}>See all lines</button></p>
     {/if}
-    {#if seen.marks}<p><strong class="gold">{seen.cut ? `The first ${seen.here.toLocaleString()} lines have` : 'This file has'} {seen.marks.what}.</strong> They are marked in the text.</p>{/if}
+    {#if seen.marks}<p><strong class="gold">{seen.cut ? `The first ${seen.here.toLocaleString()} lines have` : 'This file has'} {seen.marks.what}.</strong> {seen.marks.only || 'They are marked'} in the text.</p>{/if}
   </div>
 {/if}
 

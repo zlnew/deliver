@@ -15,6 +15,8 @@ export interface Mark {
 }
 export interface Piece extends Token {
   mark?: Mark;
+  /** Unmarked text after the last place that is marked, in a box of its own. */
+  rest?: true;
 }
 
 /**
@@ -77,11 +79,15 @@ export function findMarks(text: string): Mark[] {
   return found.sort((a, b) => a.at - b.at);
 }
 
+/** So many places of one text are marked. Each is an element of its own, and a file of the largest
+ *  size can have more than 100,000: then the page would stand still for many seconds. */
+export const MOST = 5000;
+
 /** Cuts the parts of one line at its marks. Every piece is cut from the line where the piece before it
  *  ended, so joined they are always the line. */
-export function splitMarks(parts: Token[]): Piece[] {
+export function splitMarks(parts: Token[], most = MOST): Piece[] {
   const line = parts.map((p) => p.text).join('');
-  const marks = findMarks(line);
+  const marks = findMarks(line).slice(0, most);
   if (!marks.length) return parts;
   const pieces: Piece[] = [];
   let at = 0;
@@ -105,23 +111,44 @@ export function splitMarks(parts: Token[]): Piece[] {
   return pieces;
 }
 
-/** How many marks a text has, in which lines, and the words that explain them. Null without any. */
-export function marksText(text: string): { what: string; where: string; kinds: TermId[] } | null {
+/** A browser needs many seconds for one line of 100,000 characters when control characters are left in
+ *  it, and next to nothing for the same text in boxes of this size. Never cuts a pair in two. */
+const inBoxes = (piece: Piece): Piece[] =>
+  piece.mark || piece.text.length <= 1000 ? [piece] : (piece.text.match(/[^]{1,1000}/gu) ?? []).map((text) => ({ text, paint: piece.paint, rest: true }));
+
+/** The same for all lines of a text. The first places are marked, and `marksText` says so. */
+export function splitLines(lines: Token[][]): Piece[][] {
+  let left = MOST;
+  return lines.map((line) => {
+    const pieces: Piece[] = left ? splitMarks(line, left) : line;
+    for (const p of pieces) if (p.mark) left -= 1;
+    return left ? pieces : pieces.flatMap(inBoxes);
+  });
+}
+
+const many = (n: number, one: string, more?: string): string => plural(n, one, more).replace(String(n), n.toLocaleString());
+
+/** How many marks a text has, in which lines, and the words that explain them. `only` is set when not
+ *  all of them are marked. Null without any. */
+export function marksText(text: string): { what: string; where: string; only: string; kinds: TermId[] } | null {
   if (PLAIN.test(text)) return null;
   const lines = text.replace(/\n$/, '').split('\n');
   let hidden = 0;
   let letters = 0;
+  let places = 0;
   const at: number[] = [];
   lines.forEach((line, i) => {
     const marks = findMarks(line);
+    places += marks.length;
     if (marks.length) at.push(i + 1);
     for (const m of marks) if (m.kind === 'letter') letters += m.count; else hidden += m.count;
   });
   if (!at.length) return null;
-  const few = at.length > 3 ? [at.slice(0, 3).join(', '), `${at.length - 3} more`] : [at.slice(0, -1).join(', '), String(at.at(-1))];
+  const few = at.length > 3 ? [at.slice(0, 3).join(', '), `${(at.length - 3).toLocaleString()} more`] : [at.slice(0, -1).join(', '), String(at.at(-1))];
   return {
-    what: [hidden && plural(hidden, 'hidden character'), letters && plural(letters, 'letter from another alphabet', 'letters from another alphabet')].filter(Boolean).join(' and '),
+    what: [hidden && many(hidden, 'hidden character'), letters && many(letters, 'letter from another alphabet', 'letters from another alphabet')].filter(Boolean).join(' and '),
     where: lines.length === 1 ? '' : `${at.length === 1 ? 'in line' : 'in lines'} ${few.filter(Boolean).join(' and ')}`,
+    only: places > MOST ? `Only the first ${MOST.toLocaleString()} places are marked` : '',
     kinds: [...(hidden ? ['hidden' as const] : []), ...(letters ? ['alphabet' as const] : [])],
   };
 }

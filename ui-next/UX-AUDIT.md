@@ -257,6 +257,9 @@ It is never shown by itself. Somebody has to press "Show exact message", "Show e
 | "Only the first 12 of 400 lines are shown." beside the decision | How do I see the rest? | "See all lines" next to it. From the decision window it leads back to the file, and the comment is kept |
 | "The first 200 lines have 2 hidden characters …" | And the other lines? | The line above it says that they are not shown. After "See all lines" it says "This file has …" |
 | "Show all 4,120 lines" under the text | What does it do? | The number is on the button |
+| "Only the first 5,000 places are marked" | And the others? | The number of all hidden characters stands before it. They are in the text without a mark |
+| "The file changed while it was loading." in place of the fingerprint line, and beside the decision | What do I do now? | "Load it again" next to it. Until that worked, nothing can be decided |
+| "The file as it was before it changed" above the text | Is this the file of now? | No, and the line above it says how to get that one |
 | "Could not load the whole file" | What do I see now? | The part stays, the line beside the decision still says how much it is, and "Try again" |
 
 ## Questions I could not remove

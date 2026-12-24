@@ -108,13 +108,15 @@ All 13 tests of `ui/e2e/offline.spec.ts`. The new ones run on the shipped files,
 - "hidden": every other character of these kinds: control characters (`Cc`: U+0000 to U+001F, U+007F to U+009F), format characters (`Cf`: among them U+00AD, U+200B to U+200D, U+2060 to U+2064, U+206A to U+206F, U+FEFF, U+FFF9 to U+FFFB, U+E0001, U+E0020 to U+E007F), everything else that is `Default_Ignorable_Code_Point` (among them U+034F, U+115F, U+1160, U+3164, U+FFA0, U+FE00 to U+FE0F, U+E0100 to U+E01EF), U+2028 and U+2029.
 - Not marked: tab, line break, U+000D at the end of a line (Windows files), and one U+FE0F right after a picture sign such as U+26A0, because it only asks for the coloured form.
 
-**A letter from another alphabet** is marked only when one word mixes alphabets. A word is letters, accents and digits in a row; a hidden character does not end it, and the letter of a written `\n`, `\t`, `\r`, `\b`, `\f` or `\v` is no part of it. Only Latin, Greek, Cyrillic, Armenian and Cherokee count. The alphabet with most letters in the word is its own, at a tie the first in that list. The letters of the others are marked.
+**A letter from another alphabet** is marked only when one word mixes alphabets. A word is letters, accents and digits in a row; a hidden character does not end it but is always a mark of its own and never a part of a letter, and the letter of a written `\n`, `\t`, `\r`, `\b`, `\f` or `\v` is no part of it. Only Latin, Greek, Cyrillic, Armenian and Cherokee count. The alphabet with most letters in the word is its own, at a tie the first in that list. The letters of the others are marked.
+
+**Very many marks.** The first 5,000 places of a text are marked. Then the line above the text and the line beside the decision say so, with the number of all of them. The rest is there, but unmarked. Without this limit a file of 256 KiB in which every other character is hidden took 9 seconds to draw. With it, it takes 1 to 2.5. A file of the largest size made of lines of one letter (130,000 lines) has no such limit and still takes 14 seconds or more after "See all lines", because no line is left out.
 
 What this does not find: a whole word in another alphabet, look-alikes inside one alphabet (`l` and `I`), wide or mathematical letters, unusual spaces such as U+00A0, and letters that are written right to left by nature, such as Hebrew, which still order themselves inside their own line. A few harmless things are marked too: "Δt", the invisible joiner inside some family pictures, and some rare Arabic signs for numbers.
 
 The text is isolated: each line runs left to right on its own, and quoted texts cannot change places. So nothing in it can turn the words around it.
 
-**Lines that are not shown.** A line beside "Make a decision" and beside "Approve and finish" says how many lines are on the screen now, 12 of a folded file or the first 200, and how many there are. "See all lines" reads the whole text again (`getWholeFile`, the endpoint of §6.3) and shows it only if its hash is the one that the review compared. A text of more than 1,000 lines has no colours, because a phone would need seconds to draw them.
+**Lines that are not shown.** A line beside "Make a decision" and beside "Approve and finish" says how many lines are on the screen now, 12 of a folded file or the first 200, and how many there are. "See all lines" reads the whole text again (`getWholeFile`, the endpoint of §6.3) and shows it only if its hash is the one that the review compared. If it is another one, `src/lib/changed.ts` notes that at once: every decision about this version stops, also in an open decision window, until a comparison that began later says that the copy is right. A slow or failed refresh ends nothing. A text of more than 1,000 lines has no colours, because a phone would need seconds to draw them.
 
 ## Contract tests
 
@@ -148,7 +150,7 @@ Allowed are only the removals for production and what the real server forces. "S
 | Errors are plain sentences for each code, because the server sends only short technical ones. The reason why a task was not started does not name the other task | §1, §3 | no |
 | A write without an answer is always "we don't know yet if this was saved", also when the server was never reached. A browser cannot tell the two apart | §2 | no |
 | Hidden characters, letters from another alphabet and lines that are not shown are marked in the text and named beside the decision. See the section above | Security review | `marks-*`, and the line in every review of a file with more than 14 lines |
-| "Show all 4,120 lines" and "See all lines" read the whole file. `getFile` still keeps the first 200 lines | §6.3, security review | `marks-all`, `marks-failed` |
+| "Show all 4,120 lines" and "See all lines" read the whole file. `getFile` still keeps the first 200 lines | §6.3, security review | `marks-all`, `marks-failed`, `marks-changed` |
 | With large text on a phone, the bar with such a line stands under the file and does not stick, so it cannot cover it | Room | `marks-top`, `marks-approve` at 200% text |
 | `Doctor.wal_pages` is gone. No view used it | §6.10 | no |
 | The page background moved from `index.html` into the stylesheet | strict policy | no |
@@ -190,4 +192,4 @@ In the simulated server, the stored record of a receipt event includes the recei
 
 ## Size
 
-First visit, page plus styles plus code: 112.7 KiB gzip, 96.3 KiB brotli. The marks and the line beside the decision are 3.1 and 2.6 of that. The mockup had 102.8 and 88.4 without its mock layer. The rest of the difference is the client for the real server, and 1.2 KiB brotli for new versions and the offline start. `sw.js` comes after the page: 1.3 KiB brotli.
+First visit, page plus styles plus code: 113.7 KiB gzip, 97.0 KiB brotli. The marks and the line beside the decision are 4.1 and 3.3 of that. The mockup had 102.8 and 88.4 without its mock layer. The rest of the difference is the client for the real server, and 1.2 KiB brotli for new versions and the offline start. `sw.js` comes after the page: 1.3 KiB brotli.

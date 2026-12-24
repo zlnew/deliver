@@ -233,6 +233,18 @@ test('while a decision is being saved, nothing leads away from it', async ({ pag
   await expect(dialog.getByRole('alert')).toContainText('Someone changed this first.');
   await expect(dialog.getByRole('button', { name: 'See all lines' })).toBeEnabled();
 });
+test('with very many marks only the first are drawn, and both places say so', async ({ page }) => {
+  // 12,000 places. Drawing all of a file of the largest size would stop the page for many seconds.
+  const text = `${'a\u200b'.repeat(40)}\n`.repeat(300);
+  await open(page, text);
+  await dock(page).getByRole('button', { name: 'See all lines' }).click();
+  await expect(file(page).locator('pre .line')).toHaveCount(300);
+  await expect(marks(page)).toHaveCount(5000);
+  await expect(dock(page)).toContainText('This file has 12,000 hidden characters. Only the first 5,000 places are marked in the text.');
+  await expect(file(page).locator('figure')).toContainText('This text has 12,000 hidden characters, in lines 1, 2, 3 and 297 more. Only the first 5,000 places are marked.');
+  expect(await file(page).locator('pre').evaluate((e, t) => e.textContent === t, text)).toBe(true);
+  await expect((await toApprove(page)).locator('footer')).toContainText('Only the first 5,000 places are marked in the text.');
+});
 test('a very long file is shown without colours, so a phone can draw it', async ({ page }) => {
   await signedIn(page, 'billing/attention/ATN-002');
   await live(page);

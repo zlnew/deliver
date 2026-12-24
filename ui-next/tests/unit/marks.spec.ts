@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { tokenize } from '../../src/lib/highlight.ts';
 import type { Language } from '../../src/lib/highlight.ts';
-import { findMarks, marksText, splitMarks } from '../../src/lib/marks.ts';
+import { MOST, findMarks, marksText, splitLines, splitMarks } from '../../src/lib/marks.ts';
 import { LOOKS_DIFFERENT } from '../node.mjs';
 
 const kinds = (text: string): string[] => findMarks(text).map((m) => `${m.kind}:${m.text}`);
@@ -91,9 +91,21 @@ test('for any text, what is shown is the text: no character is lost, doubled or 
   }
   expect(wrong.slice(0, 5)).toEqual([]);
 });
+test('only the first places of a text are marked, and the rest of it stays exact', () => {
+  const texts = ['a\u0001'.repeat(130000), 'a\u200b\n'.repeat(9000), `${'a\u200b'.repeat(5001)}${'b\u{1f600}'.repeat(5000)}\nend`];
+  for (const text of texts) {
+    const lines = splitLines(tokenize(text, 'plain'));
+    expect(lines.map((l) => l.map((p) => p.text).join('')).join('\n') === text.replace(/\n$/, '')).toBe(true);
+    expect(lines.flat().filter((p) => p.mark)).toHaveLength(MOST);
+    expect(lines.flat().every((p) => p.mark || p.text.length <= 2000)).toBe(true);
+    expect(lines.flat().some((p) => /^[\udc00-\udfff]|[\ud800-\udbff]$/.test(p.text))).toBe(false);
+    expect(marksText(text)!.only).toBe('Only the first 5,000 places are marked');
+  }
+  expect(marksText('a\u200b'.repeat(MOST))!.only).toBe('');
+});
 test('a sentence says how many there are and where', () => {
-  expect(marksText(LOOKS_DIFFERENT)).toEqual({ what: '3 hidden characters and 1 letter from another alphabet', where: 'in lines 2, 5, 8 and 1 more', kinds: ['hidden', 'alphabet'] });
-  expect(marksText('a\u200b')).toEqual({ what: '1 hidden character', where: '', kinds: ['hidden'] });
-  expect(marksText('a\nb\u200b\n')).toEqual({ what: '1 hidden character', where: 'in line 2', kinds: ['hidden'] });
+  expect(marksText(LOOKS_DIFFERENT)).toEqual({ what: '3 hidden characters and 1 letter from another alphabet', where: 'in lines 2, 5, 8 and 1 more', only: '', kinds: ['hidden', 'alphabet'] });
+  expect(marksText('a\u200b')).toEqual({ what: '1 hidden character', where: '', only: '', kinds: ['hidden'] });
+  expect(marksText('a\nb\u200b\n')).toEqual({ what: '1 hidden character', where: 'in line 2', only: '', kinds: ['hidden'] });
   expect(marksText('a\nb')).toBeNull();
 });
