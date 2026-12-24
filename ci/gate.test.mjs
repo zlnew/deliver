@@ -94,8 +94,8 @@ for (const path of ['crates/deliver-server/tests/fixtures/mcp/discovery.rs',
 }
 check('AC-DLV-025 CSS only accepts reviewed unchanged fingerprint without a run', () => {
   const a = ['evals/rubric.md','x'], b = ['crates/deliver-server/src/mcp/tools.rs','y'];
-  const base = fingerprint([a,b,['ui/src/mobile.css','a']], frozen);
-  assert.equal(base, fingerprint([b,a,['ui/src/mobile.css','b']], frozen));
+  const base = fingerprint([a,b,['ui/src/App.svelte','a']], frozen);
+  assert.equal(base, fingerprint([b,a,['ui/src/App.svelte','b']], frozen));
   assert.notEqual(base, fingerprint([a,b], other));
   assert.equal(decide({...input, base, fingerprint:base, evidence:{...input.evidence, fingerprint:base}}).status, 'pass');
 });

@@ -1,6 +1,6 @@
 # Deliver web UI
 
-The next web UI of Deliver. It started as an exact copy of the approved mockup (`ui-mockup/`) and has the same screens, words and styles. New are a client for the real server and a build that ships without the simulated data. The old UI in `ui/` ships until the cut-over.
+The web UI of Deliver. It started as an exact copy of the approved mockup (`ui-mockup/`) and has the same screens, words and styles. New are a client for the real server and a build that ships without the simulated data. It replaced the old UI, which is in the tag `ui-vanilla-final`.
 
 The design, and why each screen is the way it is: [MOCKUP.md](MOCKUP.md) and [UX-AUDIT.md](UX-AUDIT.md), unchanged from the mockup. For commands, ports and builds this file counts.
 
@@ -21,12 +21,11 @@ The design, and why each screen is the way it is: [MOCKUP.md](MOCKUP.md) and [UX
 
 ## Shared gate
 
-From the repository root, rebuild the committed legacy UI with `npm --prefix ui ci --ignore-scripts`
-and `npm --prefix ui run build`, then run `bash ci/ui-gate.sh` with Node 24, Rust and Playwright
-Chromium available. The gate checks that `ui/dist` is clean, including new files. This folder's
-`dist` stays generated until cut-over: two builds must have identical manifests and every file
-and encoded variant must match its manifest. CI runs the same gate in the release staging job.
-At cut-over move the next paths to `ui`, keep the committed rebuild check and retire legacy CSP mode.
+`dist/` is committed, because the server embeds it when it is compiled. After a change of the UI run
+`npm --prefix ui ci --ignore-scripts` and `npm --prefix ui run build` from the repository root and
+commit `ui/dist` too. Then run `bash ci/ui-gate.sh` with Node 24, Rust and Playwright Chromium
+available. The gate builds again and fails if `ui/dist` differs in any file, new files included.
+Every file and encoded variant must match the manifest. CI runs the same gate in the release staging job.
 
 Size is the first-visit HTML, CSS and JS excluding the worker. Record both encodings in
 `ci/ui-shell.json`. Above 15% Brotli growth, update the measured bytes with a new `note`
@@ -66,7 +65,7 @@ Both entries call `src/start.ts`. Nothing outside `src/mock/` imports that folde
 
 - `path`, `sha256` and `size` are about the plain file. `br` and `gzip` are about `<path>.br` and `<path>.gz` beside it. Every file has both.
 - `cache` is `immutable` for `assets/<name>-<8 characters>.js` and `.css` (and for icons named `*.v<number>.png`, of which there are none), otherwise `revalidate`.
-- `csp: "strict"` asks for the policy without `blob:` workers.
+- `csp: "strict"` says that the build works under the strict policy. `ci/check-dist.mjs` requires it. The server always sends that policy.
 - `dist/` holds nothing else. Rows are sorted by path, and the manifest is written last.
 - `sw.js` is the last file to be made: it holds the list of all the others. `tests/worker.spec.ts` runs `ci/check-dist.mjs` on this folder.
 
@@ -79,12 +78,13 @@ Both entries call `src/start.ts`. Nothing outside `src/mock/` imports that folde
 - **A new version** (`src/lib/updates.svelte.ts`) is looked for on each load and each time the event stream comes back, because a server that is replaced drops it. The next load always shows it. A page that is open goes on with its own version and says "A new version of Deliver is ready". Nothing is loaded again unless somebody presses the button.
 - **The message waits** until the project is open and healthy: the stream is open, everything on the page was read after that, and nothing is out of date. Closing the message about the connection does not change that. It also waits while a write is under way or got no answer (`updates.safe`), because the key that makes "Try again" and "Send again" safe is only in this page. Closing a dialog gives up trying again, and with it the reason to wait.
 - **The old UI** goes on until all its tabs are closed. Then the next load has the new UI, and only the new cache stays. An old page loads itself again as soon as another worker answers for it, also in other tabs, and loses what is typed there. So the new worker does not listen to the word of the old page (`DELIVER_SKIP_WAITING`), and takes over early only from a worker that answers its question (`DELIVER_FILES`). The old one does not answer. Whether the old cache is still there does not matter, because it can be deleted under a worker that goes on. The price: loading the only old tab again still shows the old UI. It has to be closed once.
+- **What the old UI saved** is deleted: its caches by the worker when it takes over, its database `deliver-offline` by the page at each start (`src/lib/old-ui.ts`).
 - **The saved list** (`src/lib/snapshots.ts`) has numbers, titles and states of tasks, only when the server wants no token. A start without a project in the address, as from the home screen, shows the list that was saved last. That need not be the project that somebody opened last, because a tab in the background saves its list too, and the page does not say so.
 - **A server that takes requests but never answers:** the page is there after 3 seconds, and the saved list 3 seconds later, under "The server does not answer yet". The page goes on asking. After 30 seconds the request is given up, and it says "You are offline" with "Reconnect". If nothing is saved, only the empty lines of a page that loads are there until then.
 
 ### The old offline tests
 
-All 13 tests of `ui/e2e/offline.spec.ts`. The new ones run on the shipped files, in `tests/offline.spec.ts` and `tests/worker.spec.ts`.
+All 13 tests of the old `offline.spec.ts` (tag `ui-vanilla-final`). The new ones run on the shipped files, in `tests/offline.spec.ts` and `tests/worker.spec.ts`.
 
 | Old test | Now | Not kept, and why |
 |---|---|---|
@@ -234,10 +234,10 @@ No test was removed or skipped. `file.spec.ts`, `newcomer.spec.ts` and `helpers.
 - `clarity.spec.ts`: the word test walks seventeen more states.
 - `playwright.config.ts`: port 7502, a second server on 7504 for the shipped build in `dist/`, and `tests/server` is left out because it has its own command.
 
-New here, without a counterpart in the mockup: `contract.spec.ts`, `marks.spec.ts`, `offline.spec.ts`, `policy.spec.ts`, `production.spec.ts`, `update.spec.ts`, `worker.spec.ts`, `unit/`, `server/` and `visual/`. `access.spec.ts` and `carried.spec.ts` have what the old UI proved and the mockup does not. The offline and worker tests start their own server, on ports 7530 to 7535: requests of a service worker do not pass through the tools of the test.
+New here, without a counterpart in the mockup: `contract.spec.ts`, `marks.spec.ts`, `offline.spec.ts`, `old-ui.spec.ts`, `policy.spec.ts`, `production.spec.ts`, `update.spec.ts`, `worker.spec.ts`, `unit/`, `server/` and `visual/`. `access.spec.ts` and `carried.spec.ts` have what the old UI proved and the mockup does not. The offline and worker tests start their own server, on ports 7530 to 7535: requests of a service worker do not pass through the tools of the test.
 
 In the simulated server, the stored record of a receipt event includes the receipt, as it is sent. The unchanged test of the exact message compares with that record.
 
 ## Size
 
-First visit, page plus styles plus code: 115.5 KiB gzip, 98.8 KiB brotli. The marks, the pages of a long text and the line beside the decision are 5.9 and 5.1 of that. The mockup had 102.8 and 88.4 without its mock layer. The rest of the difference is the client for the real server, and 1.2 KiB brotli for new versions and the offline start. `sw.js` comes after the page: 1.3 KiB brotli.
+First visit, page plus styles plus code: 115.6 KiB gzip, 98.9 KiB brotli. The marks, the pages of a long text and the line beside the decision are 5.9 and 5.1 of that. The mockup had 102.8 and 88.4 without its mock layer. The rest of the difference is the client for the real server, and 1.2 KiB brotli for new versions and the offline start. `sw.js` comes after the page: 1.3 KiB brotli.
