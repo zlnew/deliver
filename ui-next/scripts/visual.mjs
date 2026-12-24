@@ -57,7 +57,7 @@ const from = {
 };
 const committed = JSON.parse(await readFile(LIST, 'utf8').catch(() => '{"from":{},"pictures":{}}'));
 const stamp = await readFile(STAMP, 'utf8').catch(() => '');
-const take = (...only) => run('npx', ['playwright', 'test', '-c', 'playwright.visual.config.ts', '--quiet', ...only], { env: { VISUAL_TAKE: '1' } });
+const take = () => run('npx', ['playwright', 'test', '-c', 'playwright.visual.config.ts', '--quiet'], { env: { VISUAL_TAKE: '1' } });
 const fresh = record || args.includes('--take') || stamp !== json(from);
 if (fresh) {
   await rm(PICTURES, { recursive: true, force: true });
@@ -70,7 +70,7 @@ async function hashes() {
   return pictures;
 }
 
-let pictures = await hashes();
+const pictures = await hashes();
 if (record) await writeFile(LIST, json({ from, pictures }));
 else {
   for (const part of ['mockup', 'shots']) {
@@ -78,14 +78,8 @@ else {
   }
   if (committed.from.browser === from.browser && committed.from.fonts === from.fonts) {
     const names = new Set([...Object.keys(committed.pictures), ...Object.keys(pictures)]);
-    const others = () => [...names].filter((name) => pictures[name] !== committed.pictures[name]);
-    // On a very busy machine the browser rarely rounds a layer of text to the next pixel. Then the picture is taken again.
-    for (let round = 0; round < 3 && fresh && others().length > 0 && others().length <= 10; round += 1) {
-      console.log(`Taken again: ${others().join(', ')}`);
-      take('-g', `(${others().map((name) => name.replace(/-allowed$/, '')).join('|')})$`);
-      pictures = await hashes();
-    }
-    if (others().length) throw new Error(`${others().length} baselines are not the recorded ones: ${others().slice(0, 10).join(', ')}.`);
+    const others = [...names].filter((name) => pictures[name] !== committed.pictures[name]);
+    if (others.length) throw new Error(`${others.length} baselines are not the recorded ones: ${others.slice(0, 10).join(', ')}.`);
     console.log(`${names.size} baselines, all as recorded.`);
   } else console.log(`This machine draws letters in its own way (${from.browser}), so the recorded hashes do not apply. The baselines were taken here, from the same mockup.`);
 }

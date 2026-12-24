@@ -224,6 +224,15 @@ const quiet = (page) => page.evaluate(async () => {
   watch.disconnect();
 });
 
+/** Draws the page from nothing. A layer keeps the pixel it was rounded to when it was first drawn, and
+ *  that may have been halfway to its place: the same page then has a line of text one pixel higher or
+ *  lower. After one picture with nothing in it, every layer is drawn where it is now. The element with
+ *  the focus is cut away and not hidden, because hiding it takes the focus. */
+export async function redraw(page) {
+  const nothing = await page.addStyleTag({ content: '*{visibility:hidden!important} :focus{visibility:visible!important;clip-path:inset(100%)!important}' });
+  await page.screenshot();
+  await nothing.evaluate((style) => style.remove());
+}
 /** Opens a page in the state of the shot. The caller takes the picture and closes the context.
  *  `how.still` is for comparing: no motion, and time in the page passes only when a step waits. */
 export async function openShot(browser, origin, [, , , hash, options = {}, action], [width, height, mode], onError, how = {}) {
@@ -234,6 +243,10 @@ export async function openShot(browser, origin, [, , , hash, options = {}, actio
     if (mode === 'text200') await context.addInitScript(() => document.addEventListener('DOMContentLoaded', () => { document.documentElement.style.fontSize = '200%'; }));
     // One moment for every picture, so that two sets differ only where the page differs.
     if (how.still) {
+      // A page that is shorter for a moment cuts its scroll position, but only if the browser lays it out
+      // in that moment. Here it does so after every change, and not when a frame happens to come.
+      await context.addInitScript(() => new MutationObserver(() => void document.documentElement.offsetHeight)
+        .observe(document, { subtree: true, childList: true, attributes: true, characterData: true }));
       await context.clock.install({ time: new Date(NOW.getTime() - 60_000) });
       await context.clock.pauseAt(NOW);
     }
@@ -261,6 +274,7 @@ export async function openShot(browser, origin, [, , , hash, options = {}, actio
       await action(page);
       await page.waitForTimeout(320);
     }
+    if (how.still) await redraw(page);
     return page;
   } catch (e) {
     await context.close();

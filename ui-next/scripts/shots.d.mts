@@ -9,3 +9,4 @@ export const NEW: Set<string>;
 export const JOBS: [Shot, Size][];
 export function pictureName(shot: Shot, size: Size): string;
 export function openShot(browser: Browser, origin: string, shot: Shot, size: Size, onError: (message: string) => void, how?: { still?: boolean }): Promise<Page>;
+export function redraw(page: Page): Promise<void>;

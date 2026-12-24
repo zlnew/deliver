@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import type { Browser } from '@playwright/test';
-import { JOBS, NEW, openShot, pictureName } from '../../scripts/shots.mjs';
+import { JOBS, NEW, openShot, pictureName, redraw } from '../../scripts/shots.mjs';
 import { DEVIATIONS } from './deviations.ts';
 import { mockup, take } from './run.mjs';
 
@@ -13,7 +13,10 @@ for (const [shot, size] of JOBS.filter(([shot]) => !NEW.has(shot[0]))) {
     try {
       if (!deviation || mockup) await expect(page).toHaveScreenshot(`${name}.png`);
       if (deviation) {
-        if (mockup) await deviation.edit(page, name);
+        if (mockup) {
+          await deviation.edit(page, name);
+          await redraw(page);
+        }
         await expect(page, deviation.why).toHaveScreenshot(`${name}-allowed.png`);
         // A deviation that is gone has to leave the table.
         if (!take) await expect(page, 'still different from the mockup').not.toHaveScreenshot(`${name}.png`);

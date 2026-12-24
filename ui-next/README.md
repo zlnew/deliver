@@ -154,7 +154,7 @@ The mockup in `ui-mockup/` is frozen, and this UI has to be the same. Three thin
 
 - The tolerance is zero: not one pixel, and no other shade.
 - Where this folder is meant to look different, `tests/visual/deviations.ts` has the one allowed change. The test makes that change on the page of the mockup, and then every pixel has to be the same. The unchanged picture still has to be different, so a deviation that is gone must leave the list.
-- The browser now and then draws a layer of text one pixel lower on a busy machine. Such a picture gets one more try on a new page, and is reported as flaky.
+- No picture gets a second try. What once depended on the moment a frame came is fixed in `openShot`: every layer is drawn again when the page has settled, and the page is laid out after every change.
 - The pictures are 80 MB, so they are not in git. `tests/visual/baselines.json` has the SHA-256 of each one, and what they depend on: the browser, the fonts, the mockup and the list. The mockup, which is in git, makes them again, and they have to give the recorded hashes. Run `npm ci` in `ui-mockup/` once before.
 - A machine with other fonts or another browser gets other hashes. There the baselines are taken from the mockup on that machine, and the comparison is just as strict.
 

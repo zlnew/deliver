@@ -8,9 +8,7 @@ export default defineConfig({
   timeout: 30_000,
   fullyParallel: true,
   workers,
-  // The browser now and then rounds a layer of text to the next pixel. A new page settles that; a real
-  // difference is still there. What needed a second page is reported as flaky.
-  retries: take ? 0 : 1,
+  retries: 0,
   reporter: 'dot',
   outputDir: `./test-results-visual/${mockup ? 'mockup' : 'next'}`,
   snapshotPathTemplate: 'visual-baselines/{arg}{ext}',
