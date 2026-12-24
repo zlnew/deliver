@@ -3,15 +3,14 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'svelte/compiler';
 
-/** Checks docs/ui-test-mapping.md against the tests of the old UI (`ui/e2e`, `ui/tests`) and against
- *  the tests that it names. `node scripts/test-mapping.mjs` prints what is wrong, and ends with 1.
+/** Checks docs/ui-test-mapping.md against the list of tests that the old UI had at the cut-over, and
+ *  against the tests that it names. `node scripts/test-mapping.mjs` prints what is wrong, and ends with 1.
  *  It does not run the code: a test behind `if (false)` or in a function that nobody calls counts too. */
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const DOC = 'docs/ui-test-mapping.md';
 const CARDS = 'docs/ui-test-mapping.cards';
+const OLD = 'docs/ui-test-mapping.old.json';
 const VISUAL = 'visual/visual.spec.ts';
-/** A file without a test in it still has to go somewhere. */
-const WHOLE = '(the whole file)';
 
 const plain = (text) => text.replace(/\\(.)/g, '$1');
 /** The first argument of each call of one of these functions, as it is written; undefined if it is not a
@@ -36,11 +35,6 @@ function titles(source, names, without = []) {
   walk(parse(code, { modern: true }).instance.content);
   return found;
 }
-export function oldTests(name, source) {
-  const found = titles(source, ['test', 'it'].flatMap((f) => [f, `${f}.skip`, `${f}.only`, `${f}.fail`, `${f}.fixme`]));
-  if (found.includes(undefined)) throw new Error(`${name}: a test whose title is not a plain text`);
-  return found.length ? found : [WHOLE];
-}
 const SKIPPED = ['describe', 'test.describe', 'test'].flatMap((f) => [`${f}.skip`, `${f}.fixme`]);
 export const newTests = (source) => titles(source, ['test', 'test.fail'], SKIPPED).filter((title) => title !== undefined);
 /** Functions with `#[test]`, `#[tokio::test]` or the like, unless they are ignored. */
@@ -53,15 +47,11 @@ export function rustTests(source) {
 export function readRepo(base = root) {
   const read = (path) => readFileSync(join(base, path), 'utf8');
   const files = (dir, deep = false) => readdirSync(join(base, dir), { recursive: deep }).filter((f) => /\.(ts|mjs|md)$/.test(f)).sort();
-  const old = {};
-  for (const dir of ['ui/e2e', 'ui/tests']) {
-    if (!existsSync(join(base, dir))) throw new Error(`${dir} is gone. After the cut-over ${DOC} is history, and this check can go too.`);
-    for (const file of files(dir)) old[`${dir}/${file}`] = oldTests(file, file.endsWith('.md') ? '' : read(`${dir}/${file}`));
-  }
-  const now = Object.fromEntries(files('ui-next/tests', true).filter((f) => f.endsWith('.spec.ts')).map((f) => [f, newTests(read(`ui-next/tests/${f}`))]));
+  const old = JSON.parse(read(OLD));
+  const now = Object.fromEntries(files('ui/tests', true).filter((f) => f.endsWith('.spec.ts')).map((f) => [f, newTests(read(`ui/tests/${f}`))]));
   const text = read(DOC);
   const rust = Object.fromEntries([...new Set(text.match(/crates\/[\w/-]+\.rs/g))].filter((f) => existsSync(join(base, f))).map((f) => [f, rustTests(read(f))]));
-  return { old, now, rust, pictures: Object.keys(JSON.parse(read('ui-next/tests/visual/baselines.json')).pictures), cards: read(CARDS).split('\n').filter(Boolean), text };
+  return { old, now, rust, pictures: Object.keys(JSON.parse(read('ui/tests/visual/baselines.json')).pictures), cards: read(CARDS).split('\n').filter(Boolean), text };
 }
 
 /** Everything that is wrong, in words. */

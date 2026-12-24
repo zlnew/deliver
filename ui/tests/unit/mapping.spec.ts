@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { newTests, oldTests, problems, readRepo, rustTests } from '../../scripts/test-mapping.mjs';
+import { newTests, problems, readRepo, rustTests } from '../../scripts/test-mapping.mjs';
 import type { Repo } from '../../scripts/test-mapping.mjs';
 import { copyRepo } from './repo-copy.mjs';
 
@@ -41,11 +41,6 @@ test('the check finds each kind of mistake', () => {
   expect(having('| All |', '| `ui/tests/b.ts` | 0 | 0 | 0 |\n| All |')).toEqual(['The table has a line for ui/tests/b.ts, which has no rows']);
   expect(having('## ui/tests/list.md (1)', '')).toContain('ui/tests/list.md: no row for "(the whole file)"');
 });
-test('old tests are read from the files, however they are written', () => {
-  expect(oldTests('a.ts', 'test("one \\"x\\"", async () => {\n  test.setTimeout(5);\n});\n  test(\'two\', () => {});\ntest(`three`, f);\n')).toEqual(['one "x"', 'two', 'three']);
-  expect(() => oldTests('a.ts', 'test(name, f);')).toThrow('a.ts: a test whose title is not a plain text');
-  expect(oldTests('helper.mjs', 'export const a = 1;')).toEqual(['(the whole file)']);
-});
 test('only a test that runs counts, not its name in a comment or in a text', () => {
   const source = [
     'test("real", async () => {});', 'test.fail(`known ${gap}`, f);', 'for (const x of y) { test("in a loop", f); }',
@@ -53,7 +48,6 @@ test('only a test that runs counts, not its name in a comment or in a text', () 
     'const address = "http://127.0.0.1/"; const quote = /["\']/;', 'test("after a pattern", f);', 'test.skip("skipped", f);', 'other.test("of something else", f);',
   ].join('\n');
   expect(newTests(source)).toEqual(['real', 'known ${gap}', 'in a loop', 'after a pattern']);
-  expect(oldTests('a.ts', '/*\ntest("gone", f);\n*/\ntest("here", f);')).toEqual(['here']);
   expect(rustTests([
     '#[test]', 'fn plain() {}', '#[tokio::test(flavor = "current_thread")]', '#[allow(dead_code)]', 'async fn with_more() {}', 'fn helper() {}', '// #[test]', 'fn in_a_comment() {}',
     '/* #[test]', 'fn in_a_block() {} */', '#[test]', '#[ignore]', 'fn ignored() {}', '#[cfg(test)]', 'mod tests { fn inner() {} }',
@@ -69,22 +63,25 @@ test('a wrong row in the real list is found', ({}, info) => {
   };
   expect(problems(readRepo(copy))).toEqual([]);
   // A test that is only a comment now.
-  expect(found('ui-next/tests/access.spec.ts', "test('every state is a word, never only a colour'", "// test('every state is a word, never only a colour'\nvoid ((..._: unknown[]) => {})(''"))
+  expect(found('ui/tests/access.spec.ts', "test('every state is a word, never only a colour'", "// test('every state is a word, never only a colour'\nvoid ((..._: unknown[]) => {})(''"))
     .toEqual([expect.stringContaining('access.spec.ts has no test "every state is a word, never only a colour"')]);
   // A test in a group that is skipped, at any depth. In a group that runs it still counts.
   const state = "test('every state is a word, never only a colour', ";
-  const group = (open: string): string[] => found('ui-next/tests/access.spec.ts', state, `${open} () => { test('every state is a word, never only a colour', () => {}); });\ntest('another', `);
+  const group = (open: string): string[] => found('ui/tests/access.spec.ts', state, `${open} () => { test('every state is a word, never only a colour', () => {}); });\ntest('another', `);
   for (const open of ["test.describe.skip('all',", "describe.skip('all',", "test.describe.fixme('all',", "test.skip('outer',", "describe.fixme('all',", "test.fixme('outer',"]) {
     expect(group(open), open).toEqual([expect.stringContaining('access.spec.ts has no test "every state is a word, never only a colour"')]);
   }
   expect(group("test.describe('all',")).toEqual([]);
   expect(newTests("test.describe.skip('a', () => { test.describe('b', () => { test('deep', f); }); });\ntest.describe('x', () => { test('real', f); });")).toEqual(['real']);
-  expect(oldTests('a.ts', "test.describe.skip('a', () => { test('old', f); });")).toEqual(['old']);
   // A function in a Rust file that is not a test.
   const rust = 'crates/deliver-server/tests/isolation.rs';
   const undo = spoil(rust, 'fn ac_dlv_027_inert_data', 'fn ac_dlv_027_inert_data() {}\nfn a_helper() {}\nfn the_rest');
   expect(found(doc, `\`${rust}\`: ac_dlv_027_inert_data`, `\`${rust}\`: a_helper`)).toContainEqual(expect.stringContaining(`${rust} has no test "a_helper"`));
   undo();
+  // The list of old tests is fixed. A title that is gone from it, or new in it, is noticed.
+  expect(found('docs/ui-test-mapping.old.json', '"percentile75 is nearest-rank, not the mean"', '"another"')).toEqual([
+    'ui/tests/perf.test.mjs: no row for "another"', 'ui/tests/perf.test.mjs: "percentile75 is nearest-rank, not the mean" is not an old test',
+  ]);
   expect(found(doc, 'On a wide screen the detail is always open beside the list, so there is no Back button that hides it.', 'x'.repeat(40))).toEqual([expect.stringContaining('has no reason')]);
   expect(found(doc, 'Card `deliver-ui-ui-human-verification`', 'Card `deliver-ui-nobody`')).toEqual(['ui/tests/walkthrough.md: "(the whole file)": there is no card deliver-ui-nobody']);
   expect(found(doc, '| `ui/e2e/offline.spec.ts` | 13 | 0 | 0 |', '| `ui/e2e/offline.spec.ts` | 0 | 13 | 0 |')).toEqual(['The table says 0, 13, 0 for ui/e2e/offline.spec.ts, the rows say 13, 0, 0']);

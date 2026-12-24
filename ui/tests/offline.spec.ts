@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import { cachedPaths, expect, savedLists, shownPage, test, visit } from './shipped.ts';
 
-/** The shipped build without a connection: the port of `ui/e2e/offline.spec.ts`. README.md lists the
+/** The shipped build without a connection: the port of the old UI's `offline.spec.ts`. README.md lists the
  *  old tests, and which were not kept. */
 const REVIEW = '#/billing/attention';
 const TOKEN = 'offline-test-token-0000';

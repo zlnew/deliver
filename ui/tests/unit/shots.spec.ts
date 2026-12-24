@@ -5,8 +5,8 @@ import { text } from '../visual/run.mjs';
 
 /** Keeps the list of pictures honest. The comparison itself is `npm run test:visual`. */
 const mockup = text('ui-mockup/scripts/shoot.mjs');
-const ours = text('ui-next/scripts/shots.mjs');
-const list = JSON.parse(text('ui-next/tests/visual/baselines.json')) as { from: Record<string, string>; pictures: Record<string, string> };
+const ours = text('ui/scripts/shots.mjs');
+const list = JSON.parse(text('ui/tests/visual/baselines.json')) as { from: Record<string, string>; pictures: Record<string, string> };
 const recorded = Object.keys(list.pictures);
 const compared = JOBS.filter(([shot]) => !NEW.has(shot[0])).map(([shot, size]) => pictureName(shot, size)).filter((name) => !DROPPED.has(name));
 const between = (source: string, from: string, to: string): string[] => source.slice(source.indexOf(from) + from.length, source.indexOf(to)).trim().split('\n').map((line) => line.trim());

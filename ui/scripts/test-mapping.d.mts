@@ -8,7 +8,6 @@ export interface Repo {
   cards: string[];
   text: string;
 }
-export function oldTests(name: string, source: string): string[];
 /** Titles of the tests that run. A name in a comment or in a text is none. */
 export function newTests(source: string): string[];
 export function rustTests(source: string): string[];

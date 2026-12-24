@@ -64,7 +64,7 @@ if (!only) {
   rows.sort((a, b) => a.screen.localeCompare(b.screen) || a.file.localeCompare(b.file));
   const table = rows.map((r) => `| [${r.file}](shots/${r.file}) | ${r.screen} | ${r.state} | ${r.width} |`);
   await writeFile(join(OUT, 'index.md'), [
-    '# Deliver UI: screenshots', '', `${rows.length} files. Made by \`npm run shoot\` in \`ui-next/\`.`, '',
+    '# Deliver UI: screenshots', '', `${rows.length} files. Made by \`npm run shoot\` in \`ui/\`.`, '',
     `axe-core 4.14.1: ${axeRows.length} pages checked at 390 and 1440, ${found.length} with violations. Details: [axe.json](axe.json).`, '',
     problems.length ? `Problems:\n${problems.map((p) => `- ${p}`).join('\n')}` : 'No page errors and no horizontal overflow.', '',
     '| File | Screen | State | Size |', '|---|---|---|---|', ...table, '',
