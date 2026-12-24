@@ -1,6 +1,6 @@
 import type {
   AttentionDetail, AttentionRow, AttentionStatus, Attestation, Decision, DeliverEvent, Doctor, Grant,
-  OutboxRow, Page, Project, RefDetail, RefMeta, SpecDetail, SpecRow, SubmittedFile, TaskBundle, TaskRow, TaskState, Webhook,
+  GrantMode, OutboxRow, Page, Project, RefDetail, RefMeta, SpecDetail, SpecImpact, SpecRow, SpecStatus, SubmittedFile, TaskBundle, TaskRow, TaskState, Webhook,
 } from './types.ts';
 
 export type ErrorCode =
@@ -31,6 +31,14 @@ export interface PageOptions extends ReadOptions {
   cursor?: string | null;
   limit?: number;
 }
+export interface EventOptions extends PageOptions {
+  order?: 'asc' | 'desc';
+  /** Words that must all be found. Empty means no search. */
+  q?: string;
+  type?: string;
+  /** Exactly this event, or none. */
+  event_id?: string;
+}
 export interface WriteOptions {
   /** One key per intent. A retry of the same intent sends the same key again. */
   idempotencyKey: string;
@@ -49,8 +57,28 @@ export interface DispatchReport {
   blocked: { task_key: string; reason: string }[];
 }
 
+/** What the server says after a decision. The rest is read again. */
+export interface ResolveResult {
+  attention_key: string;
+  task_key: string;
+  task_state: TaskState;
+  grant_key?: string | null;
+  grant_mode?: GrantMode | null;
+}
+export interface ApprovedSpec {
+  spec_key: string;
+  rev: number;
+  status: SpecStatus;
+  drifted_tasks: string[];
+}
+
+/** Where a stream starts: after this event id, or at the very beginning. */
+export type Position = string;
+export const BEGINNING: Position = '';
+
 export interface EventStream {
-  onOpen(): void;
+  /** The start is complete: from here on nothing is missed after `position`. */
+  onOpen(position: Position): void;
   onEvent(event: DeliverEvent): void;
   onKeepalive(): void;
   /** The stream dropped. The caller decides when to reconnect. */
@@ -58,8 +86,8 @@ export interface EventStream {
 }
 
 /**
- * Everything the views may ask the server. One method per REST endpoint. The mock implements it
- * today; a fetch client with the same shape replaces it without touching a view.
+ * Everything the views may ask the server. One method per REST endpoint. `server.ts` implements it
+ * with fetch, and the mock for development and the tests.
  */
 export interface Api {
   doctor(o?: ReadOptions): Promise<Doctor>;
@@ -71,23 +99,27 @@ export interface Api {
 
   listSpecs(slug: string, o?: PageOptions): Promise<Page<SpecRow>>;
   getSpec(slug: string, key: string, rev: number | null, o?: ReadOptions): Promise<SpecDetail>;
-  approveSpec(slug: string, key: string, rev: number, body: { confirm: true; note?: string }, o: WriteOptions): Promise<SpecDetail & { drifted_tasks: string[] }>;
+  approveSpec(slug: string, key: string, rev: number, body: { confirm: true; note?: string }, o: WriteOptions): Promise<ApprovedSpec>;
+  /** What approving this draft would pause. Only a preview: `drifted_tasks` of the approval counts. */
+  getSpecImpact(slug: string, key: string, rev: number, o?: ReadOptions): Promise<SpecImpact>;
 
   listTasks(slug: string, o?: PageOptions & { state?: TaskState }): Promise<Page<TaskRow>>;
   getTask(slug: string, key: string, o?: ReadOptions): Promise<TaskBundle>;
   listAttestations(slug: string, key: string, o?: PageOptions): Promise<Page<Attestation>>;
-  /** EXT: the content is plain text, never rendered as HTML. Null while no file was handed in. */
+  /** The content is plain text, never rendered as HTML. Null while no file was handed in. Fails with
+   *  ARTIFACT_HASH_MISMATCH when the file kept changing while it was read. */
   getFile(slug: string, taskKey: string, o?: ReadOptions): Promise<SubmittedFile | null>;
   dispatch(slug: string, body: { task_keys: string[] }, o: WriteOptions): Promise<DispatchReport>;
   cancelTask(slug: string, key: string, body: { reason: string; confirm: true }, o: WriteOptions): Promise<{ task_key: string; state: TaskState }>;
 
   listAttention(slug: string, status: AttentionStatus, o?: PageOptions): Promise<Page<AttentionRow>>;
   getAttention(slug: string, key: string, o?: ReadOptions): Promise<AttentionDetail>;
-  resolveAttention(slug: string, key: string, body: ResolveBody, o: WriteOptions): Promise<AttentionDetail>;
+  resolveAttention(slug: string, key: string, body: ResolveBody, o: WriteOptions): Promise<ResolveResult>;
 
   listGrants(slug: string, o?: PageOptions): Promise<Page<Grant>>;
+  getGrant(slug: string, key: string, o?: ReadOptions): Promise<Grant>;
   verifyGrants(slug: string, o: WriteOptions): Promise<{ verified: number }>;
-  listEvents(slug: string, o?: PageOptions): Promise<Page<DeliverEvent>>;
+  listEvents(slug: string, o?: EventOptions): Promise<Page<DeliverEvent>>;
   exportMarkdown(slug: string, o?: ReadOptions): Promise<string>;
 
   listWebhooks(slug: string, o?: PageOptions): Promise<Page<Webhook>>;
@@ -95,8 +127,8 @@ export interface Api {
   flushWebhooks(slug: string, body: { retry_dead?: boolean }, o: WriteOptions): Promise<{ queued: number }>;
   disableWebhook(slug: string, key: string, body: { confirm: true }, o: WriteOptions): Promise<Webhook>;
 
-  /** `since: null` starts at the tail. Returns a function that closes the stream. */
-  openEvents(slug: string, since: string | null, stream: EventStream): () => void;
+  /** `since: null` starts now. Returns a function that closes the stream. */
+  openEvents(slug: string, since: Position | null, stream: EventStream): () => void;
 }
 
 /** What a client needs from the app: the current token, and somewhere to report a 401. */

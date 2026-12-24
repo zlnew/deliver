@@ -1,7 +1,8 @@
 /**
  * Wire types. Names and enums follow docs/design/deliver-v1/03-rest-sse-contract.md and
- * 05-data-schema.md. Fields marked EXT are not in the contract yet: the UI needs them, so they
- * are proposals for the real API (see MOCKUP.md, "What I would change in the design pack").
+ * 05-data-schema.md. Members marked with a number such as A1 come from section 6 of the contract
+ * ("UI v1.1 additions"). They may be null here, because a server without that addition does not
+ * send them. The client then says less; it never invents a value.
  */
 export type SpecStatus = 'DRAFT' | 'APPROVED' | 'SUPERSEDED';
 export type CriterionKind = 'SPEC' | 'DETERMINISTIC' | 'EVAL' | 'HUMAN';
@@ -33,9 +34,9 @@ export interface Project {
   stats: {
     by_state: Partial<Record<TaskState, number>>;
     open_attention: number;
-    latest_grants: Grant[];
-    /** EXT: the Specs badge counts drafts waiting for approval. */
-    draft_specs: number;
+    latest_grants: Pick<Grant, 'grant_key' | 'task_key' | 'issued_at' | 'mode'>[];
+    /** A2: the Specs badge counts drafts waiting for approval. */
+    draft_specs: number | null;
   };
 }
 
@@ -78,7 +79,7 @@ export interface SpecRow {
   spec_key: string;
   title: string;
   created_at: string;
-  /** EXT: needed for the revision selector and the drift repin (gap analysis T14). */
+  /** A2: every version, oldest first. Without the addition only the version of the row itself. */
   revisions: RevisionSummary[];
 }
 export interface SpecDetail extends SpecRow {
@@ -110,10 +111,12 @@ export interface TaskRow {
   spec_drift_rev: number | null;
   created_at: string;
   updated_at: string;
-  /** EXT: without this a list row cannot draw its gate strip (lists omit nested expansions). */
-  gates: Gates;
+  /** A1: the check strip of a list row. */
+  gates: Gates | null;
 }
 export interface Attestation {
+  /** What `Grant.attestation_ids` holds. */
+  id: string;
   att_key: string;
   task_key: string;
   ac_key: string;
@@ -144,9 +147,9 @@ export interface AttentionRow {
   resolved_src: Source | null;
   resolved_at: string | null;
   created_at: string;
-  /** EXT: the queue shows a title and a gate strip per row. */
+  /** A1: title and check strip of the task. Without the addition the title is the task number. */
   task_title: string;
-  gates: Gates;
+  gates: Gates | null;
 }
 export interface TaskBundle extends TaskRow {
   depends_on: string[];
@@ -163,16 +166,18 @@ export interface AttentionDetail extends AttentionRow {
   attestations: Attestation[];
 }
 
-/** EXT, the whole of it except `summary`: the contract has the address and the fingerprint of a file
- *  only. See MOCKUP.md, "Proposed API addition: submitted file content". */
+/** A3: what is known about the file and the text of the stored copy. Put together by `getFile`. */
 export interface SubmittedFile {
   task_key: string;
+  /** The version of the file all of this is about. Compare it with the fingerprint shown beside it. */
+  artifact_hash: string;
   media_type: string;
-  size_bytes: number;
-  submitted_at: string;
-  /** What the agent wrote when it handed in the file. In the contract, but only in the event. */
+  /** Null when the server has no copy: it never sees the file itself, so it cannot know. */
+  size_bytes: number | null;
+  submitted_at: string | null;
+  /** What the agent wrote when it handed in the file. */
   summary: string | null;
-  /** The first lines of the stored copy. Null when there is no copy: not a text, or over the limit. */
+  /** The first lines of the stored copy. Null when there is no copy. */
   text: string | null;
   /** Lines of the whole copy, which may be more than `text` has. */
   lines: number | null;
@@ -187,6 +192,7 @@ export interface Grant {
   rev: number;
   artifact_uri: string;
   artifact_hash: string;
+  /** `id` of the check results, not their numbers. */
   attestation_ids: string[];
   mode: GrantMode;
   override_reasons_json: StopReason[] | null;
@@ -219,6 +225,10 @@ export interface OutboxRow {
   id: string;
   wh_key: string;
   event_id: string;
+  /** A6: what the message is about. The task is null for an event that is about something else. */
+  event_type: string | null;
+  task_key: string | null;
+  task_title: string | null;
   status: OutboxStatus;
   attempts: number;
   next_attempt_at: string;
@@ -229,11 +239,20 @@ export interface OutboxRow {
 
 export interface Doctor {
   schema_version: number;
-  quick_check: string;
-  wal_pages: number;
+  /** 'ok', or the list of what is wrong. */
+  quick_check: string | string[];
   grant_chain_ok: boolean;
   outbox: Record<OutboxStatus, number>;
 }
+
+/** A5: what approving a draft would pause now. */
+export interface SpecImpact {
+  spec_key: string;
+  rev: number;
+  affected_tasks: { task_key: string; title: string; state: TaskState; rev: number }[];
+}
+/** A8: the body of a message to another system. */
+export type WebhookMessage = DeliverEvent & { grant?: Grant };
 
 export interface Page<T> {
   items: T[];
