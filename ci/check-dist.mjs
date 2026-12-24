@@ -7,7 +7,9 @@ import { brotliDecompressSync, gunzipSync } from "node:zlib";
 
 const dir = "ui/dist/";
 const read = path => readFileSync(dir + path);
-const { files } = JSON.parse(read("manifest.json"));
+const { files, csp } = JSON.parse(read("manifest.json"));
+// Legacy blob-worker build omits csp. Require "strict" at UI cut-over.
+if (csp !== undefined) assert.equal(csp, "strict");
 const expected = new Set(["manifest.json"]);
 function check(path, meta) {
   assert(!expected.has(path), path);
@@ -29,7 +31,8 @@ for (const row of files) {
   if (policy === "immutable") {
     if (path.startsWith("assets/")) {
       const stem = path.slice(path.lastIndexOf("/") + 1, path.lastIndexOf("."));
-      if (stem !== row.sha256) assert.match(stem, /[.-][\w-]{8,}$/);
+      // Legacy full SHA-256, or a delimited esbuild 8-char base32 / hex hash.
+      if (stem !== row.sha256) assert.match(stem, /[.-](?:[A-Z2-7]{8}|[a-fA-F0-9]{8,64})$/);
     } else {
       assert.match(path, /^icons\/[^/]+\.v\d+\.png$/);
     }
