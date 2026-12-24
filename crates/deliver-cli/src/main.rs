@@ -126,7 +126,6 @@ fn emit_outcome(g: &Globals, outcome: &backend::Outcome) -> u8 {
 
 fn cmd_init(g: &Globals) -> Result<u8, CliError> {
     let path = g.db_path.clone();
-    backend::ensure_parent_dir(&path)?;
     let store = backend::open_store(&path)?;
     let schema_version = match store.doctor() {
         Ok(v) => match v.get("schema_version") {
@@ -283,7 +282,6 @@ async fn http_server(
             "a non-empty token is required for non-loopback bind",
         ));
     }
-    backend::ensure_parent_dir(&g.db_path)?;
     let store = Arc::new(backend::open_store(&g.db_path)?);
 
     let listener = match tokio::net::TcpListener::bind(requested).await {

@@ -12,6 +12,22 @@ use std::{
 };
 use time::OffsetDateTime;
 
+#[cfg(unix)]
+#[test]
+fn a3_private_database_creation() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let db = data.join("deliver.db");
+    let mode = |path: &std::path::Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    drop(Store::open(&db).unwrap());
+    assert_eq!(mode(&data), 0o700);
+    assert_eq!(mode(&db), 0o600);
+    fs::set_permissions(&db, fs::Permissions::from_mode(0o640)).unwrap();
+    drop(Store::open(&db).unwrap());
+    assert_eq!(mode(&db), 0o640);
+}
+
 const CLI: Audit<'static> = Audit {
     actor: "alice",
     source: ActorSource::Cli,

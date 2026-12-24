@@ -134,6 +134,7 @@ impl From<StoreError> for ApiError {
             | ReaderRequiresPath
             | ChecksumMismatch { .. }
             | NewerVersion { .. }
+            | DatabasePath(_)
             | UnsupportedSqlite(_) => ApiCode::InternalError,
         }
         .into()

@@ -20,6 +20,8 @@ use std::sync::{Mutex, MutexGuard, TryLockError};
 pub enum StoreError {
     #[error("sqlite: {0}")]
     Sqlite(#[source] rusqlite::Error),
+    #[error("cannot prepare database path")]
+    DatabasePath(#[from] std::io::Error),
     #[error("writer busy")]
     Busy,
     #[error("VALIDATION_ERROR")]
@@ -181,15 +183,32 @@ impl Store {
     /// Open (creating if needed) the database at `path`, configure the
     /// writer connection, and apply any pending migrations atomically.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, StoreError> {
-        let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE;
-        let mut conn = Connection::open_with_flags(path.as_ref(), flags)?;
+        let path = path.as_ref();
+        let mut dirs = std::fs::DirBuilder::new();
+        let mut file = std::fs::OpenOptions::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+            dirs.mode(0o700);
+            file.mode(0o600);
+        }
+        if let Some(parent) = path.parent() {
+            dirs.recursive(true).create(parent)?;
+        }
+        // Never chmod an existing file, even if another opener won the race.
+        match file.write(true).create_new(true).open(path) {
+            Ok(_) => (),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
+            Err(e) => return Err(e.into()),
+        }
+        let mut conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         configure_writer(&conn)?;
         check_capabilities(&conn)?;
         migrate::apply_migrations(&mut conn)?;
         Ok(Self {
             writer: Mutex::new(conn),
             clock: Box::new(time::OffsetDateTime::now_utc),
-            path: Some(path.as_ref().to_path_buf()),
+            path: Some(path.to_path_buf()),
         })
     }
 
