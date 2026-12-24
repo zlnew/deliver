@@ -236,6 +236,12 @@ It is never shown by itself. Somebody has to press "Show exact message", "Show e
 | "Review it again" | Where does this go? | To the same review, with its heading in focus |
 | "The review could not be read again, so nothing can be sent now." | Why is "Send again" pale? | The sentence itself, and "Try “Check again”" |
 | "Could not load the message", "the record", "the text" | Where did the exact text go? | Why it cannot be read, that nothing was changed, and "Try again" |
+| "A new version of Deliver is ready." | Do I have to do something? | "You can go on as before", and an "i" that says what a new version is |
+| "Finish what you are writing first" | What happens to my text? | "It is lost when the new version loads" |
+| "Load the new version", then "Loading…" | Is something happening? | The button says it, and the page starts again |
+| No message about a new version while a decision has no answer | none: nothing is missing to a person | The message comes when the decision is settled |
+| "You can read it, but you cannot decide until you are back." on the saved list | Where are the buttons? | The sentence itself |
+| "This is the project that you opened last" | Which project is this? | Its name in the address. The full name is not saved on the device |
 
 ## Questions I could not remove
 

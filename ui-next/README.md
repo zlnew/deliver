@@ -22,6 +22,7 @@ The design, and why each screen is the way it is: [MOCKUP.md](MOCKUP.md) and [UX
 | Entry | `src/main.ts` | `src/mock/main.ts` |
 | Data | the real server, `src/lib/server.ts` | simulated, `src/mock/` |
 | Mock controls, "Demo" badge and door | not in the files | yes |
+| Service worker, `sw.js` | yes | no: a page for practice must not stay on a device |
 
 Both entries call `src/start.ts`. Nothing outside `src/mock/` imports that folder; the app only knows optional `Extras` (`src/lib/client.ts`). `tests/production.spec.ts` reads the finished files to prove that nothing of it ships. `npm run dev` and the tests send the same strict policy as the server.
 
@@ -42,7 +43,39 @@ Both entries call `src/start.ts`. Nothing outside `src/mock/` imports that folde
 - `cache` is `immutable` for `assets/<name>-<8 characters>.js` and `.css` (and for icons named `*.v<number>.png`, of which there are none), otherwise `revalidate`.
 - `csp: "strict"` asks for the policy without `blob:` workers.
 - `dist/` holds nothing else. Rows are sorted by path, and the manifest is written last.
-- There is no `sw.js` yet; the offline card adds it. Until then `ci/check-dist.mjs` refuses this folder, because it requires `sw.js` and its precache list.
+- `sw.js` is the last file to be made: it holds the list of all the others. `tests/worker.spec.ts` runs `ci/check-dist.mjs` on this folder.
+
+## Without a connection
+
+`sw.js` keeps the files of the app on the device. The rules are in the REST contract §6.9. `fillWorker` in `scripts/manifest.mjs` writes three values into it: the list of files, which of them are asked from the server first, and the name of the cache, which changes with any change to any file.
+
+- **Asked from the server first:** the page, the web manifest and the icons. The copy on the device is used when the request fails, on 502, 503 and 504, and after 3 seconds. **From the device first:** files with a hash in the name.
+- **Never touched:** the API, the event stream, writes, requests with a token, and `sw.js` itself.
+- **A new version** (`src/lib/updates.svelte.ts`) is looked for on each load and each time the event stream comes back, because a server that is replaced drops it. The next load always shows it. A page that is open goes on with its own version and says "A new version of Deliver is ready". Nothing is loaded again unless somebody presses the button.
+- **The message waits** while there is a message about the connection, and while nobody knows if a decision was saved: loading the page again would forget that decision.
+- **The old UI** hands over by itself. Its worker answers from the device, so the old page is still there on the first load after the change, and the new one comes with the second.
+- **The saved list** (`src/lib/snapshots.ts`) has numbers, titles and states of tasks, only when the server wants no token. A start without a project in the address, as from the home screen, shows the project that was saved last.
+- **A server that takes requests but never answers:** the page is there after 3 seconds. The saved list comes only when the request for the projects is given up, after 30 seconds.
+
+### The old offline tests
+
+All 13 tests of `ui/e2e/offline.spec.ts`. The new ones run on the shipped files, in `tests/offline.spec.ts` and `tests/worker.spec.ts`.
+
+| Old test | Now | Not kept, and why |
+|---|---|---|
+| 1. Cold start, nothing saved | "a cold start without a connection and without a saved list", "the build writes the list of files" | "Verify" and "Export" are not on this page any more, so there is nothing to switch off |
+| 2. Cold start with a saved list | "a cold start with the network cut shows the saved list" | The id of the last event is not saved: every start reads all lists again after the stream is open (§6.4) |
+| 3. Connection drops and returns | "writing is off without a connection and while the newest data loads" | |
+| 4. Switching project | "switching project ends the old stream and never mixes two lists" | The switch no longer signs out (UI design §5). The list of the other project stays saved, under its own project |
+| 5. 401 from the stream | "a server that begins to ask for a token" | |
+| 6. The old cache goes after the handover | "an open tab goes on with its version", "another tab that loads the new version", and both "a release that changes only …" | The old page loaded itself again when a new worker took over. Now it asks |
+| 7. One missing file | "one missing file: nothing is kept" | |
+| 8. A write without an answer | `smoke.spec.ts` "a lost request leaves a pending banner; sending again applies it once", `server/client.spec.ts` "a write counts once per key" | "Verify receipts" has no "outcome unknown" of its own: it changes nothing |
+| 9. The token is nowhere | "the token is kept for the tab and nowhere else", "the worker never answers for the API, …" | The token is in the session storage of the tab, by decision (UI design §5). Everywhere else is still checked |
+| 10. Unknown position | "a position that the server does not know" | The saved list is not deleted then: it has no position |
+| 11. The stream before the lists | "nothing counts as new that was read before the stream was open" | The first read may be earlier, because all lists are read again after the stream is open (§6.4) |
+| 12. Verify and export off until all is live | "writing is off without a connection and while the newest data loads", `contract.spec.ts` "the report cannot be downloaded from memory when …" | |
+| 13. The worker keeps out of the API | "the worker never answers for the API, the event stream, a token, a write or itself" | |
 
 ## Contract tests
 
@@ -78,6 +111,9 @@ Allowed are only the removals for production and what the real server forces. "S
 | `Doctor.wal_pages` is gone. No view used it | §6.10 | no |
 | The page background moved from `index.html` into the stylesheet | strict policy | no |
 | The offline copy has its own database name, `deliver-summaries` | Production | no |
+| The saved list says "You can read it, but you cannot decide until you are back." | A page where nothing can be decided has to say why | `offline-copy` |
+| A start without a project in the address shows the list that was saved last, and names its project. The mockup said that nothing is saved | The installed app starts that way | new: `offline-copy-last` |
+| "A new version of Deliver is ready.", with one new entry in the list of words | §6.9: an open page is not changed under the hands of a person | new: `update-ready`, `update-explained`, `update-loading`; `help-words` |
 
 Bugs of the mockup that are fixed here:
 
@@ -98,13 +134,13 @@ No test was removed or skipped. `file.spec.ts`, `newcomer.spec.ts` and `helpers.
 - `smoke.spec.ts`, port: 7492 is now 7502.
 - `smoke.spec.ts`, "the skeleton waits 150 ms": its first part runs on the page's own clock, which the test moves in steps of 10 ms, so a busy machine cannot make it fail. It now expects that the skeleton was only ever `waiting`. Before, it expected only that it was never `shown`. The second part, with slow answers, is the same.
 - `connection.spec.ts`: one new test. A slow start shows "Updating…" but is not announced to screen readers; a real drop still is. The other tests are the same.
-- `clarity.spec.ts`: the word test walks eight more states.
+- `clarity.spec.ts`: the word test walks twelve more states.
 - `playwright.config.ts`: port 7502, a second server on 7504 for the shipped build in `dist/`, and `tests/server` is left out because it has its own command.
 
-New here, without a counterpart in the mockup: `contract.spec.ts`, `policy.spec.ts`, `production.spec.ts`, `unit/` and `server/`.
+New here, without a counterpart in the mockup: `contract.spec.ts`, `offline.spec.ts`, `policy.spec.ts`, `production.spec.ts`, `update.spec.ts`, `worker.spec.ts`, `unit/` and `server/`. The offline and worker tests start their own server, on ports 7530 to 7535: requests of a service worker do not pass through the tools of the test.
 
 In the simulated server, the stored record of a receipt event includes the receipt, as it is sent. The unchanged test of the exact message compares with that record.
 
 ## Size
 
-First visit, page plus styles plus code: 108.1 KiB gzip, 92.5 KiB brotli. The mockup had 102.8 and 88.4 without its mock layer. The difference is the client for the real server.
+First visit, page plus styles plus code: 109.2 KiB gzip, 93.4 KiB brotli. The mockup had 102.8 and 88.4 without its mock layer. The difference is the client for the real server, and 0.9 KiB brotli for new versions and the offline start. `sw.js` comes after the page: 1.0 KiB brotli.
