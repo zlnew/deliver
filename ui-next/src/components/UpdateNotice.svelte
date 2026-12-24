@@ -4,9 +4,11 @@
   import { updates } from '../lib/updates.svelte.ts';
   import Info from './Info.svelte';
   import Strip from './Strip.svelte';
+  /** `wait`: the page has something more urgent to say, such as that it started without a connection. */
+  let { wait }: { wait: boolean } = $props();
   /** The connection is more urgent. And while nobody knows if a decision was saved, the page must not
    *  be loaded again: it would forget the decision. */
-  const shown = $derived(updates.ready && !notice.message && !pendingDecisions.list.length);
+  const shown = $derived(updates.ready && !wait && !notice.message && !pendingDecisions.list.length);
 </script>
 
 {#if shown}

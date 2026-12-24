@@ -52,7 +52,7 @@ Both entries call `src/start.ts`. Nothing outside `src/mock/` imports that folde
 - **Asked from the server first:** the page, the web manifest and the icons. The copy on the device is used when the request fails, on 502, 503 and 504, and after 3 seconds. **From the device first:** files with a hash in the name.
 - **Never touched:** the API, the event stream, writes, requests with a token, and `sw.js` itself.
 - **A new version** (`src/lib/updates.svelte.ts`) is looked for on each load and each time the event stream comes back, because a server that is replaced drops it. The next load always shows it. A page that is open goes on with its own version and says "A new version of Deliver is ready". Nothing is loaded again unless somebody presses the button.
-- **The message waits** while there is a message about the connection, and while nobody knows if a decision was saved: loading the page again would forget that decision.
+- **The message waits** while there is a message about the connection or the page started without one, and while nobody knows if a decision was saved: loading the page again would forget that decision.
 - **The old UI** hands over by itself. Its worker answers from the device, so the old page is still there on the first load after the change, and the new one comes with the second.
 - **The saved list** (`src/lib/snapshots.ts`) has numbers, titles and states of tasks, only when the server wants no token. A start without a project in the address, as from the home screen, shows the project that was saved last.
 - **A server that takes requests but never answers:** the page is there after 3 seconds. The saved list comes only when the request for the projects is given up, after 30 seconds.

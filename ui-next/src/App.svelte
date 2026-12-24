@@ -171,7 +171,7 @@
         </div>
       {/key}
     </main>
-    <div class="over"><ConnectionNotice /><UpdateNotice /><Toasts /></div>
+    <div class="over"><ConnectionNotice /><UpdateNotice wait={phase === 'loading' || phase === 'offline'} /><Toasts /></div>
   </div>
   {#if phase !== 'signed-out'}<Nav {slug} project={project.current?.data ?? listed} />{/if}
 </div>

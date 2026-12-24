@@ -161,6 +161,21 @@ test('the message about a new version can be closed, and the next load has the n
   await expect.poll(() => cacheNames(page)).toHaveLength(1);
 });
 
+test('a start without a connection while a new version waits: only the offline page speaks, and the new version comes after it', async ({ site, page }, info) => {
+  await visit(page, `${site.url}${REVIEW}`);
+  await upgrade(site, info.outputPath('build-2'));
+  await expect(update(page)).toBeVisible();
+  await site.stop();
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'You are offline' })).toBeVisible();
+  await page.waitForTimeout(500);
+  await expect(update(page)).toHaveCount(0);
+  await site.start();
+  await page.getByRole('button', { name: 'Reconnect' }).click();
+  await expect(shownPage(page).locator('[data-row]')).toHaveCount(2);
+  await expect(update(page)).toBeVisible();
+});
+
 test('the first visit and a visit without news say nothing about versions', async ({ site, page }) => {
   await visit(page, `${site.url}${REVIEW}`);
   await expect(page.locator('.app')).toHaveAttribute('data-connection', 'healthy');
