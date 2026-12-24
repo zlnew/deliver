@@ -244,6 +244,21 @@ It is never shown by itself. Somebody has to press "Show exact message", "Show e
 | "The list saved most recently is for the project “billing”." | Which project is this, and why this one? | The sentence itself, with its name in the address. The full name is not saved on the device |
 | "The server does not answer yet", with the saved list | Is it broken? Can I work? | "You can read it, but you cannot decide until the server answers." The page goes on by itself |
 
+## Added for text that looks different
+
+| Text | Question | Answer on the screen |
+|---|---|---|
+| "hidden" in a small frame, inside a text | Is this word a part of the file? | The line above the text: "This part has 2 hidden characters and 1 letter from another alphabet, in lines 2, 5 and 8". The title and the spoken name: "Hidden character" |
+| "direction" in a small frame | What direction? | "Hidden character that changes the reading direction", and an "i" |
+| "hidden ×40" | Forty of what? | "40 hidden characters" |
+| One letter in a dashed frame | What is wrong with this letter? | "The letter “а” is from another alphabet: Cyrillic", and an "i" |
+| "Hidden character" | Is it dangerous? | "i": some are harmless, some change the reading direction |
+| "Letter from another alphabet" | Why does it matter? | "i": it looks the same, but a program sees another letter. And: a word written in one alphabet has no mark |
+| "Only the first 12 of 400 lines are shown." beside the decision | How do I see the rest? | "See all lines" next to it. From the decision window it leads back to the file, and the comment is kept |
+| "The first 200 lines have 2 hidden characters …" | And the other lines? | The line above it says that they are not shown. After "See all lines" it says "This file has …" |
+| "Show all 4,120 lines" under the text | What does it do? | The number is on the button |
+| "Could not load the whole file" | What do I see now? | The part stays, the line beside the decision still says how much it is, and "Try again" |
+
 ## Questions I could not remove
 
 1. **"Why can I not see this Excel table or PDF?"** Round 4 shows text files, and says in one sentence why others cannot be shown. The person still has to open such a file where it is stored.
