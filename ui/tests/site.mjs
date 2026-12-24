@@ -146,6 +146,16 @@ export async function release(dir, change) {
   await writeBuild(resolve(dir), contents, await readFile(join(root, 'sw.js'), 'utf8'));
   return dir;
 }
+/** What a device has from the old UI: its worker as it shipped, and a page that behaves the same way. */
+export async function oldRelease(dir) {
+  const fixture = (name) => readFile(join(root, 'tests/fixtures/old-ui', name));
+  const icon = await readFile(join(root, 'dist/icons/192.png'));
+  await writeBuild(resolve(dir), {
+    'index.html': await fixture('index.html'), 'sw.js': await fixture('sw.js'), 'assets/old.js': await fixture('old.js'), 'assets/old.css': await fixture('old.css'),
+    'manifest.webmanifest': await readFile(join(root, 'manifest.webmanifest')), 'icons/192.v2.png': icon, 'icons/512.v2.png': icon,
+  });
+  return dir;
+}
 const edit = (files, path, from, to) => {
   const before = files[path].toString();
   if (!before.includes(from)) throw new Error(`${path} has no ${from}`);

@@ -1,10 +1,10 @@
 import type { BrowserContext, Page } from '@playwright/test';
 import { readBuild, releaseCheck, sha256 } from './build.mjs';
 import { cacheNames, cachedPaths, expect, installed, shownPage, test, visit, waitingWorker } from './shipped.ts';
-import { MANIFEST_ONLY, NEW_CODE, PAGE_ONLY, release } from './site.mjs';
+import { MANIFEST_ONLY, NEW_CODE, PAGE_ONLY, oldRelease, release } from './site.mjs';
 
 /** The service worker of the shipped build (REST contract §6.9). "Old test" names a test of
- *  `ui/e2e/offline.spec.ts`; README.md lists them all. */
+ *  the old UI's `offline.spec.ts`; README.md lists them all. */
 const REVIEW = '#/billing/attention';
 const publicUrl = (path: string): string => (path === 'index.html' ? '/' : `/${path}`);
 const inWorker = (source: string) => {
@@ -79,8 +79,8 @@ for (const [what, change, isNew] of [
 });
 
 /** The old page, on the device, with the new release waiting on the server. */
-async function oldUi(site: import('./site.mjs').Site, page: Page): Promise<string> {
-  await site.use('../ui/dist');
+async function oldUi(site: import('./site.mjs').Site, page: Page, dir: string): Promise<string> {
+  await site.use(await oldRelease(dir));
   await visit(page, `${site.url}#/attention/ATN-001`);
   const [old, ...none] = await cacheNames(page);
   expect(none).toEqual([]);
@@ -90,8 +90,8 @@ async function oldUi(site: import('./site.mjs').Site, page: Page): Promise<strin
 }
 const isOld = (page: Page): Promise<boolean> => page.evaluate(() => document.querySelector('#project-switcher') !== null);
 
-test('two open tabs of the old UI go on until they are closed, with what is typed in them; then the new UI comes', async ({ site, page, context }) => {
-  const old = await oldUi(site, page);
+test('two open tabs of the old UI go on until they are closed, with what is typed in them; then the new UI comes', async ({ site, page, context }, info) => {
+  const old = await oldUi(site, page, info.outputPath('old-ui'));
   await page.evaluate(() => caches.open('of-somebody-else'));
   await page.getByRole('button', { name: 'Approve with override' }).click();
   await page.getByRole('dialog').getByRole('textbox').fill('Half a thought');
@@ -131,9 +131,10 @@ test('two open tabs of the old UI go on until they are closed, with what is type
   await expect(next.getByRole('heading', { name: 'You are offline' })).toBeVisible();
 });
 
-test('tabs of the old UI go on too when the saved files were deleted under them', async ({ site, page, context }) => {
-  await oldUi(site, page);
-  await site.use('../ui/dist');
+test('tabs of the old UI go on too when the saved files were deleted under them', async ({ site, page, context }, info) => {
+  const dir = info.outputPath('old-ui');
+  await oldUi(site, page, dir);
+  await site.use(dir);
   await page.getByRole('button', { name: 'Approve with override' }).click();
   await page.getByRole('dialog').getByRole('textbox').fill('Half a thought');
   const second = await context.newPage();

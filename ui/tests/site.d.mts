@@ -22,6 +22,7 @@ export function startSite(port: number): Promise<Site>;
 export type Files = Record<string, Uint8Array>;
 export type Change = (files: Files) => void;
 export function release(dir: string, change: Change): Promise<string>;
+export function oldRelease(dir: string): Promise<string>;
 export const PAGE_ONLY: Change;
 export const MANIFEST_ONLY: Change;
 export const NEW_CODE: Change;
