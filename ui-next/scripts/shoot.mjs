@@ -9,7 +9,7 @@ import { serve } from './serve.mjs';
 /** Every screen and state at three widths, plus the narrow, sideways and large-text cases.
  *  `npm run shoot -- attention` keeps only the names that contain "attention". */
 const OUT = process.env.SHOOT_DIR ?? join(dirname(fileURLToPath(import.meta.url)), '..', 'test-results', 'shots');
-const PORT = 7503;
+const PORT = Number(process.env.PORT ?? 7503);
 const only = process.argv[2] ?? '';
 const WIDTHS = [[390, 844], [820, 1180], [1440, 900]];
 const axePath = createRequire(import.meta.url).resolve('axe-core/axe.min.js');
@@ -30,6 +30,7 @@ const pick = (name) => (page) => page.getByRole('radio', { name }).check();
 
 const offline = mock(() => { window.mock.controls.offline = true; });
 const slowDrop = mock(() => { window.mock.controls.latency = 4000; window.mock.controls.drop(); });
+const newVersion = mock(() => { window.mock.updates.ready = true; });
 /** Brings the section "The submitted file" to the top. In a review it is open already. */
 const file = async (page) => {
   const part = page.locator('details:has(> summary)', { has: page.getByText('The submitted file', { exact: true }) }).filter({ visible: true }).last();
@@ -87,6 +88,11 @@ const SHOTS = [
   ['attention-offline', 'Review', 'offline, data kept', 'billing/attention', {}, steps(mock(() => { window.mock.controls.offline = true; }), settle(600))],
   ['offline-no-copy', 'Review', 'offline start, no copy', 'billing/attention', { offline: true }],
   ['offline-copy', 'Review', 'offline start, saved copy (server without token)', 'billing/attention', { auth: false, token: false }, steps(settle(500), async (p) => { await p.evaluate(() => { window.mock.controls.offline = true; }); await p.reload(); }, settle(700))],
+  ['offline-copy-last', 'Review', 'offline start without a project in the address', 'billing/attention', { auth: false, token: false }, steps(settle(500), async (p) => { await p.evaluate(() => { window.mock.controls.offline = true; history.replaceState(null, '', '/'); }); await p.reload(); }, settle(700))],
+  ['offline-copy-slow', 'Review', 'the server does not answer yet, saved copy', 'billing/attention', { auth: false, token: false }, steps(settle(500), async (p) => { await p.evaluate(() => history.replaceState(null, '', '/?auth=0&latency=90000#/billing/attention')); await p.reload(); }, settle(3700))],
+  ['update-ready', 'New version', 'ready', 'billing/attention/ATN-003', {}, steps(newVersion, settle())],
+  ['update-explained', 'New version', 'explained', 'billing/attention/ATN-003', {}, steps(newVersion, settle(), click('What is a new version'), settle())],
+  ['update-loading', 'New version', 'loading', 'billing/attention/ATN-003', {}, steps(newVersion, mock(() => { window.mock.updates.loading = true; }), settle())],
   ['detail-drift', 'Review detail', 'spec changed', 'billing/attention/ATN-001'],
   ['detail-asked', 'Review detail', 'request open', 'billing/attention/ATN-002', {}, steps(opened('What was asked'), settle())],
   ['file-json', 'The submitted file', 'JSON', 'billing/attention/ATN-001', {}, content],
@@ -187,7 +193,7 @@ const SHOTS = [
 const MAIN = ['signin', 'guide-1', 'help', 'attention', 'detail-no-file', 'detail-failed', 'review-choose', 'review-answer', 'specs', 'tasks-selected', 'tasks-detail', 'ledger', 'ledger-webhooks', 'pulse'];
 const EXACT = ['ledger-message-exact', 'ledger-message-copied', 'ledger-receipt-exact-open', 'pulse-export-exact', 'no-projects', 'detail-asked', 'ledger-events'];
 const FILE = ['file-json', 'file-code', 'file-code-content', 'file-long', 'file-markdown', 'file-web', 'file-binary', 'file-mismatch', 'file-mismatch-top', 'file-mismatch-dialog'];
-const STATES = ['topbar-healthy', 'connection-updating', 'connection-reconnecting', 'connection-offline', 'connection-stale', 'connection-in-dialog', 'connection-tasks'];
+const STATES = ['topbar-healthy', 'update-ready', 'connection-updating', 'connection-reconnecting', 'connection-offline', 'connection-stale', 'connection-in-dialog', 'connection-tasks'];
 const EXTRA = [
   [[360, 740], [...MAIN, ...EXACT, ...STATES, 'review-repin', 'word', 'word-number']],
   [[360, 740, 'text200'], [...EXACT, ...FILE, ...STATES]],

@@ -12,6 +12,7 @@
   import ProjectSwitcher from './components/ProjectSwitcher.svelte';
   import Skeleton from './components/Skeleton.svelte';
   import Toasts from './components/Toasts.svelte';
+  import UpdateNotice from './components/UpdateNotice.svelte';
   import { connection } from './lib/connection.svelte.ts';
   import { label } from './lib/copy.ts';
   import { arrive, leave } from './lib/motion.ts';
@@ -21,6 +22,7 @@
   import { VIEWS, VIEW_TITLE, href, router } from './lib/router.svelte.ts';
   import { session } from './lib/session.svelte.ts';
   import { snapshots } from './lib/snapshots.ts';
+  import { updates } from './lib/updates.svelte.ts';
   import { PAGE_HEADING, focusOn, guide, notes, overlay, pendingDecisions } from './lib/ui.svelte.ts';
   import Attention from './views/Attention.svelte';
   import Ledger from './views/Ledger.svelte';
@@ -30,6 +32,8 @@
   import Specs from './views/Specs.svelte';
   import Tasks from './views/Tasks.svelte';
 
+  /** As long as the service worker waits for the page itself. */
+  const LATE_MS = 3000;
   const VIEW = { attention: Attention, specs: Specs, tasks: Tasks, ledger: Ledger, pulse: Pulse };
 
   const projects = useQuery(() => (session.locked ? null : projectsQuery()));
@@ -52,6 +56,21 @@
   const name = $derived(project.current?.data?.name ?? listed?.name ?? slug);
   // Every other phase is a whole page that says what is going on.
   $effect(() => notice.follow(phase === 'ready'));
+  /** The server takes the first request, but no answer comes. It is asked for up to 30 seconds more. */
+  let late = $state(false);
+  $effect(() => {
+    if (phase !== 'loading') return undefined;
+    const timer = setTimeout(() => (late = true), LATE_MS);
+    return () => {
+      clearTimeout(timer);
+      late = false;
+    };
+  });
+  /** Whose saved list was picked for this start. Forgotten when a project opens: from then on other lists are saved. */
+  let chosen = $state<string | null>(null);
+  $effect(() => {
+    if (phase === 'ready') chosen = null;
+  });
   /** For screen readers: each change once. Nothing is said while nothing was ever wrong: a slow start
    *  shows "Updating", but it is not an interruption. */
   let spoken = $state('');
@@ -91,6 +110,11 @@
   // The first visit starts with the short guide, once the page behind it is there.
   $effect(() => {
     if (phase === 'ready' && !guide.seen && untrack(() => overlay.current) === null) overlay.current = 'guide';
+  });
+
+  // A server that is replaced drops the stream. So a stream that is back is the time to look.
+  $effect(() => {
+    if (connection.status === 'Live') updates.check();
   });
 
   // Offline copy: only when the server asks for no token.
@@ -140,9 +164,10 @@
           {:else if phase === 'signed-out'}
             <SignIn />
           {:else if phase === 'loading'}
-            <Pane name="loading"><div class="intro"><h1 tabindex="-1">{VIEW_TITLE[view]}</h1></div><div class={['waiting', { shown: projects.current?.slow }]} aria-busy="true"><Skeleton shape="rows" /></div></Pane>
+            {#snippet skeleton()}<div class={['waiting', { shown: projects.current?.slow }]} aria-busy="true"><Skeleton shape="rows" /></div>{/snippet}
+            <Pane name="loading"><div class="intro"><h1 tabindex="-1">{VIEW_TITLE[view]}</h1></div>{#if late}<OfflineCopy {skeleton} bind:chosen />{:else}{@render skeleton()}{/if}</Pane>
           {:else if phase === 'offline'}
-            <Pane name="offline"><h1 tabindex="-1">{VIEW_TITLE[view]}</h1><OfflineCopy onretry={() => projects.current?.refresh()} /></Pane>
+            <Pane name="offline"><h1 tabindex="-1">{VIEW_TITLE[view]}</h1><OfflineCopy bind:chosen onretry={() => projects.current?.refresh()} /></Pane>
           {:else if phase === 'failed'}
             <Message name="failed" title="Deliver">
               <h2>Could not load your projects</h2>
@@ -164,7 +189,7 @@
         </div>
       {/key}
     </main>
-    <div class="over"><ConnectionNotice /><Toasts /></div>
+    <div class="over"><ConnectionNotice /><UpdateNotice /><Toasts /></div>
   </div>
   {#if phase !== 'signed-out'}<Nav {slug} project={project.current?.data ?? listed} />{/if}
 </div>

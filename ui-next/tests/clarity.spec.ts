@@ -18,6 +18,21 @@ const mock = (act: () => void): Step => (page) => page.evaluate(act);
 /** Cuts the line once, with a slow server, so the states on the way back can be seen. */
 const slowDrop = mock(() => { window.mock.controls.latency = 4000; window.mock.controls.drop(); });
 const wait: Step = (page) => page.waitForTimeout(260);
+/** Starts the page once more, without a connection. The server wants no token, so lists are saved. */
+const coldStart = (open: string, again: string): Step => async (page) => {
+  await page.evaluate(() => localStorage.setItem('deliver.guide', 'seen'));
+  await page.goto(`/?${FAST}&auth=0${open}`);
+  await page.waitForTimeout(500);
+  await page.evaluate((to) => { window.mock.controls.offline = true; history.replaceState(null, '', to); }, `/${again}`);
+  await page.reload();
+};
+
+/** The same, but with a server that takes the request and does not answer. */
+const slowStart: Step = async (page) => {
+  await coldStart('#/billing/attention', '#/billing/attention')(page);
+  await page.evaluate(() => { window.mock.controls.offline = false; history.replaceState(null, '', '/?auth=0&latency=90000#/billing/attention'); });
+  await page.reload();
+};
 
 /** [screen, address, options, steps] */
 const SCREENS: [string, string, { query?: string; signedOut?: boolean }, ...Step[]][] = [
@@ -33,6 +48,11 @@ const SCREENS: [string, string, { query?: string; signedOut?: boolean }, ...Step
   ['updating', 'billing/attention', {}, slowDrop, (p) => p.waitForTimeout(2300)],
   ['reconnecting', 'billing/attention/ATN-003', {}, slowDrop, wait, click(/^Reconnecting/)],
   ['offline', 'billing/attention', {}, mock(() => { window.mock.controls.offline = true; }), wait, (p) => p.waitForTimeout(1200), click(/^Offline/)],
+  ['offline start, saved list', '', { signedOut: true }, coldStart('#/billing/attention', '#/billing/attention')],
+  ['offline start, no project named', '', { signedOut: true }, coldStart('#/billing/attention', '')],
+  ['slow start, saved list', '', { signedOut: true }, slowStart, (p) => p.waitForTimeout(3300)],
+  ['offline start, nothing saved', '', { signedOut: true }, coldStart('#/billing/attention', '#/editorial/attention')],
+  ['new version', 'billing/attention', {}, mock(() => { window.mock.updates.ready = true; }), wait, click('What is a new version of Deliver?')],
   ['offline, deciding', 'billing/attention/ATN-003', {}, primary, mock(() => { window.mock.controls.offline = true; }), (p) => p.waitForTimeout(1600)],
   ['out of date', 'billing/attention', {}, mock(() => { window.mock.controls.setScenario('failing'); window.mock.store.decideElsewhere('billing'); }), wait, click(/^Out of date/)],
   ['file, does not match', 'billing/attention/ATN-007', {}, primary],

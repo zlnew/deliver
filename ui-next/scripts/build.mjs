@@ -7,14 +7,15 @@ import { ico, png, svg } from './icons.mjs';
 import { writeBuild } from './manifest.mjs';
 
 /** `dist/` is what ships. `dist-mock/` is the same app on simulated data, for work on the UI and for
- *  the tests. They differ only in the entry: the real one imports nothing from `src/mock/`. */
+ *  the tests. The real entry imports nothing from `src/mock/`, and only `dist/` has the service worker:
+ *  a page for practice must not stay on a device. */
 const BUILDS = {
-  dist: { entry: 'src/main.ts', dir: 'dist' },
+  dist: { entry: 'src/main.ts', dir: 'dist', worker: 'sw.js' },
   mock: { entry: 'src/mock/main.ts', dir: 'dist-mock' },
 };
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
-async function build({ entry, dir }) {
+async function build({ entry, dir, worker }) {
   const started = performance.now();
   const dist = join(root, dir);
   await rm(dist, { recursive: true, force: true });
@@ -72,7 +73,7 @@ async function build({ entry, dir }) {
     'icons/512.png': png(512, 0.7),
     'icons/512-maskable.png': png(512, 0.5),
     ...Object.fromEntries(result.outputFiles.map((f) => [`assets/${basename(f.path)}`, f.contents])),
-  });
+  }, worker ? await readFile(join(root, worker), 'utf8') : null);
   return { dir, rows, ms: Math.round(performance.now() - started) };
 }
 
@@ -81,8 +82,8 @@ const wanted = args.includes('--all') ? Object.values(BUILDS) : [BUILDS[args.inc
 for (const { dir, rows, ms } of await Promise.all(wanted.map(build))) {
   if (args.includes('--quiet')) continue;
   console.table(rows.map((r) => ({ file: r.path, cache: r.cache, raw: r.size, gzip: r.gzip.size, brotli: r.br.size })));
-  // What the first visit loads: the page, its styles and its code.
-  const shell = rows.filter((r) => /\.(html|js|css)$/.test(r.path));
+  // What the first visit loads: the page, its styles and its code. The worker comes after it.
+  const shell = rows.filter((r) => /\.(html|js|css)$/.test(r.path) && r.path !== 'sw.js');
   const kib = (part) => (shell.reduce((sum, r) => sum + r[part].size, 0) / 1024).toFixed(1);
   console.log(`${dir}/ in ${ms} ms. App shell ${kib('gzip')} KiB gzip, ${kib('br')} KiB brotli.`);
 }
