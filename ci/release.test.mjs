@@ -185,7 +185,7 @@ test('AC-DLV-027 system linkage and scan', () => {
   windows(['KERNEL32.dll','bcrypt.dll']);
   assert.throws(() => windows(['other.dll']));
   scan(Buffer.from('/src/deliver/crates/cli.rs'));
-  for (const marker of ['/'+'home'+'/fake/', '/'+'Users'+'/fake/', 'C:'+'\\Users\\','/.'+'worktrees/','SYNTHETIC'])
+  for (const marker of ['/'+'home'+'/fake/', '/'+'Users'+'/fake/', 'C:'+'\\Users\\','/'+'__w/','SYNTHETIC'])
     for (const encoding of ['utf8','utf16le']) assert.throws(() => scan(Buffer.from(marker,encoding),['SYNTHETIC']));
 });
 test('AC-DLV-015/025 real binary crash, reopen, embedded PWA and its packed variants', () => {

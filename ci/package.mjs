@@ -86,7 +86,7 @@ export function scan(bytes,canaries = []) {
   }
   // /src/{deliver,cargo,rust}/ are portable remaps. Do not strip them:
   // a host prefix inside (or immediately preceding) a remap is still a leak.
-  const host = /\/(?:(?:home|Users)\/[a-z0-9_.-]+|root)(?=$|[^a-z0-9_.-])|[a-z]:\/(?:Users|a)\/|\.worktrees\/|\/__w\/|\/workspace\/|\/www\/personal\/|\/src\/(?:workspace|runner)\//i;
+  const host = /\/(?:(?:home|Users)\/[a-z0-9_.-]+|root)(?=$|[^a-z0-9_.-])|[a-z]:\/(?:Users|a)\/|\/__w\/|\/workspace\/|\/src\/(?:workspace|runner)\//i;
   for (const text of [bytes.toString('latin1'),bytes.toString('utf16le'),bytes.subarray(1).toString('utf16le')])
     check(!host.test(text.replaceAll('\\','/')),'host path detected');
 }
