@@ -63,7 +63,7 @@ for (const [width, height] of [[390, 844], [1280, 800]] as const) {
       await dialog(page).getByRole('button', { name: 'Land without proof' }).click();
       await expect(says(page)).toHaveText('Landed, on your word.');
       expect(await task(page, 'TASK-005')).toMatchObject({ state: 'DELIVERED', mode: 'HUMAN_OVERRIDE' });
-      await expect(main(page)).toContainText(/Trust is not light.*Eclipsed.*Landed on the word of you, without proof/s);
+      await expect(main(page)).toContainText(/Trust is not light.*Eclipsed.*Landed on your word, without proof/s);
       await page.getByRole('link', { name: /^Record GRT-/ }).click();
       await expect(main(page).locator('details[open]')).toContainText(/What was missing.*The proof failed: The page opens.*No proof: The work does/s);
     });

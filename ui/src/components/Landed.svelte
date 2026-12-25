@@ -7,4 +7,4 @@
   const words = $derived(LANDED[grant.mode]);
 </script>
 
-{#if grant.mode === 'HUMAN_OVERRIDE' && grant.approved_by}{inside ? 'landed' : 'Landed'} on the word of <Marked text={grant.approved_by} />, without proof{:else}{inside ? words.toLowerCase() : words}{#if grant.mode === 'HUMAN_APPROVED' && grant.approved_by}{' '}from <Marked text={grant.approved_by} />{/if}{/if}
+{#if grant.mode === 'HUMAN_OVERRIDE' && grant.approved_by}{inside ? 'landed' : 'Landed'} on {#if grant.approved_by === 'you'}your word{:else}the word of <Marked text={grant.approved_by} />{/if}, without proof{:else}{inside ? words.toLowerCase() : words}{#if grant.mode === 'HUMAN_APPROVED' && grant.approved_by}{' '}from <Marked text={grant.approved_by} />{/if}{/if}

@@ -76,4 +76,4 @@ export function ico(sizes) {
 
 /** The browser shows this one small, in a tab. */
 export const svg = () =>
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-7 -7 78 78"><rect x="-7" y="-7" width="78" height="78" rx="16" fill="${BRAND_CANVAS}"/><path fill="${BRAND_COLOR}" fill-rule="evenodd" d="${brandPath(32)}"/></svg>\n`;
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-7 -7 78 78"><rect x="-7" y="-7" width="78" height="78" rx="16" fill="${BRAND_CANVAS}"/><path fill="${BRAND_COLOR}" d="${brandPath(32)}"/></svg>\n`;
