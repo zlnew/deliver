@@ -257,9 +257,10 @@ verify() { # <file> <name in the checksum file> <checksum file>
 }
 version_here() { awk -F'"' '/^\[/ {here = ($0 == "[workspace.package]")} here && /^version *=/ {print $2; exit}' "$ROOT/Cargo.toml"; }
 
-# The names that ci/package.mjs gives to release files. release.sh uses the gnu
-# name on a Linux machine without musl tools.
-RELEASE_VERSION='(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(beta|rc)\.(0|[1-9][0-9]*))?'
+# The names that ci/package.mjs gives to release files. It allows only beta and
+# rc versions for now; change both together. release.sh uses the gnu name on a
+# Linux machine without musl tools.
+RELEASE_VERSION='(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-(beta|rc)\.(0|[1-9][0-9]*)'
 TARGET_NAMES=$TARGET
 if [[ "$OS" == Linux ]]; then TARGET_NAMES="($TARGET|$CPU-unknown-linux-gnu)"; fi
 
