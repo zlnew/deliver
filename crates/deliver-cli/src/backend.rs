@@ -1,4 +1,4 @@
-//! Runtime selection (01-cli-contract section 1): offline-first direct
+//! Runtime selection (the CLI contract section 1): offline-first direct
 //! SQLite by default, explicit `--server` proxy over the shared REST
 //! client. Proxy mode never opens, creates, or falls back to the local
 //! DB; directory creation happens only where the caller asks for it

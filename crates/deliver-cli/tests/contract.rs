@@ -1089,8 +1089,8 @@ fn ac_dlv_015_no_webhooks_differential() {
 // ---------------------------------------------------------------------------
 // TASK-025 / REQ-DLV-002,008,009,015,019,021 / AC-DLV-015: all data verbs
 // and exports, direct and proxy, must produce the same envelopes.
-// Expected values below are HAND-WRITTEN literals from 01-cli-contract
-// sections 2-4 and 03-rest-sse-contract sections 2-4, never computed by
+// Expected values below are HAND-WRITTEN literals from the CLI contract
+// sections 2-4 and the REST contract sections 2-4, never computed by
 // the production CLI. File digests are the well-known SHA-256 of the
 // literal fixture bytes used here ("refund-policy-bytes\n" and 64 x 'b'
 // supplied text; the spec fixture digest is asserted only via keys).
@@ -2690,8 +2690,8 @@ fn ac_dlv_015_all_verbs() {
 
 // ---------------------------------------------------------------------------
 // Direct and proxy CLI behavior, including partial SSE lines:
-// hand-written expectations from 01-cli-contract sections 3-4 and
-// 03-rest-sse-contract sections 2-4. Sibling proofs to
+// hand-written expectations from the CLI contract sections 3-4 and
+// the REST contract sections 2-4. Sibling proofs to
 // ac_dlv_015_all_verbs; fixtures are built per mode so direct and
 // proxy must agree on every salient field.
 // ---------------------------------------------------------------------------

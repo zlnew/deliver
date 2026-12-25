@@ -1,4 +1,4 @@
-//! Fallible clap parsing, global flags and env precedence (01-cli-contract
+//! Fallible clap parsing, global flags and env precedence (the CLI contract
 //! sections 1-3): flags > env > defaults; explicit --db conflicts with
 //! --server; init/serve reject --server; JSON wins over quiet downstream.
 use crate::backend::xdg_default_db;

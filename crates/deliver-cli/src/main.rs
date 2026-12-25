@@ -1,6 +1,6 @@
 //! `deliver` binary: thin shell over fallible clap parsing, runtime
 //! selection, and the init/serve/doctor commands. Never panics; every
-//! failure is mapped to the 01-contract envelope + exit code.
+//! failure is mapped to the CLI contract envelope + exit code.
 mod args;
 mod backend;
 mod intent;

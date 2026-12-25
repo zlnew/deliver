@@ -1,4 +1,4 @@
-//! Ledger verbs (01-cli-contract sections 4.7-4.8): attention,
+//! Ledger verbs (the CLI contract sections 4.7-4.8): attention,
 //! grants, webhooks, events/follow and Markdown export.
 use crate::args::{
     CliError, Globals, confirm_arg, cursor_arg, flag_arg, get_req_str, get_str, limit_arg, opt_arg,

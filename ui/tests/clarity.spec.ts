@@ -3,7 +3,7 @@ import type { Page } from '@playwright/test';
 import { handIn } from './handin.ts';
 import { FAST, live, signedIn } from './helpers.ts';
 
-/** Round 3: no word that names an audience or a department, no unexplained code, no raw text that
+/** No word that names an audience or a department, no unexplained code, no raw text that
  *  nobody asked for. The scans walk every screen, dialog and state below. */
 const FORBIDDEN = /\b(non-?engineers?|engineers?|engineering|developers?|devs?|finance|product (owner|manager)s?|non-?technical|technical|stakeholders?|ops|devops|legal|auditors?|accountants?|marketing|departments?)\b/i;
 /** TASK-002 and its family. */

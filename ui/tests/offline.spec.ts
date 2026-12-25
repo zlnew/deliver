@@ -1,8 +1,7 @@
 import type { Page } from '@playwright/test';
 import { cachedPaths, expect, savedLists, shownPage, test, visit } from './shipped.ts';
 
-/** The shipped build without a connection: the port of the old UI's `offline.spec.ts`. README.md lists the
- *  old tests, and which were not kept. */
+/** Offline behavior of the shipped build. */
 const REVIEW = '#/billing/attention';
 const TOKEN = 'offline-test-token-0000';
 const rows = (page: Page) => shownPage(page).locator('[data-row]');
@@ -16,7 +15,6 @@ async function signIn(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'Sign in' }).click();
 }
 
-// Old test 1.
 test('a cold start without a connection and without a saved list: the page, what is wrong, and one button', async ({ site, page, context }) => {
   site.token = TOKEN;
   await visit(page, `${site.url}${REVIEW}`);
@@ -36,7 +34,6 @@ test('a cold start without a connection and without a saved list: the page, what
   await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
 });
 
-// Old test 2.
 test('a cold start with the network cut shows the saved list, says how old it is, and why nothing can be decided', async ({ site, page, context }) => {
   await visit(page, `${site.url}${REVIEW}`);
   await healthy(page);
@@ -94,7 +91,6 @@ test('a proxy in front of a stopped server: the saved list, too', async ({ site,
   await expect(shownPage(page).getByRole('listitem')).toHaveCount(2);
 });
 
-// Old tests 3 and 12.
 test('writing is off without a connection and while the newest data loads, with the reason, and on again after it', async ({ site, page }) => {
   await visit(page, `${site.url}#/billing/ledger`);
   await healthy(page);
@@ -123,7 +119,7 @@ test('writing is off without a connection and while the newest data loads, with 
   await expect(rows(page).first()).toContainText('Stop refunds over the new limit');
 });
 
-// Old test 12, for the export. The button is watched, so a short moment counts too.
+// The button is watched, so a short moment counts too.
 test('the export stays off for as long as the newest data loads', async ({ site, page }) => {
   await visit(page, `${site.url}#/billing/pulse`);
   await healthy(page);
@@ -157,7 +153,6 @@ test('the export stays off for as long as the newest data loads', async ({ site,
   expect(await changes()).toContain(false);
 });
 
-// Old test 8.
 test('a decision without an answer: after a look at the server it is sent again with the key of the first time', async ({ site, page }) => {
   await visit(page, `${site.url}${REVIEW}/ATN-001`);
   await healthy(page);
@@ -185,7 +180,7 @@ test('a decision without an answer: after a look at the server it is sent again 
   expect(sent()[1]).toBe(sent()[0]);
 });
 
-// Old test 4. The copy of the project that was left stays: see README.md.
+// Switching projects preserves the previous project’s saved list.
 test('switching project ends the old stream and never mixes two lists', async ({ site, page }) => {
   await visit(page, `${site.url}${REVIEW}`);
   await healthy(page);
@@ -205,7 +200,6 @@ test('switching project ends the old stream and never mixes two lists', async ({
   await expect(page.locator('body')).not.toContainText('Stop refunds over the limit');
 });
 
-// Old test 5.
 test('a server that begins to ask for a token: the saved lists are deleted, and only public files stay', async ({ site, page }) => {
   await visit(page, `${site.url}${REVIEW}`);
   await expect.poll(() => saved(page, 'billing')).toBe(true);
@@ -218,7 +212,7 @@ test('a server that begins to ask for a token: the saved lists are deleted, and 
   expect(paths.filter((p) => !/^\/(assets\/.+|icons\/.+|favicon\.(ico|svg)|manifest\.webmanifest)?$/.test(p))).toEqual([]);
 });
 
-// Old test 9. The token of the tab is in its session storage now, and only there (UI design §5).
+// The tab stores its token only in session storage.
 test('the token is kept for the tab and nowhere else, and with a token no list is saved', async ({ site, page, context }) => {
   site.token = TOKEN;
   await visit(page, `${site.url}${REVIEW}`);
@@ -240,7 +234,6 @@ test('the token is kept for the tab and nowhere else, and with a token no list i
   expect(site.log.filter((r) => r.authorization !== null && !r.path.startsWith('/api/'))).toEqual([]);
 });
 
-// Old test 10.
 test('a position that the server does not know: the page starts again from now and is healthy', async ({ site, page }) => {
   await visit(page, `${site.url}${REVIEW}`);
   await healthy(page);
@@ -253,7 +246,7 @@ test('a position that the server does not know: the page starts again from now a
   expect(site.log.filter((r) => r.path === '/api/v1/events').at(-1)?.position).toBeNull();
 });
 
-// Old test 11. Lists may be read before the stream is open, because they are read again after it (§6.4).
+// Lists may be read before the stream is open, because they are read again after it (§6.4).
 test('nothing counts as new that was read before the stream was open', async ({ site, page }) => {
   await visit(page, `${site.url}${REVIEW}`);
   await healthy(page);

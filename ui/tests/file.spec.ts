@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { FAST, live, signedIn } from './helpers.ts';
 
-/** Round 4: the submitted file in a review, a task and a receipt. */
+/** The submitted file in a review, a task and a receipt. */
 const file = (page: Page) => page.locator('main > div:not([inert]) .file');
 const open = async (page: Page, hash: string, query = FAST): Promise<void> => {
   await page.goto('about:blank');

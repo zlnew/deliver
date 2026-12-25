@@ -47,7 +47,7 @@ pub enum ActionKind {
 
 /// Attention resolution inputs. `override_flag` is `Some` when the caller
 /// supplied the field at all: presence on a non-APPROVE decision is rejected
-/// even when `false` (02-mcp-contract `attention_resolve`, 08 §3.1).
+/// even when `false` (the MCP contract for `attention_resolve`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ResolveInput {
     pub decision: AttentionDecision,

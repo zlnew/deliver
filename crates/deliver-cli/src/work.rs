@@ -1,4 +1,4 @@
-//! Work verbs (01-cli-contract sections 4.5-4.6): tasks, the
+//! Work verbs (the CLI contract sections 4.5-4.6): tasks, the
 //! `dispatch` alias and attestations. Proxy shaping for attest and
 //! evaluate mirrors the REST route projections so direct and proxy
 //! envelopes are identical.
