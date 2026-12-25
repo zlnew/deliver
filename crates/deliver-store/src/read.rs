@@ -26,11 +26,11 @@ const TASK_OBJECT: &str = "json_object('id',t.id,'project',p.slug,'task_key',t.t
 'spec_drift_flag',json(iif(t.spec_drift_flag,'true','false')),'spec_drift_rev',t.spec_drift_rev,\
 'created_at',t.created_at,'updated_at',t.updated_at)";
 
-const ATT_OBJECT: &str = "json_object('id',a.id,'project',p.slug,'att_key',a.att_key,\
+const ATT_OBJECT: &str = "json_patch(json_object('id',a.id,'project',p.slug,'att_key',a.att_key,\
 'task_key',t.task_key,'ac_key',c.ac_key,'artifact_hash',a.artifact_hash,'status',a.status,\
-'score',a.score,'summary',a.evidence_summary,'evidence_uri',a.evidence_uri,\
+'summary',a.evidence_summary,'evidence_uri',a.evidence_uri,\
 'attestor',a.attestor,'source',a.source,'voided_at',a.voided_at,'void_reason',a.void_reason,\
-'created_at',a.created_at)";
+'created_at',a.created_at),json_object('score',a.score))";
 
 const ATN_OBJECT: &str = "json_object('task_title',t.title,'id',a.id,'project',p.slug,'attention_key',a.atn_key,\
 'task_key',t.task_key,'reasons',json(a.reasons_json),'status',a.status,'decision',a.decision,\
@@ -668,7 +668,6 @@ impl Store {
         if q.is_some() {
             sql.push_str("LEFT JOIN tasks t ON t.project_id=e.project_id AND t.task_key=e.entity_key
                 LEFT JOIN specs s ON s.project_id=e.project_id AND s.spec_key=e.entity_key
-                LEFT JOIN refs r ON r.project_id=e.project_id AND r.ref_key=e.entity_key
                 LEFT JOIN tasks u ON u.project_id=e.project_id AND u.task_key=json_extract(e.payload,'$.task_key') ");
         }
         sql.push_str("WHERE e.project_id=? AND e.id>? ");
@@ -697,7 +696,7 @@ impl Store {
                 OR instr(lower(e.entity_key),?{n}) OR instr(lower(e.source),?{n})
                 OR instr(lower(e.created_at),?{n}) OR instr(lower(e.id),?{n})
                 OR instr(lower(e.payload),?{n}) OR instr(lower(t.title),?{n})
-                OR instr(lower(s.title),?{n}) OR instr(lower(r.title),?{n})
+                OR instr(lower(s.title),?{n})
                 OR instr(lower(u.title),?{n})) "
             ));
         }

@@ -99,9 +99,16 @@ fn ac_dlv_003_valid_shapes() {
     strings::<CriterionKind>("PROOF HUMAN");
     strings::<TaskState>("OPEN NEEDS_ATTENTION DELIVERED REJECTED CANCELED");
     strings::<AttestationStatus>("PASS FAIL");
-    strings::<AttentionReason>(
-        "LOW_RISK_REQUIRED FLAG_NOT_ALLOWED HUMAN_CRITERION GATE_FAILED EVAL_BORDERLINE MISSING_EVIDENCE STALE_EVIDENCE AMBIGUITY_FLAGGED TRIES_USED SPEC_DRIFT",
-    );
+    strings::<AttentionReason>("HUMAN_CRITERION SPEC_DRIFT");
+    for old in [
+        "LOW_RISK_REQUIRED",
+        "EVAL_BORDERLINE",
+        "AMBIGUITY_FLAGGED",
+        "TRIES_USED",
+        "FLAG_NOT_ALLOWED",
+    ] {
+        invalid::<AttentionReason>(old);
+    }
     strings::<AttentionStatus>("OPEN RESOLVED");
     strings::<AttentionDecision>("APPROVE REQUEST_REVISION REJECT REPIN_SPEC CANCEL");
     strings::<GrantMode>("AUTO HUMAN_APPROVED HUMAN_OVERRIDE");

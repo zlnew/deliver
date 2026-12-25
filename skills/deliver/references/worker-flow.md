@@ -46,7 +46,7 @@ Read `checks`. A new submission clears every result. A failed or missing check l
 
 ## When a person asks for changes
 
-The task is `OPEN` again and still yours. The request is the `comment` on the resolved item:
+The task is `OPEN` again. Anyone can submit the next version. The request is the `comment` on the resolved item:
 
 ```sh
 deliver attention list --status RESOLVED --json

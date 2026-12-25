@@ -1740,14 +1740,49 @@ fn exercise(mode: &Mode, dir: &Path) -> Value {
         "task_cancel".into(),
         pick(&v["data"], &["task_key", "state"]),
     );
-    okv(&jp(mode,&["task","create","--spec","SPEC-001","--rev","1","--title","Exception","--criteria","AC-001"]));
-    okv(&jp(mode,&["task","submit","TASK-003","--artifact-hash",HASH_A,"--artifact-uri","urn:exception"]));
-    let task=okv(&jp(mode,&["task","show","TASK-003"]));
+    okv(&jp(
+        mode,
+        &[
+            "task",
+            "create",
+            "--spec",
+            "SPEC-001",
+            "--rev",
+            "1",
+            "--title",
+            "Exception",
+            "--criteria",
+            "AC-001",
+        ],
+    ));
+    okv(&jp(
+        mode,
+        &[
+            "task",
+            "submit",
+            "TASK-003",
+            "--artifact-hash",
+            HASH_A,
+            "--artifact-uri",
+            "urn:exception",
+        ],
+    ));
+    let task = okv(&jp(mode, &["task", "show", "TASK-003"]));
     assert_eq!(task["data"]["checks"][0]["status"], "MISSING");
-    let accepted=okv(&jp(mode,&["task","accept","TASK-003","--comment","limited scope","--confirm"]));
-    assert_eq!(accepted["data"]["grant_mode"],"HUMAN_OVERRIDE");
-    let verified=okv(&jp(mode,&["grant","verify"]));
-    assert_eq!(verified["data"]["verified"],2);
+    let accepted = okv(&jp(
+        mode,
+        &[
+            "task",
+            "accept",
+            "TASK-003",
+            "--comment",
+            "limited scope",
+            "--confirm",
+        ],
+    ));
+    assert_eq!(accepted["data"]["grant_mode"], "HUMAN_OVERRIDE");
+    let verified = okv(&jp(mode, &["grant", "verify"]));
+    assert_eq!(verified["data"]["verified"], 2);
     let out = mode_run(
         mode,
         false,
@@ -1821,7 +1856,7 @@ fn expected_exercise_summary() -> Value {
         "task_show1": {"task_key": "TASK-001", "state": "OPEN"},
         "task_submit1": {"task_key": "TASK-001", "state": "OPEN"},
         "attest_hash_mismatch": [6, "ARTIFACT_HASH_MISMATCH"],
-"attest_pass":{"att_key":"ATT-001","task_state":"DELIVERED","grant_key":"GRT-001","shaped_keys":["att_key","grant_key","task_state"]},
+    "attest_pass":{"att_key":"ATT-001","task_state":"DELIVERED","grant_key":"GRT-001","shaped_keys":["att_key","grant_key","task_state"]},
         "attest_list1": ["ATT-001"],
         "task_submit2": {"task_key": "TASK-002", "state": "NEEDS_ATTENTION"},
         "task_not_found": [5, "NOT_FOUND"],
@@ -1852,7 +1887,6 @@ fn expected_exercise_summary() -> Value {
         "archive_ok": {"slug": "billing", "archived": true}
     })
 }
-
 
 const HELP_PATHS: &[&[&str]] = &[
     &[],
@@ -3997,4 +4031,41 @@ fn ac_dlv_016_mcp_process() {
     );
     assert_eq!(denied["error"]["code"], -32002);
     stop_serve(http, "-TERM");
+}
+
+#[test]
+fn removed_commands_and_options_are_unknown() {
+    let unknown = run(&["--json", "unknown-command"], &base_env());
+    assert_ne!(unknown.code, 0);
+    for command in [
+        "next",
+        "beat",
+        "done",
+        "flow",
+        "ref",
+        "dispatch",
+        "task ready",
+        "task dispatch",
+        "task claim",
+        "task evaluate",
+        "task flag-ambiguity",
+        "task create --risk low",
+        "task create --depends-on TASK-001",
+        "task submit --unclear",
+        "attest --score 1",
+        "ac add --threshold 1",
+        "ac add --borderline-min 0",
+        "attention resolve --override",
+    ] {
+        let mut args = vec!["--json"];
+        args.extend(command.split_whitespace());
+        // Help bypasses missing required arguments, but an unknown option still fails.
+        args.push("--help");
+        let out = run(&args, &base_env());
+        assert_eq!(
+            (out.code, &out.stdout, &out.stderr),
+            (unknown.code, &unknown.stdout, &unknown.stderr),
+            "{command}"
+        );
+    }
 }

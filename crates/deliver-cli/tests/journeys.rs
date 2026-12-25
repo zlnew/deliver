@@ -628,3 +628,58 @@ fn a3_text_file() {
         }
     }
 }
+
+#[test]
+fn accept_race_and_replay() {
+    let lab = Lab::new();
+    lab.setup("AC-001", 1);
+    lab.submit(1);
+    lab.ok("project create other --name Other");
+    let (_server, url) = lab.serve();
+    for cmd in [
+        "task show TASK-001",
+        "task accept TASK-001 --comment gap --confirm",
+    ] {
+        assert_eq!(
+            lab.json(Some(&url), &format!("--project other {cmd}"), 5)["error"]["code"],
+            "NOT_FOUND"
+        );
+    }
+    let args = |agent| {
+        format!(
+            "task accept TASK-001 --comment gap --confirm --actor {agent} --idempotency-key race-{agent}"
+        )
+    };
+    let barrier = std::sync::Barrier::new(2);
+    let race = |agent| {
+        barrier.wait();
+        let mut p = Process(
+            lab.cmd(Some(&url))
+                .arg("--json")
+                .args(args(agent).split_whitespace())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+        wait(|| p.0.try_wait().unwrap().is_some());
+        let v: Value = serde_json::from_reader(p.0.stdout.take().unwrap()).unwrap();
+        (p.0.wait().unwrap().code().unwrap(), agent, v)
+    };
+    let mut results = thread::scope(|s| {
+        let a = s.spawn(|| race("alice"));
+        [race("bob"), a.join().unwrap()]
+    });
+    results.sort_by_key(|r| r.0);
+    let [(win, agent, reply), (loss, _, err)] = results;
+    assert_eq!((win, loss), (0, 6));
+    assert_eq!(err["error"]["code"], "INVALID_TRANSITION");
+    assert_eq!(reply["data"]["task_state"], "DELIVERED");
+    let n = lab.count("SELECT count(*) FROM events");
+    assert_eq!(lab.json(Some(&url), &args(agent), 0), reply);
+    assert_eq!(lab.count("SELECT count(*) FROM events"), n);
+    assert_eq!(
+        lab.count("SELECT count(*) FROM events WHERE type='grant.issued'"),
+        1
+    );
+    assert_eq!(lab.ok("task show TASK-001")["grant"]["approved_by"], agent);
+}

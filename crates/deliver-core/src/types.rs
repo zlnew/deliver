@@ -225,15 +225,7 @@ vocabulary!(AttestationStatus {
 });
 
 vocabulary!(AttentionReason {
-    LowRiskRequired => "LOW_RISK_REQUIRED",
-    FlagNotAllowed => "FLAG_NOT_ALLOWED",
     HumanCriterion => "HUMAN_CRITERION",
-    GateFailed => "GATE_FAILED",
-    EvalBorderline => "EVAL_BORDERLINE",
-    MissingEvidence => "MISSING_EVIDENCE",
-    StaleEvidence => "STALE_EVIDENCE",
-    AmbiguityFlagged => "AMBIGUITY_FLAGGED",
-    TriesUsed => "TRIES_USED",
     SpecDrift => "SPEC_DRIFT",
 });
 

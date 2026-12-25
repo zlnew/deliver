@@ -34,11 +34,11 @@ deliver attention show ATN-001 --json
 | Reason | Meaning | Decisions that work |
 |---|---|---|
 | `HUMAN_CRITERION` | A criterion needs a person | Approve, revise, reject, cancel |
-| `SPEC_DRIFT` | A newer spec revision was approved | Repin or cancel only |
+| `SPEC_DRIFT` | The approved plan changed for this task | Repin or cancel only |
 
 ## Approve a spec revision
 
-Approval freezes the revision. Every open task on an older revision of that spec goes to `NEEDS_ATTENTION` with `SPEC_DRIFT`, so tell the person which tasks are open first (`deliver task list --spec SPEC-001 --json`).
+Approval freezes the revision. Open tasks move to `NEEDS_ATTENTION` with `SPEC_DRIFT` when the plan text or one of their requirements changes. Show the owner the open tasks first (`deliver task list --spec SPEC-001 --json`).
 
 ```sh
 deliver spec show SPEC-001 --rev 1 --json
@@ -69,7 +69,7 @@ deliver task accept TASK-001 --actor owner-1 \
   --comment 'Owner said: "Accept TASK-001 because the missing check concerns a retired platform."' --confirm --json
 ```
 
-The comment is required and must be the person's own reason. The grant has mode `HUMAN_OVERRIDE` for good. An override cannot get past `SPEC_DRIFT`.
+The comment is required and must be the person's own reason. The grant has mode `HUMAN_OVERRIDE` for good. This needs submitted work and at least one failed or missing PROOF check. If only your sign-off is missing, use APPROVE. Resolve `SPEC_DRIFT` first.
 
 ### REQUEST_REVISION
 

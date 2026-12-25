@@ -99,11 +99,22 @@ pub struct ResolveRequest<'a> {
 fn stored_reasons(raw: &str) -> Result<Vec<Value>, Error> {
     let reasons: Vec<Value> = serde_json::from_str(raw).map_err(|_| Error::InvalidData)?;
     for reason in &reasons {
-        reason["code"]
-            .as_str()
-            .ok_or(Error::InvalidData)?
-            .parse::<AttentionReason>()
-            .map_err(|_| Error::InvalidData)?;
+        let code = reason["code"].as_str().ok_or(Error::InvalidData)?;
+        // Older items and sealed exceptions can carry historical reason codes.
+        if !matches!(
+            code,
+            "LOW_RISK_REQUIRED"
+                | "FLAG_NOT_ALLOWED"
+                | "GATE_FAILED"
+                | "EVAL_BORDERLINE"
+                | "MISSING_EVIDENCE"
+                | "STALE_EVIDENCE"
+                | "AMBIGUITY_FLAGGED"
+                | "TRIES_USED"
+        ) {
+            code.parse::<AttentionReason>()
+                .map_err(|_| Error::InvalidData)?;
+        }
     }
     Ok(reasons)
 }
@@ -111,6 +122,11 @@ fn stored_reasons(raw: &str) -> Result<Vec<Value>, Error> {
 // Keep legacy reasons visible on an existing open item.
 fn merge_reasons(current: &mut Vec<Value>, previous: Vec<Value>) {
     for reason in previous {
+        // A changed plan must be pinned again before approval can be offered.
+        if reason["code"] == "HUMAN_CRITERION" && current.iter().any(|r| r["code"] == "SPEC_DRIFT")
+        {
+            continue;
+        }
         match current.iter_mut().find(|new| {
             new["code"] == reason["code"]
                 && new["ac_key"] == reason["ac_key"]

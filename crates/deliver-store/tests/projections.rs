@@ -427,7 +427,6 @@ const ATT_KEYS: &[&str] = &[
     "evidence_uri",
     "id",
     "project",
-    "score",
     "source",
     "status",
     "summary",

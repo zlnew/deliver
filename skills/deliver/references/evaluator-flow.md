@@ -23,7 +23,7 @@ This value must equal `data.artifact_hash`. If it does not, stop and tell the wo
 
 ## 3. Run the check
 
-Run what the criterion says, on this file, now. Keep the output in a file or a link that others can open. Deliver runs nothing itself, and it ignores `rule_json` apart from storing it.
+Run what the criterion says, on this file, now. Keep the output in a file or a link that others can open. Deliver records the result you send. It runs nothing itself.
 
 ```sh
 grep -c "Report" report.md > check.log

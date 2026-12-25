@@ -180,7 +180,7 @@ deliver spec show SPEC-001 --rev 1 --json
 
 `deliver spec approve <SPEC> --rev N --confirm [--note TEXT]`
 
-For a person to decide. Freezes the revision. `data.drifted_tasks` lists open tasks on older ones.
+For a person to decide. Freezes the revision. `data.drifted_tasks` lists the open tasks affected by the changes.
 
 Errors: `CONFIRM_REQUIRED`; `INVALID_TRANSITION` the revision is not a draft.
 

@@ -275,3 +275,10 @@ test('every other name in the skill exists in the source', () => {
     }
   }
 });
+
+test('skill teaches the current checks and the limits of actor names', () => {
+  assert.match(pages.get('SKILL.md'), /Deliver believes the result it gets, and anybody can write a name/);
+  for (const [name, text] of pages) {
+    assert.doesNotMatch(text, /\b(rule_json|borderline_min|BORDERLINE|DETERMINISTIC|claimed_by|depends_on)\b/, name);
+  }
+});

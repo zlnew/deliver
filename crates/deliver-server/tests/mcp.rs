@@ -101,10 +101,10 @@ impl Fixture {
     }
 
     async fn confirmed(&self, name: &str, valid: Value, actor: &str) {
-        let typed = if name == "attention_resolve" {
-            "decision"
-        } else {
-            "rev"
+        let typed = match name {
+            "attention_resolve" => "decision",
+            "task_accept" => "comment",
+            _ => "rev",
         };
         for malformed in [false, true] {
             let mut args = valid.clone();
@@ -170,7 +170,7 @@ async fn ac_dlv_017_confirm_first() {
         )
         .await;
     }
-    f.ok("criteria_set",json!({"project":"demo","req_key":"REQ-001","mode":"append","criteria":[{"kind":"HUMAN","description":"Check"}]})).await;
+    f.ok("criteria_set",json!({"project":"demo","req_key":"REQ-001","mode":"append","criteria":[{"kind":"HUMAN","description":"Check"},{"kind":"PROOF","description":"Test"}]})).await;
     f.confirmed("req_remove",json!({"project":"demo","spec_key":"SPEC-001","rev":1,"req_key":"REQ-002","confirm":true,"idempotency_key":"remove"}),"planner").await;
     f.confirmed("spec_approve",json!({"project":"demo","spec_key":"SPEC-001","rev":1,"confirm":true,"actor":"reviewer","idempotency_key":"approve"}),"reviewer").await;
     f.denied(
@@ -202,6 +202,10 @@ async fn ac_dlv_017_confirm_first() {
         "artifact_uri":"https://example.invalid/result","artifact_hash":"c".repeat(64)}),
         )
         .await;
+    f.ok("task_plan",json!({"project":"demo","spec_key":"SPEC-001","rev":1,"tasks":[{"title":"Gap","ac_keys":["AC-002"]}]})).await;
+    f.ok("task_submit_artifact",json!({"project":"demo","task_key":"TASK-003","artifact_uri":"urn:test","artifact_hash":"a".repeat(64)})).await;
+    f.confirmed("task_accept",json!({"project":"demo","task_key":"TASK-003","comment":"retired platform","confirm":true,"actor":"owner","idempotency_key":"accept"}),"owner").await;
+    assert_eq!(f.resource("grants/GRT-001").await["mode"], "HUMAN_OVERRIDE");
     assert_eq!(decision["decision"], "NEEDS_ATTENTION");
     f.denied(
         "attention_resolve",

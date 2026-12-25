@@ -1,5 +1,5 @@
 //! Tool-specific fields after extracting the common project and write labels.
-//! Closed even below the top level; rule_json alone has arbitrary members.
+//! Unknown fields are rejected at every level.
 use deliver_core::canonical::Sha256Hex;
 use deliver_core::types::{
     AcKey, AtnKey, AttentionDecision, AttentionStatus, AttestationStatus, CriterionKind, ReqKey,
@@ -68,8 +68,8 @@ inputs! {
         limit: Option<u16>,
         cursor: Option<String>,
     },
-    "task_accept" => TaskAccept {task_key:TaskKey,comment:String,confirm:bool},
- "task_get" => TaskGet { task_key: TaskKey },
+    "task_accept" => TaskAccept { task_key: TaskKey, comment: String, confirm: bool },
+    "task_get" => TaskGet { task_key: TaskKey },
     "task_submit_artifact" => TaskSubmitArtifact {
         task_key: TaskKey,
         artifact_uri: String,
@@ -179,7 +179,7 @@ pub(super) fn discovery() -> Vec<rmcp::model::Tool> {
         ),
         (
             "req_remove",
-            "Delete a draft requirement and its criteria and links only with explicit human consent for this target and revision.",
+            "Delete a draft requirement and its criteria only with explicit human consent for this target and revision.",
             "project spec_key rev req_key confirm",
             "",
             true,

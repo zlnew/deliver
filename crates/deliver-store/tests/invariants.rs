@@ -1950,3 +1950,219 @@ fn backup_failure_leaves_the_old_database_untouched() {
     assert!(Store::open(&path).is_err());
     assert_eq!(std::fs::read(&path).unwrap(), before);
 }
+
+#[test]
+fn last_result_replaces_failure_and_grants_atomically() {
+    let (_dir, s, db) = proof_fixture();
+    let key = plan(&s, &["AC-002", "AC-001"]);
+    assert_eq!(bind(&s, &key, H1)["state"], "OPEN");
+    let result = |ac, status| receipt(&s, &key, ac, H1, status, None);
+    assert_eq!(result("AC-002", "PASS").unwrap()["task_state"], "OPEN");
+    assert_eq!(result("AC-001", "FAIL").unwrap()["task_state"], "OPEN");
+    assert_eq!(scalar_int(&db, "SELECT count(*) FROM attention_items"), 0);
+    exec_ok(
+        &db,
+        "CREATE TRIGGER refuse BEFORE INSERT ON delivery_grants BEGIN SELECT RAISE(ABORT,'no grant'); END",
+    );
+    let before = snapshot(&db);
+    assert!(result("AC-001", "PASS").is_err());
+    assert_eq!(snapshot(&db), before);
+    exec_ok(&db, "DROP TRIGGER refuse");
+    assert_eq!(result("AC-001", "PASS").unwrap()["task_state"], "DELIVERED");
+    let task = s.show_task("one", &key).unwrap();
+    assert_eq!(task["grant"]["mode"], "AUTO");
+    assert_eq!(task["checks"][0]["result"]["att_key"], "ATT-003");
+    assert_eq!(task["checks"][1]["result"]["att_key"], "ATT-001");
+    assert!(task["attestations"][0].get("score").is_none());
+}
+
+#[test]
+fn drift_blocks_acceptance_and_repin_clears_work() {
+    let (_dir, s, _db) = proof_fixture();
+    let key = plan(&s, &["AC-004"]);
+    let submitted = bind(&s, &key, H1);
+    assert_eq!(submitted["state"], "NEEDS_ATTENTION");
+    assert_eq!(submitted["reasons"].as_array().unwrap().len(), 1);
+    assert_eq!(submitted["reasons"][0]["code"], "HUMAN_CRITERION");
+    let a = REF_AUDIT;
+    s.draft_spec(a, "one", "SPEC-001", "Changed").unwrap();
+    s.approve_spec(a, "one", "SPEC-001", 2, true, None).unwrap();
+    let task = s.show_task("one", &key).unwrap();
+    let reasons = task["attention"]["reasons"].as_array().unwrap();
+    assert_eq!(reasons[0]["code"], "SPEC_DRIFT");
+    assert_eq!(reasons.len(), 1);
+    assert!(matches!(
+        s.accept_task(a, "one", &key, "why", true),
+        Err(StoreError::InvalidTransition)
+    ));
+    s.resolve_attention(
+        a,
+        "one",
+        "ATN-001",
+        ResolveRequest {
+            decision: AttentionDecision::RepinSpec,
+            confirm: true,
+            comment: None,
+            to_rev: Some(2),
+            ac_keys: Some(&["AC-009"]),
+        },
+    )
+    .unwrap();
+    let task = s.show_task("one", &key).unwrap();
+    assert_eq!(task["state"], "OPEN");
+    assert!(task["artifact_hash"].is_null() && task["submitted_by"].is_null());
+    assert_eq!(bind(&s, &key, H1)["state"], "NEEDS_ATTENTION");
+}
+
+#[test]
+fn ac_dlv_009_reject_late_h1() {
+    let (dir, s, c) = proof_fixture();
+    let k = &plan(&s, &["AC-001", "AC-002", "AC-003", "AC-004"]);
+    assert_eq!(bind(&s, k, H1)["state"], "OPEN");
+    let submit = |ac, h, status, score| receipt(&s, k, ac, h, status, score);
+    assert_eq!(
+        submit("AC-002", H1, "PASS", None).unwrap()["att_key"],
+        "ATT-001"
+    );
+    assert_eq!(
+        submit("AC-003", H1, "PASS", None).unwrap()["task_state"],
+        "OPEN"
+    );
+    assert_eq!(
+        scalar_int(
+            &c,
+            "SELECT count(*) FROM attestations WHERE voided_at IS NULL"
+        ),
+        2
+    );
+    let changed = || {
+        scalar_int(
+            &c,
+            "SELECT count(*) FROM events WHERE type='task.artifact_changed'",
+        )
+    };
+    assert_eq!(changed(), 0);
+    assert_eq!(bind(&s, k, H2)["voided_attestations"], 2);
+    assert_eq!(changed(), 1);
+    assert_eq!(
+        scalar_int(
+            &c,
+            "SELECT count(*) FROM attestations WHERE voided_at IS NOT NULL AND void_reason='ARTIFACT_HASH_CHANGED'"
+        ),
+        2
+    );
+    assert_eq!(
+        scalar_int(
+            &c,
+            "SELECT count(*) FROM events WHERE type='attestation.voided'"
+        ),
+        2
+    );
+    let events = || scalar_int(&c, "SELECT count(*) FROM events");
+    let before = events();
+    assert_eq!(
+        submit("AC-002", H1, "PASS", None).unwrap_err().to_string(),
+        "ARTIFACT_HASH_MISMATCH"
+    );
+    for (ac, status, score) in [
+        ("AC-005", "PASS", None),
+        ("AC-004", "PASS", None),
+        ("AC-002", "PASS", Some(1.0)),
+        ("AC-003", "BORDERLINE", None),
+        ("AC-001", "PASS", Some(1.1)),
+        ("AC-001", "PASS", Some(0.9)),
+        ("AC-001", "FAIL", Some(0.8)),
+        ("AC-001", "BORDERLINE", Some(0.91)),
+    ] {
+        assert!(matches!(
+            submit(ac, H2, status, score),
+            Err(StoreError::Validation)
+        ));
+    }
+    assert_eq!(events(), before);
+    assert_eq!(scalar_int(&c, "SELECT count(*) FROM attestations"), 2);
+    assert_eq!(
+        submit("AC-002", H2, "PASS", None).unwrap()["att_key"],
+        "ATT-003"
+    );
+    let partial = submit("AC-002", H2, "PASS", None).unwrap();
+    assert_eq!(partial["task_state"], "OPEN");
+    let task = s.show_task("one", k).unwrap();
+    assert_eq!(task["checks"][0]["status"], "MISSING");
+    assert_eq!(task["checks"][2]["status"], "MISSING");
+    assert_eq!(
+        scalar_text(
+            &c,
+            "SELECT void_reason FROM attestations WHERE att_key='ATT-003' AND voided_at IS NOT NULL"
+        ),
+        "SUPERSEDED"
+    );
+    assert_eq!(
+        names(
+            &c,
+            "SELECT att_key FROM attestations WHERE voided_at IS NULL"
+        ),
+        ["ATT-004"]
+    );
+    assert_eq!(scalar_int(&c, "SELECT count(*) FROM attention_items"), 0);
+    let t = plan(&s, &["AC-001", "AC-002", "AC-003"]);
+    bind(&s, &t, H2);
+    for ac in ["AC-003", "AC-002"] {
+        receipt(&s, &t, ac, H2, "PASS", None).unwrap();
+    }
+    let delivered = receipt(&s, &t, "AC-001", H2, "PASS", None).unwrap();
+    assert_eq!(delivered["grant_key"], "GRT-001");
+    assert_eq!(delivered["task_state"], "DELIVERED");
+    assert_eq!(scalar_int(&c, "SELECT count(*) FROM delivery_grants"), 1);
+    assert_eq!(scalar_int(&c,"SELECT count(*) FROM delivery_grants g JOIN tasks t ON t.id=g.task_id
+ WHERE t.state='DELIVERED' AND g.mode='AUTO' AND g.approved_by IS NULL AND g.override_reasons_json IS NULL
+ AND g.prev_hash='GENESIS' AND g.artifact_hash=t.artifact_hash AND g.spec_rev_id=t.spec_rev_id AND g.artifact_uri='urn:build:one'
+ AND g.issued_at='1970-01-01T00:00:00.000Z' AND length(g.grant_hash)=64
+ AND g.attestation_ids=(SELECT json_group_array(id) FROM (SELECT id FROM attestations WHERE task_id=t.id AND voided_at IS NULL ORDER BY id))"),1);
+    // Hand-ordered RFC 8785 fields for these ASCII strings. Only random
+    // ULIDs come from the fixture; do not call the grant serializer.
+    let canonical = scalar_text(&c,"SELECT json_object(
+        'approved_by',NULL,'artifact_hash','bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+        'artifact_uri','urn:build:one','attestation_ids',json(attestation_ids),
+        'grant_key','GRT-001','id',id,'issued_at','1970-01-01T00:00:00.000Z',
+        'mode','AUTO','override_reasons_json',NULL,'prev_hash','GENESIS',
+        'project_id',project_id,'spec_rev_id',spec_rev_id,'task_id',task_id)
+        FROM delivery_grants");
+    assert_eq!(
+        scalar_text(&c, "SELECT grant_hash FROM delivery_grants"),
+        deliver_core::canonical::sha256_hex(canonical.as_bytes()).to_string()
+    );
+    let payload = json!({"task_key":t,"grant_key":"GRT-001","mode":"AUTO","artifact_hash":H2,"override_reasons_json":null});
+    let rows = names(
+        &c,
+        "SELECT payload FROM events WHERE type IN ('grant.issued','task.delivered')",
+    );
+    assert_eq!(rows.len(), 2);
+    for row in rows {
+        assert_eq!(serde_json::from_str::<Value>(&row).unwrap(), payload);
+    }
+    assert_eq!(
+        names(
+            &c,
+            "SELECT type FROM events JOIN webhook_outbox o ON o.event_id=events.id WHERE o.status='PENDING' ORDER BY events.id"
+        ),
+        ["grant.issued", "task.delivered"]
+    );
+    assert_eq!(s.verify_grants("one", None).unwrap(), Ok(1));
+    drop(c);
+    drop(s);
+    let copy = dir.path().join("copy.db");
+    std::fs::copy(dir.path().join("proof.db"), &copy).unwrap();
+    let corrupt = Connection::open(&copy).unwrap();
+    exec_ok(
+        &corrupt,
+        "DROP TRIGGER delivery_grants_no_UPDATE; UPDATE delivery_grants SET artifact_uri='urn:changed'",
+    );
+    assert_eq!(
+        Store::open(copy)
+            .unwrap()
+            .verify_grants("one", None)
+            .unwrap(),
+        Err("GRT-001".into())
+    );
+}

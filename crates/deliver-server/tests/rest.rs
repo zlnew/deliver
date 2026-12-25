@@ -1889,10 +1889,19 @@ async fn corpus_phases() {
                 .body(json!({"ac_key":key,"artifact_hash":A64,"status":status}))
         };
         let mut rows = vec![
+            row("POST", &submit, 400)
+                .body(json!({"artifact_uri":"urn:test","artifact_hash":A64,"unclear":true}))
+                .code("VALIDATION_ERROR"),
             row("POST", &submit, 200).body(json!({"artifact_uri":"urn:test","artifact_hash":A64})),
         ];
         match n {
             1 => rows.extend([
+                row("POST", &attest, 400)
+                    .body(json!({"ac_key":"AC-005","artifact_hash":A64,"status":"PASS","score":1}))
+                    .code("VALIDATION_ERROR"),
+                row("POST", &attest, 400)
+                    .body(json!({"ac_key":"AC-005","artifact_hash":A64,"status":"BORDERLINE"}))
+                    .code("VALIDATION_ERROR"),
                 proof("AC-005", "FAIL").data(json!({"task_state":"OPEN"})),
                 proof("AC-005", "PASS"),
                 proof("AC-006", "PASS").data(json!({"task_state":"DELIVERED"})),
