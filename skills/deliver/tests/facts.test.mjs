@@ -94,7 +94,6 @@ const cases = [
   ['project create', 'CONFLICT', 'project', 'deliver project create example --name Again'],
   ['project archive', 'CONFIRM_REQUIRED', 'project', 'deliver project archive example'],
   ['project archive', 'CONFLICT', 'archived', 'deliver project archive example --confirm'],
-  ['spec draft-rev', 'CONFLICT', 'draft', 'deliver spec draft-rev SPEC-001 --content x'],
   ['spec approve', 'CONFIRM_REQUIRED', 'draft', 'deliver spec approve SPEC-001 --rev 1'],
   ['spec approve', 'INVALID_TRANSITION', 'approved', 'deliver spec approve SPEC-001 --rev 1 --confirm'],
   ['req add', 'INVALID_TRANSITION', 'approved', 'deliver req add SPEC-001 --rev 1 --title a --body b'],
@@ -186,7 +185,6 @@ const from = { project_list:'project',spec_draft:'project',req_upsert:'draft',re
   attention_list: 'review', attention_resolve: 'review' };
 // Tool errors a CLI case cannot stand for: [tool, code, state, changed arguments].
 const refusals = [
-  ['spec_draft', 'CONFLICT', 'draft', { title: undefined, spec_key: 'SPEC-001' }],
   ['req_upsert', 'INVALID_TRANSITION', 'approved', {}],
   ['req_remove', 'CONFIRM_REQUIRED', 'draft', { confirm: false }],
   ['req_remove', 'INVALID_TRANSITION', 'approved', {}],
@@ -217,6 +215,9 @@ test('every MCP example runs, and the errors listed per tool are real', async ()
     if (args.take === '<take from next>') args.take = json('deliver next --actor worker-1 --json', dir).body.data.take;
     return (await mcp(dir, [['tools/call', { name, arguments: args }]]))[0];
   };
+  const replaced = await call('spec_draft', { project: 'example', spec_key: 'SPEC-001', content: 'Next' }, 'draft');
+  assert.equal(replaced.structuredContent.data.rev, 2);
+  assert.equal(json('deliver spec draft-rev SPEC-001 --content Next --json', state('draft')).body.data.rev, 2);
   await Promise.all([...documented].map(async ([name, body]) => {
     const result = await call(name, example(name), from[name]);
     assert.equal(result.isError, false, name + ': ' + result.content?.[0].text);

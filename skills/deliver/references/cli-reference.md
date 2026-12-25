@@ -150,7 +150,7 @@ deliver spec create --title "Refund report" --content-file spec.md --json
 
 The next revision as a draft, with copies of the requirements and criteria under new keys. Exactly one content flag.
 
-Errors: `CONFLICT` a draft is open already.
+A new draft copies the newest requirements and checks. It replaces any waiting draft. Approving the old draft returns `INVALID_TRANSITION` and names the replacement revision. Read it before asking for approval again.
 
 ```sh
 deliver spec draft-rev SPEC-001 --content-file spec.md --json
@@ -160,7 +160,7 @@ deliver spec draft-rev SPEC-001 --content-file spec.md --json
 
 `deliver spec list [--status STATUS] [--limit N] [--cursor C]`
 
-Shows the newest revision of each spec.
+Shows the newest revision of each spec and how many requirements are proven. In JSON, `reqs` gives each key, title and proof. `proven` gives `done` and `total`.
 
 ```sh
 deliver spec list --json
@@ -171,6 +171,10 @@ deliver spec list --json
 `deliver spec show <SPEC> [--rev N]`
 
 One revision with requirements and criteria. Without `--rev` the newest, even a draft.
+
+Each requirement and check has `proof`. A check is `PROVEN` when no open task carries it and the newest delivery for it holds a pass or the requested human approval. It is `FAILED` if an open task's latest result for its current version failed. Otherwise it has `NO_PROOF`. Canceled and rejected tasks do not count. Accepting incomplete work leaves only the passed checks proven.
+
+A requirement needs at least one check and all must be proven. One failed check makes it fail. Changing a check or its requirement text calls for new proof. Drafts always show `NO_PROOF`. Their `approved` field gives the approved revision and its `proven` counts, or null.
 
 ```sh
 deliver spec show SPEC-001 --rev 1 --json
@@ -274,7 +278,7 @@ deliver task list --state OPEN --json
 
 `deliver task show <TASK>`
 
-Read `submitted_by`, `needs_new_work` and `checks`. Each result says whether the worker sent it.
+Read `submitted_by`, `needs_new_work` and `checks`. Each result names the sender in `attestor`. The flag `by_worker` compares that name with `submitted_by`. Anyone can supply a name. A match does not block delivery.
 
 ```sh
 deliver task show TASK-001 --json
@@ -342,6 +346,8 @@ deliver attest list TASK-001 --include-voided --json
 ```
 
 ### deliver attention list
+
+The first page with open or unfiltered items includes `plans`, the drafts with at least one check. Later pages and resolved lists return an empty `plans` array.
 
 `deliver attention list [--status STATUS] [--limit N] [--cursor C]`
 

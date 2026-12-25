@@ -141,14 +141,15 @@ test('the gate behaves as the skill says', () => {
   }
 });
 
-test('the warning about output without --json is still true', () => {
-  const note = 'the CLI prints keys now: update the warning in SKILL.md';
+test('human lists show task keys and checks', () => {
   const dir = state('planned');
   const list = shell('deliver task list', dir), show = shell('deliver task show TASK-001', dir);
   assert.deepEqual([list.status, show.status], [0, 0]);
-  assert.ok(list.stdout.includes('SPEC-001') && !list.stdout.includes('TASK-001'), note);
-  assert.match(show.stdout, /task_key: TASK-001\nstate: OPEN/);
-  assert.match(pages.get('SKILL.md'), /without it `task list` shows the spec key and `task show` omits checks/i);
+  assert.match(list.stdout, /TASK-001 OPEN Write the report/);
+  assert.match(show.stdout, /task_key: TASK-001\nstate: OPEN\nAC-001 MISSING Unit tests pass/);
+  assert.match(pages.get('SKILL.md'), /Read `checks` in `task show`/);
+  assert.match(shell('deliver req list SPEC-001', dir).stdout, /REQ-001 no proof yet Refund window/);
+  assert.match(shell('deliver ac list --spec SPEC-001', dir).stdout, /AC-002 no proof yet The text reads well/);
 });
 
 test('a server needs its token', async () => {

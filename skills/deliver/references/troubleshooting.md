@@ -48,7 +48,7 @@ Do: check the project, then list the keys. If everything seems to be gone, you p
 
 ### CONFLICT
 
-Exit 6, HTTP 409. Something else came first: the item is resolved, the project name exists, a draft revision is already open, the project is archived, or the database was busy.
+Exit 6, HTTP 409. Something else came first: the item is resolved, the project name exists, the project is archived, or the database was busy.
 
 Do: read the state. If somebody else has the task, take another one. If only the database was busy, repeat the same command with the same key. From `grant verify` it means that the key does not exist (check with `deliver grant list`), or that a grant was changed. In the second case stop writing and tell the person.
 

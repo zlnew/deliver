@@ -25,7 +25,7 @@ If a rule blocks you, stop and tell the person what you need.
 
 ## Before the first command
 
-1. Use the CLI with `--json`, or the MCP tools. Both follow the same rules. Always pass `--json` to read keys: without it `task list` shows the spec key and `task show` omits checks. Lists such as criteria are missing too.
+1. Use the CLI with `--json`, or the MCP tools. Both follow the same rules. Read `proof` on each requirement and check in `spec show`. Read `checks` in `task show` for current results and sender names.
 2. Read the answer, not only the exit code. Success is `{"ok":true,"data":…}`, failure is `{"ok":false,"error":{"code":…}}`. Look up a code in [troubleshooting](references/troubleshooting.md).
 3. Name the project with `--project` or `DELIVER_PROJECT`.
 4. Check which database you talk to. A command without a server creates a missing database file, so a wrong path looks like an empty Deliver. If `DELIVER_SERVER` is set, all work goes to that server.

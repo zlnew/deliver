@@ -79,4 +79,15 @@ deliver task submit TASK-001 --artifact-uri urn:shop --artifact-hash "$changed" 
 error[INVALID_TRANSITION]: invalid state transition
 ```
 
+## See what is proven
+
+```bash
+deliver spec show SPEC-001
+```
+
+```text
+REQ-001 proven Total
+  AC-001 proven 2 + 3 shows 5
+```
+
 Close the window to leave the example. Your usual database has not changed.

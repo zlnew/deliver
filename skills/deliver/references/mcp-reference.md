@@ -41,7 +41,7 @@ Required: `project`, `content`
 
 Optional: `title`, `spec_key`
 
-Errors: `CONFLICT` a draft is open already.
+A new draft copies the newest requirements and checks. It replaces any waiting draft. Approving the old draft returns `INVALID_TRANSITION` and names the replacement revision. Read it before asking for approval again.
 
 ```json
 {"project": "example", "title": "Refund report", "content": "Refunds close after 30 days."}
@@ -111,6 +111,10 @@ Errors: `CONFIRM_REQUIRED`; `INVALID_TRANSITION` the revision is not a draft.
 
 Read only. One revision with requirements and criteria. Without `rev` the newest, even a draft.
 
+Each requirement and check has `proof`. A check is `PROVEN` when no open task carries it and the newest delivery for it holds a pass or the requested human approval. It is `FAILED` if an open task's latest result for its current version failed. Otherwise it has `NO_PROOF`. Canceled and rejected tasks do not count. Accepting incomplete work leaves only the passed checks proven.
+
+A requirement needs at least one check and all must be proven. One failed check makes it fail. Changing a check or its requirement text calls for new proof. Drafts always show `NO_PROOF`. Their `approved` field gives the approved revision and its `proven` counts, or null.
+
 Required: `project`, `spec_key`
 
 Optional: `rev`
@@ -151,7 +155,7 @@ Optional: `state`, `spec_key`, `limit`, `cursor`
 
 ### task_get
 
-Read only. One task with its checks, work, attention item and grant.
+Read only. One task with its checks, work, attention item and grant. In task lists and details, each check shows PASSED, FAILED or MISSING for the current version. A result gives the sender in `attestor`. The flag `by_worker` means the same name submitted this version. Names are unverified.
 
 Required: `project`, `task_key`
 
@@ -206,6 +210,8 @@ Errors: `ARTIFACT_HASH_MISMATCH` the task has another hash; `INVALID_TRANSITION`
 ```
 
 ### attention_list
+
+The first page with open or unfiltered items includes `plans`, the drafts with at least one check. Later pages and resolved lists return an empty `plans` array.
 
 Read only. Items that wait for a person. `status` is `OPEN` or `RESOLVED`.
 

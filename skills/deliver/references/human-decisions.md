@@ -27,6 +27,8 @@ deliver attention list --status OPEN --json
 deliver attention show ATN-001 --json
 ```
 
+Read `plans` for drafts waiting for approval. A replacement draft needs its own review.
+
 `attention show` has the reasons, the task and its receipts. Show the person the artifact address and hash, the failed or missing checks, and any comment.
 
 ## Why an item is open
