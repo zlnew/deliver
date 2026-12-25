@@ -240,15 +240,19 @@ hash_of() {
   if command -v sha256sum >/dev/null; then out=$(sha256sum <"$1"); else out=$(shasum -a 256 <"$1"); fi
   printf '%s' "${out%% *}"
 }
-# Prints the checksum. Fails unless the file has exactly one valid line for this name.
+# Every line that is about this file, also one in a wrong form.
+lines_about() { # <name> <checksum file>
+  awk -v name="$1" '{last = $NF; sub(/\r$/, "", last); sub(/^\*/, "", last); sub(/^\.\//, "", last)} last == name' "$2"
+}
+# Prints the checksum. Fails unless there is exactly one line about this file and it is valid.
 checksum_of() { # <name> <checksum file>
-  local want
-  want=$(awk -v name="$1" 'substr($0, 65, 2) == "  " && substr($0, 67) == name {print substr($0, 1, 64)}' "$2")
-  [[ "$want" =~ ^[0-9a-f]{64}$ ]] && printf '%s' "$want"
+  local lines
+  lines=$(lines_about "$1" "$2")
+  [[ "${lines:0:64}" =~ ^[0-9a-f]{64}$ && "$lines" == "${lines:0:64}  $1" ]] && printf '%s' "${lines:0:64}"
 }
 verify() { # <file> <name in the checksum file> <checksum file>
   local want
-  want=$(checksum_of "$2" "$3") || die "$3 has no single valid checksum for $2"
+  want=$(checksum_of "$2" "$3") || die "$3 does not have exactly one valid checksum for $2"
   [[ "$(hash_of "$1")" == "$want" ]] || die "$2 does not match its checksum in SHA256SUMS.txt" "Do not use this file. Nothing was installed."
 }
 version_here() { awk -F'"' '/^\[/ {here = ($0 == "[workspace.package]")} here && /^version *=/ {print $2; exit}' "$ROOT/Cargo.toml"; }
@@ -300,15 +304,18 @@ OTHER_WAYS=("Use a file you have: ./install.sh --archive <file> --checksums <SHA
 # and needs no glibc, so it goes first.
 GNU_NAME=""
 choose_download() { # <checksum file>
-  if checksum_of "$NAME" "$1" >/dev/null; then
+  if [[ -n "$(lines_about "$NAME" "$1")" ]]; then
     echo "Using $NAME: it is the release file for this machine."
-  elif [[ -n "$GNU_NAME" ]] && checksum_of "$GNU_NAME" "$1" >/dev/null; then
+  elif [[ -n "$GNU_NAME" && -n "$(lines_about "$GNU_NAME" "$1")" ]]; then
     echo "Using $GNU_NAME: the release has no musl file. This one needs a Linux with glibc."
     NAME=$GNU_NAME
     FROM="from $BASE/$NAME, checked against SHA256SUMS.txt"
   else
-    die "$BASE/SHA256SUMS.txt has no single valid checksum for $NAME${GNU_NAME:+ or $GNU_NAME}" "${OTHER_WAYS[@]}"
+    die "$BASE/SHA256SUMS.txt does not list $NAME${GNU_NAME:+ or $GNU_NAME}" "${OTHER_WAYS[@]}"
   fi
+  # A file that is listed in a wrong way is a reason to stop, not to take another one.
+  checksum_of "$NAME" "$1" >/dev/null ||
+    die "$BASE/SHA256SUMS.txt does not have exactly one valid checksum for $NAME" "The release is damaged. Nothing was installed."
 }
 
 fetch() { # <name> <file>
