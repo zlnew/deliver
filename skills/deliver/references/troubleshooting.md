@@ -23,6 +23,7 @@ Exit 2, HTTP 400. An argument is missing, unknown or has a wrong form.
 Do: compare the call with the [CLI reference](cli-reference.md) or the [MCP reference](mcp-reference.md). Common causes:
 
 - No project: set `--project`.
+- A flow that is refused: `error.details.reason` says why and `error.details.at` names the step or flag. The reasons are in [flow set](cli-reference.md#deliver-flow-set).
 - A hash that is not 64 lowercase hex characters.
 - `--score` missing for an `EVAL` criterion, given for another kind, or not in agreement with `--status`.
 - A receipt for a `HUMAN` criterion, or for one that is not pinned to the task.

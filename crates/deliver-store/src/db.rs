@@ -42,6 +42,8 @@ pub enum StoreError {
     },
     #[error("VALIDATION_ERROR")]
     InvalidCopy,
+    #[error("VALIDATION_ERROR")]
+    InvalidFlow(deliver_core::flow::FlowError),
     #[error("CONFLICT")]
     Conflict,
     #[error("project archived")]

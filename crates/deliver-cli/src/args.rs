@@ -61,6 +61,10 @@ impl CliError {
                 details: Some(serde_json::json!({"field":"artifact_text","limit_bytes":262144})),
                 ..Self::validation("invalid artifact text file")
             },
+            StoreError::InvalidFlow(error) => Self {
+                details: Some(deliver_server::wire::flow_details(error)),
+                ..Self::validation("invalid flow")
+            },
             StoreError::Validation => Self::validation("validation failed"),
             StoreError::NotFound => Self {
                 code: "NOT_FOUND",
@@ -372,6 +376,7 @@ pub fn build_cli() -> Command {
                 ),
         )
         .subcommand(crate::intent::project_command())
+        .subcommand(crate::intent::flow_command())
         .subcommand(crate::intent::ref_command())
         .subcommand(crate::intent::spec_command())
         .subcommand(crate::intent::req_command())
@@ -463,7 +468,7 @@ pub fn resolve(matches: &ArgMatches) -> Result<(Globals, CommandKind), CliError>
             no_ui: sub.get_flag("no-ui"),
             no_webhooks: sub.get_flag("no-webhooks"),
         },
-        "project" | "ref" | "spec" | "req" | "ac" => {
+        "project" | "flow" | "ref" | "spec" | "req" | "ac" => {
             CommandKind::Intent(crate::intent::parse(name, sub)?)
         }
         "task" | "dispatch" | "attest" => CommandKind::Work(crate::work::parse(name, sub)?),

@@ -1140,7 +1140,7 @@ fn inner() {
             "wal"
         ])
     );
-    assert_eq!(doctor["schema_version"], 2);
+    assert_eq!(doctor["schema_version"], 3);
     assert_eq!(doctor["quick_check"], "ok");
     assert_eq!(doctor["grant_chain_ok"], true);
     assert_eq!(

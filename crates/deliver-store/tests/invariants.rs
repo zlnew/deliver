@@ -159,6 +159,8 @@ fn ac_dlv_009_schema() {
         "idempotency_keys",
         "webhooks",
         "webhook_outbox",
+        "flows",
+        "task_steps",
     ];
     let expected_indexes = [
         "events_submissions",
@@ -191,6 +193,8 @@ fn ac_dlv_009_schema() {
         "attention_items_page",
         "delivery_grants_page",
         "webhooks_page",
+        "one_holder",
+        "steps_page",
     ];
     let expected_triggers = [
         "finished_task_binding",
@@ -210,6 +214,11 @@ fn ac_dlv_009_schema() {
         "attestations_no_DELETE",
         "task_rebind",
         "receipt_binding",
+        "flows_no_UPDATE",
+        "flows_no_DELETE",
+        "flags_unbound",
+        "steps_ended",
+        "steps_no_DELETE",
     ];
 
     // --- seed a minimal valid chain (FKs + receipt binding satisfied) ---
@@ -558,7 +567,7 @@ fn ac_dlv_009_schema() {
         let mut w = Store::open(&path).unwrap().into_connection().unwrap();
         let err = migrate::apply_migration(
             &mut w,
-            3,
+            4,
             "CREATE TABLE partial_probe(x); INSERT INTO no_such_table_xyz VALUES(1);",
         )
         .expect_err("failing migration step must error");
@@ -574,7 +583,7 @@ fn ac_dlv_009_schema() {
             0
         );
         assert_eq!(
-            scalar_int(&w, "SELECT count(*) FROM schema_migrations WHERE version=3"),
+            scalar_int(&w, "SELECT count(*) FROM schema_migrations WHERE version=4"),
             0
         );
     }
@@ -2207,6 +2216,12 @@ fn a3_beta_upgrade() {
         "SELECT name FROM main.sqlite_master WHERE type='table' AND name NOT LIKE 'refs_fts%' AND name NOT IN ('schema_migrations','sqlite_sequence') ORDER BY rowid",
     );
     for table in &tables {
+        // The fixture is newer and has more columns.
+        let columns = names(
+            &c,
+            &format!("SELECT name FROM pragma_table_info('{table}','main')"),
+        )
+        .join(",");
         if table == "attestations" {
             exec_ok(
                 &c,
@@ -2215,7 +2230,7 @@ fn a3_beta_upgrade() {
         }
         exec_ok(
             &c,
-            &format!("INSERT INTO main.{table} SELECT * FROM fixture.{table}"),
+            &format!("INSERT INTO main.{table} SELECT {columns} FROM fixture.{table}"),
         );
     }
     exec_ok(
@@ -2241,7 +2256,7 @@ fn a3_beta_upgrade() {
         assert_eq!(upgraded.verify_grants("one", None).unwrap(), Ok(1));
         assert_eq!(
             scalar_int(&c, "SELECT max(version) FROM schema_migrations"),
-            2
+            3
         );
         assert_eq!(scalar_text(&c, "PRAGMA quick_check"), "ok");
         for t in &tables {
@@ -2427,7 +2442,7 @@ fn a3_simultaneous_open_new_file() {
                 scope.spawn(|| {
                     barrier.wait();
                     let store = Store::open(&path).unwrap();
-                    assert_eq!(store.doctor().unwrap()["schema_version"], 2);
+                    assert_eq!(store.doctor().unwrap()["schema_version"], 3);
                 });
             }
         });

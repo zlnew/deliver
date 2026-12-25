@@ -8,6 +8,7 @@ Commands:
   serve      Serve the REST API and embedded UI over HTTP
   mcp        Serve the Model Context Protocol
   project    Manage projects
+  flow       Manage the steps of a project
   ref        Manage references
   spec       Manage specs
   req        Manage requirements

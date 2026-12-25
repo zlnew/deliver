@@ -28,8 +28,8 @@ before(async () => { [{ tools }] = await mcp(state('project'), [['tools/list', {
 test('the parsers see the whole surface', () => {
   assert.equal(codes.length, 12);
   assert.equal(http.size, 11);
-  assert.equal(types.length, 26);
-  assert.equal(tools.length, 19);
+  assert.equal(types.length, 27);
+  assert.equal(tools.length, 21);
   assert.ok([...help.values()].filter(spec => spec.leaf).length >= 45);
 });
 
@@ -186,7 +186,7 @@ test('the MCP reference covers every tool and argument', () => {
 });
 
 const report = sha('Report\n');
-const from = { project_list: 'project', ref_upsert: 'project', spec_draft: 'project', req_upsert: 'draft', req_remove: 'draft', criteria_set: 'draft',
+const from = { project_list: 'project', flow_get: 'flow', flow_set: 'project', ref_upsert: 'project', spec_draft: 'project', req_upsert: 'draft', req_remove: 'draft', criteria_set: 'draft',
   spec_approve: 'draft', spec_get: 'approved', task_plan: 'approved', task_list: 'claimed', task_get: 'claimed', task_dispatch: 'ready',
   task_claim: 'dispatched', task_submit_artifact: 'claimed', task_flag_ambiguity: 'claimed', attest_submit: 'submitted', task_evaluate: 'human',
   attention_list: 'review', attention_resolve: 'review' };

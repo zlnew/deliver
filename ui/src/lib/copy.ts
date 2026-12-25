@@ -24,7 +24,7 @@ const LABELS: Record<string, string> = {
   'spec.approved': 'Spec approved', 'spec.drift_detected': 'Spec changed for a task',
   'webhook.removed': 'Notification turned off', 'webhook.flushed': 'Messages sent',
   // Not in the design pack table: event types the audit list also has to show in plain words.
-  'project.created': 'Project created', 'project.archived': 'Project archived', 'ref.added': 'Reference added',
+  'project.created': 'Project created', 'project.archived': 'Project archived', 'flow.saved': 'Steps saved', 'ref.added': 'Reference added',
   'spec.drafted': 'Spec draft created', 'spec.updated': 'Spec draft edited',
   'task.created': 'Task created', 'task.ready': 'Task ready to start', 'task.claimed': 'Agent picked up the task',
   'task.artifact_submitted': 'File submitted', 'task.artifact_changed': 'File changed', 'task.evaluating': 'Checks running',

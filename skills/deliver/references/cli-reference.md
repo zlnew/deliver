@@ -7,6 +7,7 @@ Angle brackets mark a key you must give, square brackets something you may leave
 - [For every command](#for-every-command)
 - [Setup](#setup)
 - [Projects](#projects)
+- [Steps](#steps)
 - [References](#references)
 - [Specs, requirements and criteria](#specs-requirements-and-criteria)
 - [Tasks](#tasks)
@@ -131,6 +132,55 @@ Errors: `CONFIRM_REQUIRED`; `CONFLICT` it is archived already.
 ```sh
 # Owner said: "Archive project example."
 deliver project archive example --actor owner-1 --confirm --json
+```
+
+## Steps
+
+A project can have a flow: its steps, in versions that never change. Deliver checks and saves them. It does not hand them out.
+
+### deliver flow set
+
+`deliver flow set --file PATH`
+
+For the owner to decide: the steps say who checks work and when the owner is asked. Checks the JSON file and saves it as a new version. The same steps as the newest version save nothing: `data.saved` is `false`.
+
+| Field of a step | Meaning |
+|---|---|
+| `do` or `run` | Text for an agent, or the name of a script. Never a command. |
+| `minutes`, `tries` | Time for one try (1 to 1440), and how many tries (1 to 20, default 3) |
+| `makes` | `artifact`: this step hands in the work |
+| `next` | For each answer the next step, `person` for a question, or `decide` for the decision |
+| `not` | Steps. Who took one of them cannot take this one. |
+| `proves`, `good` | `SPEC` or `DETERMINISTIC`, and the answer that means passed |
+| `flags` | `true`: this step looks for flags in the work |
+| `when`, `else` | `flagged`: only for work with a flag. Otherwise go on at `else`. |
+
+`flags` next to the steps lists the names, each with `means` (one sentence for the owner) and `ask` (does the owner want to be asked).
+
+A refused flow is a `VALIDATION_ERROR` with a reason in `error.details.reason` and the step or flag in `error.details.at`:
+
+| Reason | Meaning |
+|---|---|
+| `SHAPE` | An unknown field, or a value outside its limits |
+| `NAME` | Names use lowercase letters, digits and hyphens. `decide`, `person` and `end` are taken. |
+| `UNKNOWN` | It points to a step, answer or flag that is not there |
+| `UNREACHABLE` | No step leads to this one |
+| `DEAD_END` | This step never leads to the decision |
+| `NO_WORK` | Checking or deciding would come before there is work |
+| `NOBODY_LOOKED` | Flags are used before somebody looked for them in the newest work |
+
+```sh
+deliver flow set --file flow.json --json
+```
+
+### deliver flow show
+
+`deliver flow show [--version N]`
+
+The steps in `data.body`, and who saved which version in `data.versions`.
+
+```sh
+deliver flow show --json
 ```
 
 ## References

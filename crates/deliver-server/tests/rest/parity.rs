@@ -247,6 +247,25 @@ async fn script(a: Store, b: &Store, c: Client) {
         ),
         a.add_webhook(audit, P, url, &["task.delivered"], secret)
     );
+    let steps = |next: &str| json!({"start":"write","steps":{"write":{"do":"Write it.","minutes":5,"makes":"artifact","next":{"ok":next}}}});
+    step!(
+        FlowGet,
+        scoped(&[], None),
+        a.show_flow(P, None).map(page),
+        "NOT_FOUND"
+    );
+    step!(
+        FlowSet,
+        scoped(&[], Some(json!({"flow":steps("nowhere")}))),
+        a.set_flow(audit, P, &steps("nowhere")),
+        "VALIDATION_ERROR"
+    );
+    let saved = step!(
+        FlowSet,
+        scoped(&[], Some(json!({"flow":steps("decide")}))),
+        a.set_flow(audit, P, &steps("decide"))
+    );
+    assert_eq!(saved["version"], 1);
     step!(
         RefUpsert,
         scoped(

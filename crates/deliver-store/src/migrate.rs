@@ -27,6 +27,10 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 2,
         sql: include_str!("../migrations/0002_artifact_copies.sql"),
     },
+    Migration {
+        version: 3,
+        sql: include_str!("../migrations/0003_flows.sql"),
+    },
 ];
 
 /// Lowercase SHA-256 hex of the migration SQL bytes (via deliver-core).

@@ -211,8 +211,10 @@ async fn boundary(h: &Http) {
     }
 }
 
-const NAMES: [&str; 19] = [
+const NAMES: [&str; 21] = [
     "project_list",
+    "flow_get",
+    "flow_set",
     "ref_upsert",
     "spec_draft",
     "req_upsert",
@@ -306,6 +308,11 @@ async fn qualify(mut peer: Peer, f: &Fixture) {
     let patterns = templates["result"]["resourceTemplates"].as_array().unwrap();
     assert_eq!(patterns.len(), 7);
     let frozen = json!([tools["result"], resources["result"], templates["result"]]);
+    let flow_get = list.iter().find(|t| t["name"] == "flow_get").unwrap();
+    assert_eq!(
+        flow_get["inputSchema"]["properties"]["version"],
+        json!({"type":"integer","minimum":1})
+    );
     let submission = list
         .iter()
         .find(|t| t["name"] == "task_submit_artifact")
@@ -317,7 +324,7 @@ async fn qualify(mut peer: Peer, f: &Fixture) {
     assert!(submission["description"].as_str().unwrap().contains("The text is stored with the task and shown to reviewers. Once the task is finished it cannot be deleted. Never include secrets."));
     assert_eq!(
         hex::encode(Sha256::digest(frozen.to_string())),
-        "e2ed06a1611246bf16508f393121d81c49765c0441dace1d0b36d9798bcd08a1"
+        "8d6bb06581b34411257647356483276cfdd079d9f7112083581ce8cc88ad387c"
     );
     error(
         peer.call(20, "tools/call", json!({"name":"task_list","arguments":[]}))
@@ -371,6 +378,11 @@ async fn qualify(mut peer: Peer, f: &Fixture) {
     let projects = ok!("project_list",{"limit":1});
     assert_eq!(projects["projects"].as_array().unwrap().len(), 1);
     assert_eq!(projects["projects"][0]["slug"], "demo");
+    let steps = json!({"start":"write","steps":{"write":{"do":"Write it.","minutes":5,"makes":"artifact","next":{"ok":"decide"}}}});
+    assert_eq!(ok!("flow_set",{"flow":steps})["version"], 1);
+    assert_eq!(ok!("flow_get",{"version":1})["body"], steps);
+    let refused = json!({"flow":{"start":"write","steps":{"write":{"run":"sh x","minutes":5,"next":{"ok":"decide"}}}}});
+    tool(&mut peer, "flow_set", refused, Some("VALIDATION_ERROR")).await;
     ok!("ref_upsert",{"title":"Policy","version":"1","sha256":"a".repeat(64),"text_excerpt":"λ雪"});
     ok!("spec_draft",{"title":"Spec","content":"Revision λ"});
     for title in ["Primary", "Obsolete"] {
