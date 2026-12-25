@@ -74,15 +74,28 @@ const fs = require("node:fs");
 const path = process.argv[1];
 const state = JSON.parse(fs.readFileSync(path, "utf8"));
 state.files[0].glibc = "2.17";
-state.glibc = "2.17";
 fs.writeFileSync(path, JSON.stringify(state, null, 2) + "\n");
 ' "$state"
 : > "$FIXTURE_BASE/labels-gh.log"
 if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$FIXTURE_BASE/labels-gh.log" bash release.sh publish "$version" --confirm --settings "$FIXTURE_SETTINGS") >"$FIXTURE_BASE/publish-glibc-label.out" 2>&1; then
-  fail "publish accepted a changed glibc label"
+  fail "publish accepted a changed file glibc label"
 fi
 assert_contains "$FIXTURE_BASE/publish-glibc-label.out" "glibc"
-[[ ! -s "$FIXTURE_BASE/labels-gh.log" ]] || fail "gh was called with a changed glibc label"
+[[ ! -s "$FIXTURE_BASE/labels-gh.log" ]] || fail "gh was called with a changed file glibc label"
+cp "$FIXTURE_BASE/labels-state.bak" "$state"
+node -e '
+const fs = require("node:fs");
+const path = process.argv[1];
+const state = JSON.parse(fs.readFileSync(path, "utf8"));
+state.glibc = "2.17";
+fs.writeFileSync(path, JSON.stringify(state, null, 2) + "\n");
+' "$state"
+: > "$FIXTURE_BASE/labels-gh.log"
+if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$FIXTURE_BASE/labels-gh.log" bash release.sh publish "$version" --confirm --settings "$FIXTURE_SETTINGS") >"$FIXTURE_BASE/publish-overall-glibc-label.out" 2>&1; then
+  fail "publish accepted a changed overall glibc label"
+fi
+assert_contains "$FIXTURE_BASE/publish-overall-glibc-label.out" "glibc"
+[[ ! -s "$FIXTURE_BASE/labels-gh.log" ]] || fail "gh was called with a changed overall glibc label"
 cp "$FIXTURE_BASE/labels-state.bak" "$state"
 node -e '
 const fs = require("node:fs");

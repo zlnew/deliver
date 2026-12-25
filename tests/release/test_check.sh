@@ -223,7 +223,7 @@ install_check_stubs "$FIXTURE_BIN"
 printf '\nuncommitted edit\n' >> "$FIXTURE_WORK/README.md"
 printf 'broken index\n' > "$FIXTURE_WORK/.git/index"
 expect_failed_step branch "broken git index fails check branch" FIXTURE_GIT_WARN=0
-assert_contains "$FIXTURE_BASE/check.log" "git status failed"
+assert_contains "$FIXTURE_BASE/check.log" "git status failed: "
 
 make_fixture check-hidden-untracked fast
 install_check_stubs "$FIXTURE_BIN"

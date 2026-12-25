@@ -179,6 +179,7 @@ fi
 if [[ "\${1:-}" == "ls-remote" ]]; then
   if [[ "\${FIXTURE_GIT_WARN:-}" == "1" ]]; then
     printf 'warning: test stderr must not be parsed as data\n' >&2
+    printf '2222222222222222222222222222222222222222\trefs/heads/main\n' >&2
   fi
   if [[ "\${FIXTURE_GIT_DECOY_REF:-}" == "1" ]]; then
     printf '0000000000000000000000000000000000000000\trefs/tags/v0.1.0-beta.1-extra\n'
