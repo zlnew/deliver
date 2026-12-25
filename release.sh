@@ -709,9 +709,14 @@ cmd_build() {
   ((${#official_targets[@]})) || die "ci/package.mjs did not list any release targets"
 
   local build_targets=() skipped_targets=() skipped_reasons=()
-  local target skip_reason
+  local target skip_reason musl_image=""
   for target in "${official_targets[@]}"; do
     if skip_reason=$(target_skip_reason "$target"); then
+      build_targets+=("$target")
+    elif [[ "$target" == x86_64-unknown-linux-musl && "$host_target" == x86_64-*-linux-* ]] &&
+         ! command -v musl-gcc >/dev/null && docker info >/dev/null 2>&1; then
+      [[ "$toolchain" == 1.100.1 ]] || die "pin a Rust Alpine image for $toolchain before building musl"
+      musl_image="rust:$toolchain-alpine@sha256:1906bb6dd3d6de828a5b0707f06fb35c1f1de4e79c3bceb0193df54e7caa6d32"
       build_targets+=("$target")
     else
       skipped_targets+=("$target")
@@ -768,9 +773,23 @@ cmd_build() {
         build_env+=(CC=musl-gcc)
       fi
       echo "release.sh: building $target (run $run/2) with toolchain $toolchain"
-      echo "release.sh: RUSTFLAGS=\"$flags\" DELIVER_RELEASE_CANARY=DELIVER_RELEASE_CANARY cargo +$toolchain build --release --locked -p deliver-cli --target $target"
-      if ! env "${build_env[@]}" cargo +"$toolchain" build --release --locked -p deliver-cli --target "$target"; then
-        die "build failed for $target"
+      if [[ "$target" == x86_64-unknown-linux-musl && -n "$musl_image" ]]; then
+        # Alpine's native cc links musl. Keep Cargo's cache separate from both builds.
+        flags="--remap-path-prefix=/build=/src/deliver --remap-path-prefix=/cargo=/src/cargo -C linker=cc"
+        echo "release.sh: $musl_image RUSTFLAGS=$flags"
+        mkdir -p "$target_dir" "$work_root/cargo"
+        docker run --rm --user "$(id -u):$(id -g)" \
+          -v "$repo_root:/build:ro" -w /build \
+          -v "$target_dir:/out" -v "$repo_root/$work_root/cargo:/cargo" \
+          -e HOME=/cargo -e CARGO_HOME=/cargo -e CARGO_TARGET_DIR=/out \
+          -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" -e DELIVER_RELEASE_CANARY=DELIVER_RELEASE_CANARY \
+          -e "RUSTFLAGS=$flags" -e CC=cc \
+          "$musl_image" cargo +"$toolchain" build --release --locked -p deliver-cli --target "$target" ||
+          die "container build failed for $target"
+      else
+        echo "release.sh: RUSTFLAGS=\"$flags\" DELIVER_RELEASE_CANARY=DELIVER_RELEASE_CANARY cargo +$toolchain build --release --locked -p deliver-cli --target $target"
+        env "${build_env[@]}" cargo +"$toolchain" build --release --locked -p deliver-cli --target "$target" ||
+          die "build failed for $target"
       fi
       exe="$target_dir/$target/release/deliver"
       if [[ "$target" == *windows* ]]; then
@@ -824,6 +843,9 @@ cmd_build() {
     printf '  "sha": "%s",\n' "$sha"
     printf '  "tree": "%s",\n' "$tree"
     printf '  "toolchain": "%s",\n' "$toolchain"
+    if [[ -n "$musl_image" ]]; then
+      printf '  "muslContainer": "%s",\n' "$musl_image"
+    fi
     if [[ -n "$overall_glibc" ]]; then
       printf '  "glibc": "%s",\n' "$overall_glibc"
     else
@@ -1150,6 +1172,7 @@ cmd_publish() {
   if [[ "$repo_version" != "$version" ]]; then
     die "version $version does not match Cargo.toml version $repo_version"
   fi
+  require_prerelease_tag "$version"
   local local_tag_commit tag_tree local_commit
   if ! local_tag_commit=$(git rev-parse --verify --quiet "refs/tags/$tag^{commit}"); then
     die "tag $tag does not exist locally; run release.sh tag $tag --confirm first"

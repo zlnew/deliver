@@ -366,6 +366,12 @@ configure_github_origin "$FIXTURE_WORK" "$FIXTURE_ORIGIN"
   assert_contains "$FIXTURE_BASE/no-rc.log" "beta or rc tag for 0.1.0 on origin"
   git -C "$FIXTURE_ORIGIN" tag v0.1.0-rc.1 main
   bash release.sh tag 0.1.0 --confirm
+  git -C "$FIXTURE_ORIGIN" tag -d v0.1.0-rc.1
+  if bash release.sh publish 0.1.0 --confirm >"$FIXTURE_BASE/no-rc-publish.log" 2>&1; then
+    fail "publish accepted stable after the rc tag was removed"
+  fi
+  assert_contains "$FIXTURE_BASE/no-rc-publish.log" "beta or rc tag for 0.1.0 on origin"
+  git -C "$FIXTURE_ORIGIN" tag v0.1.0-rc.1 main
   bash release.sh publish 0.1.0 --confirm
   assert_contains "$GH_LOG" "GH_ARG:--latest"
   assert_not_contains "$GH_LOG" "GH_ARG:--prerelease"

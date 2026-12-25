@@ -54,8 +54,21 @@ make_fixture() {
     git ls-files -z --cached --others --exclude-standard | tar --null -T - -cf -
   ) | (cd "$work" && tar -xf -)
   # These fixtures exercise the transition from beta.1 to beta.2.
-  (cd "$work" && sed -i 's/0\.1\.0-beta\.2/0.1.0-beta.1/g' Cargo.toml Cargo.lock ui/package{,-lock}.json &&
-    sed -i '/^## \[0\.1\.0-beta\.2\]$/d' CHANGELOG.md)
+  (
+    cd "$work"
+    sed -i 's/^version = .*/version = "0.1.0-beta.1"/' Cargo.toml
+    sed -i '/^name = "deliver-.*"$/ { n; s/^version = .*/version = "0.1.0-beta.1"/; }' Cargo.lock
+    node - <<'NODE'
+import {readFileSync, writeFileSync} from 'node:fs';
+for (const path of ['ui/package.json', 'ui/package-lock.json']) {
+  const pkg = JSON.parse(readFileSync(path, 'utf8'));
+  pkg.version = '0.1.0-beta.1';
+  if (pkg.packages) pkg.packages[''].version = pkg.version;
+  writeFileSync(path, JSON.stringify(pkg, null, 2) + '\n');
+}
+NODE
+    printf '# Changelog\n\n## [Unreleased]\n\n- New web UI\n\n## [0.1.0-beta.1]\n\n- Core lifecycle and triage decisions\n\nThe date will be set at release.\n' > CHANGELOG.md
+  )
   if [[ "$mode" == fast ]]; then
     rm -f "$work"/ci/*.test.mjs
     cat > "$work/ci/fixture.test.mjs" <<'EOF'
@@ -173,6 +186,8 @@ EOF
 install_build_stubs() {
   local bin=$1
   install_git_spy "$bin"
+  printf '#!/bin/sh\nexit 1\n' > "$bin/docker"
+  chmod +x "$bin/docker"
   cat > "$bin/cargo" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
