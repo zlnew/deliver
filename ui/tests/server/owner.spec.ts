@@ -56,10 +56,10 @@ test('reads the work and says yes', async ({ owner: { page, open }, api, slug })
   await open('task/TASK-002');
   await expect(page.locator('main')).toContainText(/The work.*exactly this fingerprint.*rows: 42/s);
   await press(page, 'Yes, I see it');
+  await expect.poll(() => state(api, slug, 'TASK-002')).toBe('DELIVERED');
   const { grant } = await api.getTask(slug, 'TASK-002');
   expect(grant!.approved_by).toBeTruthy();
   await expect(page.locator('main')).toContainText(`Landed with proof and a yes from ${grant!.approved_by}`);
-  expect(await state(api, slug, 'TASK-002')).toBe('DELIVERED');
   await page.getByRole('link', { name: 'Record GRT-002' }).click();
   await expect(page.locator('details[open]')).toContainText('GRT-002');
   await expect(page.locator('details[open] summary')).toContainText(`landed with proof and a yes from ${grant!.approved_by}`);
