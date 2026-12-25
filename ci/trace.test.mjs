@@ -1,4 +1,4 @@
-// TASK-003: REQ-DLV-007 / AC-DLV-007 and REQ-DLV-027 / AC-DLV-027.
+// REQ-DLV-007 / AC-DLV-007 and REQ-DLV-027 / AC-DLV-027.
 // Run node --test ci/trace.test.mjs from the repository root.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
