@@ -557,9 +557,8 @@ async fn boundary() {
 }
 
 // ---------------------------------------------------------------------------
-// AC-DLV-019 (TASK-018 Phase A): REST route corpus over a real listener.
-// Route-independent helpers live in this support section; rows are appended
-// here by later phases without touching the runner.
+// AC-DLV-019: REST route corpus over a real listener.
+// The route cases share the helpers below.
 // ---------------------------------------------------------------------------
 use deliver_server::routes::{AppState, api_router};
 use std::collections::BTreeSet as CorpusBTreeSet;
@@ -1873,7 +1872,7 @@ async fn corpus_phases() {
     );
 
     // =====================================================================
-    // TASK-018 Phase B (§§3.5-3.9): tasks, attestations, attention,
+    // REST §§3.5-3.9: tasks, attestations, attention,
     // grants, events, export, webhooks. Rows are appended before the
     // first corpus server aborts, so `demo`, SPEC-001 rev1 (APPROVED,
     // AC-001 SPEC / AC-002 DETERMINISTIC) and SPEC-001 rev2 (DRAFT copy)
@@ -3626,7 +3625,7 @@ async fn corpus_phases() {
     // -- Generic unknown-query table: one valid-shaped request per route --
     // in the 03 \u00a73 inventory, each with `?bogus=1`, must be a 400
     // VALIDATION_ERROR. A future handler that forgets `ensure_only`
-    // fails here (and per-handler rows above pin the nine Phase B
+    // fails here (and per-handler rows above pin the nine
     // handlers individually). All probes are shaped so that, without
     // the unknown-query check, the handler would answer something
     // other than this 400, and none of them changes state with it.
@@ -3925,9 +3924,9 @@ async fn corpus_phases() {
             row("POST", "/projects/demo/webhooks/flush", 400)
                 .body(json!({"retry_dead":"x"}))
                 .code("VALIDATION_ERROR"),
-            // Extras that must stay fallback 404s in Phase B: no GET
-            // single-webhook route, no SSE global stream (TASK-019),
-            // no SPA/assets (Phase C), no invented sub-routes.
+            // Extras that must stay fallback 404s: no GET
+            // single-webhook route, no SSE global stream,
+            // no SPA/assets, no invented sub-routes.
             row("GET", "/projects/demo/webhooks/WH-002", 404).code("NOT_FOUND"),
             row("GET", "/events?project=demo", 404).code("NOT_FOUND"),
             row("GET", "/", 404).code("NOT_FOUND"),
@@ -3943,7 +3942,7 @@ async fn corpus_phases() {
         ],
     )
     .await;
-    // HEAD is never a listed method ( Phase B routes included).
+    // HEAD is never a listed method.
     for p in [
         "/projects/demo/tasks",
         "/projects/demo/tasks/TASK-001",
@@ -4008,7 +4007,7 @@ async fn corpus_phases() {
 }
 
 // ---------------------------------------------------------------------------
-// Busy contention (TASK-018 phase B rework): parallel writes must
+// Busy contention: parallel writes must
 // serialize through the server's Busy retry, never surface a 500.
 // A barrier releases every competing request together; assertions are
 // on counts, never on order, so the test cannot flake on scheduling.
