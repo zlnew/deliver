@@ -48,6 +48,9 @@ fn late_answer() {
     let (_d, s, _) = setup("low", flow());
     let t = next(&s, CLI);
     let s = at(s, START + 120);
+    let shown = s.show_task("one", KEY).unwrap();
+    assert_eq!(shown["holder"]["until"], t["until"]);
+    assert!(!shown.to_string().contains(t["take"].as_str().unwrap()));
     let body = json!({"take":t["take"],"answer":"no"});
     assert!(matches!(
         s.done(CLI, "one", KEY, &body),
@@ -59,6 +62,10 @@ fn late_answer() {
     ));
     let b = next(&s, OTHER);
     assert_eq!(b["notes"][0]["answer"], "timeout");
+    assert_eq!(
+        s.show_task("one", KEY).unwrap()["steps"][0]["answer"],
+        "timeout"
+    );
     assert!(matches!(
         s.done(CLI, "one", KEY, &body),
         Err(StoreError::TimeIsUp)
@@ -461,6 +468,9 @@ fn revision_and_stop(action: &str) {
         Err(StoreError::TakenByOther)
     ));
     assert!(next(&s, CLI)["task_key"].is_null());
+    let shown = s.show_task("one", KEY).unwrap();
+    assert_eq!(shown["holder"], Value::Null);
+    assert_eq!(shown["steps"][0]["answer"], "stopped");
     if action == "drift" {
         s.resolve_attention(
             CLI,

@@ -52,7 +52,7 @@
   const opened = useQuery(() => (selected ? attentionDetailQuery(slug, { attention_key: selected, task_key: row?.task_key ?? '' }) : null));
   const waiting = $derived(pendingDecisions.list.filter((p) => p.slug === slug));
 
-  const REASONS: ReasonCode[] = ['SPEC_DRIFT', 'GATE_FAILED', 'LOW_RISK_REQUIRED', 'AMBIGUITY_FLAGGED', 'MISSING_EVIDENCE', 'STALE_EVIDENCE', 'EVAL_BORDERLINE', 'HUMAN_CRITERION'];
+  const REASONS: ReasonCode[] = ['SPEC_DRIFT', 'GATE_FAILED', 'LOW_RISK_REQUIRED', 'AMBIGUITY_FLAGGED', 'MISSING_EVIDENCE', 'STALE_EVIDENCE', 'EVAL_BORDERLINE', 'HUMAN_CRITERION', 'TRIES_USED'];
   const badgeOf = (r: AttentionRow): string => `${label(r.reasons[0]?.code ?? '')}${r.reasons.length > 1 ? ` +${r.reasons.length - 1} more` : ''}`;
   const clear = (): void => router.setParams({ q: '', reason: '', status: '' });
   const back = (): void => router.back(listHref);

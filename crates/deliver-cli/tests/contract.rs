@@ -1691,6 +1691,18 @@ fn exercise(mode: &Mode, dir: &Path) -> Value {
         "flow_show".into(),
         v["data"]["body"]["steps"]["write"]["do"].clone(),
     );
+
+    let idle = okv(&jp(mode, &["next"]));
+    assert_eq!(
+        idle["data"],
+        serde_json::json!({"task_key":null,"waiting":[]})
+    );
+    for args in [
+        vec!["beat", "TASK-001", "--take", "wrong"],
+        vec!["done", "TASK-001", "ok", "--take", "wrong"],
+    ] {
+        errv(&jp(mode, &args), 6, "TAKEN_BY_OTHER");
+    }
     let out = jp(mode, &["flow", "show", "--version", "2"]);
     let _ = errv(&out, 5, "NOT_FOUND");
     let v = okv(&jp(
@@ -2102,6 +2114,9 @@ const HELP_PATHS: &[&[&str]] = &[
     &["project", "show"],
     &["project", "archive"],
     &["flow"],
+    &["next"],
+    &["beat"],
+    &["done"],
     &["flow", "set"],
     &["flow", "show"],
     &["ref"],

@@ -401,6 +401,50 @@ pub fn build_cli() -> Command {
         )
         .subcommand(crate::intent::project_command())
         .subcommand(crate::intent::flow_command())
+        .subcommand(
+            Command::new("next")
+                .about("Take one available step under your explicit actor name")
+                .arg(
+                    opt_arg("can", "can", "NAME", "Script you can run")
+                        .action(clap::ArgAction::Append),
+                )
+                .arg(
+                    opt_arg(
+                        "wait",
+                        "wait",
+                        "MINUTES",
+                        "Wait up to 240 minutes (default 0)",
+                    )
+                    .value_parser(clap::value_parser!(u64).range(0..=240)),
+                ),
+        )
+        .subcommand(
+            Command::new("beat")
+                .about("Report progress on a step")
+                .arg(pos_arg("task_key", "TASK", "Task key"))
+                .arg(req_arg("take", "take", "T", "Private take token"))
+                .arg(opt_arg("says", "says", "TEXT", "Progress message")),
+        )
+        .subcommand(
+            Command::new("done")
+                .about("Answer a step")
+                .arg(pos_arg("task_key", "TASK", "Task key"))
+                .arg(pos_arg("answer", "ANSWER", "Allowed answer"))
+                .arg(req_arg("take", "take", "T", "Private take token"))
+                .arg(opt_arg("note", "note", "TEXT", "Note for the next agent"))
+                .arg(
+                    opt_arg("artifact-uri", "artifact-uri", "U", "Artifact location")
+                        .requires("artifact-hash"),
+                )
+                .arg(
+                    opt_arg("artifact-hash", "artifact-hash", "H", "Artifact SHA-256")
+                        .requires("artifact-uri"),
+                )
+                .arg(
+                    opt_arg("text-file", "text-file", "F", "Include UTF-8 artifact text")
+                        .requires("artifact-uri"),
+                ),
+        )
         .subcommand(crate::intent::ref_command())
         .subcommand(crate::intent::spec_command())
         .subcommand(crate::intent::req_command())
@@ -469,6 +513,20 @@ pub fn resolve(matches: &ArgMatches) -> Result<(Globals, CommandKind), CliError>
     let token = get("token").or_else(|| env_nonempty("DELIVER_TOKEN"));
     let project = get("project").or_else(|| env_nonempty("DELIVER_PROJECT"));
     let json = matches.get_flag("json") || matches!(parse_json_env()?, Some(true));
+    if name == "next" && sub.contains_id("wait") && get("idempotency-key").is_some() {
+        return Err(CliError::validation(
+            "--wait cannot be used with an idempotency key",
+        ));
+    }
+    if name == "next"
+        && get("actor")
+            .or_else(|| env_nonempty("DELIVER_ACTOR"))
+            .is_none_or(|s| s.trim().is_empty())
+    {
+        return Err(CliError::validation(
+            "next requires --actor or DELIVER_ACTOR",
+        ));
+    }
     let actor = match get("actor") {
         Some(a) => a,
         None => match env_nonempty("DELIVER_ACTOR") {
@@ -492,7 +550,7 @@ pub fn resolve(matches: &ArgMatches) -> Result<(Globals, CommandKind), CliError>
             no_ui: sub.get_flag("no-ui"),
             no_webhooks: sub.get_flag("no-webhooks"),
         },
-        "project" | "flow" | "ref" | "spec" | "req" | "ac" => {
+        "next" | "beat" | "done" | "project" | "flow" | "ref" | "spec" | "req" | "ac" => {
             CommandKind::Intent(crate::intent::parse(name, sub)?)
         }
         "task" | "dispatch" | "attest" => CommandKind::Work(crate::work::parse(name, sub)?),

@@ -3,6 +3,7 @@
 ## Contents
 
 - [First setup](#first-setup)
+- [A small flow](#a-small-flow)
 - [Settings](#settings)
 - [Check health](#check-health)
 - [Run a server](#run-a-server)
@@ -20,6 +21,21 @@ deliver doctor --json
 ```
 
 `init` creates the database or brings it to the schema of this binary. It is safe to repeat. `data.db` is the file it used.
+
+## A small flow
+
+With the owner's approval, save this JSON with `deliver flow set`. The worker makes the artifact, a caller runs the check, and a different reviewer checks the spec. Both can send work back.
+
+```json
+{
+  "start": "work",
+  "steps": {
+    "work": {"do":"Write the report.","minutes":30,"makes":"artifact","next":{"ok":"check"}},
+    "check": {"run":"check","minutes":5,"proves":["DETERMINISTIC"],"good":"ok","next":{"ok":"review","bad":"work"}},
+    "review": {"do":"Compare with the spec.","not":["work"],"minutes":15,"proves":["SPEC"],"good":"ok","next":{"ok":"decide","bad":"work"}}
+  }
+}
+```
 
 ## Settings
 

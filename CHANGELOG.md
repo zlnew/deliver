@@ -4,7 +4,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-- A project can have a flow: its steps, saved in versions that never change. `flow set` and `flow show` check and show them, also over REST and MCP. Deliver does not hand out the steps yet.
+- A project can have a flow: its steps, saved in versions that never change. `flow set` and `flow show` check and show them, also over REST and MCP.
+- Agents can take steps, report progress and answer through the CLI, REST and MCP. Task details show the holder and recent steps.
 - Schema 3 only adds tables and columns. Back up the database before upgrading: going back means putting that backup back.
 
 ## [0.1.0-beta.2]

@@ -29,7 +29,7 @@ test('the parsers see the whole surface', () => {
   assert.equal(codes.length, 15);
   assert.equal(http.size, 14);
   assert.equal(types.length, 30);
-  assert.equal(tools.length, 21);
+  assert.equal(tools.length, 24);
   assert.ok([...help.values()].filter(spec => spec.leaf).length >= 45);
 });
 
@@ -186,7 +186,7 @@ test('the MCP reference covers every tool and argument', () => {
 });
 
 const report = sha('Report\n');
-const from = { project_list: 'project', flow_get: 'flow', flow_set: 'project', ref_upsert: 'project', spec_draft: 'project', req_upsert: 'draft', req_remove: 'draft', criteria_set: 'draft',
+const from = { step_next: 'available', step_beat: 'available', step_done: 'available', project_list: 'project', flow_get: 'flow', flow_set: 'project', ref_upsert: 'project', spec_draft: 'project', req_upsert: 'draft', req_remove: 'draft', criteria_set: 'draft',
   spec_approve: 'draft', spec_get: 'approved', task_plan: 'approved', task_list: 'claimed', task_get: 'claimed', task_dispatch: 'ready',
   task_claim: 'dispatched', task_submit_artifact: 'claimed', task_flag_ambiguity: 'claimed', attest_submit: 'submitted', task_evaluate: 'human',
   attention_list: 'review', attention_resolve: 'review' };
@@ -222,7 +222,11 @@ test('every MCP example runs, and the errors listed per tool are real', async ()
   const example = name => JSON.parse(blocks(documented.get(name)).find(block => block.lang === 'json').text
     .replaceAll('<sha256 of the file>', report));
   assert.deepEqual(Object.keys(from).sort(), [...documented.keys()].sort());
-  const call = async (name, args, start) => (await mcp(state(start), [['tools/call', { name, arguments: args }]]))[0];
+  const call = async (name, args, start) => {
+    const dir = state(start);
+    if (args.take === '<take from next>') args.take = json('deliver next --actor worker-1 --json', dir).body.data.take;
+    return (await mcp(dir, [['tools/call', { name, arguments: args }]]))[0];
+  };
   await Promise.all([...documented].map(async ([name, body]) => {
     const result = await call(name, example(name), from[name]);
     assert.equal(result.isError, false, name + ': ' + result.content?.[0].text);

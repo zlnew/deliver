@@ -217,6 +217,9 @@ operations! {
     ProjectArchive POST "projects/{slug}/archive" [], optional ConfirmBody;
     FlowGet GET "projects/{slug}/flow" ["version"];
     FlowSet POST "projects/{slug}/flow" [], required SetFlow;
+    StepDone POST "projects/{slug}/tasks/{task_key}/done" [], required DoneBody;
+    StepBeat POST "projects/{slug}/tasks/{task_key}/beat" [], required BeatBody;
+    StepNext POST "projects/{slug}/next" [], optional NextBody;
     RefList GET "projects/{slug}/refs" ["q", "limit", "cursor"];
     RefUpsert POST "projects/{slug}/refs" [], required CreateRef;
     RefGet GET "projects/{slug}/refs/{ref_key}" [];

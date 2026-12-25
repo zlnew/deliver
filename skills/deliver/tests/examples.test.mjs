@@ -22,6 +22,7 @@ const plan = {
 const reference = {
   init: 'blank', doctor: 'project', serve: 'serve', 'mcp stdio': 'project', 'mcp http': 'serve',
   'project create': 'blank', 'project list': 'project', 'project show': 'project', 'project archive': 'project',
+  next: 'available', beat: 'available', done: 'available',
   'flow set': 'project', 'flow show': 'flow',
   'ref add': 'project', 'ref list': 'draft', 'ref show': 'draft', 'spec create': 'project', 'spec draft-rev': 'approved', 'spec list': 'draft',
   'spec show': 'approved', 'spec approve': 'draft', 'req add': 'draft', 'req remove': 'draft', 'req list': 'draft', 'ac add': 'draft', 'ac list': 'draft',
@@ -72,6 +73,7 @@ async function run(script, start, dir, label) {
     script = script.replaceAll(/http:\/\/127\.0\.0\.1:74\d\d/g, server.url);
     env = { DELIVER_DB: undefined, DELIVER_TOKEN: 'test-only' };
   }
+  if (script.includes('$TAKE')) env.TAKE = json('deliver next --actor worker-1 --json', dir).body.data.take;
   const result = shell(script, dir, env);
   await server?.stop();
   assert.equal(result.status, 0, `${label}\n${script}\n${result.stdout}${result.stderr}`);

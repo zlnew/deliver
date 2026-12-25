@@ -1,0 +1,16 @@
+Take one available step under your explicit actor name
+
+Usage: deliver next [OPTIONS]
+
+Options:
+      --can <NAME>             Script you can run
+      --db <PATH>              SQLite database file path [env: DELIVER_DB]
+      --server <URL>           Route commands via daemon REST API [env: DELIVER_SERVER]
+      --wait <MINUTES>         Wait up to 240 minutes (default 0)
+      --token <SECRET>         Bearer token for --server [env: DELIVER_TOKEN]
+      --project <SLUG>         Active project slug [env: DELIVER_PROJECT]
+      --json                   Emit machine-readable JSON envelope on stdout [env: DELIVER_JSON]
+      --idempotency-key <KEY>  Idempotency key for mutating commands
+      --actor <NAME>           Recorded actor name [env: DELIVER_ACTOR; default: $USER/local]
+  -q, --quiet                  Suppress non-essential human output
+  -h, --help                   Print help

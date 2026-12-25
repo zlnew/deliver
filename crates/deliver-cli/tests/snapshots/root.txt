@@ -9,6 +9,9 @@ Commands:
   mcp        Serve the Model Context Protocol
   project    Manage projects
   flow       Manage the steps of a project
+  next       Take one available step under your explicit actor name
+  beat       Report progress on a step
+  done       Answer a step
   ref        Manage references
   spec       Manage specs
   req        Manage requirements

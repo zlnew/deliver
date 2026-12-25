@@ -256,6 +256,15 @@ async fn ac_dlv_016_closed_inputs() {
         ("project_list", json!({})),
         ("flow_get", json!({})),
         ("flow_set", json!({"flow":{}})),
+        ("step_next", json!({})),
+        (
+            "step_beat",
+            json!({"task_key":"TASK-001","take":"a".repeat(32)}),
+        ),
+        (
+            "step_done",
+            json!({"task_key":"TASK-001","take":"a".repeat(32),"answer":"ok"}),
+        ),
         (
             "ref_upsert",
             json!({"title":"Record","version":"1","sha256":"a".repeat(64)}),
@@ -308,6 +317,11 @@ async fn ac_dlv_016_closed_inputs() {
     assert_eq!(TOOLS, cases.each_ref().map(|(name, _)| *name));
     for (name, mut args) in cases {
         if name != "project_list" {
+            args["project"] = json!("demo");
+        }
+        if name.starts_with("step_") {
+            args["project"] = json!("other");
+            f.denied(name, args.clone(), "VALIDATION_ERROR").await;
             args["project"] = json!("demo");
         }
         args["extra"] = json!(1);

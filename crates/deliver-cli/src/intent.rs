@@ -38,6 +38,19 @@ pub enum Cmd {
         slug: String,
         confirm: bool,
     },
+    Next {
+        can: Vec<String>,
+        wait: u64,
+    },
+    Beat {
+        key: String,
+        take: String,
+        says: Option<String>,
+    },
+    Done {
+        key: String,
+        body: Value,
+    },
     FlowSet {
         file: String,
     },
@@ -418,6 +431,37 @@ pub fn parse(name: &str, m: &ArgMatches) -> Result<Cmd, CliError> {
             slug: get_req_str(s, "slug")?,
             confirm: s.get_flag("confirm"),
         },
+        ("next", None) => Cmd::Next {
+            can: m
+                .get_many::<String>("can")
+                .into_iter()
+                .flatten()
+                .cloned()
+                .collect(),
+            wait: m.get_one::<u64>("wait").copied().unwrap_or(0),
+        },
+        ("beat", None) => Cmd::Beat {
+            key: get_req_str(m, "task_key")?,
+            take: get_req_str(m, "take")?,
+            says: get_str(m, "says"),
+        },
+        ("done", None) => {
+            let mut body = json!({"take":get_req_str(m,"take")?,"answer":get_req_str(m,"answer")?});
+            if let Some(note) = get_str(m, "note") {
+                body["note"] = json!(note);
+            }
+            if let Some(uri) = get_str(m, "artifact-uri") {
+                body["artifact"] =
+                    json!({"artifact_uri":uri,"artifact_hash":get_req_str(m,"artifact-hash")?});
+                if let Some(file) = get_str(m, "text-file") {
+                    body["artifact"]["artifact_text"] = json!(read_file_text(&file)?);
+                }
+            }
+            Cmd::Done {
+                key: get_req_str(m, "task_key")?,
+                body,
+            }
+        }
         ("flow", Some(("set", s))) => Cmd::FlowSet {
             file: get_req_str(s, "file")?,
         },
@@ -716,6 +760,88 @@ pub async fn run(g: &Globals, cmd: &Cmd) -> Result<Outcome, CliError> {
                 Ok(outcome_from_response(&resp))
             }
         },
+        Cmd::Next { can, wait } => {
+            use std::time::{Duration, Instant};
+            let slug = require_project(g)?;
+            let backend = select_backend(g)?;
+            let deadline = Instant::now() + Duration::from_secs(wait * 60);
+            let names: Vec<_> = can.iter().map(String::as_str).collect();
+            loop {
+                let out = match &backend {
+                    Backend::Proxy(client) => {
+                        proxy_outcome(
+                            client,
+                            Operation::StepNext,
+                            client_args(
+                                g,
+                                true,
+                                &[("slug", slug.clone())],
+                                vec![],
+                                Some(json!({"can":can})),
+                            ),
+                        )
+                        .await?
+                    }
+                    Backend::Direct(_) => {
+                        outcome_from_response(&direct_call(g, |s| s.next(audit(g), &slug, &names))?)
+                    }
+                };
+                if !out.data["task_key"].is_null() || Instant::now() >= deadline {
+                    return Ok(out);
+                }
+                tokio::time::sleep(
+                    Duration::from_secs(2).min(deadline.saturating_duration_since(Instant::now())),
+                )
+                .await;
+                if Instant::now() >= deadline {
+                    return Ok(out);
+                }
+            }
+        }
+        Cmd::Beat { key, take, says } => {
+            let slug = require_project(g)?;
+            match select_backend(g)? {
+                Backend::Proxy(client) => {
+                    proxy_outcome(
+                        &client,
+                        Operation::StepBeat,
+                        client_args(
+                            g,
+                            true,
+                            &[("slug", slug), ("task_key", key.clone())],
+                            vec![],
+                            Some(json!({"take":take,"says":says})),
+                        ),
+                    )
+                    .await
+                }
+                Backend::Direct(_) => Ok(outcome_from_response(&direct_call(g, |s| {
+                    s.beat(audit(g), &slug, key, take, says.as_deref())
+                })?)),
+            }
+        }
+        Cmd::Done { key, body } => {
+            let slug = require_project(g)?;
+            match select_backend(g)? {
+                Backend::Proxy(client) => {
+                    proxy_outcome(
+                        &client,
+                        Operation::StepDone,
+                        client_args(
+                            g,
+                            true,
+                            &[("slug", slug), ("task_key", key.clone())],
+                            vec![],
+                            Some(body.clone()),
+                        ),
+                    )
+                    .await
+                }
+                Backend::Direct(_) => Ok(outcome_from_response(&direct_call(g, |s| {
+                    s.done(audit(g), &slug, key, body)
+                })?)),
+            }
+        }
         Cmd::FlowSet { file } => {
             let slug = &require_project(g)?;
             // Two equal keys in the file are a mistake, not "the last one wins".

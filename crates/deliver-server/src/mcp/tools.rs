@@ -177,6 +177,31 @@ fn route(input: Input) -> Result<(Method, String, Value), ApiError> {
         ProjectList { .. } => return Err(internal()),
         FlowGet { version } => (Method::GET, "flow".into(), fields!(version)),
         FlowSet { flow } => (Method::POST, "flow".into(), fields!(flow)),
+        StepNext { can } => (Method::POST, "next".into(), fields!(can)),
+        StepBeat {
+            task_key,
+            take,
+            says,
+        } => (
+            Method::POST,
+            format!("tasks/{task_key}/beat"),
+            fields!(take, says),
+        ),
+        StepDone {
+            task_key,
+            take,
+            answer,
+            note,
+            artifact_uri,
+            artifact_hash,
+            artifact_text,
+        } => {
+            let mut body = fields!(take, answer, note);
+            if artifact_uri.is_some() || artifact_hash.is_some() || artifact_text.is_some() {
+                body["artifact"] = fields!(artifact_uri, artifact_hash, artifact_text);
+            }
+            (Method::POST, format!("tasks/{task_key}/done"), body)
+        }
         RefUpsert {
             title,
             version,

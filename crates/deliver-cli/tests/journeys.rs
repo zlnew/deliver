@@ -696,3 +696,176 @@ fn a3_text_file() {
         }
     }
 }
+
+fn flow_lab(n: usize) -> Lab {
+    let lab = Lab::new();
+    lab.setup("AC-001,AC-002", n);
+    let flow = json!({"start":"work","steps":{
+    "work":{"do":"Build","minutes":2,"makes":"artifact","next":{"ok":"check"}},
+    "check":{"run":"test","minutes":2,"proves":["DETERMINISTIC"],"good":"ok","next":{"ok":"review","bad":"work"}},
+    "review":{"do":"Review","not":["work"],"minutes":2,"proves":["SPEC"],"good":"ok","next":{"ok":"decide","bad":"work"}}
+    }});
+    std::fs::write(lab.dir.path().join("flow.json"), flow.to_string()).unwrap();
+    lab.ok("flow set --file flow.json");
+    lab
+}
+fn rest_step(url: &str, actor: &str, path: &str, body: Value) -> Value {
+    use std::io::Read;
+    let addr = url.trim_start_matches("http://");
+    let mut stream = std::net::TcpStream::connect(addr).unwrap();
+    stream.set_read_timeout(Some(LIMIT)).unwrap();
+    let body = body.to_string();
+    write!(stream,"POST /api/v1/projects/billing/{path} HTTP/1.1\r\nHost: {addr}\r\nX-Deliver-Actor: {actor}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+    let mut raw = String::new();
+    stream.read_to_string(&mut raw).unwrap();
+    let v: Value = serde_json::from_str(raw.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(v["ok"], true, "{v}");
+    v["data"].clone()
+}
+#[test]
+fn mixed_step_race() {
+    for count in [4, 12] {
+        let lab = flow_lab(count);
+        let (_server, url) = lab.serve();
+        let barrier = std::sync::Barrier::new(10);
+        let results = thread::scope(|scope| {
+            let calls: Vec<_> = (0..10)
+                .map(|i| {
+                    let (lab, url, barrier) = (&lab, url.as_str(), &barrier);
+                    scope.spawn(move || {
+                        let actor = format!("agent{i}");
+                        let mut peer = (i % 4 == 3).then(|| Mcp::start(lab));
+                        barrier.wait();
+                        match i % 4 {
+                            0 | 1 => lab.json(
+                                (i % 4 == 1).then_some(url),
+                                &format!("next --actor {actor}"),
+                                0,
+                            )["data"]
+                                .clone(),
+                            2 => rest_step(url, &actor, "next", json!({})),
+                            _ => peer
+                                .as_mut()
+                                .unwrap()
+                                .tool("step_next", json!({"actor":actor})),
+                        }
+                    })
+                })
+                .collect();
+            calls
+                .into_iter()
+                .map(|c| c.join().unwrap())
+                .collect::<Vec<_>>()
+        });
+        let mut seen = std::collections::HashSet::new();
+        for v in results {
+            if let Some(key) = v["task_key"].as_str() {
+                assert_eq!(v["step"], "work");
+                assert!(seen.insert(key.to_owned()));
+            } else {
+                assert!(v["waiting"].is_array());
+            }
+        }
+        assert_eq!(seen.len(), count.min(10));
+    }
+}
+#[test]
+fn step_journeys() {
+    for door in 0..4 {
+        let lab = flow_lab(1);
+        let (_server, url) = lab.serve();
+        let mut peer = Mcp::start(&lab);
+        for (index, (step, answer)) in [
+            ("work", "ok"),
+            ("check", "bad"),
+            ("work", "ok"),
+            ("check", "ok"),
+            ("review", "ok"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let actor = if step == "review" {
+                "reviewer"
+            } else {
+                "builder"
+            };
+            let mut call = |name: &str, args: String, mut body: Value| {
+                let mut path = name.to_owned();
+                if name != "next" {
+                    path = format!("tasks/TASK-001/{name}");
+                }
+                match door {
+                    0 | 1 => lab.json(
+                        (door == 1).then_some(&url),
+                        &format!("--actor {actor} {name} {args}"),
+                        0,
+                    )["data"]
+                        .clone(),
+                    2 => rest_step(&url, actor, &path, body),
+                    _ => {
+                        body["actor"] = json!(actor);
+                        if name != "next" {
+                            body["task_key"] = json!("TASK-001");
+                        }
+                        if let Some(a) = body.as_object_mut().unwrap().remove("artifact") {
+                            body.as_object_mut()
+                                .unwrap()
+                                .extend(a.as_object().unwrap().clone());
+                        }
+                        peer.tool(&format!("step_{name}"), body)
+                    }
+                }
+            };
+            let t = call("next", "--can test".into(), json!({"can":["test"]}));
+            assert_eq!(t["step"], step, "{t}");
+            let take = t["take"].as_str().unwrap();
+            call(
+                "beat",
+                format!("TASK-001 --take {take} --says busy"),
+                json!({"take":take,"says":"busy"}),
+            );
+            let shown = lab.ok("task show TASK-001");
+            assert_eq!(shown["holder"]["progress"], "busy");
+            assert_eq!(shown["flow_version"], 1);
+            assert_eq!(shown["steps"].as_array().unwrap().len(), index);
+            assert!(!shown.to_string().contains(take));
+            let mut args = format!("TASK-001 {answer} --take {take} --note details");
+            let mut body = json!({"take":take,"answer":answer,"note":"details"});
+            if step == "work" {
+                let hash = if index == 0 { H1 } else { H2 };
+                args += &format!(" --artifact-uri urn:test --artifact-hash {hash}");
+                body["artifact"] = json!({"artifact_uri":"urn:test","artifact_hash":hash});
+            }
+            let result = call("done", args, body);
+            assert!(result.get("task_state").is_none());
+            if step == "review" {
+                assert_eq!(result["state"], "DELIVERED", "{result}");
+            }
+        }
+    }
+}
+
+#[test]
+fn next_requires_a_name_and_bounded_wait() {
+    let lab = Lab::new();
+    let out = lab
+        .cmd(None)
+        .env_remove("DELIVER_ACTOR")
+        .env("USER", "fallback")
+        .args(["next", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    for args in [
+        "next --wait 241",
+        "next --wait 0 --idempotency-key once",
+        "--idempotency-key once next --wait 1",
+    ] {
+        assert_eq!(lab.json(None, args, 2)["error"]["code"], "VALIDATION_ERROR");
+    }
+    assert_eq!(
+        lab.ok("next --wait 0 --can test --can check"),
+        json!({"task_key":null,"waiting":[]})
+    );
+}

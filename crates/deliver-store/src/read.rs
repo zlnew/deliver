@@ -416,6 +416,50 @@ impl Store {
             .optional()?
             .ok_or(Error::NotFound)?;
         let mut bundle = task_object(&tx, &project, &task_id)?;
+        let (version, step): (Option<i64>, Option<String>) = tx.query_row(
+            "SELECT f.version,t.step FROM tasks t LEFT JOIN flows f ON f.id=t.flow_id WHERE t.id=?",
+            [&task_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        bundle["flow_version"] = json!(version);
+        bundle["step"] = json!(step);
+        bundle["holder"] = tx
+            .query_row(
+                "SELECT step,try,taken_by,until,progress,progress_at FROM task_steps
+             WHERE task_id=? AND ended_at IS NULL",
+                [&task_id],
+                |r| {
+                    Ok(json!({
+                        "step": r.get::<_,String>(0)?,
+                        "try": r.get::<_,u32>(1)?,
+                        "name": r.get::<_,String>(2)?,
+                        "until": r.get::<_,String>(3)?,
+                        "progress": r.get::<_,Option<String>>(4)?,
+                        "progress_at": r.get::<_,Option<String>>(5)?
+                    }))
+                },
+            )
+            .optional()?
+            .unwrap_or(Value::Null);
+        let history = tx
+            .prepare(
+                "SELECT step,try,taken_by,ltrim(answer,':'),note,taken_at,ended_at FROM task_steps
+             WHERE task_id=? AND ended_at IS NOT NULL ORDER BY id DESC LIMIT 50",
+            )?
+            .query_map([&task_id], |r| {
+                Ok(json!({
+                    "step": r.get::<_,String>(0)?,
+                    "try": r.get::<_,u32>(1)?,
+                    "name": r.get::<_,String>(2)?,
+                    "answer": r.get::<_,String>(3)?,
+                    "note": r.get::<_,Option<String>>(4)?,
+                    "taken_at": r.get::<_,String>(5)?,
+                    "ended_at": r.get::<_,String>(6)?
+                }))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        bundle["steps"] = Value::Array(history);
+
         bundle["file"] = if let Some(uri) = bundle["artifact_uri"].as_str() {
             crate::file::metadata(&tx, &project, &task_id, task_key, uri)?
         } else {

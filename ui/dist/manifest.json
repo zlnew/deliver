@@ -2,20 +2,6 @@
   "csp": "strict",
   "files": [
     {
-      "path": "assets/main-MGCI56P3.js",
-      "sha256": "67e8c5b4ab372e4cb81880d2983b78d33fb99d3ad2c563e41876edf5b36714de",
-      "size": 305455,
-      "cache": "immutable",
-      "br": {
-        "sha256": "569afbd4e8bd42b1d4047a20857f185c37a7a78d5eb8d593f111a48fd71c1894",
-        "size": 92374
-      },
-      "gzip": {
-        "sha256": "4c7bf1842a87371405a4c4a45093700c9c51462c1d82dd30da7c6868c960ef8b",
-        "size": 108339
-      }
-    },
-    {
       "path": "assets/main-OVRWMOIP.css",
       "sha256": "093d5a41f42eebcbd6e415f59b59d927d285fec10a4a46c6472ff09e466400bb",
       "size": 48560,
@@ -27,6 +13,20 @@
       "gzip": {
         "sha256": "117bad6b61a96a02bb8342f8a14c777760cc315d939e502b9553b2880b94be37",
         "size": 9775
+      }
+    },
+    {
+      "path": "assets/main-XKK6QSFI.js",
+      "sha256": "25ba382788757dd3050700d2b1288b8907b877afd14dc3065b05f1df02d941a0",
+      "size": 305468,
+      "cache": "immutable",
+      "br": {
+        "sha256": "e7bfe60a984df1a9fcd02fe38c4612997e82b6acd2e966b36a36e1d75f244a20",
+        "size": 92340
+      },
+      "gzip": {
+        "sha256": "fab833a848b729a162ef8785ca32bf894f84c7034b55b56e77f027b33b5c1c2d",
+        "size": 108351
       }
     },
     {
@@ -115,15 +115,15 @@
     },
     {
       "path": "index.html",
-      "sha256": "ee47ced70c095c6768cd6db6a598c81d13f5ed8ea20153b3c3a5faed5351dfd6",
+      "sha256": "7508765516dea2c28ffebd4468c6a693b7795ccc25b8db793e87f021dd05f675",
       "size": 834,
       "cache": "revalidate",
       "br": {
-        "sha256": "5d1418e97796b709193c8aee824ce0a1c1d8d61af273895b46abb8fbe1d5f4da",
+        "sha256": "9b0d6729ce4bd8f9de9e78cfba41c4c94a2dc3a8885034acfaca308b9967a394",
         "size": 285
       },
       "gzip": {
-        "sha256": "e0124ec1bb0956565d218f3d73b883f50ce2ae7d76fb1b2298fac6e259fe3810",
+        "sha256": "3d066c81e2b7b1f1f7ca5ea5eec84db5d38ed8db5cea90e25c288da675438d88",
         "size": 428
       }
     },
@@ -143,16 +143,16 @@
     },
     {
       "path": "sw.js",
-      "sha256": "3f843d31781a8221046ebf2a4b2b74d75ca788d2990b57d928aa12fe315673a4",
+      "sha256": "53ccfda3958294c95c46b525cb7b20a5a835a50f9bfaa40ae43ccd0fdebef974",
       "size": 3670,
       "cache": "revalidate",
       "br": {
-        "sha256": "bd4bc082279267bbab9f664969df12df8929fd8598917ac99dcc6e340ef576fe",
-        "size": 1325
+        "sha256": "5ccb719590349daea96b7c025000733ce59498b316f27f91877f5b3921901381",
+        "size": 1320
       },
       "gzip": {
-        "sha256": "c9bb3cc92c9465e751f0da997f3be16a5417275e7bd741e6908796bf0e3e6362",
-        "size": 1667
+        "sha256": "8728f7ce330311fbd15103ccdef5a732661842d25da2b30de04336566ea7308f",
+        "size": 1669
       }
     }
   ]

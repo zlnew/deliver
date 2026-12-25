@@ -136,7 +136,37 @@ deliver project archive example --actor owner-1 --confirm --json
 
 ## Steps
 
-A project can have a flow: its steps, in versions that never change. Deliver checks and saves them. It does not hand them out.
+A project can have a flow: its steps, in versions that never change. Identify yourself by name for each step. Keep the take token private.
+
+### deliver next
+
+`deliver next [--can NAME]... [--wait MINUTES]`
+
+Set `--actor` or `DELIVER_ACTOR`. List only scripts you can run. If nothing is free, `task_key` is null and `waiting` tells you why. Wait 0 to 240 minutes (default 0). Omit the idempotency key when using `--wait`.
+
+```sh
+deliver next --actor worker-1 --can check --json
+```
+
+### deliver beat
+
+`deliver beat <TASK> --take T [--says TEXT]`
+
+Use the private `take` from the last step as `$TAKE`. Send up to 200 characters.
+
+```sh
+deliver beat TASK-001 --actor worker-1 --take "$TAKE" --says "Writing"
+```
+
+### deliver done
+
+`deliver done <TASK> <ANSWER> --take T [--note TEXT] [--artifact-uri U --artifact-hash H [--text-file F]]`
+
+Use an allowed answer and the same actor and token. Include the artifact when the step makes one. Optional text stays with the task. Never include secrets.
+
+```sh
+deliver done TASK-001 ok --actor worker-1 --take "$TAKE" --artifact-uri report.md --artifact-hash "$(cat report.sha256)"
+```
 
 ### deliver flow set
 
@@ -359,7 +389,7 @@ deliver task list --state IN_PROGRESS --json
 
 `deliver task show <TASK>`
 
-State, pinned criteria, receipts, open attention item and grant. `missing_gates` lists the open criteria. `gates` has one value per kind: `NONE`, `WAIT`, `PASS`, `BORDERLINE`, `FAIL`, `VOID`, `SIGN` (a person must sign) or `CLEAR` (signed).
+The task shows `flow_version`, `step`, `holder` and the last 50 ended `steps`. It also shows state, pinned criteria, receipts, open attention item and grant. `missing_gates` lists the open criteria. `gates` has one value per kind: `NONE`, `WAIT`, `PASS`, `BORDERLINE`, `FAIL`, `VOID`, `SIGN` (a person must sign) or `CLEAR` (signed).
 
 ```sh
 deliver task show TASK-001 --json

@@ -365,6 +365,23 @@ async fn script(a: Store, b: &Store, c: Client) {
         a.set_flow(audit, P, &steps("decide"))
     );
     assert_eq!(saved["version"], 1);
+    let idle = step!(StepNext, scoped(&[], None), a.next(audit, P, &[]));
+    assert_eq!(idle, json!({"task_key":null,"waiting":[]}));
+    let token = "a".repeat(32);
+    step!(
+        StepBeat,
+        task(second, json!({"take":token})),
+        a.beat(audit, P, second, &token, None),
+        "TAKEN_BY_OTHER"
+    );
+    let done = json!({"take":token,"answer":"ok"});
+    step!(
+        StepDone,
+        task(second, done.clone()),
+        a.done(audit, P, second, &done),
+        "TAKEN_BY_OTHER"
+    );
+
     step!(
         TaskFlagAmbiguity,
         task(second, json!({"reason":"unclear"})),
