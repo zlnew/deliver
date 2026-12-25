@@ -150,6 +150,9 @@ impl ResolveRequest<'_> {
         if !self.confirm {
             return Err(Error::ConfirmRequired);
         }
+        if self.comment.is_some_and(|c| c.chars().count() > 2000) {
+            return Err(Error::Validation);
+        }
         attention.parse::<AtnKey>().map_err(|_| Error::Validation)?;
         Ok(Request {
             audit,
@@ -174,9 +177,6 @@ impl Store {
     ) -> Result<Response, Error> {
         if !req.confirm {
             return Err(Error::ConfirmRequired);
-        }
-        if req.comment.is_some_and(|c| c.chars().count() > 2000) {
-            return Err(Error::Validation);
         }
         if req.override_flag.is_some() && req.decision != AttentionDecision::Approve {
             return Err(Error::Validation);

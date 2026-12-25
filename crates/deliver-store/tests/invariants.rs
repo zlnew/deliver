@@ -1620,11 +1620,35 @@ fn ac_dlv_005_skipped_revisions() {
         matches!(evaluate(&input,true).unwrap(),Triage::NeedsAttention{reasons}
         if reasons.len()==1 && reasons[0].reason==AttentionReason::AmbiguityFlagged)
     );
+    // The comment limit counts characters, and a refused comment changes nothing.
+    let cancel = |comment: &str| {
+        store.resolve_drift(
+            a,
+            "one",
+            "ATN-001",
+            Cancel,
+            true,
+            None,
+            None,
+            Some(comment),
+            None,
+        )
+    };
+    let events = scalar_int(&db, "SELECT count(*) FROM events");
+    assert!(matches!(
+        cancel(&"é".repeat(2001)),
+        Err(StoreError::Validation)
+    ));
+    assert_eq!(scalar_int(&db, "SELECT count(*) FROM events"), events);
     assert_eq!(
-        store
-            .resolve_drift(a, "one", "ATN-001", Cancel, true, None, None, None, None)
-            .unwrap()
-            .body["data"]["task_state"],
+        scalar_text(
+            &db,
+            "SELECT status FROM attention_items WHERE atn_key='ATN-001'"
+        ),
+        "OPEN"
+    );
+    assert_eq!(
+        cancel(&"é".repeat(2000)).unwrap().body["data"]["task_state"],
         "CANCELED"
     );
     assert_eq!(
