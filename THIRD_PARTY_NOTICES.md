@@ -137,7 +137,6 @@ after any lockfile change.
 | anstyle-parse | 1.0.1 | MIT OR Apache-2.0 |
 | anstyle-query | 1.1.6 | MIT OR Apache-2.0 |
 | anstyle-wincon | 3.0.12 | MIT OR Apache-2.0 |
-| anyhow | 1.0.105 | MIT OR Apache-2.0 |
 | async-trait | 0.1.92 | MIT OR Apache-2.0 |
 | atomic-waker | 1.1.2 | Apache-2.0 OR MIT |
 | autocfg | 1.5.2 | Apache-2.0 OR MIT |
