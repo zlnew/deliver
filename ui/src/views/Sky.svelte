@@ -114,6 +114,8 @@
   .needs { margin: 18px -12px 0; }
   .needs a { display: flex; align-items: center; gap: 16px; padding: 16px 12px; border-radius: 20px; transition: background 160ms; }
   .needs :global(li + li) { border-top: 1px solid var(--veil); }
+  /* One width for every sign, so the titles stand under each other. */
+  .needs a > :global(svg:first-child) { width: 56px; height: 56px; }
   .needs .what { gap: 3px; }
   .needs .what b { font-size: 1.25rem; font-weight: 560; line-height: 1.35; }
   .needs .what small { font-size: 1rem; -webkit-line-clamp: 3; line-clamp: 3; }

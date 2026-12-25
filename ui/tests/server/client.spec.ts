@@ -1,8 +1,8 @@
 import { ApiError, BEGINNING, allPages } from '../../src/lib/api.ts';
 import { createServerApi } from '../../src/lib/server.ts';
-import { TEXT, expect, follow, sha256, test, write } from './fixtures.ts';
+import { TEXT, expect, follow, handIn, sha256, test, write } from './fixtures.ts';
 
-/** What the client and the server of today have to agree on (REST contract, sections 2 to 5). */
+/** What the client and the server of today have to agree on. */
 const none = new AbortController().signal;
 const refusal = async (call: Promise<unknown>): Promise<ApiError> => {
   const e = await call.then(() => null, (error: unknown) => error);
@@ -15,7 +15,7 @@ test('a wrong token is refused and named; the right one reads', async ({ deliver
   expect(await refusal(wrong.listProjects())).toMatchObject({ code: 'UNAUTHORIZED', status: 401 });
   expect(client.refused).toEqual(['not-the-token']);
   expect((await api.listProjects()).items.map((p) => p.slug)).toContain(slug);
-  expect((await api.getProject(slug)).stats).toMatchObject({ open_attention: 2, latest_grants: [{ grant_key: 'GRT-001', task_key: 'TASK-001', mode: 'AUTO' }] });
+  expect((await api.getProject(slug)).stats).toMatchObject({ open_attention: 1, latest_grants: [{ grant_key: 'GRT-001', task_key: 'TASK-001', mode: 'AUTO' }] });
 });
 test('every list and detail can be read', async ({ api, slug }) => {
   const doctor = await api.doctor();
@@ -23,16 +23,16 @@ test('every list and detail can be read', async ({ api, slug }) => {
   expect(doctor.outbox).toEqual(expect.any(Object));
   expect((await api.listSpecs(slug)).items).toMatchObject([{ spec_key: 'SPEC-001', title: 'Invoice export' }]);
   const spec = await api.getSpec(slug, 'SPEC-001', 1);
-  expect(spec).toMatchObject({ rev: 1, status: 'APPROVED', content: 'People can export invoices.' });
-  expect(spec.reqs[0]?.criteria[0]).toMatchObject({ ac_key: 'AC-001', kind: 'DETERMINISTIC' });
+  expect(spec).toMatchObject({ rev: 1, status: 'APPROVED', content: '## Why\n- People can export invoices.' });
+  expect(spec.reqs[0]?.criteria).toMatchObject([{ ac_key: 'AC-001', kind: 'PROOF' }, { ac_key: 'AC-002', kind: 'HUMAN' }]);
   expect(await api.getSpec(slug, 'SPEC-001', 2)).toMatchObject({ rev: 2, status: 'DRAFT' });
   const task = await api.getTask(slug, 'TASK-002');
-  expect(task).toMatchObject({ state: 'NEEDS_ATTENTION', artifact_hash: sha256(TEXT), grant: null, attention: { reasons: [{ code: 'LOW_RISK_REQUIRED' }] } });
+  expect(task).toMatchObject({ state: 'NEEDS_ATTENTION', artifact_hash: sha256(TEXT), grant: null, attention: { reasons: [{ code: 'HUMAN_CRITERION' }] } });
   expect(task.criteria[0]).toMatchObject({ ac_key: 'AC-001', description: 'All rows are exported' });
   const open = (await api.listAttention(slug, 'OPEN')).items;
-  expect(open.map((a) => a.task_key).sort()).toEqual(['TASK-002', 'TASK-005']);
+  expect(open.map((a) => a.task_key)).toEqual(['TASK-002']);
   const item = await api.getAttention(slug, open.find((a) => a.task_key === 'TASK-002')!.attention_key);
-  expect(item).toMatchObject({ task_title: 'Export invoices as a file', task: { criteria: [{ ac_key: 'AC-001' }] }, attestations: [{ status: 'PASS', voided_at: null }] });
+  expect(item).toMatchObject({ task_title: 'Export invoices as a file', task: { checks: [{ ac_key: 'AC-001' }, { ac_key: 'AC-002' }] }, attestations: [{ status: 'PASS', voided_at: null }] });
   expect((await api.listAttention(slug, 'RESOLVED')).items).toEqual([]);
   expect((await api.listWebhooks(slug)).items).toMatchObject([{ wh_key: 'WH-001', enabled: true }]);
   expect((await api.listOutbox(slug)).items[0]).toMatchObject({ wh_key: 'WH-001', status: 'PENDING' });
@@ -49,8 +49,8 @@ test('receipts: list, detail, chain, and the results they name', async ({ api, s
 });
 test('all pages are read, and none twice', async ({ api, slug }) => {
   const tasks = await allPages((o) => api.listTasks(slug, { ...o, limit: 2 }), none);
-  expect(tasks.map((t) => t.task_key)).toEqual(['TASK-001', 'TASK-002', 'TASK-003', 'TASK-004', 'TASK-005']);
-  expect((await api.listTasks(slug, { state: 'READY' })).items.map((t) => t.task_key)).toEqual(['TASK-003']);
+  expect(tasks.map((t) => t.task_key)).toEqual(['TASK-001', 'TASK-002', 'TASK-003', 'TASK-004']);
+  expect((await api.listTasks(slug, { state: 'OPEN' })).items.map((t) => t.task_key)).toEqual(['TASK-003', 'TASK-004']);
 });
 test('refusals keep their code, status and details, in plain words', async ({ api, slug }) => {
   expect(await refusal(api.getTask(slug, 'TASK-999'))).toMatchObject({ code: 'NOT_FOUND', status: 404 });
@@ -77,13 +77,15 @@ test('approving gives a receipt, and says who did it', async ({ api, slug }) => 
   expect(await api.getAttention(slug, item.attention_key)).toMatchObject({ status: 'RESOLVED', decision: 'APPROVE', resolved_by: 'you', resolved_src: 'web', comment: 'Good' });
   expect(await refusal(api.resolveAttention(slug, item.attention_key, { decision: 'APPROVE', confirm: true }, write()))).toMatchObject({ status: 409 });
 });
-test('asking for changes and answering a question send the task back', async ({ api, slug }) => {
-  for (const item of (await api.listAttention(slug, 'OPEN')).items) {
-    const done = await api.resolveAttention(slug, item.attention_key, { decision: 'REQUEST_REVISION', comment: 'By date.', confirm: true }, write());
-    expect(done.grant_key).toBeUndefined();
-    expect((await api.getTask(slug, item.task_key)).state).toBe(done.task_state);
-  }
+test('asking for a new version sends the task back until new work comes in', async ({ deliver, api, slug }) => {
+  const [item] = (await api.listAttention(slug, 'OPEN')).items;
+  const done = await api.resolveAttention(slug, item!.attention_key, { decision: 'REQUEST_REVISION', comment: 'By date.', confirm: true }, write());
+  expect(done).toMatchObject({ task_state: 'OPEN' });
+  expect(done.grant_key).toBeUndefined();
+  expect(await api.getTask(slug, 'TASK-002')).toMatchObject({ state: 'OPEN', needs_new_work: true });
   expect((await api.listAttention(slug, 'OPEN')).items).toEqual([]);
+  await handIn(deliver.call, slug, 'TASK-002', { text: 'Sorted' });
+  expect(await api.getTask(slug, 'TASK-002')).toMatchObject({ state: 'NEEDS_ATTENTION', needs_new_work: false });
 });
 test('approving a version pauses what followed the old one, and the task can be moved over', async ({ api, slug }) => {
   const approved = await api.approveSpec(slug, 'SPEC-001', 2, { confirm: true, note: 'Newest first' }, write());
@@ -107,7 +109,7 @@ test('messages can be sent again and a receiver turned off', async ({ api, slug 
   expect((await api.listWebhooks(slug)).items.filter((w) => w.enabled)).toEqual([]);
 });
 test('a file without a copy still says which file it is', async ({ api, slug }) => {
-  expect(await api.getFile(slug, 'TASK-002')).toMatchObject({ artifact_hash: sha256(TEXT), text: null, size_bytes: null });
+  expect(await api.getFile(slug, 'TASK-001')).toMatchObject({ artifact_hash: sha256(TEXT), text: null, size_bytes: null });
 });
 
 // ---- the event stream

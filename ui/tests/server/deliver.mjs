@@ -114,7 +114,3 @@ export async function startSite(port, base, { serve, pagePort = port + 1 }) {
 }
 
 export { serve } from '../../scripts/serve.mjs';
-/** Which parts of section 6 the server has: `DELIVER_HAS=all`, or a list such as `A1,A2`. By
- *  default it has all of them. */
-const has = (process.env.DELIVER_HAS ?? 'all').split(',').map((part) => part.trim());
-export const serverHas = (part) => has.includes('all') || has.includes(part);

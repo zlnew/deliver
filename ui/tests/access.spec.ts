@@ -193,7 +193,7 @@ for (const width of [320, 360, 390, 430, 767, 899, 900, 1280]) test(`no sideways
     expect.soft(await sideways(page), view).toEqual([]);
     expect.soft(await small(), view).toEqual([]);
   }
-  for (const view of ['now', 'plans', 'records', 'beacons', 'plan/SPEC-200', 'task/TASK-1101', 'task/TASK-1102']) {
+  for (const view of ['now', 'plans', 'records', 'beacons', 'plan/SPEC-200', 'task/TASK-1101', 'task/TASK-1112']) {
     await page.evaluate((v) => { location.hash = `#/shop/${v}`; }, view);
     await live(page);
     expect.soft(await sideways(page), `shop ${view}`).toEqual([]);
