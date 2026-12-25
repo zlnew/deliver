@@ -1,13 +1,14 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { FAST, PAGES, galaxy, heading, help, live, menu, set, signedIn } from './helpers.ts';
+import { FAST, FULL, PAGES, galaxy, heading, help, drift, live, menu, set, signedIn } from './helpers.ts';
 
 /** Keyboard, screen reader, large text and small screens. */
 const SIZES = [[390, 844], [1280, 800]] as const;
 const dialog = (page: Page) => page.getByRole('dialog');
-const visit = async (page: Page, view: string, title: string): Promise<void> => {
-  await page.evaluate((v) => { location.hash = `#/billing/${v}`; }, view);
+const visit = async (page: Page, view: string, title: string, slug = 'billing'): Promise<void> => {
+  await page.evaluate((to) => { location.hash = to; }, `#/${slug}/${view}`);
   await expect(heading(page)).toHaveText(title);
+  await live(page);
 };
 const sideways = (page: Page) => page.evaluate(() => [document.documentElement, ...document.querySelectorAll('header, nav, main, dialog, [aria-label="New version"]')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => `${e.tagName} ${e.scrollWidth}`));
 const axe = 'node_modules/axe-core/axe.min.js';
@@ -51,6 +52,7 @@ test.describe('with axe', () => {
   // axe is put into the page as a script, which the policy forbids.
   test.use({ bypassCSP: true });
   for (const [width, height] of SIZES) test(`no findings on any page, in the help and at the sign-in at ${width}`, async ({ page }) => {
+    test.setTimeout(60_000);
     await page.setViewportSize({ width, height });
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.goto(`/?${FAST}`);
@@ -65,6 +67,19 @@ test.describe('with axe', () => {
       await visit(page, view, title);
       expect.soft(await violations(page), view).toEqual([]);
     }
+    for (const [view, title] of FULL) {
+      await visit(page, view, title, 'expenses');
+      expect.soft(await violations(page), view).toEqual([]);
+    }
+    await visit(page, 'task/TASK-004', 'Show totals while they load', 'expenses');
+    await page.getByRole('button', { name: 'Reject it' }).click();
+    expect.soft(await violations(page), 'dialog').toEqual([]);
+    await page.keyboard.press('Escape');
+    await expect(dialog(page)).toHaveCount(0);
+    await drift(page);
+    await page.getByRole('button', { name: 'Look again' }).click();
+    await expect(page.getByRole('button', { name: 'Move it to revision 2' })).toBeVisible();
+    expect.soft(await violations(page), 'changed plan').toEqual([]);
     await page.keyboard.press('?');
     expect.soft(await violations(page), 'help').toEqual([]);
     await page.keyboard.press('Escape');
@@ -84,6 +99,10 @@ test('text has enough contrast on every page and in the help', async ({ page }) 
     expect(seen, view).toBeGreaterThan(5);
     expect.soft(bad, view).toEqual([]);
   }
+  for (const [view, title] of FULL) {
+    await visit(page, view, title, 'expenses');
+    expect.soft((await faint(page, 'body')).bad, view).toEqual([]);
+  }
   await page.keyboard.press('?');
   const { seen, bad } = await faint(page, 'dialog');
   expect(seen).toBeGreaterThan(20);
@@ -94,7 +113,7 @@ test('the mark around the focused control is thick and bright enough, all the wa
   await signedIn(page, 'billing/beacons');
   await live(page);
   const seen = new Set<string>();
-  for (let i = 0; i < 12; i += 1) {
+  for (let i = 0; i < 16; i += 1) {
     await page.keyboard.press('Tab');
     const mark = await page.evaluate(() => {
       const e = document.activeElement;
@@ -110,7 +129,7 @@ test('the mark around the focused control is thick and bright enough, all the wa
       for (const at of chain) { const back = parse(getComputedStyle(at).backgroundColor); under = under.map((v, k) => back[k]! * back[3]! + v * (1 - back[3]!)); }
       const line = parse(style.outlineColor);
       const [a, b] = [light(line.slice(0, 3).map((v, k) => v * line[3]! + under[k]! * (1 - line[3]!))), light(under)];
-      return { name: (e.getAttribute('aria-label') ?? e.textContent ?? '').trim().slice(0, 40), style: style.outlineStyle, width: parseFloat(style.outlineWidth), ratio: (Math.max(a, b) + .05) / (Math.min(a, b) + .05) };
+      return { name: (e.getAttribute('aria-label') ?? (e as HTMLInputElement).labels?.[0]?.textContent ?? e.textContent ?? '').trim().slice(0, 40), style: style.outlineStyle, width: parseFloat(style.outlineWidth), ratio: (Math.max(a, b) + .05) / (Math.min(a, b) + .05) };
     });
     if (!mark) continue;
     seen.add(mark.name);
@@ -118,8 +137,8 @@ test('the mark around the focused control is thick and bright enough, all the wa
     expect.soft(mark.width, mark.name).toBeGreaterThanOrEqual(2);
     expect.soft(mark.ratio, mark.name).toBeGreaterThanOrEqual(3);
   }
-  // The project, the help, four pages and the command. The way past the menu comes before the first of them.
-  expect([...seen]).toEqual(expect.arrayContaining(['Skip to the page', 'Galaxy, your project', 'What the words mean', 'Sky', 'Stars', 'Horizon', 'Beacons', 'The command']));
+  // The project, the help, four pages and the form. The way past the menu comes before the first of them.
+  expect([...seen]).toEqual(expect.arrayContaining(['Skip to the page', 'Galaxy, your project', 'What the words mean', 'Sky', 'Stars', 'Horizon', 'Beacons', 'Add this beacon']));
 });
 
 for (const [width, height] of SIZES) test(`the keyboard alone reaches every page, the project and the help at ${width}`, async ({ page }) => {
@@ -160,13 +179,24 @@ for (const width of [320, 360, 390, 430, 767, 899, 900, 1280]) test(`no sideways
   await signedIn(page, 'billing/now');
   await live(page);
   const small = () => page.evaluate(() => [...document.querySelectorAll<HTMLElement>('button, select, input, a[href]')].flatMap((e) => {
-    const box = e.getBoundingClientRect();
-    return e.checkVisibility() && (box.height < 43.5 || box.width < 43.5) ? [`${e.textContent?.trim()} ${Math.round(box.width)}x${Math.round(box.height)}`] : [];
+    // A press on the words of a box counts too, and a link in a sentence is as high as its line.
+    const box = ((e.matches('[type=checkbox]') && e.closest('label')) || e).getBoundingClientRect();
+    return e.checkVisibility() && !e.matches('.link, .path a, dd a') && (box.height < 43.5 || box.width < 43.5) ? [`${e.textContent?.trim()} ${Math.round(box.width)}x${Math.round(box.height)}`] : [];
   }));
   for (const [view, , title] of PAGES) {
     await visit(page, view, title);
     expect(await sideways(page), view).toEqual([]);
     expect(await small(), view).toEqual([]);
+  }
+  for (const [view, title] of FULL) {
+    await visit(page, view, title, 'expenses');
+    expect.soft(await sideways(page), view).toEqual([]);
+    expect.soft(await small(), view).toEqual([]);
+  }
+  for (const view of ['now', 'plans', 'records', 'beacons', 'plan/SPEC-200', 'task/TASK-1101', 'task/TASK-1102']) {
+    await page.evaluate((v) => { location.hash = `#/shop/${v}`; }, view);
+    await live(page);
+    expect.soft(await sideways(page), `shop ${view}`).toEqual([]);
   }
   await page.keyboard.press('?');
   expect(await sideways(page)).toEqual([]);
@@ -185,6 +215,10 @@ test('with twice the text size on a phone nothing runs off the side, and the hel
   for (const [view, , title] of PAGES) {
     await visit(page, view, title);
     expect(await sideways(page), view).toEqual([]);
+  }
+  for (const [view, title] of FULL) {
+    await visit(page, view, title, 'expenses');
+    expect.soft(await sideways(page), view).toEqual([]);
   }
   await expect(help(page)).toBeInViewport({ ratio: 1 });
   await help(page).click();

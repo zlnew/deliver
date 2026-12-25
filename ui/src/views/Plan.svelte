@@ -178,6 +178,7 @@
     <div class="split">
       <div>{#if drafted}{@render words()}{@render planets()}{:else}{@render planets()}{@render words()}{/if}</div>
       <aside>
+        <Answer {act} onsent={approved} />
         {#if drafted && s!.rev === newest}
           <section><h2>{s!.approved ? 'Shall this plan count?' : 'Shall this become a star?'}</h2>
             {#if checks.length}
@@ -187,7 +188,6 @@
                 <Rows rows={impact.current.data.affected_tasks} id={(t) => t.task_key} first={5}>{#snippet row(t)}<a class="link" href={href(slug, 'task', t.task_key)}><Marked text={t.title} /></a>{/snippet}</Rows>
               {/if}
               <p class="dim">Want something else? Tell your agent. Its new draft takes the place of this one.</p>
-              <Answer {act} onsent={approved} />
               {#if seen.changed && !act.busy}<Moved {seen} what="This plan" />
               {:else}<div class="deck"><Yes of={now!} press="Approve revision {s!.rev}" hold="Hold to approve revision {s!.rev}" disabled={!act.ready || !seen.ready || (marking && !old && !before.current?.error)} onyes={approve} /><p>Nobody can change revision {s!.rev} after that.</p></div>{/if}
             {:else}<p class="dim">It has no checks yet, so it can not be approved. Your agent is still writing.</p>{/if}

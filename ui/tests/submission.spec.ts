@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { live, set, signedIn } from './helpers.ts';
 
-/** How a write is sent. No page writes anything yet, so the tests send one themselves. */
+/** How a write is sent, without a page around it. */
 declare global {
   interface Window { sent: InstanceType<typeof window.mock.Submission>; keys: string[] }
 }

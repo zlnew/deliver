@@ -23,6 +23,20 @@ export function pairLines(now: string[], before: string[]): (string | null)[] {
   for (const [, i, j] of pairs) if (out[i] === null && free.delete(j)) out[i] = before[j]!;
   return out;
 }
+/** Words that changed one after the other read as one change, not as many with a space between. */
+function joined(parts: Part[]): Part[] {
+  const out: Part[] = [];
+  for (let i = 0; i < parts.length;) {
+    let end = i;
+    while (parts[end] && (parts[end]!.kind !== 'same' || (end > i && !parts[end]!.text.trim() && parts[end + 1]))) end += 1;
+    const run = parts.slice(i, end);
+    const texts = (['gone', 'new'] as const).map((kind) => ({ text: run.filter((p) => p.kind !== (kind === 'new' ? 'gone' : 'new')).map((p) => p.text).join(''), kind }));
+    if (run.length > 2 && texts.every((p) => p.text.trim())) out.push(...texts);
+    else out.push(...(run.length ? run : [parts[end++]!]));
+    i = end;
+  }
+  return out;
+}
 /** More than this many steps would hold the page up. Then the old text and the new one stand side by side. */
 const LIMIT = 1e6;
 export function diff(before: string, now: string): Part[] {
@@ -45,7 +59,7 @@ export function diff(before: string, now: string): Part[] {
     } else if (j >= y.length || (i < x.length && most[i + 1]![j]! >= most[i]![j + 1]!)) put(x[i++]!, 'gone');
     else put(y[j++]!, 'new');
   }
-  return parts;
+  return joined(parts);
 }
 
 /** The text of a plan, cut at its headings. */

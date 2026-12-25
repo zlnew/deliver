@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import Answer from '../components/Answer.svelte';
   import Find from '../components/Find.svelte';
   import Load from '../components/Load.svelte';
@@ -38,6 +39,8 @@
       return '';
     });
   }
+  /** A record with its own address starts open. After that only a person opens and closes it. */
+  const open = (e: HTMLDetailsElement): void => { e.open = untrack(() => one !== null); };
   let saving = $state(false);
   let problem = $state('');
   async function save(): Promise<void> {
@@ -69,7 +72,7 @@
     {#key one}
       <Rows {rows} id={(g) => g.grant_key} first={20} look="chain">
         {#snippet row(g)}
-          <details open={one === g.grant_key}>
+          <details {@attach open}>
             <summary><span class="what"><b><Marked text={names.get(g.task_key) ?? g.task_key} /></b><small>{upper(when(g.issued_at))}, {LANDED[g.mode].toLowerCase()}{#if cracked === g.grant_key}. <span class="bad">This one was changed</span>{/if}</small></span><span class="mono">{g.grant_hash.slice(0, 16)}</span></summary>
             <dl class="facts">
               <div><dt>Record</dt><dd><span class="mono">{g.grant_key}</span>, <a class="link" href={href(slug, 'task', g.task_key)}>{g.task_key}</a>, <a class="link" href={href(slug, 'plan', g.spec_key, g.rev)}>{g.spec_key}, revision {g.rev}</a></dd></div>

@@ -124,8 +124,8 @@
         {/if}
       </div>
       <aside>
+        {#if !window_}<Answer {act} onsent={done} />{/if}
         {#if active}
-          {#if !window_}<Answer {act} onsent={done} />{/if}
           {#if seen.changed && !act.busy && !act.unknown && !window_}<Moved {seen} what="This task" />
           {:else if drift}
             <h2>The plan changed</h2>
@@ -163,7 +163,7 @@
             {#if asks}<button class="flat stop" disabled={!act.ready || !seen.ready} onclick={() => (window_ = 'reject')}>Reject it</button>{/if}
             <button class="flat stop" disabled={!act.ready || !seen.ready} onclick={() => (window_ = 'cancel')}>Call it off</button>
           </div>
-        {:else}<h2>Nothing needs your eyes</h2><p class="dim">This task is over.</p><Answer {act} onsent={done} />{/if}
+        {:else}<h2>Nothing needs your eyes</h2><p class="dim">This task is over.</p>{/if}
       </aside>
     </div>
   </Load>

@@ -30,7 +30,7 @@
   function focusout(e: FocusEvent): void {
     const from = e.target as HTMLElement;
     // A row that is moved or taken away loses the focus too. That is not somebody who leaves.
-    queueMicrotask(() => { if (from === held && from.isConnected) held = null; });
+    queueMicrotask(() => { if (from === held && from.isConnected && document.activeElement !== from) held = null; });
   }
   function toggle(e: Event): void {
     if (nested(e)) return;
