@@ -240,11 +240,15 @@ hash_of() {
   if command -v sha256sum >/dev/null; then out=$(sha256sum <"$1"); else out=$(shasum -a 256 <"$1"); fi
   printf '%s' "${out%% *}"
 }
-# Stops unless the checksum file has exactly one line for this name and it matches.
+# Prints the checksum. Fails unless the file has exactly one valid line for this name.
+checksum_of() { # <name> <checksum file>
+  local want
+  want=$(awk -v name="$1" 'substr($0, 65, 2) == "  " && substr($0, 67) == name {print substr($0, 1, 64)}' "$2")
+  [[ "$want" =~ ^[0-9a-f]{64}$ ]] && printf '%s' "$want"
+}
 verify() { # <file> <name in the checksum file> <checksum file>
   local want
-  want=$(awk -v name="$2" 'substr($0, 65, 2) == "  " && substr($0, 67) == name {print substr($0, 1, 64)}' "$3")
-  [[ "$want" =~ ^[0-9a-f]{64}$ ]] || die "$3 has no single valid checksum for $2"
+  want=$(checksum_of "$2" "$3") || die "$3 has no single valid checksum for $2"
   [[ "$(hash_of "$1")" == "$want" ]] || die "$2 does not match its checksum in SHA256SUMS.txt" "Do not use this file. Nothing was installed."
 }
 version_here() { awk -F'"' '/^\[/ {here = ($0 == "[workspace.package]")} here && /^version *=/ {print $2; exit}' "$ROOT/Cargo.toml"; }
@@ -282,14 +286,33 @@ check_binary_source() {
   BASE=${BASE%/}
   case "$BASE" in https://* | file://*) ;; *) die "DELIVER_RELEASE_BASE must start with https:// or file://" ;; esac
   FROM="from $BASE/$NAME, checked against SHA256SUMS.txt"
+  if [[ "$OS" == Linux ]]; then
+    GNU_NAME="deliver-v$version-$CPU-unknown-linux-gnu"
+    if ((DRY)); then FROM="$FROM, or $GNU_NAME if only that one is listed there"; fi
+  fi
+}
+
+OTHER_WAYS=("Use a file you have: ./install.sh --archive <file> --checksums <SHA256SUMS.txt>"
+  "Or build it here:    ./install.sh --from-source")
+# Picks the release file that the checksum file lists. The musl file is static
+# and needs no glibc, so it goes first.
+GNU_NAME=""
+choose_download() { # <checksum file>
+  if checksum_of "$NAME" "$1" >/dev/null; then
+    echo "Using $NAME: it is the release file for this machine."
+  elif [[ -n "$GNU_NAME" ]] && checksum_of "$GNU_NAME" "$1" >/dev/null; then
+    echo "Using $GNU_NAME: the release has no musl file. This one needs a Linux with glibc."
+    NAME=$GNU_NAME
+    FROM="from $BASE/$NAME, checked against SHA256SUMS.txt"
+  else
+    die "$BASE/SHA256SUMS.txt has no single valid checksum for $NAME${GNU_NAME:+ or $GNU_NAME}" "${OTHER_WAYS[@]}"
+  fi
 }
 
 fetch() { # <name> <file>
   curl --fail --location --silent --show-error --connect-timeout 20 --proto '=https,file' --proto-redir '=https' \
     --output "$2" -- "$BASE/$1" || die "cannot download $BASE/$1" \
-    "There may be no published file for this version and machine." \
-    "Use a file you have: ./install.sh --archive <file> --checksums <SHA256SUMS.txt>" \
-    "Or build it here:    ./install.sh --from-source"
+    "There may be no published file for this version and machine." "${OTHER_WAYS[@]}"
 }
 
 # Leaves the checked binary in the staging folder.
@@ -305,8 +328,9 @@ get_binary() {
     cp -- "$ARCHIVE" "$STAGE/deliver"
     verify "$STAGE/deliver" "$NAME" "$CHECKSUMS"
   else
-    echo "Downloading $BASE/$NAME"
+    echo "Downloading from $BASE"
     fetch SHA256SUMS.txt "$STAGE/SHA256SUMS.txt"
+    choose_download "$STAGE/SHA256SUMS.txt"
     fetch "$NAME" "$STAGE/deliver"
     verify "$STAGE/deliver" "$NAME" "$STAGE/SHA256SUMS.txt"
   fi
