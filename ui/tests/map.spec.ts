@@ -131,24 +131,24 @@ test('a new proof makes its star brighter, and the last one lets it fall in', as
   await expect(heading(page)).toHaveText('Before the first star');
   await page.evaluate(() => {
     const { store } = window.mock;
-    // More than the planets that are drawn, so the light of the last ones is only that of the star.
-    const spec = store.draft('billing', { title: 'Refunds', by: 'worker-a', content: 'x', reqs: Array.from({ length: 8 }, (_, i) => ({ name: `r${i}`, title: `Part ${i}`, checks: [{ name: `c${i}`, text: `Part ${i} works.` }] })) });
+    const spec = store.draft('billing', { title: 'Refunds', by: 'worker-a', content: 'x', reqs: Array.from({ length: 14 }, (_, i) => ({ name: `r${i}`, title: `Part ${i}`, checks: [{ name: `c${i}`, text: `Part ${i} works.` }] })) });
     store.approve('billing', spec, 1);
-    for (let i = 0; i < 8; i += 1) store.plan('billing', spec, `Task ${i}`, '', [`c${i}`]);
+    for (let i = 0; i < 14; i += 1) store.plan('billing', spec, `Task ${i}`, '', [`c${i}`]);
   });
-  const prove = (i: number) => page.evaluate((n) => { const { store } = window.mock; const key = `TASK-00${n + 1}`; store.launch('billing', key, 'worker-a', 'x'); store.show('billing', key, 0, true, 'test script', 'Fine.'); }, i);
-  await expect(star(page, 'Refunds, Dead. 0 of 8 planets lit')).toBeAttached();
-  const dark = (await picture(page)).light;
+  const prove = (...parts: number[]) => page.evaluate((all) => { const { store } = window.mock; for (const n of all) { const key = `TASK-${String(n + 1).padStart(3, '0')}`; store.launch('billing', key, 'worker-a', 'x'); store.show('billing', key, 0, true, 'test script', 'Fine.'); } }, parts);
+  const light = async (words: string): Promise<number> => { await expect(star(page, `Refunds, ${words} planets lit`)).toBeAttached(); return (await picture(page)).light; };
+  // Six planets are drawn. The proof of the others shows only in the light of the star itself.
+  const dead = await light('Dead. 0 of 14');
   await prove(6);
-  await expect(star(page, 'Refunds, Dim. 1 of 8 planets lit')).toBeAttached();
-  const dim = (await picture(page)).light;
-  expect(dim).toBeGreaterThan(dark + 1000);
-  await prove(7);
-  await expect(star(page, 'Refunds, Dim. 2 of 8 planets lit')).toBeAttached();
-  expect((await picture(page)).light).toBeGreaterThan(dim + 1000);
+  const first = (await light('Dim. 1 of 14')) - dead;
+  await prove(7, 8, 9, 10, 11, 12, 13);
+  const more = (await light('Dim. 8 of 14')) - dead;
+  expect(first).toBeGreaterThan(1000);
+  // Far more than a star that only gets a little larger.
+  expect(more).toBeGreaterThan(first * 2.5);
 
   await star(page, /^Refunds/).focus();
-  for (let i = 0; i < 6; i += 1) await prove(i);
+  await prove(0, 1, 2, 3, 4, 5);
   await expect(star(page, /^Refunds/)).toHaveCount(0);
   await expect(star(page, 'The event horizon, 1 bright star fell in')).toBeFocused();
 });
