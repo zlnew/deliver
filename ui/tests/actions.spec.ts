@@ -253,6 +253,42 @@ test('a new launch a moment ago, before the page heard of it, does not land unse
   await expect(aside(page)).toContainText('This task changed while you were reading.');
   expect(await task(page, 'TASK-005')).toMatchObject({ state: 'OPEN' });
 });
+test('a proof that fails while somebody writes why they trust the work, or a moment ago', async ({ page }) => {
+  await open(page, 'task/TASK-005');
+  await button(page, 'Land without proof').click();
+  await page.getByRole('textbox').fill('I saw it.');
+  // The same work, another result.
+  await page.evaluate(() => window.mock.store.show('expenses', 'TASK-005', 1, false, 'checker', 'It loses a file'));
+  await expect(dialog(page).getByRole('alert')).toContainText('This task changed while you were writing.');
+  await expect(dialog(page).getByRole('button', { name: 'Land without proof' })).toBeDisabled();
+  await button(page, 'Back').click();
+  await button(page, 'Look again').click();
+  await button(page, 'Land without proof').click();
+  // Before the page heard of it.
+  await page.evaluate(() => { const { store } = window.mock; const happen = store.happen; store.happen = () => null as never; store.show('expenses', 'TASK-005', 1, true, 'checker', 'Fine again'); store.happen = happen; });
+  await dialog(page).getByRole('button', { name: 'Land without proof' }).click();
+  await expect(aside(page)).toContainText('This task changed while you were reading.');
+  expect(await task(page, 'TASK-005')).toMatchObject({ state: 'OPEN' });
+});
+test('the plan changes once more while somebody chooses the checks', async ({ page }) => {
+  await drift_(page);
+  await expect(button(page, 'Move it to revision 2')).toBeEnabled();
+  await page.evaluate(() => {
+    const { store } = window.mock;
+    const old = store.spec('expenses', 'SPEC-002');
+    store.draft('expenses', { title: old.title, by: 'worker-b', content: old.content, reqs: old.reqs.map((r) => ({ name: r.lineage_id.split('/')[1]!, title: r.title, body: r.body, checks: r.criteria.map((c) => ({ name: c.lineage_id.split('/')[2]!, kind: c.kind, text: `${c.description} at night` })) })) }, 'SPEC-002');
+    store.approve('expenses', 'SPEC-002', 3);
+  });
+  await expect(aside(page).getByRole('alert')).toContainText('This task changed while you were reading.');
+  await expect(aside(page).getByRole('button', { name: /^Move it/ })).toHaveCount(0);
+  await button(page, 'Look again').click();
+  await button(page, 'Move it to revision 3').click();
+  await expect(says(page)).toContainText('Moved to revision 3.');
+});
+test('a plan says that a proof failed', async ({ page }) => {
+  await open(page, 'plan/SPEC-002');
+  await expect(main(page)).toContainText('The proof failed: Opens in 0.9 seconds on the old phone.');
+});
 test('somebody else said yes first: the page shows it, and nothing is left to press', async ({ page }) => {
   await open(page, 'task/TASK-004');
   await page.evaluate(() => { window.mock.store.decide('expenses', 'ATN-001', { decision: 'APPROVE', confirm: true }); });

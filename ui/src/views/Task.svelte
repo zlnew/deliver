@@ -47,9 +47,15 @@
       : drift ? 'It was made for an older plan. You decide what happens to it.' : t.needs_new_work ? 'The next launch starts from your words.' : !hash ? 'Until then it is only an intention.'
         : asks ? 'All other light is here. This part only you can see.' : failed ? 'Somebody said “done”. The light said no.' : 'Somebody said “done”. Not all the light has arrived.');
 
+  // The changed plan: the newest approved one.
+  const newest = useQuery(() => (drift && t ? specQuery(slug, t.spec_key, null) : null));
+  const to = $derived(newest.current?.data?.revisions.findLast((r) => r.status === 'APPROVED')?.rev ?? null);
+
   const act = useAct();
-  /** All that a decision would be about. */
-  const now = $derived(t && JSON.stringify([t.state, t.rev, t.spec_drift_flag, hash, t.attention?.attention_key ?? null]));
+  /** All that a decision would be about. A result can come in, or fail, for the same work. */
+  const facts = (x: TaskBundle): string => JSON.stringify([x.state, x.rev, x.spec_drift_flag, x.artifact_hash, x.needs_new_work, x.attention?.attention_key ?? null, x.checks.map((c) => [c.ac_key, c.status, c.result?.att_key ?? null])]);
+  // Of a changed plan also the revision it would move to: that one can change while the question stays the same.
+  const now = $derived(!t || (drift && to === null) ? null : `${facts(t)}${drift ? to : ''}`);
   const seen = new Seen(() => query.current, () => now);
   let window_ = $state<'change' | 'reject' | 'accept' | 'cancel' | null>(null);
   let words = $state('');
@@ -71,17 +77,14 @@
   };
   /** The address of this action has no version in it, so the version is looked at right before. */
   const accept = (comment: string): Promise<boolean> => {
-    const read = hash;
+    const read = facts(t!);
     return send((o) => client.api.acceptTask(slug, key, { comment, confirm: true }, o), () => 'Landed, on your word.', async () => {
-      const is: TaskBundle = await client.api.getTask(slug, key);
-      if (is.artifact_hash !== read || is.state !== 'OPEN') throw movedOn('This task');
+      if (facts(await client.api.getTask(slug, key)) !== read) throw movedOn('This task');
     });
   };
   const cancel = (reason: string): Promise<boolean> => send((o) => client.api.cancelTask(slug, key, { reason, confirm: true }, o), () => 'Called off.');
 
-  // The changed plan: the newest approved one, and which of its checks this task gets.
-  const newest = useQuery(() => (drift && t ? specQuery(slug, t.spec_key, null) : null));
-  const to = $derived(newest.current?.data?.revisions.findLast((r) => r.status === 'APPROVED')?.rev ?? null);
+  // Which checks of the changed plan this task gets.
   const target = useQuery(() => (drift && t && to !== null ? specQuery(slug, t.spec_key, to) : null));
   const next = $derived(target.current?.data?.reqs.flatMap((r) => r.criteria.map((c) => ({ ...c, title: r.title }))) ?? []);
   const had = $derived(new Map(t?.criteria.map((c) => [c.lineage_id, c])));

@@ -13,7 +13,7 @@
   import { href } from '../lib/router.svelte.ts';
   import type { OutboxRow, Webhook } from '../lib/types.ts';
   import { focusTitle } from '../lib/ui.svelte.ts';
-  import { finds, many, upper, when } from '../lib/words.ts';
+  import { many, upper, when } from '../lib/words.ts';
 
   let { slug }: { slug: string } = $props();
   const hooks = useQuery(() => webhooksQuery(slug));
@@ -101,11 +101,7 @@
     events = ['task.delivered'];
     void focusTitle();
   }
-  let find = $state('');
-  const shown = $derived.by(() => {
-    const has = finds(find);
-    return (hooks.current?.data ?? []).filter((h) => has(h.url)).sort((a, b) => Number(b.enabled) - Number(a.enabled));
-  });
+  const shown = $derived([...(hooks.current?.data ?? [])].sort((a, b) => Number(b.enabled) - Number(a.enabled)));
 </script>
 
 <Page title="Beacons" lead="When something lands, Deliver sends a pulse to your other tools. A beacon is a webhook. What they do with it is up to them." hole="corner">
