@@ -193,7 +193,10 @@ async fn ac_dlv_017_confirm_first() {
     assert_eq!(open["items"][0]["attention_key"], "ATN-001");
     assert_eq!(f.resource("attention?limit=1").await, open);
     f.confirmed("attention_resolve",json!({"project":"demo","attention_key":"ATN-001","decision":"CANCEL","confirm":true,"idempotency_key":"resolve"}),"planner").await;
-    assert_eq!(f.resource("attention").await, json!({"items":[]}));
+    assert_eq!(
+        f.resource("attention").await,
+        json!({"items":[],"plans":[]})
+    );
     f.ok("task_plan",json!({"project":"demo","spec_key":"SPEC-001","rev":1,"tasks":[{"title":"Second","ac_keys":["AC-001"]}]})).await;
     let decision = f
         .ok(
@@ -410,6 +413,13 @@ async fn ac_dlv_016_resources() {
 ~~~json
 {{
   "approval_note": null,
+  "approved": {{
+    "proven": {{
+      "done": 1,
+      "total": 1
+    }},
+    "rev": 1
+  }},
   "approved_at": null,
   "approved_by": null,
   "content_hash": {},
@@ -417,6 +427,10 @@ async fn ac_dlv_016_resources() {
   "created_by": "planner",
   "id": {},
   "project": "demo",
+  "proven": {{
+    "done": 0,
+    "total": 1
+  }},
   "reqs": [
     {{
       "body": "Deliver",
@@ -431,12 +445,14 @@ async fn ac_dlv_016_resources() {
           "kind": "PROOF",
           "lineage_id": {},
           "project": "demo",
+          "proof": "NO_PROOF",
           "req_key": "REQ-002"
         }}
       ],
       "id": {},
       "lineage_id": {},
       "project": "demo",
+      "proof": "NO_PROOF",
       "req_key": "REQ-002",
       "rev": 2,
       "spec_key": "SPEC-001",

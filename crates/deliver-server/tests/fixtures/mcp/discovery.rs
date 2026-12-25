@@ -313,7 +313,7 @@ async fn qualify(mut peer: Peer, _f: &Fixture) {
     assert!(submission["description"].as_str().unwrap().contains("The text is stored with the task and shown to reviewers. Once the task is finished it cannot be deleted. Never include secrets."));
     assert_eq!(
         hex::encode(Sha256::digest(frozen.to_string())),
-        "f69620bc1c8db667d50a65294ab44abe89a5cbc1400e31bab3a0400c0d682242"
+        "0db50114ae3fd0f24a678ad9ca6ebfe4d8ae94bded749380c4e559cf03cc054e"
     );
     error(
         peer.call(20, "tools/call", json!({"name":"task_list","arguments":[]}))
