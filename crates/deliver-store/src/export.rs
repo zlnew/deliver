@@ -245,6 +245,7 @@ fn words(code: &str) -> &str {
         "TRIES_USED" => "The tries for a step are used up",
         "SPEC_DRIFT" => "Spec changed",
         "GATE_FAILED" => "Check failed",
+        "FLAG_NOT_ALLOWED" => "Flag needs approval",
         "LOW_RISK_REQUIRED" => "High risk",
         "EVAL_BORDERLINE" => "Borderline score",
         "HUMAN_CRITERION" => "Needs sign-off",

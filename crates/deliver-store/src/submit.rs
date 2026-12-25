@@ -112,6 +112,7 @@ impl Write<'_> {
             id: row.get(0)?,
             flow: row.get(7)?,
             snapshot: TaskSnapshot {
+                flow_flags: None,
                 state: row
                     .get::<_, String>(2)?
                     .parse()
@@ -341,7 +342,7 @@ impl Write<'_> {
             self.event("task.artifact_changed", key, &change)?;
         }
         self.db.execute(
-            "UPDATE tasks SET state=?,artifact_uri=?,artifact_hash=?,updated_at=?
+            "UPDATE tasks SET state=?,artifact_uri=?,artifact_hash=?,flags_json=NULL,updated_at=?
                  WHERE id=? AND project_id=?",
             params![
                 state.to_string(),

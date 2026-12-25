@@ -53,6 +53,7 @@ inputs! {
         task_key: TaskKey,
         take: String,
         answer: String,
+        flags: Option<Value>,
         note: Option<String>,
         artifact_uri: Option<String>,
         artifact_hash: Option<Sha256Hex>,
@@ -185,6 +186,14 @@ fn field(key: &str) -> Value {
             json!({"type":"number","minimum":0,"maximum":1})
         }
         "ambiguity" | "override" => json!({"type":"boolean"}),
+        "flags" => json!({
+            "type":"array","maxItems":40,"uniqueItems":true,
+            "items":{"type":"object","additionalProperties":false,"required":["name","because"],
+                "properties":{
+                    "name":{"type":"string","minLength":1,"maxLength":40,"pattern":"^[a-z][a-z0-9-]*$"},
+                    "because":{"type":"array","minItems":1,"maxItems":20,"items":{"type":"string","minLength":1,"maxLength":300,"pattern":r"\S"}}
+                }}
+        }),
         "rule_json" | "flow" => json!({"type":"object"}),
         "confirm" => json!({"type":"boolean","const":true}),
         "kind" => json!({"type":"string","enum":["SPEC","DETERMINISTIC","EVAL","HUMAN"]}),
@@ -246,7 +255,7 @@ pub(super) fn discovery() -> Vec<rmcp::model::Tool> {
             "step_done",
             "Answer a held step. Include the artifact when required.",
             "project task_key take answer",
-            "note artifact_uri artifact_hash artifact_text",
+            "note flags artifact_uri artifact_hash artifact_text",
             true,
         ),
         (

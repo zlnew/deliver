@@ -17,7 +17,9 @@ Options:
       --project <SLUG>         Active project slug [env: DELIVER_PROJECT]
       --json                   Emit machine-readable JSON envelope on stdout [env: DELIVER_JSON]
       --text-file <F>          Include UTF-8 artifact text
+      --flag <NAME=REASON>     Report a flag (repeat for more reasons)
       --idempotency-key <KEY>  Idempotency key for mutating commands
       --actor <NAME>           Recorded actor name [env: DELIVER_ACTOR; default: $USER/local]
+      --no-flags               Looked and found nothing
   -q, --quiet                  Suppress non-essential human output
   -h, --help                   Print help

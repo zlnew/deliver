@@ -36,7 +36,7 @@ This prints one JSON object per line and does not end. Without `--since` it firs
 | `project.archived` | A project was archived and is now read only |
 | `step.taken` | Someone took a step |
 | `step.timeout` | The time for a step ran out |
-| `step.ended` | Someone answered a step |
+| `step.ended` | Someone answered a step. A report includes the flag names only. |
 | `flow.saved` | A new version of the steps was saved |
 | `ref.added` | A reference document was added |
 | `spec.drafted` | A spec or a new draft revision was created |

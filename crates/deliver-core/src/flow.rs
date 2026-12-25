@@ -383,3 +383,46 @@ impl Flow {
         result
     }
 }
+
+/// A report interpreted against the task's pinned flow.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ReportedFlag {
+    pub name: String,
+    pub because: Vec<String>,
+    pub means: String,
+    pub ask: bool,
+}
+
+impl Flow {
+    pub fn report(&self, raw: &Value) -> Option<Vec<ReportedFlag>> {
+        let mut seen = BTreeSet::new();
+        raw.as_array()?
+            .iter()
+            .map(|entry| {
+                let name = entry.get("name")?.as_str()?;
+                let flag = self.flags.get(name)?;
+                let because = entry.get("because")?.as_array()?;
+                if entry.as_object()?.len() != 2
+                    || !seen.insert(name)
+                    || !(1..=20).contains(&because.len())
+                {
+                    return None;
+                }
+                let because = because
+                    .iter()
+                    .map(|v| {
+                        v.as_str()
+                            .filter(|s| !s.trim().is_empty() && s.chars().count() <= 300)
+                            .map(str::to_owned)
+                    })
+                    .collect::<Option<_>>()?;
+                Some(ReportedFlag {
+                    name: name.into(),
+                    because,
+                    means: flag.means.clone(),
+                    ask: flag.ask,
+                })
+            })
+            .collect()
+    }
+}

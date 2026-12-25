@@ -109,6 +109,9 @@ impl From<StoreError> for ApiError {
     fn from(error: StoreError) -> Self {
         use StoreError::*;
         match error {
+            InvalidFlags => {
+                return Self::with_details(ApiCode::ValidationError, json!({"field":"flags"}));
+            }
             InvalidCopy => {
                 return Self::with_details(
                     ApiCode::ValidationError,

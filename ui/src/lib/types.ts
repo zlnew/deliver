@@ -13,7 +13,7 @@ export type TaskState =
 export type AttestationStatus = 'PASS' | 'FAIL' | 'BORDERLINE';
 export type VoidReason = 'ARTIFACT_HASH_CHANGED' | 'SUPERSEDED' | 'REPIN_SPEC';
 export type ReasonCode =
-  | 'LOW_RISK_REQUIRED' | 'HUMAN_CRITERION' | 'GATE_FAILED' | 'EVAL_BORDERLINE'
+  | 'FLAG_NOT_ALLOWED' | 'LOW_RISK_REQUIRED' | 'HUMAN_CRITERION' | 'GATE_FAILED' | 'EVAL_BORDERLINE'
   | 'MISSING_EVIDENCE' | 'STALE_EVIDENCE' | 'AMBIGUITY_FLAGGED' | 'SPEC_DRIFT' | 'TRIES_USED';
 export type AttentionStatus = 'OPEN' | 'RESOLVED';
 export type Decision = 'APPROVE' | 'REQUEST_REVISION' | 'REJECT' | 'REPIN_SPEC' | 'CANCEL';
@@ -133,6 +133,7 @@ export interface Attestation {
 }
 export interface StopReason {
   code: ReasonCode;
+  flag?: string;
   detail: string;
   ac_key?: string;
 }

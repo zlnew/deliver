@@ -24,15 +24,20 @@ deliver doctor --json
 
 ## A small flow
 
-With the owner's approval, save this JSON with `deliver flow set`. The worker makes the artifact, a caller runs the check, and a different reviewer checks the spec. Both can send work back.
+With the owner's approval, save this JSON with `deliver flow set`. The worker makes the artifact, a caller runs the check, and a different reviewer checks the spec. Both can send work back. The reviewer reports flags. Either flag brings in a second reviewer. Only `database` asks the owner for approval.
 
 ```json
 {
   "start": "work",
+  "flags": {
+    "database": {"means":"The report changes stored data.","ask":true},
+    "estimate": {"means":"The report includes an estimate.","ask":false}
+  },
   "steps": {
     "work": {"do":"Write the report.","minutes":30,"makes":"artifact","next":{"ok":"check"}},
     "check": {"run":"check","minutes":5,"proves":["DETERMINISTIC"],"good":"ok","next":{"ok":"review","bad":"work"}},
-    "review": {"do":"Compare with the spec.","not":["work"],"minutes":15,"proves":["SPEC"],"good":"ok","next":{"ok":"decide","bad":"work"}}
+    "review": {"do":"Compare with the spec and check for flags.","flags":true,"not":["work"],"minutes":15,"proves":["SPEC"],"good":"ok","next":{"ok":"second","bad":"work"}},
+    "second": {"do":"Check the flagged findings.","minutes":15,"not":["work","review"],"when":"flagged","else":"decide","next":{"ok":"decide","bad":"work"}}
   }
 }
 ```

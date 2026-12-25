@@ -5,13 +5,29 @@ use crate::{
     write::{IdTable, timestamp},
 };
 use deliver_core::{
-    flow::{DECIDE, Flow, PERSON, Step, is_name},
+    flow::{DECIDE, Flow, PERSON, ReportedFlag, Step, is_name},
     types::TaskState,
 };
 use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
+
+pub(crate) fn task_flags(
+    db: &rusqlite::Connection,
+    id: &str,
+) -> Result<Option<Vec<ReportedFlag>>, Error> {
+    let (raw, body): (Option<String>, Option<String>) = db.query_row(
+        "SELECT t.flags_json,f.body_json FROM tasks t LEFT JOIN flows f ON t.flow_id=f.id AND t.project_id=f.project_id WHERE t.id=?",
+        [id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let Some(raw) = raw else { return Ok(None) };
+    let flow: Flow =
+        serde_json::from_str(&body.ok_or(Error::InvalidData)?).map_err(|_| Error::InvalidData)?;
+    let value = serde_json::from_str(&raw).map_err(|_| Error::InvalidData)?;
+    flow.report(&value).map(Some).ok_or(Error::InvalidData)
+}
 
 struct Candidate {
     id: String,
@@ -104,7 +120,7 @@ impl Store {
             Ok(json!({"task_key":key,"until":until}))
         })
     }
-    /// Body: take, answer, optional note and optional artifact with the
+    /// Body: take, answer, optional note, flag report and optional artifact with the
     /// artifact_uri, artifact_hash and artifact_text fields of submit_artifact.
     pub fn done(
         &self,
@@ -119,7 +135,7 @@ impl Store {
             key,
             "/api/v1/projects/{slug}/tasks/{task_key}/done",
             body,
-            &["take", "answer", "note", "artifact"],
+            &["take", "answer", "note", "artifact", "flags"],
         )?;
         self.write(req, |w| {
             let take = body["take"].as_str().ok_or(Error::TakenByOther)?;
@@ -264,10 +280,6 @@ impl Write<'_> {
             if t.state == TaskState::Dispatched && !self.can_claim(&key)? {
                 continue;
             }
-            // TASK-004 will enable flows with flags.
-            if !t.flow.flags.is_empty() {
-                return Err(Error::Validation);
-            }
             let mut stmt = self.db.prepare_cached(
                 "SELECT step,taken_by=?,answer FROM task_steps WHERE task_id=? ORDER BY id DESC",
             )?;
@@ -348,6 +360,16 @@ impl Write<'_> {
         data["minutes"] = json!(step.minutes);
         data["until"] = json!(until);
         data["take"] = json!(token);
+        data["flags"] = json!(task_flags(self.db, &t.id)?);
+        if step.flags {
+            data["allowed_flags"] = json!(
+                t.flow
+                    .flags
+                    .iter()
+                    .map(|(name, f)| (name, &f.means))
+                    .collect::<BTreeMap<_, _>>()
+            );
+        }
         data["makes"] = json!(step.makes.is_some());
         data["answers"] = json!(step.next.keys().collect::<Vec<_>>());
         Ok(data)
@@ -374,6 +396,13 @@ impl Write<'_> {
         let (target, result) = step
             .outcome(&t.name, answer)
             .ok_or(Error::AnswerNotAllowed)?;
+        let report = body.get("flags");
+        if report.is_some() != (result && step.flags) {
+            return Err(Error::InvalidFlags);
+        }
+        let flags = report
+            .map(|raw| t.flow.report(raw).ok_or(Error::InvalidFlags))
+            .transpose()?;
         let note = string(body, "note", 4000)?;
         let artifact = body.get("artifact");
         if artifact.is_some() != (result && step.makes.is_some()) {
@@ -392,6 +421,30 @@ impl Write<'_> {
             }
             self.submit(&self.proof_task(&t.key)?, &t.key, Artifact::parse(a)?)?;
         }
+        if let Some(raw) = report {
+            self.db.execute(
+                "UPDATE tasks SET flags_json=? WHERE id=?",
+                params![raw.to_string(), t.id],
+            )?;
+        }
+        let mut target = target;
+        if t.flow.steps.get(target).is_some_and(|s| s.when.is_some()) {
+            let found: Option<bool> = self.db.query_row(
+                "SELECT json_array_length(flags_json)>0 FROM tasks WHERE id=?",
+                [&t.id],
+                |r| r.get(0),
+            )?;
+            if !found.ok_or(Error::InvalidData)? {
+                while let Some(otherwise) = t
+                    .flow
+                    .steps
+                    .get(target)
+                    .and_then(|s| s.otherwise.as_deref())
+                {
+                    target = otherwise;
+                }
+            }
+        }
         if result && !step.proves.is_empty() {
             self.prove(&t.key, step, answer, note)?;
         }
@@ -399,7 +452,10 @@ impl Write<'_> {
             "UPDATE task_steps SET answer=?,note=?,ended_at=? WHERE task_id=? AND ended_at IS NULL",
             params![answer, note, self.now, t.id],
         )?;
-        let event = json!({"task_key":t.key,"step":t.name,"try":lease.number,"name":self.audit.actor,"answer":answer});
+        let mut event = json!({"task_key":t.key,"step":t.name,"try":lease.number,"name":self.audit.actor,"answer":answer});
+        if let Some(flags) = flags {
+            event["flags"] = json!(flags.iter().map(|f| &f.name).collect::<Vec<_>>());
+        }
         let mut data = json!({"task_key":t.key});
         if target == PERSON {
             let note = note

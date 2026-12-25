@@ -38,7 +38,7 @@
         <h3>Why this needs you{#if first.code === 'SPEC_DRIFT'}<Info id="drift" />{:else if first.code === 'LOW_RISK_REQUIRED'}<Info id="risk" />{/if}</h3>
         <p>{EXPLAIN[first.code]}</p>
         <p class={first.code === 'AMBIGUITY_FLAGGED' ? 'question' : 'dim'}>{first.detail}</p>
-        {#each reasons.slice(1) as r (r.code)}<p class="dim">Another reason: {label(r.code)}. {r.detail}</p>{/each}
+        {#each reasons.slice(1) as r (r)}<p class="dim">Another reason: {label(r.code)}. {r.detail}</p>{/each}
         <p class="next"><strong>Usual next step:</strong> {next ?? NEXT_STEP[first.code]}</p>
       </div>
     {/if}

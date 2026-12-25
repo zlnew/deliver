@@ -37,6 +37,7 @@ fn pass(key: AcKey) -> ProofInput {
 }
 fn gr(reason: AttentionReason, key: Option<AcKey>) -> GateReason {
     GateReason {
+        flag: None,
         reason,
         ac_key: key,
     }
@@ -58,6 +59,7 @@ fn terminal(state: TaskState) -> Decision {
 /// bound artifact, claimed, dependencies delivered. Only `state` varies.
 fn snap(state: TaskState) -> TaskSnapshot {
     TaskSnapshot {
+        flow_flags: None,
         state,
         risk: RiskLevel::Low,
         criteria: vec![crit(ac(1), CriterionKind::Spec)],
@@ -71,6 +73,7 @@ fn snap(state: TaskState) -> TaskSnapshot {
 }
 fn eval_input(task: &TaskSnapshot) -> EvaluationInput {
     EvaluationInput {
+        flow_flags: None,
         risk: task.risk,
         ambiguity_flag: task.ambiguity_flag,
         drift_flag: task.drift_flag,

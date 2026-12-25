@@ -6,7 +6,7 @@
 //! Reason order in a finalized [`Triage::NeedsAttention`] is: `SPEC_DRIFT`,
 //! `AMBIGUITY_FLAGGED`, then per-criterion reasons in gate order
 //! SPEC -> DETERMINISTIC -> EVAL (criteria in AC-key order within a gate),
-//! then a single `HUMAN_CRITERION`, then `LOW_RISK_REQUIRED`. Every
+//! then a single `HUMAN_CRITERION`, then asking flags or `LOW_RISK_REQUIRED`. Every
 //! applicable reason is reported; evaluation never short-circuits.
 use crate::types::{
     AcKey, AttentionReason, AttestationStatus, Band, CriterionKind, CriterionRule, RiskLevel,
@@ -38,6 +38,8 @@ pub struct ProofInput {
 #[derive(Debug, Clone, PartialEq)]
 pub struct EvaluationInput {
     pub risk: RiskLevel,
+    /// None for tasks outside a flow.
+    pub flow_flags: Option<Vec<crate::flow::ReportedFlag>>,
     pub ambiguity_flag: bool,
     pub drift_flag: bool,
     pub criteria: Vec<CriterionInput>,
@@ -48,6 +50,7 @@ pub struct EvaluationInput {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GateReason {
     pub reason: AttentionReason,
+    pub flag: Option<crate::flow::ReportedFlag>,
     pub ac_key: Option<AcKey>,
 }
 
@@ -143,6 +146,7 @@ fn gate_rank(kind: CriterionKind) -> u8 {
 
 fn reason(reason: AttentionReason, ac_key: &AcKey) -> GateReason {
     GateReason {
+        flag: None,
         reason,
         ac_key: Some(ac_key.clone()),
     }
@@ -200,12 +204,14 @@ pub fn evaluate(input: &EvaluationInput, explicit: bool) -> Result<Triage, Polic
     let mut reasons = Vec::new();
     if input.drift_flag {
         reasons.push(GateReason {
+            flag: None,
             reason: AttentionReason::SpecDrift,
             ac_key: None,
         });
     }
     if input.ambiguity_flag {
         reasons.push(GateReason {
+            flag: None,
             reason: AttentionReason::AmbiguityFlagged,
             ac_key: None,
         });
@@ -273,12 +279,22 @@ pub fn evaluate(input: &EvaluationInput, explicit: bool) -> Result<Triage, Polic
         .any(|c| c.rule.kind() == CriterionKind::Human)
     {
         reasons.push(GateReason {
+            flag: None,
             reason: AttentionReason::HumanCriterion,
             ac_key: None,
         });
     }
-    if input.risk != RiskLevel::Low {
+    if let Some(flags) = &input.flow_flags {
+        for flag in flags.iter().filter(|f| f.ask) {
+            reasons.push(GateReason {
+                reason: AttentionReason::FlagNotAllowed,
+                ac_key: None,
+                flag: Some(flag.clone()),
+            });
+        }
+    } else if input.risk != RiskLevel::Low {
         reasons.push(GateReason {
+            flag: None,
             reason: AttentionReason::LowRiskRequired,
             ac_key: None,
         });

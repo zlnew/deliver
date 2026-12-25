@@ -87,7 +87,9 @@ Give an allowed answer. Include the artifact if needed. Never include secrets in
 
 Required: `project`, `task_key`, `take`, `answer`
 
-Optional: `note`, `artifact_uri`, `artifact_hash`, `artifact_text`
+Optional: `note`, `artifact_uri`, `artifact_hash`, `artifact_text`, `flags`
+
+When the step lists `allowed_flags` and the answer moves on, send `flags` with one entry per finding. Each has a unique listed `name` and `because` with 1 to 20 reasons of 1 to 300 characters each. Send `[]` when you found nothing. Otherwise omit the field.
 
 ```json
 {"project":"example","actor":"worker-1","task_key":"TASK-001","take":"<take from next>","answer":"ok","artifact_uri":"report.md","artifact_hash":"<sha256 of the file>"}

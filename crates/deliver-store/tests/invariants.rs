@@ -1616,6 +1616,7 @@ fn ac_dlv_005_skipped_revisions() {
         })
         .collect();
     let input = EvaluationInput {
+        flow_flags: None,
         risk: RiskLevel::Low,
         criteria,
         proofs,
