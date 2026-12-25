@@ -1,7 +1,7 @@
 // Keeps the files of the app on the device, so that it starts without a connection. The build writes
 // the three values below: scripts/manifest.mjs. The rules are in the REST contract §6.9.
-const CACHE = "deliver-shell-61be61f59e3f271a";
-const PRECACHE = ["/","/assets/main-NMWBX3WO.js","/assets/main-OVRWMOIP.css","/favicon.ico","/favicon.svg","/icons/192.png","/icons/512-maskable.png","/icons/512.png","/icons/apple-touch.png","/manifest.webmanifest"];
+const CACHE = "deliver-shell-3fe828dee6b31470";
+const PRECACHE = ["/","/assets/main-MGCI56P3.js","/assets/main-OVRWMOIP.css","/favicon.ico","/favicon.svg","/icons/192.png","/icons/512-maskable.png","/icons/512.png","/icons/apple-touch.png","/manifest.webmanifest"];
 const NETWORK_FIRST = ["/","/favicon.ico","/favicon.svg","/icons/192.png","/icons/512-maskable.png","/icons/512.png","/icons/apple-touch.png","/manifest.webmanifest"];
 const WAIT_MS = 3000;
 // What a proxy answers while the server behind it is stopped.

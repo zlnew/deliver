@@ -352,6 +352,7 @@ impl Write<'_> {
     }
 
     fn flag_drift(&self, task: &str, key: &str, spec: &str, rev: i64) -> Result<(), Error> {
+        self.stop_step(task)?;
         self.db.execute(
             "UPDATE tasks SET state='NEEDS_ATTENTION',spec_drift_flag=1,spec_drift_rev=?,
                 updated_at=? WHERE id=? AND project_id=?",
@@ -475,6 +476,7 @@ impl Write<'_> {
                         &json!({"task_key":task.key,"void_reason":"REPIN_SPEC"}),
                     )?;
                 }
+                self.reset_steps(&task.id)?;
                 // task_rebind voids active receipts exactly once on the pin change.
                 self.db.execute(
                     "UPDATE tasks SET spec_rev_id=?,state='DRAFT',claimed_by=NULL,

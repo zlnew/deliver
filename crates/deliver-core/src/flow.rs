@@ -326,3 +326,60 @@ impl Flow {
         Ok(())
     }
 }
+
+impl Step {
+    /// A retry and a request for help produce neither work nor proof.
+    pub fn outcome<'a>(&'a self, name: &str, answer: &str) -> Option<(&'a str, bool)> {
+        let target = self.next.get(answer)?;
+        Some((target, target != name && target != PERSON))
+    }
+
+    pub fn can_run(&self, can: &[&str]) -> bool {
+        self.run.as_deref().is_none_or(|run| can.contains(&run))
+    }
+
+    pub fn proves_kind(&self, kind: crate::types::CriterionKind) -> bool {
+        use crate::types::CriterionKind;
+        match kind {
+            CriterionKind::Spec => self.proves.contains(&Proves::Spec),
+            CriterionKind::Deterministic => self.proves.contains(&Proves::Deterministic),
+            _ => false,
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Participation {
+    pub worker: bool,
+    pub excluded: bool,
+}
+
+impl Flow {
+    /// Newest first. Even abandoned work can remain in the artifact.
+    pub fn participation<'a>(
+        &self,
+        step: &Step,
+        history: impl Iterator<Item = (&'a str, bool, Option<&'a str>)>,
+    ) -> Participation {
+        let mut result = Participation::default();
+        let mut current = true;
+        for (name, mine, answer) in history {
+            let prior = &self.steps[name];
+            let makes = prior.makes.is_some();
+            let real = answer.filter(|a| !a.starts_with(':'));
+            if mine {
+                result.worker |= makes;
+                result.excluded |=
+                    step.not.contains(name) && (makes || (current && real.is_some()));
+            }
+            if makes
+                && real
+                    .and_then(|a| prior.outcome(name, a))
+                    .is_some_and(|(_, produced)| produced)
+            {
+                current = false;
+            }
+        }
+        result
+    }
+}

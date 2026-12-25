@@ -5,6 +5,9 @@ import type {
 
 export type ErrorCode =
   | 'VALIDATION_ERROR' | 'UNAUTHORIZED' | 'CONFIRM_REQUIRED' | 'NOT_FOUND' | 'CONFLICT'
+  | 'TAKEN_BY_OTHER'
+  | 'TIME_IS_UP'
+  | 'ANSWER_NOT_ALLOWED'
   | 'INVALID_TRANSITION' | 'ARTIFACT_HASH_MISMATCH' | 'IDEMPOTENCY_CONFLICT'
   | 'SPEC_NOT_APPROVED' | 'DEPENDENCY_UNMET' | 'INTERNAL_ERROR'
   /** The server could not be reached. Nothing was sent. */

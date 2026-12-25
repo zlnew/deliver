@@ -378,11 +378,6 @@ async fn qualify(mut peer: Peer, f: &Fixture) {
     let projects = ok!("project_list",{"limit":1});
     assert_eq!(projects["projects"].as_array().unwrap().len(), 1);
     assert_eq!(projects["projects"][0]["slug"], "demo");
-    let steps = json!({"start":"write","steps":{"write":{"do":"Write it.","minutes":5,"makes":"artifact","next":{"ok":"decide"}}}});
-    assert_eq!(ok!("flow_set",{"flow":steps})["version"], 1);
-    assert_eq!(ok!("flow_get",{"version":1})["body"], steps);
-    let refused = json!({"flow":{"start":"write","steps":{"write":{"run":"sh x","minutes":5,"next":{"ok":"decide"}}}}});
-    tool(&mut peer, "flow_set", refused, Some("VALIDATION_ERROR")).await;
     ok!("ref_upsert",{"title":"Policy","version":"1","sha256":"a".repeat(64),"text_excerpt":"λ雪"});
     ok!("spec_draft",{"title":"Spec","content":"Revision λ"});
     for title in ["Primary", "Obsolete"] {
@@ -410,6 +405,12 @@ async fn qualify(mut peer: Peer, f: &Fixture) {
     for key in ["TASK-001", "TASK-002"] {
         ok!("task_claim",{"task_key":key});
     }
+    // Tasks already claimed when the flow is saved keep the old workflow.
+    let steps = json!({"start":"write","steps":{"write":{"do":"Write it.","minutes":5,"makes":"artifact","next":{"ok":"decide"}}}});
+    assert_eq!(ok!("flow_set",{"flow":steps})["version"], 1);
+    assert_eq!(ok!("flow_get",{"version":1})["body"], steps);
+    let refused = json!({"flow":{"start":"write","steps":{"write":{"run":"sh x","minutes":5,"next":{"ok":"decide"}}}}});
+    tool(&mut peer, "flow_set", refused, Some("VALIDATION_ERROR")).await;
     ok!("task_flag_ambiguity",{"task_key":"TASK-002","reason":"unclear"});
     assert_eq!(
         ok!("attention_list",{"status":"OPEN"})["items"][0]["attention_key"],

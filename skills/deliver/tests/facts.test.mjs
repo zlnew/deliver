@@ -26,9 +26,9 @@ let tools;
 before(async () => { [{ tools }] = await mcp(state('project'), [['tools/list', {}]]); });
 
 test('the parsers see the whole surface', () => {
-  assert.equal(codes.length, 12);
-  assert.equal(http.size, 11);
-  assert.equal(types.length, 27);
+  assert.equal(codes.length, 15);
+  assert.equal(http.size, 14);
+  assert.equal(types.length, 30);
   assert.equal(tools.length, 21);
   assert.ok([...help.values()].filter(spec => spec.leaf).length >= 45);
 });

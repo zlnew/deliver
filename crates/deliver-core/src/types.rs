@@ -257,6 +257,7 @@ vocabulary!(AttentionReason {
     MissingEvidence => "MISSING_EVIDENCE",
     StaleEvidence => "STALE_EVIDENCE",
     AmbiguityFlagged => "AMBIGUITY_FLAGGED",
+    TriesUsed => "TRIES_USED",
     SpecDrift => "SPEC_DRIFT",
 });
 

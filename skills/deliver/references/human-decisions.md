@@ -43,6 +43,8 @@ deliver attention show ATN-001 --json
 | `AMBIGUITY_FLAGGED` | The worker says the spec is unclear | Revise with the answer, reject, cancel, override |
 | `SPEC_DRIFT` | A newer spec revision was approved | Repin or cancel only |
 
+For a flow, `TRIES_USED` means the tries for a step are used up. Request a revision to start again with fresh tries.
+
 An item can have several reasons. The strictest one counts. An override also needs a submitted artifact.
 
 ## Approve a spec revision

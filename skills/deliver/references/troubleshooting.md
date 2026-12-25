@@ -50,6 +50,24 @@ Exit 5, HTTP 404. This project has no such key, or there is no such project.
 
 Do: check the project, then list the keys. If everything seems to be gone, you probably use another database: `deliver init --json` shows the file in `data.db`.
 
+### TAKEN_BY_OTHER
+
+Exit 6, HTTP 409. This take does not belong to you.
+
+Do: Ask for another step.
+
+### TIME_IS_UP
+
+Exit 6, HTTP 409. The time for this step ran out.
+
+Do: Ask for a fresh step before continuing.
+
+### ANSWER_NOT_ALLOWED
+
+Exit 6, HTTP 409. The step does not allow this answer.
+
+Do: Choose one of the listed answers.
+
 ### CONFLICT
 
 Exit 6, HTTP 409. Something else came first: the task is claimed, the item is resolved, the project name exists, a draft revision is already open, the project is archived, or the database was busy.

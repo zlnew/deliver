@@ -60,6 +60,7 @@ pub(crate) enum IdTable {
     Attestations,
     Grants,
     Flows,
+    Steps,
 }
 
 impl IdTable {
@@ -76,6 +77,7 @@ impl IdTable {
             Self::Outbox => "SELECT max(id) FROM webhook_outbox",
             Self::Tasks => "SELECT max(id) FROM tasks",
             Self::Attestations => "SELECT max(id) FROM attestations",
+            Self::Steps => "SELECT max(id) FROM task_steps",
             Self::Flows => "SELECT max(id) FROM flows",
             Self::Grants => "SELECT max(id) FROM delivery_grants",
             Self::AttentionItems => "SELECT max(id) FROM attention_items",

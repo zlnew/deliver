@@ -160,6 +160,9 @@ impl ClientError {
             | "SPEC_NOT_APPROVED"
             | "DEPENDENCY_UNMET"
             | "ARTIFACT_HASH_MISMATCH"
+            | "TAKEN_BY_OTHER"
+            | "TIME_IS_UP"
+            | "ANSWER_NOT_ALLOWED"
             | "IDEMPOTENCY_CONFLICT" => 6,
             "DAEMON_UNREACHABLE" => 7,
             _ => 1,

@@ -8,7 +8,7 @@ export const isTerminal = (state: TaskState): boolean =>
 
 /** Queue order: drift, failed gate and high risk come before ambiguity, borderline and sign-off. */
 const RANK: readonly ReasonCode[] = [
-  'SPEC_DRIFT', 'GATE_FAILED', 'LOW_RISK_REQUIRED', 'AMBIGUITY_FLAGGED',
+  'SPEC_DRIFT', 'TRIES_USED', 'GATE_FAILED', 'LOW_RISK_REQUIRED', 'AMBIGUITY_FLAGGED',
   'MISSING_EVIDENCE', 'STALE_EVIDENCE', 'EVAL_BORDERLINE', 'HUMAN_CRITERION',
 ];
 const rank = (row: AttentionRow): number => Math.min(...row.reasons.map((r) => RANK.indexOf(r.code)));

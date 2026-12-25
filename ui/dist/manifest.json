@@ -2,17 +2,17 @@
   "csp": "strict",
   "files": [
     {
-      "path": "assets/main-NMWBX3WO.js",
-      "sha256": "0fdbd7f5e0538882f73e95f5102b818b3ddbf1db4ef08833230f42cf78f780bf",
-      "size": 305051,
+      "path": "assets/main-MGCI56P3.js",
+      "sha256": "67e8c5b4ab372e4cb81880d2983b78d33fb99d3ad2c563e41876edf5b36714de",
+      "size": 305455,
       "cache": "immutable",
       "br": {
-        "sha256": "0f7a0d2635480bcb5ef350ee007fbb9f5f539dc7c6792f56ce86d80dd9c27c5a",
-        "size": 92136
+        "sha256": "569afbd4e8bd42b1d4047a20857f185c37a7a78d5eb8d593f111a48fd71c1894",
+        "size": 92374
       },
       "gzip": {
-        "sha256": "1411eb91494fee732a612ce6011f7f5d4ebeba84e56184b081edbbcb1bf0f14c",
-        "size": 108143
+        "sha256": "4c7bf1842a87371405a4c4a45093700c9c51462c1d82dd30da7c6868c960ef8b",
+        "size": 108339
       }
     },
     {
@@ -115,16 +115,16 @@
     },
     {
       "path": "index.html",
-      "sha256": "4ef6bc51ec61f9e5b4071299e0a4f1833d87313c8acb6ebc01874cf813ea47e1",
+      "sha256": "ee47ced70c095c6768cd6db6a598c81d13f5ed8ea20153b3c3a5faed5351dfd6",
       "size": 834,
       "cache": "revalidate",
       "br": {
-        "sha256": "5c01d8d25c38a70c75c558c74a3cba8f563fad047ac0d7317be39ec824c71473",
-        "size": 286
+        "sha256": "5d1418e97796b709193c8aee824ce0a1c1d8d61af273895b46abb8fbe1d5f4da",
+        "size": 285
       },
       "gzip": {
-        "sha256": "99685e9fd176b3e646cfd5c86cbd0bfde52011e71005365908350a445087f8ed",
-        "size": 427
+        "sha256": "e0124ec1bb0956565d218f3d73b883f50ce2ae7d76fb1b2298fac6e259fe3810",
+        "size": 428
       }
     },
     {
@@ -143,16 +143,16 @@
     },
     {
       "path": "sw.js",
-      "sha256": "9ed34f00ef79c5a57ebed3fea68f72066b5bca3d33f7059be6294a97e3d2fb98",
+      "sha256": "3f843d31781a8221046ebf2a4b2b74d75ca788d2990b57d928aa12fe315673a4",
       "size": 3670,
       "cache": "revalidate",
       "br": {
-        "sha256": "f332533eb70e3acdf4211a53fa24816221d3dc3ce891d7c04f18dc6bd7801cb8",
-        "size": 1321
+        "sha256": "bd4bc082279267bbab9f664969df12df8929fd8598917ac99dcc6e340ef576fe",
+        "size": 1325
       },
       "gzip": {
-        "sha256": "b0b0c56facaf232cedfe6322bd315454495379320a4d46fca76cfeeacae9c407",
-        "size": 1668
+        "sha256": "c9bb3cc92c9465e751f0da997f3be16a5417275e7bd741e6908796bf0e3e6362",
+        "size": 1667
       }
     }
   ]
