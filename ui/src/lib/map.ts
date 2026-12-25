@@ -132,7 +132,7 @@ export interface SkyMap {
 }
 
 /** Draws the map. It decides nothing: it says what somebody points at and what they open. It draws only
- *  while it can be seen, and with less motion only when something changed. */
+ *  while it can be seen. When time stands still, or with less motion, it draws only what changes. */
 export function startMap(canvas: HTMLCanvasElement, name: string, point: (at: Spot | null) => void, open: (key: string) => void): SkyMap {
   const pen = canvas.getContext('2d');
   if (!pen) throw new Error('This browser does not draw.');
@@ -155,6 +155,8 @@ export function startMap(canvas: HTMLCanvasElement, name: string, point: (at: Sp
   let speed = 1;
   let turned = 0;
   let wave = 1;
+  /** Something in the picture is still changing by itself. */
+  let moving = false;
 
   const hole = document.createElement('canvas');
   let painted = '';
@@ -181,9 +183,12 @@ export function startMap(canvas: HTMLCanvasElement, name: string, point: (at: Sp
     return A - (A - R * (small ? 4 : 4.9)) * share - chance(body.key, 1) * (small ? 16 : 44) * (1 - share * 0.5);
   }
 
+  /** One step nearer. What is almost there is there, so that it comes to rest. */
+  const near = (from: number, to: number, part: number, enough: number): number => (calm || Math.abs(to - from) < enough ? to : from + (to - from) * Math.min(1, part));
   function move(dt: number): void {
     const want = still ? 0 : hot ? 0.015 : mouse ? 0.35 : 1;
-    speed += (want - speed) * Math.min(1, dt * 5);
+    speed = near(speed, want, dt * 5, 0.005);
+    moving = !calm && (!still || speed > 0);
     const passed = calm ? 0 : dt * speed;
     turned += passed;
     const now = new Set<string>();
@@ -202,8 +207,9 @@ export function startMap(canvas: HTMLCanvasElement, name: string, point: (at: Sp
       const flight = flights.get(body.key) ?? { body, angle: i * 2.39996 + chance(body.key) * 0.5, r: to, fall: 0 };
       flights.set(body.key, flight);
       flight.body = body;
-      flight.r = calm ? to : flight.r + (to - flight.r) * Math.min(1, dt * 1.6);
+      flight.r = near(flight.r, to, dt * 1.6, 0.1);
       flight.fall = calm ? 0 : Math.max(0, flight.fall - dt * 0.45);
+      moving ||= flight.r !== to || flight.fall > 0;
       put(flight);
     });
     for (const [key, flight] of flights) {
@@ -213,13 +219,15 @@ export function startMap(canvas: HTMLCanvasElement, name: string, point: (at: Sp
         flights.delete(key);
         if (!calm && scene.fell.has(key)) wave = 0;
       } else {
+        moving = true;
         flight.body = { key, kind: 'star', share: 1, planets: [], calls: false };
         put(flight);
       }
     }
     places.sort((a, b) => a.depth * a.r - b.depth * b.r);
-    inside = calm || inside === null ? scene.inside : inside + (scene.inside - inside) * Math.min(1, dt * 1.5);
+    inside = near(inside ?? scene.inside, scene.inside, dt * 1.5, 0.01);
     if (wave < 1) wave += dt * 0.8;
+    moving ||= !calm && (inside !== scene.inside || wave < 1);
   }
 
   const middle = (): Spot => ({ key: MIDDLE, x: W / 2, y: H / 2 + R });
@@ -336,7 +344,7 @@ export function startMap(canvas: HTMLCanvasElement, name: string, point: (at: Sp
     before = now;
     if (!calm && !still) clock += dt;
     draw(dt, calm ? 0 : clock);
-    if (!calm) wake();
+    if (moving) wake();
   }
   function wake(): void {
     if (!frame && seen && !document.hidden) frame = requestAnimationFrame(tick);

@@ -108,7 +108,8 @@ test('with less motion it stands still, otherwise it moves, and it can be stoppe
   await expect(button(page, 'Let time run')).toBeVisible();
   await expect.poll(async () => { const a = await picture(page); await page.waitForTimeout(200); return (await picture(page)).hash === a.hash; }).toBe(true);
 });
-test('it draws only while it can be seen', async ({ page }) => {
+/** Counts the pictures that are drawn. */
+const count = async (page: Page) => {
   await page.addInitScript(() => {
     const clear = CanvasRenderingContext2D.prototype.clearRect;
     Object.assign(window, { drawn: 0 });
@@ -116,6 +117,10 @@ test('it draws only while it can be seen', async ({ page }) => {
   });
   const drawn = () => page.evaluate(() => (window as unknown as { drawn: number }).drawn);
   const more = async (): Promise<number> => { await page.waitForTimeout(150); const from = await drawn(); await page.waitForTimeout(300); return (await drawn()) - from; };
+  return { drawn, more };
+};
+test('it draws only while it can be seen', async ({ page }) => {
+  const { more } = await count(page);
   await open(page, 'expenses/now', false);
   expect(await more()).toBeGreaterThan(2);
   await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
@@ -124,6 +129,37 @@ test('it draws only while it can be seen', async ({ page }) => {
   expect(await more()).toBeGreaterThan(2);
   await page.evaluate(() => { Object.defineProperty(document, 'hidden', { value: true, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); });
   expect(await more()).toBe(0);
+});
+
+test('when time is stopped it draws nothing until something happens', async ({ page }) => {
+  const { drawn, more } = await count(page);
+  const nothing = async (): Promise<void> => {
+    await expect.poll(more, { timeout: 10_000 }).toBe(0);
+    const from = await drawn();
+    await page.waitForTimeout(1000);
+    expect(await drawn()).toBe(from);
+  };
+  await open(page, 'expenses/now', false);
+  await button(page, 'Stop time').click();
+  await nothing();
+  // Pointing at a star still shows its words, and then it is quiet again.
+  await star(page, /^Monthly totals/).focus();
+  await expect(tip(page)).toContainText('Monthly totals in a blink');
+  await nothing();
+  // A star that is proven now still falls in, to the end.
+  const before = await drawn();
+  await page.evaluate(() => {
+    const { store } = window.mock;
+    store.launch('expenses', 'TASK-007', 'worker-a', 'x');
+    for (const check of [0, 1]) store.show('expenses', 'TASK-007', check, true, 'test script', 'Fine.');
+  });
+  await expect(star(page, /^Split a bill/)).toHaveCount(0);
+  await nothing();
+  expect(await drawn()).toBeGreaterThan(before + 30);
+  await page.setViewportSize({ width: 500, height: 844 });
+  await expect.poll(() => canvas(page).evaluate((c: HTMLCanvasElement) => c.width)).toBe(500);
+  await button(page, 'Let time run').click();
+  expect(await more()).toBeGreaterThan(2);
 });
 
 test('a new proof makes its star brighter, and the last one lets it fall in', async ({ page }) => {

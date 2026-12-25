@@ -57,7 +57,7 @@
     saving = false;
   }
   /** What a record says about a landing without proof. The old words are still in old records. */
-  const WHY: Record<string, string> = { HUMAN_CRITERION: 'Your yes was missing', MISSING_EVIDENCE: 'No proof', STALE_EVIDENCE: 'No proof for this launch', GATE_FAILED: 'The proof failed', EVAL_BORDERLINE: 'The proof was not clear', SPEC_DRIFT: 'The plan had changed' };
+  const WHY: Record<string, string> = { HUMAN_CRITERION: 'A yes was missing', MISSING_EVIDENCE: 'No proof', STALE_EVIDENCE: 'No proof for this launch', GATE_FAILED: 'The proof failed', EVAL_BORDERLINE: 'The proof was not clear', SPEC_DRIFT: 'The plan had changed' };
   const why = (r: StopReason): string => WHY[r.code] ?? r.code.toLowerCase().replaceAll('_', ' ');
 </script>
 

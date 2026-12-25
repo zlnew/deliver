@@ -89,7 +89,7 @@ test('a new launch that comes in while the owner reads is not landed unseen', as
   await press(page, 'Land without proof');
   await expect(page.getByRole('dialog')).toContainText('Nothing was shown');
   await write(page, 'I counted them.', 'Land without proof');
-  await expect(page.locator('main')).toContainText('Landed on your word, without proof');
+  await expect(page.locator('main')).toContainText('Landed on the word of you, without proof');
   expect(await state(api, slug, 'TASK-004')).toBe('DELIVERED');
 });
 test('rejects one and calls another off', async ({ owner: { page, open }, api, slug }) => {
