@@ -6,8 +6,7 @@ export interface Site {
   stream: 'on' | 'down' | 'unknown position';
   gate: Promise<void> | null;
   hold: Promise<void> | null;
-  loseAnswer: boolean;
-  work: Record<string, { name: string; tasks: string[] }>;
+  projects: Record<string, string>;
   log: { method: string; path: string; authorization: string | null; position: string | null; key: string | null; project: string | null }[];
   use(dir: string): Promise<void>;
   count(method: string, path: string): number;
@@ -17,7 +16,7 @@ export interface Site {
   stop(): Promise<void>;
   start(): Promise<void>;
 }
-export const WORK: Site['work'];
+export const PROJECTS: Site['projects'];
 export function startSite(port: number): Promise<Site>;
 export type Files = Record<string, Uint8Array>;
 export type Change = (files: Files) => void;

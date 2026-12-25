@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { live, signedIn } from './helpers.ts';
+import { PAGES, heading, live, menu, signedIn } from './helpers.ts';
 
 /** The whole app runs under the policy that the server sends, moving parts and dialogs included. */
 test('nothing in the app breaks the strict policy', async ({ page }) => {
@@ -10,14 +10,11 @@ test('nothing in the app breaks the strict policy', async ({ page }) => {
     Object.assign(window, { seen });
     document.addEventListener('securitypolicyviolation', (e) => seen.push(`${e.effectiveDirective} ${e.blockedURI} ${e.sample}`));
   });
-  await signedIn(page, 'billing/attention/ATN-003');
+  await signedIn(page, 'billing/now');
   await live(page);
-  await page.locator('.ticket footer button.primary').first().click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Continue' }).click();
-  await page.keyboard.press('Escape');
-  for (const view of ['Specs', 'Tasks', 'Records', 'Overview', 'Review']) {
-    await page.locator('nav').getByRole('link', { name: new RegExp(`^${view}`) }).click();
-    await expect(page.locator('main > div:not([inert]) h1').first()).toContainText(view);
+  for (const [, name, title] of PAGES.toReversed()) {
+    await menu(page, name).click();
+    await expect(heading(page)).toHaveText(title);
   }
   await page.keyboard.press('?');
   await expect(page.getByRole('dialog')).toBeVisible();

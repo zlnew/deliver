@@ -8,8 +8,6 @@ export async function signedIn(page: Page, hash: string, query = FAST): Promise<
     if (!sessionStorage.getItem('seeded')) {
       sessionStorage.setItem('seeded', '1');
       sessionStorage.setItem('deliver.token', 'demo');
-      // These people have been here before. The guide has its own tests.
-      localStorage.setItem('deliver.guide', 'seen');
     }
   });
   await page.goto(`/?${query}#/${hash}`);
@@ -19,6 +17,11 @@ export const live = (page: Page) => expect(page.locator('.app')).toHaveAttribute
 export const set = (page: Page, change: Partial<Pick<Controls, 'latency' | 'offline' | 'failNext' | 'next401' | 'writeFault'>>) =>
   page.evaluate((c) => void Object.assign(window.mock.controls, c), change);
 export const token = (page: Page) => page.evaluate(() => sessionStorage.getItem('deliver.token'));
-/** The page being shown. While pages swap, the leaving one is still there but inert. */
-export const heading = (page: Page) => page.locator('main > div:not([inert]) h1');
-export const row = (page: Page, key: string) => page.locator(`[data-row="${key}"]`);
+export const heading = (page: Page) => page.locator('main h1');
+export const galaxy = (page: Page) => page.getByRole('combobox', { name: 'Galaxy, your project' });
+/** The word about the connection. A healthy one has none. */
+export const word = (page: Page) => page.getByRole('banner').locator('.word');
+export const help = (page: Page) => page.getByRole('button', { name: 'What the words mean' });
+export const menu = (page: Page, name: string) => page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name, exact: true });
+/** The four pages: address, name in the menu, title. */
+export const PAGES = [['now', 'Sky', 'Before the first star'], ['plans', 'Stars', 'Stars'], ['records', 'Horizon', 'Event horizon'], ['beacons', 'Beacons', 'Beacons']] as const;

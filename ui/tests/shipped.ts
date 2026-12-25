@@ -5,8 +5,7 @@ import type { Site } from './site.mjs';
 
 /** The files that ship, with their service worker, on a server that the test can change. */
 export const test = base.extend<{ site: Site }>({
-  site: async ({ context }, use, info) => {
-    await context.addInitScript(() => localStorage.setItem('deliver.guide', 'seen'));
+  site: async ({}, use, info) => {
     const site = await startSite(7530 + info.parallelIndex);
     await use(site);
     await site.stop().catch(() => undefined);
@@ -28,18 +27,6 @@ export async function visit(page: Page, url: string): Promise<void> {
   await page.goto(url);
   await installed(page);
 }
-export const shownPage = (page: Page) => page.locator('main > div:not([inert])');
+/** The page is there, and everything on it is up to date. */
+export const healthy = (page: Page) => expect(page.locator('.app')).toHaveAttribute('data-connection', 'healthy');
 export const waitingWorker = (page: Page): Promise<boolean> => page.evaluate(async () => Boolean((await navigator.serviceWorker.getRegistration())?.waiting));
-
-/** The offline copy, as it lies on the device. */
-export const savedLists = (page: Page): Promise<Record<string, unknown>[]> => page.evaluate(async () => {
-  const known = (await indexedDB.databases()).some((d) => d.name === 'deliver-summaries');
-  if (!known) return [];
-  const wait = <T>(request: IDBRequest<T>): Promise<T> => new Promise((done, fail) => { request.onsuccess = () => done(request.result); request.onerror = () => fail(request.error); });
-  const db = await wait(indexedDB.open('deliver-summaries'));
-  try {
-    return await wait(db.transaction('summaries').objectStore('summaries').getAll()) as Record<string, unknown>[];
-  } finally {
-    db.close();
-  }
-});

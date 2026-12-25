@@ -2,11 +2,8 @@ import type { ErrorCode } from '../lib/api.ts';
 
 export const SCENARIOS = {
   normal: 'Normal',
-  'empty-project': 'Empty project',
   'empty-db': 'Empty database',
-  large: 'Large (200+)',
   failing: 'Everything failing',
-  mismatch: 'Files do not match',
 } as const;
 export type Scenario = keyof typeof SCENARIOS;
 /** What happens to the next write. */
@@ -47,8 +44,6 @@ export class Controls {
   failNext = $state(false);
   next401 = $state(false);
   writeFault = $state<WriteFault>('none');
-  /** For the tests. The submitted file changes faster than it can be read. */
-  movingFile = false;
   /** For the tests. The next stream that names a position is refused, as after a restored backup. */
   forgetPosition = false;
   /** For the tests. The start frame waits this many milliseconds longer. */
@@ -56,8 +51,6 @@ export class Controls {
   /** For the tests. A read that starts while this is set gets its answer only when it resolves,
    *  and fails when it rejects. */
   gate: Promise<void> | null = null;
-  /** For the tests. A write that starts while this is set waits for it. */
-  writeGate: Promise<void> | null = null;
   /** For the tests. Where each stream wanted to start. Null is "now". */
   readonly starts: (string | null)[] = [];
   readonly #onOffline = new Set<() => void>();

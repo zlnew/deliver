@@ -49,10 +49,6 @@ export interface RefMeta {
   created_by: string;
   created_at: string;
 }
-export interface RefDetail extends RefMeta {
-  text_excerpt: string | null;
-}
-
 export interface Criterion {
   ac_key: string;
   lineage_id: string;
@@ -257,8 +253,6 @@ export interface SpecImpact {
   rev: number;
   affected_tasks: { task_key: string; title: string; state: TaskState; rev: number }[];
 }
-/** A8: the body of a message to another system. */
-export type WebhookMessage = DeliverEvent & { grant?: Grant };
 
 export interface Page<T> {
   items: T[];

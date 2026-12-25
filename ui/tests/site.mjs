@@ -7,26 +7,9 @@ import { pages } from '../scripts/serve.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const at = '2026-12-24T09:00:00.000Z';
-const GATES = { SPEC: 'PASS', DETERMINISTIC: 'PASS', EVAL: 'NONE', HUMAN: 'SIGN' };
 
-/** A few tasks, enough for the lists and one review. */
-export const WORK = {
-  billing: { name: 'Payments', tasks: ['Stop refunds over the limit', 'Write the payout report'] },
-  editorial: { name: 'Publishing', tasks: ['Check the style guide'] },
-};
-const taskRow = (title, i) => ({
-  task_key: `TASK-00${i + 1}`, spec_key: 'SPEC-001', rev: 1, title, description: 'PRIVATE description', risk: 'high', state: 'NEEDS_ATTENTION', claimed_by: 'builder',
-  artifact_uri: 'out/PRIVATE.txt', artifact_hash: 'ab'.repeat(32), ambiguity_flag: false, ambiguity_note: null, spec_drift_flag: false, spec_drift_rev: null,
-  created_at: at, updated_at: at, gates: GATES,
-});
-const reviewRow = (task, i) => ({
-  attention_key: `ATN-00${i + 1}`, task_key: task.task_key, task_title: task.title, reasons: [{ code: 'HUMAN_CRITERION', detail: 'PRIVATE detail', ac_key: 'AC-001' }],
-  status: 'OPEN', decision: null, comment: null, resolved_by: null, resolved_src: null, resolved_at: null, created_at: at, gates: GATES,
-});
-const receipt = {
-  grant_key: 'GRT-001', task_key: 'TASK-001', spec_key: 'SPEC-001', rev: 1, artifact_uri: 'out/file.txt', artifact_hash: 'cd'.repeat(32), attestation_ids: [], mode: 'AUTO',
-  override_reasons_json: null, approved_by: null, prev_hash: '00'.repeat(32), grant_hash: 'ef'.repeat(32), issued_at: at,
-};
+/** The projects: address and name. */
+export const PROJECTS = { billing: 'Payments', editorial: 'Publishing' };
 
 /** One address whose build, server and answers a test can change while pages are open. Requests of a
  *  service worker do not pass through `page.route`, so all of this has to be a real server. */
@@ -42,19 +25,17 @@ export async function startSite(port) {
     token: null,
     /** What the event stream does: 'on', 'down' or 'unknown position'. */
     stream: 'on',
-    /** While set, the answer about one project waits for it. */
+    /** While set, the list of projects waits for it. */
     gate: null,
     /** While set, the event stream waits for it before its first byte, headers too. */
     hold: null,
-    /** The next decision arrives here, but the line is cut before the answer. */
-    loseAnswer: false,
-    work: structuredClone(WORK),
+    projects: { ...PROJECTS },
     /** Every request, in order. */
     log: [],
     async use(dir) { answer = await pages(dir); },
     count: (method, path) => site.log.filter((r) => r.method === method && r.path === path).length,
     push(slug, id) {
-      const event = { event_id: id, project: slug, type: 'task.dispatched', entity_key: 'TASK-001', actor: 'builder', source: 'mcp', payload: { task_key: 'TASK-001' }, created_at: at };
+      const event = { event_id: id, project: slug, type: 'project.updated', entity_key: slug, actor: 'builder', source: 'mcp', payload: {}, created_at: at };
       for (const s of streams) if (s.slug === slug) s.response.write(`id: ${id}\nevent: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
     },
     open: () => [...streams].map((s) => s.slug),
@@ -74,16 +55,6 @@ export async function startSite(port) {
     const data = (value) => send(200, { ok: true, data: value, meta: { project: null, next_cursor: null } });
     const refuse = (status, code) => send(status, { ok: false, error: { code, message: code, details: {} } });
     if (site.token !== null && request.headers.authorization !== `Bearer ${site.token}`) return refuse(401, 'UNAUTHORIZED');
-    if (request.method === 'POST' && url.pathname.endsWith('/resolve')) {
-      if (site.loseAnswer) {
-        site.loseAnswer = false;
-        // The head of an answer goes out first. Without it the browser itself may send the request again.
-        response.writeHead(200, { 'content-type': 'application/json', 'content-length': '100' }).flushHeaders();
-        return void setTimeout(() => request.socket.destroy(), 50);
-      }
-      const review = url.pathname.split('/').at(-2);
-      return data({ attention_key: review, task_key: review.replace('ATN', 'TASK'), task_state: 'DELIVERED', grant_key: 'GRT-001', grant_mode: 'HUMAN_APPROVED' });
-    }
     if (request.method !== 'GET') return refuse(404, 'NOT_FOUND');
     if (url.pathname === '/api/v1/events') {
       const slug = url.searchParams.get('project');
@@ -99,29 +70,15 @@ export async function startSite(port) {
       response.on('close', () => streams.delete(entry));
       return undefined;
     }
-    const [slug, area, key] = url.pathname.split('/').slice(4).map(decodeURIComponent);
-    const about = (name) => {
-      const tasks = site.work[name].tasks.length;
-      return { slug: name, name: site.work[name].name, description: null, archived_at: null, created_at: at, stats: { by_state: { NEEDS_ATTENTION: tasks }, open_attention: tasks, latest_grants: [], draft_specs: 0 } };
-    };
-    if (url.pathname === '/api/v1/projects') return data({ projects: Object.keys(site.work).map(about) });
-    if (url.pathname === '/api/v1/doctor') return data({ ok: true });
-    if (!site.work[slug]) return refuse(404, 'NOT_FOUND');
-    if (!area) {
+    if (url.pathname === '/api/v1/projects') {
+      // The names of now, also when the answer has to wait.
+      const projects = Object.entries(site.projects).map(([slug, name]) => (
+        { slug, name, description: null, archived_at: null, created_at: at, stats: { by_state: {}, open_attention: 0, latest_grants: [], draft_specs: 0 } }));
       await site.gate;
-      return data(about(slug));
+      return data({ projects });
     }
-    const tasks = site.work[slug].tasks.map(taskRow);
-    const reviews = tasks.map(reviewRow);
-    const whole = (t) => ({ ...t, criteria: [], depends_on: [], attestations: [], attention: null, grant: null, missing_gates: [], file: null });
-    if (area === 'tasks' && key) return data(whole(tasks.find((t) => t.task_key === key)));
-    if (area === 'attention' && key) {
-      const review = reviews.find((r) => r.attention_key === key);
-      if (!review) return refuse(404, 'NOT_FOUND');
-      return data({ ...review, task: tasks.find((t) => t.task_key === review.task_key), attestations: [] });
-    }
-    const lists = { tasks: { tasks }, attention: { items: url.searchParams.get('status') === 'OPEN' ? reviews : [] }, specs: { specs: [] }, refs: { refs: [] }, grants: { grants: [receipt] }, events: { events: [] }, webhooks: { webhooks: [] } };
-    return lists[area] ? data(lists[area]) : refuse(404, 'NOT_FOUND');
+    if (/^\/api\/v1\/projects\/[^/]+\/events$/.test(url.pathname)) return data({ events: [] });
+    return refuse(404, 'NOT_FOUND');
   }
 
   const server = createServer((request, response) => {

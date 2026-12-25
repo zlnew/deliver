@@ -7,8 +7,8 @@ import { chromium } from '@playwright/test';
 import { serve } from './serve.mjs';
 import { JOBS, openShot, pictureName } from './shots.mjs';
 
-/** Every screen and state at three widths, plus the narrow, sideways and large-text cases.
- *  `npm run shoot -- attention` keeps only the names that contain "attention". */
+/** Every screen and state on a phone and a computer, plus the narrow, sideways, tablet and large-text
+ *  cases. `npm run shoot -- help` keeps only the names that contain "help". */
 const OUT = process.env.SHOOT_DIR ?? join(dirname(fileURLToPath(import.meta.url)), '..', 'test-results', 'shots');
 const PORT = Number(process.env.PORT ?? 7503);
 const only = process.argv[2] ?? '';
@@ -34,10 +34,10 @@ async function shoot(shot, size) {
     page = await openShot(browser, `http://127.0.0.1:${PORT}`, shot, size, (message) => problems.push(`${name}: ${message}`));
     const file = `${name}.png`;
     await page.screenshot({ path: join(shots, file) });
-    const overflow = await page.evaluate(() => [...document.querySelectorAll('.pane, dialog .body, .app, dialog, nav, header')].some((e) => e.scrollWidth > e.clientWidth + 1));
+    const overflow = await page.evaluate(() => [document.documentElement, ...document.querySelectorAll('main, dialog, nav, header')].some((e) => e.scrollWidth > e.clientWidth + 1));
     if (overflow) problems.push(`${name}: horizontal overflow`);
     rows.push({ file, screen, state: mode === 'text200' ? `${state}, 200% text` : state, width: `${width}x${height}` });
-    if ((width === 390 || width === 1440) && !mode) {
+    if ((width === 390 || width === 1280) && !mode) {
       await page.addScriptTag({ path: axePath });
       const violations = await page.evaluate(async () => (await window.axe.run(document, { resultTypes: ['violations'] })).violations.map((v) => `${v.id} (${v.impact}): ${v.nodes.map((n) => n.target.join(' ')).slice(0, 3).join(' | ')}`));
       axeRows.push({ name, violations });
@@ -65,7 +65,7 @@ if (!only) {
   const table = rows.map((r) => `| [${r.file}](shots/${r.file}) | ${r.screen} | ${r.state} | ${r.width} |`);
   await writeFile(join(OUT, 'index.md'), [
     '# Deliver UI: screenshots', '', `${rows.length} files. Made by \`npm run shoot\` in \`ui/\`.`, '',
-    `axe-core 4.14.1: ${axeRows.length} pages checked at 390 and 1440, ${found.length} with violations. Details: [axe.json](axe.json).`, '',
+    `axe-core 4.14.1: ${axeRows.length} pages checked at 390 and 1280, ${found.length} with violations. Details: [axe.json](axe.json).`, '',
     problems.length ? `Problems:\n${problems.map((p) => `- ${p}`).join('\n')}` : 'No page errors and no horizontal overflow.', '',
     '| File | Screen | State | Size |', '|---|---|---|---|', ...table, '',
   ].join('\n'));

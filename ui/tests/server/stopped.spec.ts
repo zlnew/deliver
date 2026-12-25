@@ -27,3 +27,17 @@ test('a server that stops: the stream ends, reads are offline, a write is unknow
   await expect.poll(() => after.map((e) => e.type)).toEqual(['task.canceled']);
   close();
 });
+
+test('the app stays open while the server is away, says so, and is up to date again afterwards', async ({ page, deliver, site, slug }) => {
+  const app = page.locator('.app');
+  await page.addInitScript((token) => sessionStorage.setItem('deliver.token', token), deliver.token);
+  await page.goto(`${site}#/${slug}/plans`);
+  await expect(app).toHaveAttribute('data-connection', 'healthy');
+  await deliver.stop();
+  await expect(page.getByRole('region', { name: 'Connection' })).toContainText('You are offline. You can still read this page.');
+  await expect(page.locator('main h1')).toHaveText('Stars');
+  await deliver.start();
+  await page.getByRole('button', { name: 'Reconnect' }).click();
+  await expect(app).toHaveAttribute('data-connection', 'healthy');
+  await expect(page.getByRole('region', { name: 'Connection' })).toHaveCount(0);
+});

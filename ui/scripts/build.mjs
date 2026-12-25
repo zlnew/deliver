@@ -38,6 +38,8 @@ async function build({ entry, dir, worker }) {
     outdir: `${dir}/assets`,
     entryNames: '[name]-[hash]',
     chunkNames: '[name]-[hash]',
+    assetNames: '[name]-[hash]',
+    loader: { '.woff2': 'file' },
     bundle: true,
     splitting: true,
     format: 'esm',
@@ -75,6 +77,8 @@ async function build({ entry, dir, worker }) {
   const html = (await readFile(join(root, 'index.html'), 'utf8')).replace(
     '<!--ASSETS-->',
     [
+      // Asked for at once, or the page would be drawn in another font first.
+      ...Object.keys(outputs).filter((p) => p.endsWith('.woff2')).map((p) => `<link rel="preload" href="${url(p)}" as="font" type="font/woff2" crossorigin />`),
       `<link rel="stylesheet" href="${url(main.cssBundle)}" />`,
       ...[...early].map((p) => `<link rel="modulepreload" href="${url(p)}" />`),
       `<script type="module" src="${url(mainPath)}"></script>`,

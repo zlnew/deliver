@@ -1,7 +1,6 @@
 <script lang="ts">
   import { connection } from '../lib/connection.svelte.ts';
   import { updates } from '../lib/updates.svelte.ts';
-  import Info from './Info.svelte';
   import Strip from './Strip.svelte';
   /** Only while a project is open and everything in it is up to date. It does not matter if somebody
    *  closed the message about the connection. A page that is loaded again without a server is worse
@@ -18,7 +17,7 @@
 
 {#if shown}
   <Strip label="New version" onclose={() => (updates.ready = false)}>
-    <p><strong>A new version of Deliver is ready.</strong><Info id="version" /> <span class="more">You can go on as before.</span> Finish what you are writing first<span class="more">: it is lost when the new version loads</span>.</p>
+    <p><strong>A new version of Deliver is ready.</strong> You can go on as before. Finish what you are writing first: it is lost when the new version loads.</p>
     <button onclick={() => updates.load()} disabled={updates.loading}>{updates.loading ? 'Loading…' : 'Load the new version'}</button>
   </Strip>
 {/if}

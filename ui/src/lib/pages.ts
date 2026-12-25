@@ -11,6 +11,9 @@ import type { Piece } from './marks.ts';
 export const PAGE_LINES = 500;
 export const PAGE_CHARACTERS = 20_000;
 
+/** Like the server counts them (REST contract §6.3): a line break at the end starts no new line. */
+export const linesOf = (text: string): string[] => text.replace(/\n$/, '').split('\n');
+
 /** Lines `from` to `to`, counted from 0, without `to`. A line that is too long for one page has pages
  *  of its own, each with one part of it. */
 export interface Page {

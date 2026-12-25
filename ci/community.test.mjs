@@ -75,8 +75,8 @@ test(build + ': workspace inheritance and locked third-party inventory', () => {
     rows.push('| ' + [pkg.name, pkg.version, pkg.license].join(' | ') + ' |');
   }
   assert.deepEqual(read(notices).split('\n').filter(line => /^\| [\w-]+ \| \d/.test(line)), rows.sort());
-  assert.match(read(notices), /Adwaita Sans/);
-  assert.match(read(notices), /JetBrainsMono Nerd Font/);
+  // The font of the UI ships with its whole license text.
+  assert.ok(read(notices).includes(read('ui/src/styles/archivo-OFL.txt').trim()));
 });
 
 test(build + ': UI lock inventory includes platform and test dependencies', () => {

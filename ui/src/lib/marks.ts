@@ -1,6 +1,15 @@
-import { ALPHABETS, MARKS } from './glossary.ts';
-import type { MarkKind, TermId } from './glossary.ts';
 import type { Token } from './highlight.ts';
+
+type MarkKind = 'direction' | 'hidden' | 'letter';
+export const MARKS = {
+  direction: { word: 'direction', title: (n: number): string => (n === 1 ? 'Hidden character that changes the reading direction' : `${n} hidden characters that change the reading direction`) },
+  hidden: { word: 'hidden', title: (n: number): string => (n === 1 ? 'Hidden character' : `${n} hidden characters`) },
+  letter: { word: '', title: (n: number, letters: string, alphabet: string): string => `The ${n === 1 ? 'letter' : 'letters'} “${letters.length > 40 ? `${letters.slice(0, 40)}…` : letters}” ${n === 1 ? 'is' : 'are'} from another alphabet: ${alphabet}` },
+} as const;
+/** Alphabets with letters that look alike. */
+const ALPHABETS: [name: string, letter: RegExp][] = [
+  ['Latin', /\p{Script=Latin}/u], ['Greek', /\p{Script=Greek}/u], ['Cyrillic', /\p{Script=Cyrillic}/u], ['Armenian', /\p{Script=Armenian}/u], ['Cherokee', /\p{Script=Cherokee}/u],
+];
 
 /** A place where text looks different from what a program reads. */
 export interface Mark {
@@ -143,7 +152,6 @@ interface Found {
 export interface Marks {
   turns: Found | null;
   others: Found | null;
-  kinds: TermId[];
 }
 const many = (n: number, one: string, more: string): string => `${n.toLocaleString()} ${n === 1 ? one : more}`;
 function inLines(at: number[], lines: number): string {
@@ -173,7 +181,6 @@ export function marksIn(lines: string[]): Marks | null {
       what: [hidden && many(hidden, other, `${other}s`), letter && many(letter, 'letter from another alphabet', 'letters from another alphabet')].filter(Boolean).join(' and '),
       where: inLines(othersAt, lines.length),
     } : null,
-    kinds: [...(direction || hidden ? ['hidden' as const] : []), ...(letter ? ['alphabet' as const] : [])],
   };
 }
 /** `it` and `again` begin the sentences: "This file has", "It also has". */

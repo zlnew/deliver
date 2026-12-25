@@ -1,307 +1,163 @@
 import { expect, test } from '@playwright/test';
-import type { Page } from '@playwright/test';
-import { FAST, heading, live, row, set, signedIn, token } from './helpers.ts';
+import { FAST, PAGES, galaxy, heading, help, live, menu, set, signedIn, token } from './helpers.ts';
 
-async function approve(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'Make a decision' }).click();
-  await page.getByRole('button', { name: 'Continue' }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Approve and finish' }).click();
-}
+test('the first page is the sky, and each page has its title, its sentence and what to do while it is empty', async ({ page }) => {
+  await signedIn(page, '');
+  await live(page);
+  await expect(page).toHaveURL(/#\/billing\/now$/);
+  const words = [/It writes a plan, and here a nebula appears/, /A star is a plan.*No stars yet/s, /nobody can change it.*Nothing has crossed it yet/s, /A beacon is a webhook.*deliver webhook add --url/s];
+  for (const [i, [view, name, title]] of PAGES.entries()) {
+    if (i > 0) await menu(page, name).click();
+    await expect(page).toHaveURL(new RegExp(`#/billing/${view}$`));
+    await expect(heading(page)).toHaveText(title);
+    // Going somewhere puts the focus on the title. Opening the app takes it from nobody.
+    if (i > 0) await expect(heading(page)).toBeFocused();
+    await expect(page.locator('main')).toContainText(words[i]!);
+    await expect(page).toHaveTitle(`${name}, Deliver`);
+    await expect(page.locator('nav [aria-current=page]')).toHaveText(name);
+  }
+  // The browser's own Back goes through them in the order they were visited.
+  await page.goBack();
+  await expect(heading(page)).toHaveText('Event horizon');
+});
+
+test('an address that is no page says so and leads back', async ({ page }) => {
+  for (const hash of ['billing/attention', 'billing/plans/SPEC-001']) {
+    await signedIn(page, hash);
+    await expect(heading(page)).toHaveText('Empty space');
+    await page.getByRole('link', { name: 'Back to your sky' }).click();
+    await expect(heading(page)).toHaveText('Before the first star');
+  }
+});
+
+test('a project that is not there: the page says so, and another one can be opened', async ({ page }) => {
+  await signedIn(page, 'nowhere/plans');
+  await expect(heading(page)).toHaveText('Project not found');
+  await expect(page.locator('main')).toContainText('called “nowhere”');
+  await expect(page.getByRole('navigation')).toHaveCount(0);
+  await page.getByRole('link', { name: 'Open Payments' }).click();
+  await live(page);
+  await page.evaluate(() => { location.hash = '#/nowhere/now'; });
+  await galaxy(page).selectOption('Publishing');
+  await expect(page).toHaveURL(/#\/editorial\/now$/);
+  await live(page);
+});
 
 test('sign-in refuses a bad token, keeps a good one across a reload', async ({ page }) => {
   await page.goto(`/?${FAST}`);
-  await page.getByLabel('Access token', { exact: true }).fill('expired');
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page.getByRole('alert')).toHaveText('Enter the access token.');
+  await page.getByLabel('Access token').fill('expired');
   await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page.getByRole('alert')).toContainText('not accepted');
+  await expect(page.getByLabel('Access token')).toBeFocused();
   expect(await token(page)).toBeNull();
-  await page.getByLabel('Access token', { exact: true }).fill('demo');
+  await page.getByLabel('Access token').fill('demo');
   await page.getByRole('button', { name: 'Sign in' }).click();
   await live(page);
   await page.reload();
   await live(page);
-  await expect(heading(page)).toContainText('Review');
+  await expect(heading(page)).toHaveText('Before the first star');
+});
+
+test('the practice build opens without typing, and explains a failure', async ({ page }) => {
+  await page.goto(`/?${FAST}`);
+  const door = page.getByRole('button', { name: 'Open the demo' });
+  // The first request has to be answered, or going offline replaces the sign-in page.
+  await expect(door).toBeVisible();
+  await set(page, { offline: true });
+  await door.click();
+  await expect(page.getByRole('alert')).toContainText('Deliver cannot be reached');
+  await set(page, { offline: false });
+  await door.click();
+  await live(page);
+  expect(await token(page)).toBe('demo');
 });
 
 test('a 401 clears the token and asks to sign in, then returns to the same page', async ({ page }) => {
-  await signedIn(page, 'billing/pulse');
+  await signedIn(page, 'billing/records');
   await live(page);
   await set(page, { next401: true });
-  await page.evaluate(() => window.mock.store.finishRunning('billing', true));
+  await page.evaluate(() => window.mock.store.rename('billing', 'Money'));
   await expect(page.getByText('Your session ended')).toBeVisible();
   expect(await token(page)).toBeNull();
-  await page.getByLabel('Access token', { exact: true }).fill('again');
+  await expect(galaxy(page)).toHaveCount(0);
+  await page.getByLabel('Access token').fill('again');
   await page.getByRole('button', { name: 'Sign in' }).click();
-  await expect(heading(page)).toHaveText('Overview');
+  await expect(heading(page)).toHaveText('Event horizon');
 });
 
-test('switching project keeps the session and shows only the new project', async ({ page }) => {
-  await signedIn(page, 'billing/tasks');
+test('signing out is in the help, clears the token and shows nothing of the project', async ({ page }) => {
+  await signedIn(page, 'billing/plans');
   await live(page);
-  await page.getByRole('button', { name: 'Switch project' }).click();
-  await page.getByRole('dialog').getByRole('button', { name: /Publishing/ }).click();
-  await expect(row(page, 'ATN-001')).toContainText('Check the comparisons');
-  await expect(page.getByText('Check regional refund limits')).toHaveCount(0);
+  await help(page).click();
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await expect(heading(page)).toHaveText('Sign in again');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByText('Payments')).toHaveCount(0);
+  expect(await token(page)).toBeNull();
+});
+
+test('switching project keeps the session, starts at its sky and follows its own events', async ({ page }) => {
+  await signedIn(page, 'billing/plans');
+  await live(page);
+  await galaxy(page).selectOption('Publishing');
+  await expect(page).toHaveURL(/#\/editorial\/now$/);
   await live(page);
   expect(await token(page)).toBe('demo');
+  await page.evaluate(() => window.mock.store.rename('editorial', 'Books'));
+  await expect(galaxy(page).locator('option:checked')).toHaveText('Books');
 });
 
 test('an empty database is not a sign-out', async ({ page }) => {
   await signedIn(page, '', `${FAST}&scenario=empty-db`);
   await expect(heading(page)).toHaveText('No projects yet');
-  await expect(page.getByLabel('Access token', { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel('Access token')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Look again' })).toBeEnabled();
   expect(await token(page)).toBe('demo');
 });
 
-test('a decision resolves its item and leaves a receipt', async ({ page }) => {
-  await signedIn(page, 'billing/attention');
-  await live(page);
-  await row(page, 'ATN-003').click();
-  await approve(page);
-  await expect(page.getByRole('status').filter({ hasText: 'GRT-004' })).toContainText('Approved by you');
-  await expect(row(page, 'ATN-003')).toHaveCount(0);
-  await expect(heading(page)).toContainText('7');
-  await page.getByRole('link', { name: /Records/ }).click();
-  await expect(page.getByRole('article', { name: 'Receipt for Pay out large refunds' })).toContainText('Receipt number GRT-004');
-});
-
-test('an override is never preselected and needs a comment', async ({ page }) => {
-  await signedIn(page, 'billing/attention/ATN-002');
-  await live(page);
-  await page.getByRole('button', { name: 'Make a decision' }).click();
-  const dialog = page.getByRole('dialog');
-  await expect(dialog.getByRole('radio', { name: 'Approve and finish' })).toBeDisabled();
-  await expect(dialog.getByRole('radio', { name: 'Approve anyway' })).not.toBeChecked();
-  await dialog.getByRole('radio', { name: 'Approve anyway' }).check();
-  await dialog.getByRole('button', { name: 'Continue' }).click();
-  await dialog.getByRole('button', { name: 'Approve anyway', exact: true }).click();
-  await expect(dialog.getByRole('alert')).toContainText('Add a comment');
-  await dialog.getByLabel('Comment').fill('Known test orders.');
-  await dialog.getByRole('button', { name: 'Approve anyway', exact: true }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'Approved anyway' })).toBeVisible();
-});
-
-test('update to latest spec links the task to the approved revision', async ({ page }) => {
-  await signedIn(page, 'billing/attention/ATN-001');
-  await live(page);
-  await page.getByRole('button', { name: 'Update to latest spec' }).click();
-  await expect(page.getByText('“Refund rules”: from version 1 to version 2')).toBeVisible();
-  await page.getByRole('dialog').getByRole('button', { name: 'Update to latest spec', exact: true }).click();
-  await expect(page.getByRole('dialog')).toHaveCount(0);
-  await page.goto(`/?${FAST}#/billing/attention`);
-  const task = await page.evaluate(() => window.mock.store.taskBundle('billing', 'TASK-001'));
-  expect([task.state, task.rev, task.attestations.length]).toEqual(['DRAFT', 2, 0]);
-});
-
-test('a conflict stays in the dialog with its cause', async ({ page }) => {
-  await signedIn(page, 'billing/attention/ATN-003');
-  await live(page);
-  await set(page, { writeFault: 'conflict' });
-  await approve(page);
-  await expect(page.getByRole('dialog').getByRole('alert')).toContainText('Someone changed this first');
-});
-
-test('a lost request leaves a pending banner; sending again applies it once', async ({ page }) => {
-  await signedIn(page, 'billing/attention/ATN-003');
-  await live(page);
-  await set(page, { writeFault: 'lost-request' });
-  await approve(page);
-  const banner = page.locator('[data-pane="billing/attention/ATN-003"]').getByRole('region', { name: 'Pending decision' });
-  await expect(banner).toContainText('don’t know yet if your decision was saved');
-  await banner.getByRole('button', { name: 'Send again' }).click();
-  await expect(banner).toHaveCount(0);
-  expect(await page.evaluate(() => window.mock.store.project('billing').grants.length)).toBe(4);
-});
-
-test('a lost reply is recognised as saved', async ({ page }) => {
-  await signedIn(page, 'billing/attention/ATN-003');
-  await live(page);
-  await set(page, { writeFault: 'lost-reply' });
-  await approve(page);
-  await expect(page.locator('[data-pane="billing/attention/ATN-003"]').getByText('Decision confirmed.')).toBeVisible();
-});
-
-test('a confirmation closes when the item changes underneath it', async ({ page }) => {
-  await signedIn(page, 'billing/attention/ATN-003');
-  await live(page);
-  await page.getByRole('button', { name: 'Make a decision' }).click();
-  await page.evaluate(() => window.mock.store.decideElsewhere('billing', 'ATN-003'));
-  await expect(page.getByRole('dialog')).toHaveCount(0);
-  await expect(page.getByText('changed while you were reviewing')).toBeVisible();
-});
-
-test('dispatch reports started and waiting tasks apart, and keeps the waiting one selected', async ({ page }) => {
-  await signedIn(page, 'billing/tasks');
-  await live(page);
-  await page.getByLabel(/^Select .*TASK-007$/).check();
-  await page.getByLabel(/^Select .*TASK-008$/).check();
-  await page.getByRole('button', { name: 'Start 2 tasks' }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Start 2 tasks' }).click();
-  await expect(page.getByText('Started · 1')).toBeVisible();
-  await expect(page.getByText('waiting for “Retire paper vouchers” (task number TASK-009)')).toBeVisible();
-  await page.getByRole('button', { name: 'Done' }).click();
-  await expect(page.getByLabel(/^Select .*TASK-008$/)).toBeChecked();
-});
-
-test('the skeleton waits 150 ms, shows under latency, and the list lands in the same place', async ({ page }) => {
-  await signedIn(page, 'billing/pulse');
-  await live(page);
-  await set(page, { latency: 60 });
-  // The page's own clock, so a busy machine cannot make 60 ms longer than 150.
-  await page.clock.install();
-  await page.clock.pauseAt(Date.now() + 1000);
-  await page.evaluate(() => {
-    const seen: string[] = [];
-    Object.assign(window, { seen });
-    new MutationObserver(() => {
-      const state = document.querySelector('[data-pane$="/specs"] [data-skeleton]')?.getAttribute('data-skeleton');
-      if (state && seen.at(-1) !== state) seen.push(state);
-    }).observe(document.body, { subtree: true, childList: true, attributes: true });
-    location.hash = '#/editorial/specs';
-  });
-  const title = page.getByRole('heading', { name: 'Launch Guide' });
-  await expect(async () => {
-    await page.clock.runFor(10);
-    await expect(title).toBeVisible({ timeout: 1 });
-  }).toPass({ intervals: [1] });
-  expect(await page.evaluate(() => (window as unknown as { seen: string[] }).seen)).toEqual(['waiting']);
-  await page.clock.resume();
-
-  await set(page, { latency: 1500 });
-  await page.evaluate(() => { location.hash = '#/billing/attention'; });
-  const skeleton = page.locator('[data-pane="billing/attention"] [data-skeleton="shown"]');
-  await expect(skeleton).toBeVisible();
-  // The new page slides 6px while it arrives; measure when it has settled.
-  await page.waitForTimeout(250);
-  const before = await skeleton.locator('.cards').boundingBox();
-  const reserved = await skeleton.locator('.item').first().evaluate((e) => e.getBoundingClientRect().height);
-  await expect(row(page, 'ATN-001')).toBeVisible();
-  await page.waitForTimeout(250);
-  const after = await page.locator('[data-pane="billing/attention"] ul.cards').boundingBox();
-  expect(after?.y).toBe(before?.y);
-  // Every reserved row is as high as the row that replaces it.
-  const heights = await page.locator('[data-pane="billing/attention"] ul.cards li').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height));
-  expect(Math.max(...heights.map((h) => Math.abs(h - reserved)))).toBeLessThan(2);
-});
-
-test('a live event keeps scroll, focus and an open row', async ({ page }) => {
-  await signedIn(page, 'billing/ledger/events', `${FAST}&scenario=large`);
-  await live(page);
-  const target = page.locator('.audit details').filter({ has: page.locator('.event') }).nth(20);
-  await target.locator('summary').first().click();
-  await target.getByText('Show exact record').click();
-  const id = (await target.locator('pre').textContent()) ?? '';
-  expect(id).toContain('event_id');
-  await target.locator('summary').first().focus();
-  await page.waitForTimeout(300);
-  const top = () => page.evaluate(() => document.activeElement?.getBoundingClientRect().top ?? -1);
-  const before = await top();
-  await page.evaluate(() => window.mock.store.finishRunning('billing', true));
-  await expect(page.locator('.audit summary').first()).toContainText('Task completed');
-  const open = page.locator('.audit details[open]');
-  // The entry and the exact record inside it.
-  await expect(open).toHaveCount(2);
-  expect(await open.locator('pre').textContent()).toBe(id);
-  await expect(open.locator('summary').first()).toBeFocused();
-  expect(Math.abs((await top()) - before)).toBeLessThan(2);
-});
-
-test('back returns to the same scroll position and focuses the row', async ({ page }) => {
-  await signedIn(page, 'billing/tasks', `${FAST}&scenario=large`);
-  await live(page);
-  const item = row(page, 'TASK-120');
-  await item.scrollIntoViewIfNeeded();
-  const pane = page.locator('[data-pane="billing/tasks"]');
-  const before = await pane.evaluate((e) => e.scrollTop);
-  expect(before).toBeGreaterThan(1000);
-  await item.click();
-  await page.getByRole('button', { name: 'Back to Tasks' }).click();
-  await expect(item).toBeFocused();
-  expect(await pane.evaluate((e) => e.scrollTop)).toBe(before);
-});
-
-test('offline keeps the data, blocks writes, and reconnects', async ({ page }) => {
-  await signedIn(page, 'billing/attention/ATN-003');
-  await live(page);
-  await set(page, { offline: true });
-  await expect(page.getByText(/Offline: you can read what is saved, but you cannot decide until you are back\. This is how it was today at/)).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Make a decision' })).toBeDisabled();
-  await set(page, { offline: false });
-  await page.getByRole('button', { name: 'Reconnect' }).click();
-  await live(page);
-  await expect(page.getByRole('button', { name: 'Make a decision' })).toBeEnabled();
-});
-
-test('a failed refresh keeps old data under a message, and Try again clears it', async ({ page }) => {
-  await signedIn(page, 'emergency/tasks');
-  await live(page);
-  await page.evaluate(() => { window.mock.controls.setScenario('failing'); window.mock.store.finishRunning('emergency', true); });
-  await expect(page.getByText('This page may be out of date.').first()).toBeVisible();
-  await expect(row(page, 'TASK-001')).toBeVisible();
+test('a server with a problem at the start: the page says it, and Try again works', async ({ page }) => {
+  await signedIn(page, 'billing/now', `${FAST}&scenario=failing`);
+  await expect(page.getByRole('alert')).toContainText('The server had a problem. Nothing was changed.');
   await page.evaluate(() => window.mock.controls.setScenario('normal'));
   await page.getByRole('button', { name: 'Try again' }).click();
-  await expect(page.getByText('This page may be out of date.')).toHaveCount(0);
   await live(page);
 });
 
-test('page changes animate, and reduced motion removes that', async ({ page }) => {
-  await signedIn(page, 'billing/attention');
+test('the help opens with "?" and with its button, and gives the focus back', async ({ page }) => {
+  await signedIn(page, 'billing/plans');
   await live(page);
-  const count = () => page.evaluate(async () => {
-    let most = 0;
-    location.hash = location.hash.includes('tasks') ? '#/billing/attention' : '#/billing/tasks';
-    for (let i = 0; i < 8; i += 1) {
-      await new Promise(requestAnimationFrame);
-      most = Math.max(most, document.getAnimations().filter((a) => a.playState === 'running').length);
-    }
-    return most;
-  });
-  expect(await count()).toBeGreaterThan(0);
-  await page.waitForTimeout(500);
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  expect(await count()).toBe(0);
-  await expect(page.locator('main h1')).toHaveCount(1);
-});
-
-test('a dialog returns focus to the control that opened it', async ({ page }) => {
-  await signedIn(page, 'billing/attention');
-  await live(page);
-  const opener = page.getByRole('button', { name: 'Switch project' });
-  await opener.click();
+  const dialog = page.getByRole('dialog', { name: 'Only proof gives light' });
+  await help(page).click();
+  await expect(dialog.getByRole('listitem')).toHaveCount(12);
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('dialog')).toHaveCount(0);
-  await expect(opener).toBeFocused();
+  await expect(dialog).toHaveCount(0);
+  await expect(help(page)).toBeFocused();
+  await menu(page, 'Stars').focus();
+  await page.keyboard.press('?');
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await expect(menu(page, 'Stars')).toBeFocused();
+  await page.keyboard.press('?');
+  await expect(dialog).toBeVisible();
+  // A press outside closes it too.
+  await page.mouse.click(4, 4);
+  await expect(dialog).toHaveCount(0);
 });
 
-for (const width of [360, 390, 412, 768, 820, 1280, 1440]) {
-  test(`no sideways scroll, 44px targets and a whole dock at ${width}`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 844 });
-    await signedIn(page, 'billing/attention/ATN-009');
-    await live(page);
-    for (const hash of ['billing/attention/ATN-009', 'billing/attention', 'billing/specs', 'billing/tasks', 'billing/ledger', 'billing/ledger/webhooks', 'billing/pulse']) {
-      await page.evaluate((h) => { location.hash = `#/${h}`; }, hash);
-      await page.waitForTimeout(350);
-      const bad = await page.evaluate(() => {
-        const wide = [...document.querySelectorAll('.pane, .app')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => `wide ${e.className}`);
-        const small = [...document.querySelectorAll<HTMLElement>('button, select, input, summary, a[href]')].flatMap((e) => {
-          if (e.closest('[inert]') || !e.checkVisibility()) return [];
-          const box = (e.matches('input[type=checkbox]') ? (e.closest('label') ?? e) : e).getBoundingClientRect();
-          return box.height && (box.height < 43.5 || box.width < 43.5) ? [`small ${e.textContent?.trim()} ${Math.round(box.width)}x${Math.round(box.height)}`] : [];
-        });
-        const dock = [...document.querySelectorAll<HTMLElement>('.ticket footer')].filter((e) => !e.closest('[inert]')).flatMap((e) =>
-          [...e.children].filter((c) => c.scrollWidth > c.clientWidth + 1 || c.getBoundingClientRect().bottom > innerHeight).map((c) => `dock ${c.textContent}`));
-        return [...wide, ...small, ...dock];
-      });
-      expect(bad, hash).toEqual([]);
-    }
-  });
-}
+test('"?" is only a character while somebody types', async ({ page }) => {
+  await page.goto(`/?${FAST}`);
+  await page.getByLabel('Access token').press('?');
+  await expect(page.getByLabel('Access token')).toHaveValue('?');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+});
 
 test('nothing is requested from another host', async ({ page, baseURL }) => {
   const foreign: string[] = [];
-  page.on('request', (r) => { if (!r.url().startsWith(`${baseURL}/`) && !r.url().startsWith('blob:')) foreign.push(r.url()); });
-  await signedIn(page, 'billing/pulse');
+  page.on('request', (r) => { if (!r.url().startsWith(`${baseURL}/`)) foreign.push(r.url()); });
+  await signedIn(page, 'billing/beacons');
   await live(page);
-  await page.getByRole('button', { name: 'Export report' }).click();
-  await expect(page.getByRole('link', { name: 'Download the report' })).toBeVisible();
+  // The font is here, and it is ours.
+  expect(await page.evaluate(async () => { await document.fonts.ready; return [...document.fonts].map((f) => `${f.family} ${f.status}`); })).toEqual(['Archivo loaded']);
   expect(foreign).toEqual([]);
 });

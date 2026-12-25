@@ -312,6 +312,7 @@ async fn scenario() {
             "js" => "text/javascript",
             "svg" => "image/svg+xml",
             "ico" => "image/x-icon",
+            "woff2" => "font/woff2",
             "html" => "text/html; charset=utf-8",
             "webmanifest" => "application/manifest+json",
             _ => panic!("unknown MIME {name}"),

@@ -1,57 +1,55 @@
 <script lang="ts">
   import { client } from '../lib/client.ts';
-  import { overlay } from '../lib/ui.svelte.ts';
-  import BrandMark from './BrandMark.svelte';
+  import { notice } from '../lib/notice.svelte.ts';
+  import { href } from '../lib/router.svelte.ts';
+  import type { Project } from '../lib/types.ts';
+  import { focusTitle } from '../lib/ui.svelte.ts';
   import Icon from './Icon.svelte';
-  import StatusWord from './StatusWord.svelte';
+  import Logo from './Logo.svelte';
 
-  /** `project` is the name people use. */
-  let { project }: { project: string | null } = $props();
+  let { projects, slug, onhelp }: { projects: Project[]; /** Null when none of them is open. */ slug: string | null; onhelp: () => void } = $props();
 </script>
 
 <header>
-  <div class="brand">
-    <BrandMark />
-    <span class="name">Deliver</span>
-    {#if project}
-      <span class="slash" aria-hidden="true">/</span>
-      <button class="flat switch" aria-haspopup="dialog" title="Switch project: {project}" aria-label="Switch project: {project}" onclick={() => (overlay.current = 'projects')}>
-        <span class="project">{project}</span><Icon name="down" />
-      </button>
-    {/if}
-  </div>
-  <div class="side">
-    {#if project}<StatusWord />{/if}
-    {#if client.extras}<client.extras.Badge />{/if}
-    <button class="flat help" aria-haspopup="dialog" aria-label="Help" title="Help" onclick={() => overlay.help()}><Icon name="help" /></button>
+  <button class="skip" onclick={focusTitle}>Skip to the page</button>
+  <div class="brand"><Logo /><span>Deliver</span></div>
+  {#if projects.length}
+    <select aria-label="Galaxy, your project" value={slug ?? ''} onchange={(e) => (location.hash = href(e.currentTarget.value, 'now'))}>
+      {#if slug === null}<option value="" disabled>Choose a project</option>{/if}
+      {#each projects as p (p.slug)}<option value={p.slug}>{p.name}</option>{/each}
+    </select>
+  {/if}
+  <div class="end">
+    <!-- The room for the word is always there, so nothing moves when it comes. -->
+    <span class={['slot', { kept: slug !== null }]}>
+      {#if notice.shown === 'Updating'}<span class="word">Updating…</span>
+      {:else if notice.shown}<button class="flat word" title="Shows the message about the connection" onclick={() => (notice.closed = false)}>{notice.shown}{notice.shown === 'Reconnecting' ? '…' : ''}</button>
+      {:else if client.extras}<client.extras.Badge />{/if}
+    </span>
+    <button class="flat help" aria-label="What the words mean" title="What the words mean" onclick={onhelp}><Icon name="help" /></button>
   </div>
 </header>
 
 <style>
   header {
-    grid-area: head; position: relative; display: flex; align-items: center; justify-content: space-between; gap: var(--sp2);
-    min-height: calc(52px + env(safe-area-inset-top));
-    padding: env(safe-area-inset-top) max(var(--pad), env(safe-area-inset-right)) 0 max(var(--pad), env(safe-area-inset-left));
-    border-bottom: 1px solid var(--line); background: var(--chrome); box-shadow: var(--sheen);
-    -webkit-backdrop-filter: var(--frost); backdrop-filter: var(--frost);
+    position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 14px; height: calc(var(--head) + env(safe-area-inset-top)); container: head / inline-size;
+    padding: env(safe-area-inset-top) max(var(--side), env(safe-area-inset-right)) 0 max(var(--side), env(safe-area-inset-left));
+    background: linear-gradient(rgba(9, 9, 8, .92) 50%, transparent);
   }
-  .brand, .side { display: flex; align-items: center; gap: var(--sp2); }
-  .brand { font-size: 1rem; font-weight: 600; letter-spacing: -.02em; }
-  .side { flex: none; gap: var(--sp1); }
-  .name { flex: none; white-space: nowrap; }
-  .slash { color: var(--quiet); font-weight: 400; }
-  .switch { padding: var(--sp1); letter-spacing: 0; display: inline-flex; align-items: center; gap: var(--sp1); }
-  .project { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .help { display: grid; place-items: center; margin-right: calc(-1 * var(--sp3)); }
-  /* Very large text: the project name matters more than ours. Help moves into the bar below. */
-  @container app (max-width: 18rem) { .name, .slash, :global(.app:not(.plain)) .help { display: none; } }
-  @media (max-height: 480px) and (max-width: 1023px) { header { min-height: calc(44px + env(safe-area-inset-top)); } }
-  @media (min-width: 1024px) {
-    :global(.app:not(.plain)) header { flex-direction: column; align-items: stretch; justify-content: flex-start; gap: var(--sp1); padding: var(--sp3); border-right: 1px solid var(--line); }
-    :global(.app:not(.plain)) .brand { flex-wrap: wrap; gap: var(--sp3) var(--sp2); padding-top: var(--sp2); padding-left: var(--sp3); }
-    :global(.app:not(.plain)) .slash { display: none; }
-    :global(.app:not(.plain)) .switch { flex: 1 0 100%; justify-content: space-between; padding: var(--sp2) var(--sp3); margin-left: calc(-1 * var(--sp3)); max-width: none; width: calc(100% + var(--sp3)); border-color: var(--edge); background: var(--raised); }
-    :global(.app:not(.plain)) .side { justify-content: space-between; padding-left: var(--sp2); }
-    :global(.app:not(.plain)) .help { display: none; }
+  .brand { display: flex; flex: none; align-items: center; gap: 10px; font-weight: 600; letter-spacing: -.015em; }
+  .skip { position: fixed; z-index: 10; left: 12px; top: 0; translate: 0 -120%; background: var(--ink); color: var(--on); }
+  .skip:focus { translate: 0 8px; }
+  select { flex: 0 1 auto; min-width: 44px; min-height: 44px; padding: 0 2px; border: 0; background: none; color: var(--dim); font: inherit; font-size: .9375rem; cursor: pointer; text-overflow: ellipsis; }
+  option { background: #1e1e1b; color: var(--ink); }
+  .end { margin-left: auto; display: flex; flex: none; align-items: center; gap: 4px; }
+  .slot { display: flex; justify-content: flex-end; align-items: center; min-height: 44px; }
+  .word { font-size: .8125rem; font-weight: 500; color: var(--gold); white-space: nowrap; }
+  button.word { min-height: 44px; padding-inline: 6px; }
+  .help { min-width: 44px; min-height: 44px; margin-right: -12px; }
+  @media (max-width: 899px) {
+    header { gap: 10px; }
+    .slot.kept { width: 6.25rem; }
   }
+  /* A small phone, or large text: the name of the project matters more than ours. */
+  @container head (max-width: 20.5rem) { .brand span { display: none; } }
 </style>

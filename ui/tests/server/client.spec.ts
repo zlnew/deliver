@@ -21,8 +21,6 @@ test('every list and detail can be read', async ({ api, slug }) => {
   const doctor = await api.doctor();
   expect(doctor.grant_chain_ok).toBe(true);
   expect(doctor.outbox).toEqual(expect.any(Object));
-  expect(await api.getRef(slug, 'REF-001')).toMatchObject({ title: 'Export rules', text_excerpt: 'All rows.' });
-  expect((await api.listRefs(slug)).items).toHaveLength(1);
   expect((await api.listSpecs(slug)).items).toMatchObject([{ spec_key: 'SPEC-001', title: 'Invoice export' }]);
   const spec = await api.getSpec(slug, 'SPEC-001', 1);
   expect(spec).toMatchObject({ rev: 1, status: 'APPROVED', content: 'People can export invoices.' });
@@ -102,13 +100,6 @@ test('approving a version pauses what followed the old one, and the task can be 
   expect(results).toHaveLength(1);
   expect(results[0]?.voided_at).not.toBeNull();
   expect(await api.getFile(slug, 'TASK-002')).toBeNull();
-});
-test('starting tasks reports each one that was not started, in words', async ({ api, slug }) => {
-  const report = await api.dispatch(slug, { task_keys: ['TASK-003', 'TASK-004'] }, write());
-  expect(report.dispatched).toEqual(['TASK-003']);
-  expect(report.blocked).toHaveLength(1);
-  expect(report.blocked[0]?.task_key).toBe('TASK-004');
-  expect(report.blocked[0]?.reason).toMatch(/^[a-z ]+$/);
 });
 test('messages can be sent again and a receiver turned off', async ({ api, slug }) => {
   expect(await api.flushWebhooks(slug, { retry_dead: true }, write())).toEqual(expect.any(Object));

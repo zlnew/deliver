@@ -1,40 +1,15 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { heading, live, row, set, signedIn } from './helpers.ts';
+import { FAST, PAGES, galaxy, heading, help, live, menu, set, signedIn } from './helpers.ts';
 
-/** Keyboard, screen reader, large text and small screen regressions. */
-const VIEWS = ['attention', 'specs', 'tasks', 'ledger', 'pulse'];
+/** Keyboard, screen reader, large text and small screens. */
+const SIZES = [[390, 844], [1280, 800]] as const;
 const dialog = (page: Page) => page.getByRole('dialog');
-const visit = async (page: Page, hash: string): Promise<void> => {
-  await page.evaluate((h) => { location.hash = `#/${h}`; }, hash);
-  await expect(page.locator('main > div')).toHaveCount(1);
-  await live(page);
+const visit = async (page: Page, view: string, title: string): Promise<void> => {
+  await page.evaluate((v) => { location.hash = `#/billing/${v}`; }, view);
+  await expect(heading(page)).toHaveText(title);
 };
-/** Everything that was written to the simulated server. */
-const written = (page: Page) => page.evaluate(() => window.mock.store.project('billing').events.length);
-const press = async (page: Page, key: string, until: () => Promise<boolean>): Promise<void> => {
-  for (let i = 0; i < 60; i += 1) {
-    if (await until()) return;
-    await page.keyboard.press(key);
-  }
-  throw new Error('The keyboard does not get there');
-};
-const focused = (page: Page, name: string) => () => page.evaluate((n) => {
-  const e = document.activeElement;
-  return (e?.getAttribute('aria-label') ?? e?.textContent ?? '').trim() === n;
-}, name);
-/** Every window that a person can open to change something, and the page that it belongs to. */
-const DIALOGS: Record<string, { hash: string; open: (page: Page) => Promise<void> }> = {
-  choose: { hash: 'billing/attention/ATN-003', open: (page) => page.getByRole('button', { name: 'Make a decision' }).click() },
-  confirm: { hash: 'billing/attention/ATN-003', open: async (page) => { await page.getByRole('button', { name: 'Make a decision' }).click(); await dialog(page).getByRole('button', { name: 'Continue' }).click(); } },
-  repin: { hash: 'billing/attention/ATN-001', open: (page) => page.getByRole('button', { name: 'Update to latest spec' }).click() },
-  stop: { hash: 'billing/tasks/TASK-009', open: (page) => page.getByRole('button', { name: 'Stop this task' }).click() },
-  start: { hash: 'billing/tasks', open: async (page) => { await page.getByLabel(/^Select .*TASK-007$/).check(); await page.getByRole('button', { name: 'Start 1 task' }).click(); } },
-  spec: { hash: 'billing/specs', open: (page) => page.getByRole('button', { name: 'Approve this version' }).click() },
-  reference: { hash: 'billing/specs/references', open: (page) => page.getByRole('link', { name: /Policy 4\.2/ }).click() },
-  export: { hash: 'billing/pulse', open: (page) => page.getByRole('button', { name: 'Export report' }).click() },
-};
-
+const sideways = (page: Page) => page.evaluate(() => [document.documentElement, ...document.querySelectorAll('header, nav, main, dialog, [aria-label="New version"]')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => `${e.tagName} ${e.scrollWidth}`));
 const axe = 'node_modules/axe-core/axe.min.js';
 const violations = (page: Page) => page.evaluate(async () => {
   const { axe } = window as unknown as { axe: { run(root: Document, o: object): Promise<{ violations: { id: string; nodes: { target: string[] }[] }[] }> } };
@@ -73,76 +48,53 @@ const faint = (page: Page, root: string) => page.evaluate((selector) => {
 }, root);
 
 test.describe('with axe', () => {
-  // axe is put into the page by the test, which the policy of the app forbids.
+  // axe is put into the page as a script, which the policy forbids.
   test.use({ bypassCSP: true });
-  for (const [width, height] of [[390, 844], [820, 1180], [1280, 800]] as const) {
-    test(`axe finds nothing on the five views, a detail and the windows at ${width}`, async ({ page }) => {
-      test.setTimeout(60_000);
-      await page.setViewportSize({ width, height });
-      await page.emulateMedia({ reducedMotion: 'reduce' });
-      await signedIn(page, 'billing/attention');
-      await live(page);
-      await page.addScriptTag({ path: axe });
-      for (const hash of [...VIEWS.map((v) => `billing/${v}`), 'billing/attention/ATN-002', 'billing/tasks/TASK-006']) {
-        await visit(page, hash);
-        expect.soft(await violations(page), hash).toEqual([]);
-      }
-      for (const [name, { hash, open }] of Object.entries(DIALOGS)) {
-        await visit(page, hash);
-        await open(page);
-        await expect(dialog(page)).toBeVisible();
-        expect.soft(await violations(page), name).toEqual([]);
-        await page.keyboard.press('Escape');
-        await expect(dialog(page)).toHaveCount(0);
-      }
-    });
-  }
-});
-
-test('text has enough contrast on every view and in every window', async ({ page }) => {
-  test.setTimeout(40_000);
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  await signedIn(page, 'billing/attention');
-  await live(page);
-  for (const hash of [...VIEWS.map((v) => `billing/${v}`), 'billing/attention/ATN-002']) {
-    await visit(page, hash);
-    const { seen, bad } = await faint(page, 'body');
-    expect.soft(bad, hash).toEqual([]);
-    expect(seen, hash).toBeGreaterThan(20);
-  }
-  for (const [name, { hash, open }] of Object.entries(DIALOGS)) {
-    await visit(page, hash);
-    await open(page);
-    await expect(dialog(page)).toBeVisible();
-    expect.soft((await faint(page, 'dialog')).bad, name).toEqual([]);
+  for (const [width, height] of SIZES) test(`no findings on any page, in the help and at the sign-in at ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto(`/?${FAST}`);
+    await expect(page.getByLabel('Access token')).toBeVisible();
+    await page.addScriptTag({ path: axe });
+    expect.soft(await violations(page), 'sign in').toEqual([]);
+    await page.goto('about:blank');
+    await signedIn(page, 'billing/now');
+    await live(page);
+    await page.addScriptTag({ path: axe });
+    for (const [view, , title] of PAGES) {
+      await visit(page, view, title);
+      expect.soft(await violations(page), view).toEqual([]);
+    }
+    await page.keyboard.press('?');
+    expect.soft(await violations(page), 'help').toEqual([]);
     await page.keyboard.press('Escape');
-    await expect(dialog(page)).toHaveCount(0);
-  }
+    await set(page, { offline: true });
+    await expect(page.getByRole('region', { name: 'Connection' })).toContainText('You are offline.');
+    expect.soft(await violations(page), 'offline').toEqual([]);
+  });
 });
 
-test('text stays readable while a decision is being saved, and the window cannot be closed then', async ({ page }) => {
+test('text has enough contrast on every page and in the help', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await signedIn(page, 'billing/attention/ATN-003');
+  await signedIn(page, 'billing/now');
   await live(page);
-  await DIALOGS['confirm']!.open(page);
-  await set(page, { latency: 3000 });
-  await dialog(page).getByRole('button', { name: 'Approve and finish' }).click();
-  await expect(dialog(page).getByRole('button', { name: 'Saving…' })).toBeDisabled();
-  // A control that is switched off has no contrast rule. All other text has.
+  for (const [view, , title] of PAGES) {
+    await visit(page, view, title);
+    const { seen, bad } = await faint(page, 'body');
+    expect(seen, view).toBeGreaterThan(5);
+    expect.soft(bad, view).toEqual([]);
+  }
+  await page.keyboard.press('?');
   const { seen, bad } = await faint(page, 'dialog');
-  const off = await dialog(page).locator(':disabled').allTextContents();
-  expect(seen).toBeGreaterThan(8);
-  expect(bad.filter((line) => !off.some((text) => text.trim() && line.startsWith(text.trim())))).toEqual([]);
-  await page.keyboard.press('Escape');
-  await expect(dialog(page)).toBeVisible();
-  await expect(dialog(page)).toHaveCount(0);
+  expect(seen).toBeGreaterThan(20);
+  expect(bad).toEqual([]);
 });
 
 test('the mark around the focused control is thick and bright enough, all the way through a page', async ({ page }) => {
-  await signedIn(page, 'billing/attention/ATN-002');
+  await signedIn(page, 'billing/beacons');
   await live(page);
   const seen = new Set<string>();
-  for (let i = 0; i < 25; i += 1) {
+  for (let i = 0; i < 12; i += 1) {
     await page.keyboard.press('Tab');
     const mark = await page.evaluate(() => {
       const e = document.activeElement;
@@ -166,190 +118,107 @@ test('the mark around the focused control is thick and bright enough, all the wa
     expect.soft(mark.width, mark.name).toBeGreaterThanOrEqual(2);
     expect.soft(mark.ratio, mark.name).toBeGreaterThanOrEqual(3);
   }
-  expect(seen.size).toBeGreaterThan(12);
+  // The project, the help, four pages and the command. The way past the menu comes before the first of them.
+  expect([...seen]).toEqual(expect.arrayContaining(['Skip to the page', 'Galaxy, your project', 'What the words mean', 'Sky', 'Stars', 'Horizon', 'Beacons', 'The command']));
 });
 
-test('every control in a window is big enough for a finger and nothing is wider than a small phone', async ({ page }) => {
-  await page.setViewportSize({ width: 360, height: 740 });
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  await signedIn(page, 'billing/attention');
+for (const [width, height] of SIZES) test(`the keyboard alone reaches every page, the project and the help at ${width}`, async ({ page }) => {
+  await page.setViewportSize({ width, height });
+  await signedIn(page, 'billing/now');
   await live(page);
-  for (const [name, { hash, open }] of Object.entries(DIALOGS)) {
-    await visit(page, hash);
-    await open(page);
-    await expect(dialog(page)).toBeVisible();
-    const bad = await dialog(page).evaluate((root) => [...root.querySelectorAll<HTMLElement>('button, a[href], input, select, textarea, summary')].flatMap((e) => {
-      if (!e.checkVisibility()) return [];
-      const box = (e.matches('input[type=checkbox], input[type=radio]') ? (e.closest('label') ?? e) : e).getBoundingClientRect();
-      return box.width < 43.5 || box.height < 43.5 ? [`${e.getAttribute('aria-label') ?? e.textContent?.trim()} ${Math.round(box.width)}x${Math.round(box.height)}`] : [];
-    }));
-    expect.soft(bad, name).toEqual([]);
-    expect.soft(await dialog(page).locator('.body').evaluate((e) => e.scrollWidth - e.clientWidth), name).toBeLessThanOrEqual(1);
-    await page.keyboard.press('Escape');
-    await expect(dialog(page)).toHaveCount(0);
-  }
-});
-
-test('a decision with the keyboard alone: the focus stays in the window and goes on to the list', async ({ page }) => {
-  await signedIn(page, 'billing/attention');
-  await live(page);
-  await press(page, 'Tab', () => row(page, 'ATN-003').evaluate((e) => e === document.activeElement));
+  // Past the menu, to the page.
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: 'Skip to the page' })).toBeInViewport();
   await page.keyboard.press('Enter');
-  await press(page, 'Tab', focused(page, 'Make a decision'));
-  await page.keyboard.press('Enter');
-  await expect(dialog(page).getByRole('heading', { name: 'What should happen?' })).toBeFocused();
-  // Round and round, in both directions, and never to the page behind.
-  for (const key of ['Tab', 'Shift+Tab']) {
-    for (let i = 0; i < 12; i += 1) {
-      await page.keyboard.press(key);
-      expect(await page.evaluate(() => document.activeElement === document.body || document.activeElement?.closest('dialog') != null)).toBe(true);
-    }
-  }
-  await press(page, 'Tab', focused(page, 'Continue'));
-  await page.keyboard.press('Enter');
-  await press(page, 'Tab', focused(page, 'Approve and finish'));
-  await page.keyboard.press('Enter');
-  await expect(page.getByRole('status').filter({ hasText: 'Approved by you' })).toBeVisible();
-  await expect(dialog(page)).toHaveCount(0);
-  await expect(row(page, 'ATN-003')).toHaveCount(0);
-  await expect.poll(() => page.evaluate(() => document.activeElement?.closest('main') != null)).toBe(true);
-});
-
-test('Escape closes a decision without saving, and the focus is back on the button', async ({ page }) => {
-  await signedIn(page, 'billing/attention/ATN-003');
-  await live(page);
-  const before = await written(page);
-  await page.getByRole('button', { name: 'Make a decision' }).click();
-  await dialog(page).getByRole('button', { name: 'Continue' }).click();
-  await page.keyboard.press('Escape');
-  await expect(dialog(page)).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Make a decision' })).toBeFocused();
-  expect(await written(page)).toBe(before);
-});
-
-test('every view can be reached and used with the keyboard alone', async ({ page }) => {
-  await signedIn(page, 'billing/attention');
-  await live(page);
-  for (const [name, title] of [['Specs', 'Specs'], ['Tasks', 'Tasks'], ['Records', 'Records'], ['Overview', 'Overview'], ['Review', 'Review']]) {
-    await press(page, 'Tab', () => page.evaluate((n) => document.activeElement?.closest('nav') != null && document.activeElement.querySelector('.name')?.textContent === n, name!));
+  await expect(heading(page)).toBeFocused();
+  for (const [, name, title] of PAGES.slice(1)) {
+    await menu(page, name).focus();
     await page.keyboard.press('Enter');
-    await expect(heading(page)).toContainText(title!);
+    await expect(heading(page)).toHaveText(title);
     await expect(heading(page)).toBeFocused();
-    await expect(page.locator('nav a[aria-current=page] .name')).toHaveText(title!);
   }
-  for (const [i, title] of ['Review', 'Specs', 'Tasks', 'Records', 'Overview'].entries()) {
-    await page.keyboard.press(`Alt+${i + 1}`);
-    await expect(heading(page)).toContainText(title);
+  await galaxy(page).focus();
+  await page.keyboard.press('p');
+  await page.keyboard.press('ArrowDown');
+  await expect(help(page)).toBeVisible();
+  await help(page).focus();
+  await page.keyboard.press('Enter');
+  await expect(dialog(page).getByRole('heading')).toBeFocused();
+  await page.keyboard.press('Tab');
+  // The focus stays in the window.
+  for (let i = 0; i < 4; i += 1) {
+    expect(await page.evaluate(() => document.activeElement === document.body || document.activeElement!.closest('dialog') !== null)).toBe(true);
+    await page.keyboard.press('Tab');
   }
+  await page.keyboard.press('Escape');
+  await expect(help(page)).toBeFocused();
 });
 
-test('at 200% zoom nothing runs off the side, and a window can be read and closed', async ({ page }) => {
-  // A browser at 200% gives the page half of the pixels.
-  await page.setViewportSize({ width: 195, height: 422 });
-  await signedIn(page, 'billing/attention');
-  await live(page);
-  for (const hash of [...VIEWS.map((v) => `billing/${v}`), 'billing/attention/ATN-003']) {
-    await visit(page, hash);
-    expect.soft(await page.evaluate(() => [...document.querySelectorAll('html, .app, .pane:not([inert] *)')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => `${e.className || e.tagName} ${e.scrollWidth}`)), hash).toEqual([]);
-  }
-  await DIALOGS['confirm']!.open(page);
-  // Which part moves is up to the page: the middle of the window, or all of it when lines about the
-  // file stand beside the buttons. One of them has to, and it has to bring every part into sight.
-  const parts = await dialog(page).evaluate((window) => {
-    const all = [window, window.querySelector('.body')!];
-    const moves = all.filter((e) => e.scrollHeight > e.clientHeight + 1 && ['auto', 'scroll'].includes(getComputedStyle(e).overflowY));
-    const inSight = (e: Element): boolean => {
-      e.scrollIntoView({ block: 'nearest' });
-      const { top, bottom } = e.getBoundingClientRect();
-      const box = window.getBoundingClientRect();
-      return top >= box.top - 1 && bottom <= box.bottom + 1 && bottom <= innerHeight + 1;
-    };
-    return {
-      wide: all.filter((e) => e.scrollWidth > e.clientWidth + 1).length,
-      moves: moves.length,
-      hidden: [...window.querySelectorAll('h2, p, textarea, button')].filter((e) => e.checkVisibility() && !e.matches('.sr') && !inSight(e)).map((e) => e.textContent),
-    };
-  });
-  expect(parts).toEqual({ wide: 0, moves: 1, hidden: [] });
-  await dialog(page).getByRole('button', { name: 'Back' }).click();
-  await dialog(page).getByRole('button', { name: 'Close' }).click();
-  await expect(dialog(page)).toHaveCount(0);
-});
-
-for (const width of [430, 767, 1023, 1024]) {
-  test(`no view runs off the side at ${width}`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 844 });
-    await signedIn(page, 'billing/attention');
-    await live(page);
-    for (const hash of [...VIEWS.map((v) => `billing/${v}`), 'billing/attention/ATN-009', 'billing/tasks/TASK-012', 'billing/ledger/webhooks', 'billing/ledger/events']) {
-      await visit(page, hash);
-      expect.soft(await page.evaluate(() => [...document.querySelectorAll('html, .app, .pane')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => `${e.className || e.tagName} ${e.scrollWidth}`)), hash).toEqual([]);
-    }
-  });
-}
-
-test('with less motion nothing moves on any view or in a window', async ({ page }) => {
+for (const width of [320, 360, 390, 430, 767, 899, 900, 1280]) test(`no sideways scroll and nothing too small for a finger at ${width}`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 844 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await signedIn(page, 'billing/attention');
+  await signedIn(page, 'billing/now');
   await live(page);
-  const moving = () => page.evaluate(() => [...document.querySelectorAll('*')].flatMap((e) => {
-    const s = getComputedStyle(e);
-    const longest = (list: string): number => Math.max(...list.split(',').map((v) => parseFloat(v) * (v.trim().endsWith('ms') ? 1 : 1000)));
-    return longest(s.transitionDuration) > 10 || (s.animationName !== 'none' && longest(s.animationDuration) > 10) ? [`${e.tagName}.${e.className}`] : [];
+  const small = () => page.evaluate(() => [...document.querySelectorAll<HTMLElement>('button, select, input, a[href]')].flatMap((e) => {
+    const box = e.getBoundingClientRect();
+    return e.checkVisibility() && (box.height < 43.5 || box.width < 43.5) ? [`${e.textContent?.trim()} ${Math.round(box.width)}x${Math.round(box.height)}`] : [];
   }));
-  for (const hash of [...VIEWS.map((v) => `billing/${v}`), 'billing/attention/ATN-003']) {
-    await visit(page, hash);
-    expect.soft(await moving(), hash).toEqual([]);
+  for (const [view, , title] of PAGES) {
+    await visit(page, view, title);
+    expect(await sideways(page), view).toEqual([]);
+    expect(await small(), view).toEqual([]);
   }
-  await DIALOGS['confirm']!.open(page);
-  expect(await moving()).toEqual([]);
+  await page.keyboard.press('?');
+  expect(await sideways(page)).toEqual([]);
+  expect(await small()).toEqual([]);
+  await page.keyboard.press('Escape');
+  await page.goto(`/?${FAST}#/${'long'.repeat(40)}/now`);
+  await expect(heading(page)).toHaveText('Project not found');
+  expect(await sideways(page)).toEqual([]);
 });
 
-test('every state is a word, never only a colour', async ({ page }) => {
-  await signedIn(page, 'billing/attention');
+test('with twice the text size on a phone nothing runs off the side, and the help can be read and closed', async ({ page }) => {
+  await page.addInitScript(() => document.addEventListener('DOMContentLoaded', () => { document.documentElement.style.fontSize = '200%'; }));
+  await signedIn(page, 'billing/now');
   await live(page);
-  for (const hash of ['billing/attention', 'billing/tasks', 'billing/attention/ATN-002', 'billing/ledger']) {
-    await visit(page, hash);
-    const marks = await page.locator('main > div:not([inert]) :is(.stamp, .strip li, [role=img])').evaluateAll((all) => all.map((e) => (e.getAttribute('aria-label') ?? e.textContent ?? '').trim()));
-    expect(marks.length, hash).toBeGreaterThan(0);
-    expect(marks.filter((text) => !/[A-Za-z]{2}/.test(text)), hash).toEqual([]);
+  await page.evaluate(() => window.mock.store.rename('billing', 'A project with a very long name indeed'));
+  for (const [view, , title] of PAGES) {
+    await visit(page, view, title);
+    expect(await sideways(page), view).toEqual([]);
   }
-  await visit(page, 'billing/tasks');
-  await expect(row(page, 'TASK-002')).toContainText('Needs review');
-  await expect(row(page, 'TASK-007')).toContainText('Ready');
-});
-
-test('no key and no combination of keys decides, starts or stops anything', async ({ page }) => {
-  await signedIn(page, 'billing/attention/ATN-003');
-  await live(page);
-  const before = await written(page);
-  const keys = [...'abcdefghijklmnoqrstuvwxyz', 'A', 'Y', 'Enter', ' ', 'Control+Enter', 'Meta+Enter', 'Alt+a', 'Meta+a', 'Control+s', 'Delete'];
-  for (const hash of ['billing/attention/ATN-003', 'billing/tasks/TASK-007']) {
-    await visit(page, hash);
-    await page.locator('.ticket h2').focus();
-    for (const key of keys) await page.keyboard.press(key);
-    await expect(dialog(page)).toHaveCount(0);
-  }
-  expect(await written(page)).toBe(before);
-});
-
-test('a review that changes while somebody decides is said once to a screen reader', async ({ page }) => {
-  await signedIn(page, 'billing/attention/ATN-003');
-  await live(page);
-  await page.getByRole('button', { name: 'Make a decision' }).click();
-  await page.evaluate(() => {
-    const said: string[] = [];
-    Object.assign(window, { said });
-    new MutationObserver((changes) => {
-      for (const { addedNodes } of changes) for (const n of addedNodes) if (n.parentElement?.closest('[role=status], [role=alert], [aria-live]') || (n instanceof Element && n.matches('[role=status], [role=alert]'))) said.push(n.textContent ?? '');
-    }).observe(document.body, { subtree: true, childList: true });
-    window.mock.store.decideElsewhere('billing', 'ATN-003');
-  });
+  await expect(help(page)).toBeInViewport({ ratio: 1 });
+  await help(page).click();
+  expect(await sideways(page)).toEqual([]);
+  const close = dialog(page).getByRole('button', { name: 'Close' });
+  await close.scrollIntoViewIfNeeded();
+  await close.click();
   await expect(dialog(page)).toHaveCount(0);
-  const said = () => page.evaluate(() => (window as unknown as { said: string[] }).said.filter((t) => t.includes('changed while you were reviewing it')).length);
-  await expect.poll(said).toBe(1);
-  // Things that happen to other tasks are not read out one by one.
-  await page.evaluate(() => { for (const key of ['ATN-002', 'ATN-004']) window.mock.store.decideElsewhere('billing', key); });
-  await page.waitForTimeout(500);
-  expect(await page.evaluate(() => (window as unknown as { said: string[] }).said.length)).toBeLessThanOrEqual(2);
+});
+
+test('pages, the menu and the stars move, and with less motion nothing does', async ({ page }) => {
+  await signedIn(page, 'billing/now');
+  await live(page);
+  /** The most animations at one time, and in how many places the stars were while the page changed. */
+  const moving = (to: string) => page.evaluate(async (view) => {
+    let most = 0;
+    const places = new Set<string>();
+    location.hash = `#/billing/${view}`;
+    for (let i = 0; i < 20; i += 1) {
+      await new Promise(requestAnimationFrame);
+      places.add(document.documentElement.style.getPropertyValue('--pan'));
+      most = Math.max(most, document.getAnimations().filter((a) => a.playState === 'running').length);
+    }
+    return { most, places: places.size };
+  }, to);
+  const usual = await moving('plans');
+  expect(usual.most).toBeGreaterThan(1);
+  expect(usual.places).toBeGreaterThan(3);
+  await page.waitForTimeout(900);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const less = await moving('beacons');
+  expect(less.most).toBe(0);
+  // Where they were, and where they are.
+  expect(less.places).toBeLessThanOrEqual(2);
+  await page.keyboard.press('?');
+  expect(await page.evaluate(() => document.getAnimations().length)).toBe(0);
 });

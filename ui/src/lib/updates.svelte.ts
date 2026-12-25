@@ -1,5 +1,4 @@
 import { untrack } from 'svelte';
-import { pendingDecisions } from './ui.svelte.ts';
 
 /** What `sw.js` understands. */
 const TAKE_OVER = 'DELIVER_TAKE_OVER';
@@ -40,9 +39,9 @@ class Updates {
    *  that wait for an answer, or that got none and can be sent again with the same key. */
   #unfinished = $state(0);
   get safe(): boolean {
-    return this.#unfinished === 0 && pendingDecisions.list.length === 0;
+    return this.#unfinished === 0;
   }
-  /** Called from an effect, returns the end of it. */
+  /** Returns the end of it. */
   hold(): () => void {
     untrack(() => (this.#unfinished += 1));
     return () => untrack(() => (this.#unfinished -= 1));

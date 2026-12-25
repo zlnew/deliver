@@ -1,6 +1,5 @@
 import { ApiError, textBudget } from './api.ts';
 import type { Api, ApiContext, ErrorCode, FileOptions, PageOptions, ReadOptions, WriteOptions } from './api.ts';
-import { keyLabel } from './copy.ts';
 import { SseParser } from './sse.ts';
 import type {
   Attestation, AttentionDetail, AttentionRow, DeliverEvent, OutboxRow, Page, Project, SpecDetail, SpecRow, SpecStatus, SubmittedFile, TaskBundle, TaskRow,
@@ -25,11 +24,12 @@ const SAYS: Record<ErrorCode, string> = {
   NETWORK: 'The server cannot be reached.',
   UNKNOWN_OUTCOME: 'No answer came back from the server.',
 };
-/** Why a task was not started: it completes "Why: …". */
-const BLOCKED: Record<string, string> = {
-  DEPENDENCY_UNMET: 'waiting for another task', SPEC_NOT_APPROVED: 'its spec is not approved', INVALID_TRANSITION: 'no longer ready to start',
-  NOT_FOUND: 'not found', VALIDATION_ERROR: 'not accepted by the server',
+/** What a number such as TASK-002 is the number of. */
+const KEYS: Record<string, string> = {
+  TASK: 'Task number', SPEC: 'Spec number', REQ: 'Requirement number', AC: 'Check number', ATT: 'Result number',
+  ATN: 'Review number', GRT: 'Receipt number', WH: 'Notification number',
 };
+const keyLabel = (key: string): string => KEYS[key.split('-')[0] ?? ''] ?? 'Number';
 /** What a proxy answers while the server behind it is stopped. */
 const NO_SERVER = [502, 503, 504];
 const PREVIEW_LINES = 200;
@@ -202,9 +202,6 @@ export function createServerApi(context: ApiContext, { base = '', send = (url, i
     listProjects: (o) => list('/projects', 'projects', o, {}, project),
     getProject: async (slug, o) => project(await get(project_(slug), o, { key: slug })),
 
-    listRefs: (slug, o) => list(within(slug, 'refs'), 'refs', o),
-    getRef: (slug, key, o) => get(within(slug, 'refs', key), o, { key }),
-
     listSpecs: (slug, o) => list(within(slug, 'specs'), 'specs', o, {}, spec<SpecSent>),
     getSpec: async (slug, key, rev, o) => spec(await get<Sent<SpecDetail, 'revisions'>>(within(slug, 'specs', key), o, { key, query: { rev } })),
     approveSpec: (slug, key, rev, body, o) => post(within(slug, 'specs', key, 'revisions', String(rev), 'approve'), body, o),
@@ -215,10 +212,6 @@ export function createServerApi(context: ApiContext, { base = '', send = (url, i
     listAttestations: (slug, key, o) => list<Attestation>(within(slug, 'tasks', key, 'attestations'), 'attestations', o, { include_voided: 'true' }),
     getFile,
     getWholeFile,
-    dispatch: async (slug, body, o) => {
-      const report = await post<Awaited<ReturnType<Api['dispatch']>>>(within(slug, 'tasks', 'dispatch'), body, o);
-      return { ...report, blocked: report.blocked.map((b) => ({ ...b, reason: BLOCKED[b.reason] ?? 'the server did not start it' })) };
-    },
     cancelTask: (slug, key, body, o) => post(within(slug, 'tasks', key, 'cancel'), body, o),
 
     listAttention: (slug, status, o) => list<AttentionSent, AttentionRow>(within(slug, 'attention'), 'items', o, { status }, (a) => attention(a)),

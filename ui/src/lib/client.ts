@@ -4,10 +4,8 @@ import type { Api } from './api.ts';
 /** Parts that a practice build adds to the app. The real build has none of them, and their words
  *  and code are not in it. */
 export interface Extras {
+  /** Stands in the header. */
   Badge: Component;
-  /** The badge that rests in the place of the connection word on a phone. */
-  SlotBadge: Component;
-  Note: Component<{ where: 'connection' | 'help' | 'guide' }>;
   /** A second way in, above the token form. */
   Door: Component<{ busy: boolean; opening: boolean; problem: string; onenter: (token: string) => void }>;
 }

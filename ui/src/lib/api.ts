@@ -1,6 +1,6 @@
 import type {
   AttentionDetail, AttentionRow, AttentionStatus, Attestation, Decision, DeliverEvent, Doctor, Grant,
-  GrantMode, OutboxRow, Page, Project, RefDetail, RefMeta, SpecDetail, SpecImpact, SpecRow, SpecStatus, SubmittedFile, TaskBundle, TaskRow, TaskState, Webhook, WholeFile,
+  GrantMode, OutboxRow, Page, Project, SpecDetail, SpecImpact, SpecRow, SpecStatus, SubmittedFile, TaskBundle, TaskRow, TaskState, Webhook, WholeFile,
 } from './types.ts';
 
 export type ErrorCode =
@@ -64,11 +64,6 @@ export interface ResolveBody {
   ac_keys?: string[];
   confirm: true;
 }
-export interface DispatchReport {
-  dispatched: string[];
-  blocked: { task_key: string; reason: string }[];
-}
-
 /** What the server says after a decision. The rest is read again. */
 export interface ResolveResult {
   attention_key: string;
@@ -106,9 +101,6 @@ export interface Api {
   listProjects(o?: PageOptions): Promise<Page<Project>>;
   getProject(slug: string, o?: ReadOptions): Promise<Project>;
 
-  listRefs(slug: string, o?: PageOptions): Promise<Page<RefMeta>>;
-  getRef(slug: string, key: string, o?: ReadOptions): Promise<RefDetail>;
-
   listSpecs(slug: string, o?: PageOptions): Promise<Page<SpecRow>>;
   getSpec(slug: string, key: string, rev: number | null, o?: ReadOptions): Promise<SpecDetail>;
   approveSpec(slug: string, key: string, rev: number, body: { confirm: true; note?: string }, o: WriteOptions): Promise<ApprovedSpec>;
@@ -123,7 +115,6 @@ export interface Api {
   getFile(slug: string, taskKey: string, o?: FileOptions): Promise<SubmittedFile | null>;
   /** All of the text of that version. Fails with ARTIFACT_HASH_MISMATCH when the task has another now. */
   getWholeFile(slug: string, taskKey: string, artifactHash: string, o?: ReadOptions): Promise<WholeFile>;
-  dispatch(slug: string, body: { task_keys: string[] }, o: WriteOptions): Promise<DispatchReport>;
   cancelTask(slug: string, key: string, body: { reason: string; confirm: true }, o: WriteOptions): Promise<{ task_key: string; state: TaskState }>;
 
   listAttention(slug: string, status: AttentionStatus, o?: PageOptions): Promise<Page<AttentionRow>>;

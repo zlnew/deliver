@@ -16,7 +16,7 @@ function tagsFor(event: DeliverEvent): string[] {
   const [area] = event.type.split('.');
   const lists: Record<string, string[]> = {
     task: ['tasks', 'project'], attestation: ['tasks', 'attention'], attention: ['attention', 'project', 'tasks'],
-    grant: ['grants', 'project', 'outbox'], spec: ['specs', 'project'], ref: ['refs'], webhook: ['webhooks', 'outbox'], project: ['project'],
+    grant: ['grants', 'project', 'outbox'], spec: ['specs', 'project'], webhook: ['webhooks', 'outbox'], project: ['project'],
   };
   return ['events', ...own, ...(lists[area ?? ''] ?? [])];
 }
@@ -49,10 +49,6 @@ class Connection {
   readonly status: ConnectionStatus = $derived(
     this.#streamOpen && this.#verified ? 'Live' : this.#gaveUp ? 'Offline' : this.#failed ? 'Reconnecting' : 'Syncing',
   );
-  /** Nothing tells about changes now. */
-  get lost(): boolean {
-    return this.#failed;
-  }
   get canWrite(): boolean {
     return this.status === 'Live';
   }
@@ -177,7 +173,7 @@ class Connection {
   #drop(): void {
     if (!this.#slug || (this.#failed && !this.#close)) return;
     this.#teardown();
-    if (!this.#failed) queries.doubtAll();
+    if (!this.#failed) queries.outdateAll();
     this.#failed = true;
     this.#gaveUp = this.#attempt > 0 || !navigator.onLine;
     const wait = BACKOFF_MS[Math.min(this.#attempt, BACKOFF_MS.length - 1)];

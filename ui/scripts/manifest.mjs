@@ -14,9 +14,9 @@ import { brotliCompressSync, gzipSync } from 'node:zlib';
  */
 export const MANIFEST = 'manifest.json';
 /** What the server has a content type for. Anything else must not be in a build. */
-const SERVED = /\.(html|js|css|webmanifest|png|svg|ico)$/;
+const SERVED = /\.(html|js|css|webmanifest|png|svg|ico|woff2)$/;
 /** Only a name that changes with the content may be kept for ever. */
-const FOREVER = /^assets\/[^/]+-[A-Z2-7]{8}\.(js|css)$|^icons\/[^/]+\.v\d+\.png$/;
+const FOREVER = /^assets\/[^/]+-[A-Z2-7]{8}\.(js|css|woff2)$|^icons\/[^/]+\.v\d+\.png$/;
 
 export const cacheOf = (path) => (FOREVER.test(path) ? 'immutable' : 'revalidate');
 const describe = (bytes) => ({ sha256: createHash('sha256').update(bytes).digest('hex'), size: bytes.length });

@@ -10,7 +10,7 @@ The Deliver web UI uses a real server in production and simulated data for local
 | `npm run check` | svelte-check (warnings fail) and `tsc` |
 | `npm run build` | `dist/`, the files that ship |
 | `npm test` | Both builds, then all tests on simulated data and on the shipped files (ports 7502 and 7504; with `UI_TEST_PORT=7540` 7540 and 7542) |
-| `npm run test:server` | Contract tests and whole journeys against a real `deliver serve` (ports 7510 to 7559) |
+| `npm run test:server` | Contract tests and the shipped app against a real `deliver serve` (ports 7510 to 7559) |
 | `npm run shoot` | All screenshots, with axe and overflow checks (port 7503) |
 
 ## Shared gate
@@ -28,6 +28,16 @@ base or the previous main commit in CI, locally the merge base with origin/main 
 `UI_BASE_SHA`). The scheduled dependency report is advisory; the gate still requires current pins.
 
 Review MCP discovery changes on both transports against the Rust discovery fixture.
+
+## The frame
+
+Four pages, `src/views/`: Sky, Stars, Horizon and Beacons. Their addresses are `#/<project>/now`, `plans`, `records` and `beacons`. They have no data yet: each says what will be there and how to begin. The app reads only the list of projects and the event stream.
+
+- **Look:** `src/styles/base.css`, dark only. The font is Archivo (`src/styles/archivo.woff2`, with its license beside it). It ships as a file of its own and is not part of the size below.
+- **Logo:** `src/lib/brand.ts` draws it for the header, `favicon.svg` and, through `scripts/icons.mjs`, every app icon. Small sizes have fewer lines.
+- **Motion** stops with `prefers-reduced-motion`. The stars behind the pages move only when the page changes.
+- **The connection** is mentioned only when it is not fine: a word in the header and a message that can be closed. The word opens the message again.
+- **Writes** go through `src/lib/submission.svelte.ts`, which keeps the key of a write until the server has answered. No page writes yet.
 
 ## Two builds
 
@@ -54,7 +64,7 @@ Both entries call `src/start.ts`. Nothing outside `src/mock/` imports that folde
 ```
 
 - `path`, `sha256` and `size` are about the plain file. `br` and `gzip` are about `<path>.br` and `<path>.gz` beside it. Every file has both.
-- `cache` is `immutable` for `assets/<name>-<8 characters>.js` and `.css` (and for icons named `*.v<number>.png`, of which there are none), otherwise `revalidate`.
+- `cache` is `immutable` for `assets/<name>-<8 characters>.js`, `.css` and `.woff2` (and for icons named `*.v<number>.png`, of which there are none), otherwise `revalidate`.
 - `csp: "strict"` says that the build works under the strict policy. `ci/check-dist.mjs` requires it. The server always sends that policy.
 - `dist/` holds nothing else. Rows are sorted by path, and the manifest is written last.
 - `sw.js` is the last file to be made: it holds the list of all the others. `tests/worker.spec.ts` runs `ci/check-dist.mjs` on this folder.
@@ -66,13 +76,13 @@ Both entries call `src/start.ts`. Nothing outside `src/mock/` imports that folde
 - **Asked from the server first:** the page, the web manifest and the icons. The copy on the device is used when the request fails, on 502, 503 and 504, and after 3 seconds. **From the device first:** files with a hash in the name.
 - **Never touched:** the API, the event stream, writes, requests with a token, and `sw.js` itself.
 - **A new version** (`src/lib/updates.svelte.ts`) is looked for on each load and each time the event stream comes back, because a server that is replaced drops it. The next load always shows it. A page that is open goes on with its own version and says "A new version of Deliver is ready". Nothing is loaded again unless somebody presses the button.
-- **The message waits** until the project is open and healthy: the stream is open, everything on the page was read after that, and nothing is out of date. Closing the message about the connection does not change that. It also waits while a write is under way or got no answer (`updates.safe`), because the key that makes "Try again" and "Send again" safe is only in this page. Closing a dialog gives up trying again, and with it the reason to wait.
-- **The saved list** (`src/lib/snapshots.ts`) has numbers, titles and states of tasks, only when the server wants no token. A start without a project in the address, as from the home screen, shows the list that was saved last. That need not be the project that somebody opened last, because a tab in the background saves its list too, and the page does not say so.
-- **A server that takes requests but never answers:** the page is there after 3 seconds, and the saved list 3 seconds later, under "The server does not answer yet". The page goes on asking. After 30 seconds the request is given up, and it says "You are offline" with "Reconnect". If nothing is saved, only the empty lines of a page that loads are there until then.
+- **The message waits** until the project is open and healthy: the stream is open, everything on the page was read after that, and nothing is out of date. Closing the message about the connection does not change that. It also waits while a write is under way or got no answer (`updates.safe`), because the key that makes sending it again safe is only in this page. Giving up the write ends the wait.
+- **Nothing from the projects is kept.** Without the server a new page says "You are offline" and has the button "Reconnect". A page that was open keeps what it shows, and says how old it is. Lists that earlier versions saved on the device are deleted (`src/lib/old-ui.ts`).
+- **A server that takes requests but never answers:** the page is there after 3 seconds, and 3 seconds later it says "The server does not answer yet". It goes on asking. After 30 seconds the request is given up, and it says "You are offline" with "Reconnect".
 
 ## Text that looks different from what a program reads
 
-`src/lib/marks.ts` finds it and `Marked.svelte` shows it: in the submitted file, its name, its address, the words of the agent, the file name beside Approve, and every exact text (record, message, report). Only marks are added. The characters stay in the page, so copying gives the exact text. Each mark has a visible word or box, a title, and the same words for screen readers (`role="img"` with a name), at its place in the line.
+`src/lib/marks.ts` finds it and `Marked.svelte` shows it. Use it for every text that somebody else wrote: a submitted file, its name and address, the words of an agent. Today the only such text on a page is the name of a project that is not there, because it comes from the address. Only marks are added. The characters stay in the page, so copying gives the exact text. Each mark has a visible word or box, a title, and the same words for screen readers (`role="img"` with a name), at its place in the line.
 
 **Hidden characters** (the mark says "hidden", or "direction"; several in a row share one mark with their number):
 
@@ -88,36 +98,14 @@ What this does not find: a whole word in another alphabet, look-alikes inside on
 
 The text is isolated: each line runs left to right on its own, and quoted texts cannot change places. So nothing in it can turn the words around it.
 
-**Lines that are not shown.** A line beside "Make a decision" and beside "Approve and finish" says how many lines are on the screen now, 12 of a folded file, the first 200 or one page, and how many there are. "See all lines" reads the whole text again (`getWholeFile`, the endpoint of §6.3) and shows it only if its hash is the one that the review compared. If it is another one, `src/lib/changed.ts` notes that at once: every decision about this version stops, also in an open decision window, until a comparison that began later says that the copy is right. A slow or failed refresh ends nothing.
-
-**A long text has pages** (`src/lib/pages.ts`). Only one page is drawn: at most 500 lines and 20,000 characters. A line that is longer has pages of its own ("Line 1 of 1, part 2 of 14"). "Show the next 500 lines", "Show the previous …" and "Go to line" reach every line, by keyboard too, and the words above them say where the page is. "Go to line" puts the focus on that line. Together the pages are the text, character by character, and "Copy the file" always copies all of it. The search of the browser finds only what is on the page.
-
-Files of 256 KiB, in a window as wide as a phone (Chromium on a desktop computer, simulated data without delay, one measurement each):
-
-| File | Open the review | See all lines | Next page |
-|---|---|---|---|
-| Only line breaks (262,144 lines) | 0.1 s | 0.1 s | under 0.1 s |
-| One letter in each line (131,072 lines) | 0.1 s | 0.1 s | under 0.1 s |
-| One line, plain | 0.1 s | it is one line | under 0.1 s |
-| One line, every other character is U+0001 | 0.8 s | it is one line | 0.2 s |
-| One line, every other character is U+202E | 0.7 s | it is one line | 0.2 s |
-| One line of JSON | 0.5 s | it is one line | 0.2 s |
-| 80 columns, every other character is U+0001 | 0.1 s | 1.2 s | 0.3 s |
-| 80 columns, every other character is U+200B | 0.1 s | 0.9 s | 0.4 s |
-| 80 columns, two alphabets | 0.1 s | 0.5 s | 0.2 s |
+**A long text has pages** (`src/lib/pages.ts`, ready for the page that shows a submitted file). A page has at most 500 lines and 20,000 characters. A line that is longer has pages of its own ("Line 1 of 1, part 2 of 14"). Together the pages are the text, character by character.
 
 ## Contract tests
 
 `npm run test:server` starts `../target/debug/deliver` (or `DELIVER_BIN`) with a database, token, home folder and port of its own, and removes them afterwards. The client runs against it directly, and the shipped app runs in a browser with it behind.
 
-`journeys.spec.ts` and `carried.spec.ts` run each test against a separate server. `seed.ts` records the steps from `seed('normal')` and replays them through the REST API so identifiers such as `ATN-003` stay consistent. The first journey checks where server rules change the resulting state.
-
 The server has every part of section 6 (A1 to A8), so no test is expected to fail. For an older server, `DELIVER_HAS=A1,A2` names the parts that it has.
-
-## Known gap
-
-When a review gets more urgent while its own row has the keyboard focus, the row moves and the focus is lost. `carried.spec.ts` has a test for it that is marked as failing, and goes red when it is fixed.
 
 ## Size
 
-For the first visit, see `ci/ui-shell.json` for the gzip and Brotli sizes of the HTML, styles and JavaScript. The service worker loads separately.
+For the first visit, see `ci/ui-shell.json` for the gzip and Brotli sizes of the HTML, styles and JavaScript. The service worker and the font load separately.
