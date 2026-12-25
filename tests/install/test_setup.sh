@@ -54,7 +54,7 @@ unit_is_clean() {
   [[ "$said" != *deliver.service* ]] || fail "systemd complains: $said"
 }
 t_service_with_spaces_in_the_home() {
-  H="$CASE/home/my own home"; mkdir -p "$H"
+  H="$H/a folder with spaces"; mkdir "$H"
   from_archive --targets global --service; code 0
   # systemd does not remove quotes here. With quotes it ignores the file, and
   # the server runs without its token.
