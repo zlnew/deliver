@@ -136,14 +136,18 @@ when GitHub Actions works. It builds the five official targets listed in
 Each binary is published as `deliver-<tag>-<target>` (for example
 `deliver-v0.1.0-beta.1-x86_64-unknown-linux-musl`) next to `SHA256SUMS.txt`.
 
-When Actions is unavailable, use `release.sh` from a full checkout with the
-pinned Rust toolchain from `rust-toolchain.toml` and Node.js. Keep a private
-settings JSON with the 14 policy fields required by `ci/public-audit.mjs`
-outside the checkout, and pass it with `--settings <file>` or the
-`RELEASE_SETTINGS` environment variable:
+When Actions is unavailable, use `release.sh` from a full checkout.
+Prerequisites: the pinned Rust toolchain from `rust-toolchain.toml`, Node.js,
+`npm --prefix ui ci --ignore-scripts`, and the Playwright browser
+(`npx --prefix ui playwright install chromium`). Keep a private settings JSON
+with the 14 policy fields required by `ci/public-audit.mjs` outside the
+checkout, and pass it with `--settings <file>` or the `RELEASE_SETTINGS`
+environment variable; see `ci/public-audit.md` (Independent settings evidence)
+for the fields. Tagging and publishing are the owner's explicit decision and
+must run only on their word.
 
 ```sh
-bash release.sh prepare 0.1.0-beta.2
+bash release.sh prepare 0.1.0-beta.2 --settings ../settings.json
 git push -u origin release/v0.1.0-beta.2
 # open a pull request, review it, and merge it into main
 git switch main
@@ -160,8 +164,9 @@ history secret scan through `ci/public-audit.mjs --history --json` plus any
 dedicated scanner in `ci/`. Each step is printed as `ok` or `FAILED`; missing
 settings fail the public-audit step with a clear message.
 `prepare` bumps the version in `Cargo.toml`, `Cargo.lock`, `ui/package.json`,
-`ui/package-lock.json` and `CHANGELOG.md` on a new `release/v<version>` branch
-and never commits to `main`. `build` builds from a clean checkout with the
+`ui/package-lock.json` and `CHANGELOG.md` on a new `release/v<version>` branch,
+moves the Unreleased changelog text under an exact `## [<version>]` heading
+(no date), and never commits to `main`. `build` builds from a clean checkout with the
 same release flags and path remapping as the workflow, twice, and writes
 reproducible archives plus `SHA256SUMS.txt` under the ignored
 `dist-release/<version>/` directory using the archive names from
@@ -178,13 +183,15 @@ five official targets were not built locally, and that other systems install
 from source with `install.sh --from-source`. `tag` and `publish` refuse without
 `--confirm`; `tag` requires a green `check`, refuses if the tag exists on the
 local or origin repository or if the tree moved since `build`, and pushes only
-the annotated tag with `--no-follow-tags`. `publish` requires a green `check`,
-verifies the files and hashes against `.build.json`, refuses extra files in
-`dist-release/<version>/`, reads the changelog and notes from the tag rather
-than the working copy, refuses when local and origin tags point at different
-commits, passes `--repo` from the origin remote, uses `GH` (default `gh`),
-marks pre-release versions as pre-releases, and adds the beta warning and
-checksum verification steps to the notes.
+the annotated tag with `--no-follow-tags`, refusing if the origin push URL
+differs from the fetch URL. `publish` requires a green `check`, verifies the
+files, hashes and labels against `.build.json` before and after the check,
+refuses extra files in `dist-release/<version>/`, reads the changelog and
+notes from the tag rather than the working copy, refuses when local and origin
+tags point at different commits or the tag is not on main, passes
+`--repo github.com/<owner>/<repo>` derived from the origin remote, uses `GH`
+(default `gh`), marks pre-release versions as pre-releases, and adds the beta
+warning and checksum verification steps to the notes.
 
 ## Known limits of this beta
 
