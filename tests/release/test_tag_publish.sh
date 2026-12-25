@@ -69,7 +69,7 @@ echo "PASS tag --confirm pushes only the annotated release tag even with followT
 if PATH="$FIXTURE_BIN:$PATH" bash release.sh tag "$version" --confirm --settings "$FIXTURE_SETTINGS" >"$FIXTURE_BASE/tag-exists.out" 2>&1; then
   fail "tag succeeded when the local tag already existed"
 fi
-assert_contains "$FIXTURE_BASE/tag-exists.out" "already exists"
+assert_contains "$FIXTURE_BASE/tag-exists.out" "tag $tag already exists"
 echo "PASS tag refuses an existing local tag"
 
 : > "$gh_log"
@@ -144,7 +144,15 @@ assert_contains "$FIXTURE_BASE/publish-swapped.out" "does not match .build.json"
 [[ ! -s "$gh_log" ]] || fail "gh was called with a swapped binary"
 cp "$FIXTURE_BASE/archive.bak" "$archive"
 cp "$FIXTURE_BASE/sums.bak" "dist-release/$version/SHA256SUMS.txt"
-echo "PASS publish re-verifies archive hashes against .build.json"
+printf '\n' >> "dist-release/$version/SHA256SUMS.txt"
+: > "$gh_log"
+if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$gh_log" bash release.sh publish "$version" --confirm --settings "$FIXTURE_SETTINGS") >"$FIXTURE_BASE/publish-sums.out" 2>&1; then
+  fail "publish accepted a changed SHA256SUMS.txt"
+fi
+assert_contains "$FIXTURE_BASE/publish-sums.out" "does not match .build.json"
+[[ ! -s "$gh_log" ]] || fail "gh was called with changed SHA256SUMS.txt"
+cp "$FIXTURE_BASE/sums.bak" "dist-release/$version/SHA256SUMS.txt"
+echo "PASS publish re-verifies archive hashes and SHA256SUMS.txt against .build.json"
 
 cp "dist-release/$version/.build.json" "$FIXTURE_BASE/state.bak"
 node -e '
@@ -160,6 +168,20 @@ if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$gh_log" bash releas
 fi
 assert_contains "$FIXTURE_BASE/publish-state.out" "tree moved since build"
 [[ ! -s "$gh_log" ]] || fail "gh was called with changed build state"
+cp "$FIXTURE_BASE/state.bak" "dist-release/$version/.build.json"
+node -e '
+const fs = require("node:fs");
+const path = process.argv[1];
+const state = JSON.parse(fs.readFileSync(path, "utf8"));
+state.sha = "0000000000000000000000000000000000000000";
+fs.writeFileSync(path, JSON.stringify(state, null, 2) + "\n");
+' "dist-release/$version/.build.json"
+: > "$gh_log"
+if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$gh_log" bash release.sh publish "$version" --confirm --settings "$FIXTURE_SETTINGS") >"$FIXTURE_BASE/publish-sha-state.out" 2>&1; then
+  fail "publish accepted a changed build commit sha"
+fi
+assert_contains "$FIXTURE_BASE/publish-sha-state.out" "tree moved since build"
+[[ ! -s "$gh_log" ]] || fail "gh was called with changed build commit sha"
 cp "$FIXTURE_BASE/state.bak" "dist-release/$version/.build.json"
 echo "PASS publish verifies build state before uploading"
 
@@ -244,7 +266,7 @@ git tag -d "$tag" >/dev/null
 if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" bash release.sh tag "$version" --confirm --settings "$FIXTURE_SETTINGS") >"$FIXTURE_BASE/tag-remote-exists.out" 2>&1; then
   fail "tag succeeded when origin already had the tag"
 fi
-assert_contains "$FIXTURE_BASE/tag-remote-exists.out" "already exists on origin"
+assert_contains "$FIXTURE_BASE/tag-remote-exists.out" "tag $tag already exists on origin"
 echo "PASS tag reports an existing origin tag"
 
 make_fixture tag-lookup-fail fast
@@ -275,7 +297,7 @@ git tag -a "$tag" -m "local tag only" HEAD
 if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" bash release.sh tag "$version" --confirm --settings "$FIXTURE_SETTINGS") >"$FIXTURE_BASE/tag-local-exists.out" 2>&1; then
   fail "tag succeeded when a local tag existed"
 fi
-assert_contains "$FIXTURE_BASE/tag-local-exists.out" "already exists"
+assert_contains "$FIXTURE_BASE/tag-local-exists.out" "tag $tag already exists"
 if git -C "$FIXTURE_ORIGIN" rev-parse --verify --quiet "refs/tags/$tag" >/dev/null; then
   fail "tag pushed over an existing local tag"
 fi
@@ -304,3 +326,21 @@ fi
 assert_contains "$FIXTURE_BASE/publish-mismatch.out" "point at different commits"
 [[ ! -s "$FIXTURE_BASE/mismatch-gh.log" ]] || fail "gh was called with mismatched tags"
 echo "PASS publish refuses when local and origin tags point at different commits"
+
+make_fixture tag-moved fast
+install_build_stubs "$FIXTURE_BIN"
+cd "$FIXTURE_WORK"
+if ! PATH="$FIXTURE_BIN:$PATH" bash release.sh build >"$FIXTURE_BASE/tag-moved-build.out" 2>&1; then
+  cat "$FIXTURE_BASE/tag-moved-build.out" >&2
+  fail "tag moved fixture build failed"
+fi
+printf '\nnew commit after build\n' >> README.md
+commit_push "$FIXTURE_WORK" "move after build"
+if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" bash release.sh tag "$version" --confirm --settings "$FIXTURE_SETTINGS") >"$FIXTURE_BASE/tag-moved.out" 2>&1; then
+  fail "tag succeeded after the tree moved since build"
+fi
+assert_contains "$FIXTURE_BASE/tag-moved.out" "moved since build"
+if git -C "$FIXTURE_ORIGIN" rev-parse --verify --quiet "refs/tags/$tag" >/dev/null; then
+  fail "tag was pushed after the tree moved since build"
+fi
+echo "PASS tag refuses when the tree moved since build"
