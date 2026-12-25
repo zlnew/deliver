@@ -267,8 +267,10 @@ check_binary_source() {
   fi
   command -v sha256sum >/dev/null || command -v shasum >/dev/null || die "cannot check the download: neither sha256sum nor shasum was found"
   if [[ -n "$ARCHIVE" ]]; then
+    [[ "$ARCHIVE" != *[[:cntrl:]]* ]] || die "the path of the archive has a line break or another control character, so this is not a release file"
     [[ -f "$ARCHIVE" ]] || die "there is no such file: $ARCHIVE"
-    NAME=$(basename -- "$ARCHIVE")
+    # Not with basename in $(...): that drops a line break at the end.
+    NAME=${ARCHIVE##*/}
     [[ "$NAME" =~ ^deliver-v$RELEASE_VERSION-$TARGET_NAMES$ ]] ||
       die "$NAME is not a release file for this machine" "Expected a name such as deliver-v$(version_here)-$TARGET"
     CHECKSUMS=${CHECKSUMS:-$(dirname -- "$ARCHIVE")/SHA256SUMS.txt}
