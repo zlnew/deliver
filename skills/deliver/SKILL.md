@@ -114,7 +114,7 @@ deliver task ready TASK-001 --json
 deliver dispatch TASK-001 --json
 ```
 
-- Only `--risk low` can finish without a person. State the real risk; never lower it to avoid a review.
+- Without a flow, only `--risk low` can finish without a person. In a flow, risk is a note. Report flags as the step requires. Checks that need a person still need sign-off.
 - `dispatch` exits with 0 even when it dispatched nothing. Read `data.blocked`.
 - A task with `--depends-on` becomes ready only after those tasks are delivered.
 - MCP has only the tools in the [MCP reference](references/mcp-reference.md). `task ready`, for example, needs the CLI.

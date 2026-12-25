@@ -172,7 +172,7 @@
   {#key step}
     <div class="stack step" in:settle>
       {#if step === 'choose' || option.override || answering}
-        <ul class="reasons">{#each opened.reasons as r (r.code)}<li><strong>{label(r.code)}</strong><span class="dim">{EXPLAIN[r.code]}</span><span>{r.detail}</span></li>{/each}</ul>
+        <ul class="reasons">{#each opened.reasons as r (r)}<li><strong>{label(r.code)}</strong><span class="dim">{EXPLAIN[r.code]}</span><span>{r.detail}</span></li>{/each}</ul>
       {/if}
 
       {#if step === 'choose'}

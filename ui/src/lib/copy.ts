@@ -4,7 +4,7 @@ import type { CriterionKind, Decision, GateStatus, ReasonCode, VoidReason } from
 /** Plain words for server codes. Only the exact-text viewer shows raw codes. */
 const LABELS: Record<string, string> = {
   TRIES_USED: 'No tries left',
-  SPEC_DRIFT: 'Spec changed', GATE_FAILED: 'Check failed', LOW_RISK_REQUIRED: 'High risk',
+  SPEC_DRIFT: 'Spec changed', GATE_FAILED: 'Check failed', FLAG_NOT_ALLOWED: 'Flag needs approval', LOW_RISK_REQUIRED: 'High risk',
   EVAL_BORDERLINE: 'Borderline score', HUMAN_CRITERION: 'Needs sign-off', AMBIGUITY_FLAGGED: 'Question for you',
   MISSING_EVIDENCE: 'Check not done', STALE_EVIDENCE: 'Check out of date',
   AUTO: 'Approved automatically', HUMAN_APPROVED: 'Approved by you', HUMAN_OVERRIDE: 'Approved anyway',
@@ -67,7 +67,7 @@ export const EXPLAIN: Record<ReasonCode, string> = {
   TRIES_USED: 'The tries for a step are used up.',
   SPEC_DRIFT: 'The rules changed after this task started, so the work may follow old rules.',
   GATE_FAILED: 'A check found a problem in the file.',
-  LOW_RISK_REQUIRED: 'A mistake here could be costly, so a person always decides.',
+  FLAG_NOT_ALLOWED: 'Something was found that you want to know about.', LOW_RISK_REQUIRED: 'A mistake here could be costly, so a person always decides.',
   EVAL_BORDERLINE: 'The quality score is close to the limit. It is not clearly good or bad.',
   HUMAN_CRITERION: 'The spec says that a person must approve this work.',
   AMBIGUITY_FLAGGED: 'The agent stopped because something is not clear. It needs an answer from you.',
@@ -79,7 +79,7 @@ export const NEXT_STEP: Record<ReasonCode, string> = {
   TRIES_USED: 'Request a revision to start again.',
   SPEC_DRIFT: 'Update the task to the latest spec. Stop it only if the work is no longer needed.',
   GATE_FAILED: 'Ask for changes, so the agent can fix it.',
-  LOW_RISK_REQUIRED: 'Look at the file and the check results. Approve if they are right.',
+  FLAG_NOT_ALLOWED: 'Read why the work was flagged. Approve it or request changes.', LOW_RISK_REQUIRED: 'Look at the file and the check results. Approve if they are right.',
   EVAL_BORDERLINE: 'Read the work yourself. Approve if it is good enough, or ask for changes.',
   HUMAN_CRITERION: 'Read the work. Approve if you agree with it.',
   AMBIGUITY_FLAGGED: 'Answer the question. The agent then continues.',
@@ -90,7 +90,7 @@ export const NEXT_STEP: Record<ReasonCode, string> = {
 export type Tone = 'gold' | 'ok' | 'bad' | 'spec' | 'dim';
 const TONES: Record<string, Tone> = {
   TRIES_USED: 'bad',
-  SPEC_DRIFT: 'spec', GATE_FAILED: 'bad', LOW_RISK_REQUIRED: 'bad',
+  SPEC_DRIFT: 'spec', GATE_FAILED: 'bad', FLAG_NOT_ALLOWED: 'bad', LOW_RISK_REQUIRED: 'bad',
   MISSING_EVIDENCE: 'bad', STALE_EVIDENCE: 'bad', HUMAN_OVERRIDE: 'bad', REJECT: 'bad', REJECTED: 'bad',
   FAIL: 'bad', VOID: 'bad', DEAD: 'bad', REMOVED: 'bad',
   PASS: 'ok', CLEAR: 'ok', AUTO: 'ok', HUMAN_APPROVED: 'ok', APPROVE: 'ok', APPROVED: 'ok', DELIVERED: 'ok', SENT: 'ok', ON: 'ok',

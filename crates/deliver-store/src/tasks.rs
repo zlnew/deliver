@@ -442,6 +442,7 @@ impl Write<'_> {
         Ok(Task {
             id: row.get(0)?,
             snapshot: TaskSnapshot {
+                flow_flags: None,
                 state: row
                     .get::<_, String>(1)?
                     .parse()

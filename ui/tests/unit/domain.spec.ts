@@ -8,7 +8,7 @@ const offered = (reasons: ReasonCode[], of: Partial<Record<keyof typeof task, nu
   Object.fromEntries(decisionOptions(reasons, { ...task, ...of }, differs).map((o) => [o.override ? 'OVERRIDE' : o.decision, o.blockers]));
 
 test('complete results: approving is open, and there is nothing to override', () => {
-  for (const reason of ['LOW_RISK_REQUIRED', 'HUMAN_CRITERION', 'EVAL_BORDERLINE'] as const) {
+  for (const reason of ['FLAG_NOT_ALLOWED', 'LOW_RISK_REQUIRED', 'HUMAN_CRITERION', 'EVAL_BORDERLINE'] as const) {
     expect(offered([reason]), reason).toEqual({ APPROVE: [], REQUEST_REVISION: [], REJECT: [], CANCEL: [] });
   }
 });

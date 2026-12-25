@@ -39,6 +39,9 @@ impl Mapping {
             }
         }
         let fields = args.as_object_mut().ok_or_else(validation)?;
+        if name == "step_done" && fields.get("flags").is_some_and(Value::is_null) {
+            return Err(deliver_store::StoreError::InvalidFlags.into());
+        }
         check_object(fields)?;
         let slug = if name == "project_list" {
             String::new()
@@ -191,12 +194,16 @@ fn route(input: Input) -> Result<(Method, String, Value), ApiError> {
             task_key,
             take,
             answer,
+            flags,
             note,
             artifact_uri,
             artifact_hash,
             artifact_text,
         } => {
             let mut body = fields!(take, answer, note);
+            if let Some(flags) = flags {
+                body["flags"] = flags;
+            }
             if artifact_uri.is_some() || artifact_hash.is_some() || artifact_text.is_some() {
                 body["artifact"] = fields!(artifact_uri, artifact_hash, artifact_text);
             }

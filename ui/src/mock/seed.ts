@@ -35,6 +35,7 @@ const DETAIL: Record<ReasonCode, string> = {
   SPEC_DRIFT: 'This task follows an older version.',
   TRIES_USED: 'work: The totals are still wrong after three tries.',
   GATE_FAILED: 'Two of 48 test orders were paid back above the regional limit.',
+  FLAG_NOT_ALLOWED: 'database: The report adds a table for refunds.',
   LOW_RISK_REQUIRED: 'This task is marked high risk.',
   EVAL_BORDERLINE: 'The score is 0.87 out of 1. It needs more than 0.90 to pass by itself.',
   HUMAN_CRITERION: 'All other checks passed.',

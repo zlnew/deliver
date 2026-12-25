@@ -142,7 +142,7 @@ A project can have a flow: its steps, in versions that never change. Identify yo
 
 `deliver next [--can NAME]... [--wait MINUTES]`
 
-Set `--actor` or `DELIVER_ACTOR`. List only scripts you can run. If nothing is free, `task_key` is null and `waiting` tells you why. Wait 0 to 240 minutes (default 0). Omit the idempotency key when using `--wait`.
+Read `flags` for the current report and `allowed_flags` for the names and meanings to check on a reporting step. Set `--actor` or `DELIVER_ACTOR`. List only scripts you can run. If nothing is free, `task_key` is null and `waiting` tells you why. Wait 0 to 240 minutes (default 0). Omit the idempotency key when using `--wait`.
 
 ```sh
 deliver next --actor worker-1 --can check --json
@@ -160,7 +160,9 @@ deliver beat TASK-001 --actor worker-1 --take "$TAKE" --says "Writing"
 
 ### deliver done
 
-`deliver done <TASK> <ANSWER> --take T [--note TEXT] [--artifact-uri U --artifact-hash H [--text-file F]]`
+`deliver done <TASK> <ANSWER> --take T [--note TEXT] [--flag NAME=REASON]... [--no-flags] [--artifact-uri U --artifact-hash H [--text-file F]]`
+
+On a step that checks flags, report findings with repeated `--flag` options or say `--no-flags` if none. Never combine them. Omit both for a question, retry or step that does not check flags.
 
 Use an allowed answer and the same actor and token. Include the artifact when the step makes one. Optional text stays with the task. Never include secrets.
 
@@ -389,7 +391,7 @@ deliver task list --state IN_PROGRESS --json
 
 `deliver task show <TASK>`
 
-The task shows `flow_version`, `step`, `holder` and the last 50 ended `steps`. It also shows state, pinned criteria, receipts, open attention item and grant. `missing_gates` lists the open criteria. `gates` has one value per kind: `NONE`, `WAIT`, `PASS`, `BORDERLINE`, `FAIL`, `VOID`, `SIGN` (a person must sign) or `CLEAR` (signed).
+The task shows `flags` as null before a report, an empty list for nothing found, or entries with `name`, `because`, `means` and `ask`. It also shows `flow_version`, `step`, `holder` and the last 50 ended `steps`. It also shows state, pinned criteria, receipts, open attention item and grant. `missing_gates` lists the open criteria. `gates` has one value per kind: `NONE`, `WAIT`, `PASS`, `BORDERLINE`, `FAIL`, `VOID`, `SIGN` (a person must sign) or `CLEAR` (signed).
 
 ```sh
 deliver task show TASK-001 --json

@@ -62,7 +62,9 @@ Example with threshold 0.8 and minimum 0.6: 0.81 passes, 0.8 is borderline, 0.59
 
 Record a failure as a failure. Never round a score up, and never leave out a bad result.
 
-What happens next:
+In a flow, follow the assigned steps. Flags can ask the owner for approval and risk is a note.
+
+What happens next without a flow:
 
 - `FAIL` or `BORDERLINE`: the task goes to `NEEDS_ATTENTION` at once. No more receipts are accepted.
 - `PASS`, but others are missing: the task is `EVALUATING`. Continue with the next criterion.

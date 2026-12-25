@@ -806,6 +806,7 @@ fn inner() {
         "attention",
         "grant",
         "missing_gates",
+        "flags",
         "flow_version",
         "step",
         "holder",
@@ -815,7 +816,7 @@ fn inner() {
     }
     let t1_detail = s.show_task("one", "TASK-001").unwrap();
     assert_eq!(key_set(&t1_detail), task_detail_keys, "task detail keys");
-    for field in ["flow_version", "step", "holder"] {
+    for field in ["flags", "flow_version", "step", "holder"] {
         assert_eq!(t1_detail[field], Value::Null);
     }
     assert_eq!(t1_detail["steps"], json!([]));

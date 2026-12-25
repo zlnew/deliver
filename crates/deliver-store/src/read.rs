@@ -421,6 +421,7 @@ impl Store {
             [&task_id],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
+        bundle["flags"] = json!(crate::steps::task_flags(&tx, &task_id)?);
         bundle["flow_version"] = json!(version);
         bundle["step"] = json!(step);
         bundle["holder"] = tx

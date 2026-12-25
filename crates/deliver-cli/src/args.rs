@@ -57,6 +57,10 @@ impl CliError {
     }
     pub fn from_store(err: &StoreError) -> Self {
         match err {
+            StoreError::InvalidFlags => Self {
+                details: Some(serde_json::json!({"field":"flags"})),
+                ..Self::validation("invalid flags")
+            },
             StoreError::InvalidCopy => Self {
                 details: Some(serde_json::json!({"field":"artifact_text","limit_bytes":262144})),
                 ..Self::validation("invalid artifact text file")
@@ -443,6 +447,19 @@ pub fn build_cli() -> Command {
                 .arg(
                     opt_arg("text-file", "text-file", "F", "Include UTF-8 artifact text")
                         .requires("artifact-uri"),
+                )
+                .arg(
+                    opt_arg(
+                        "flag",
+                        "flag",
+                        "NAME=REASON",
+                        "Report a flag (repeat for more reasons)",
+                    )
+                    .action(ArgAction::Append),
+                )
+                .arg(
+                    flag_arg("no-flags", "no-flags", "Looked and found nothing")
+                        .conflicts_with("flag"),
                 ),
         )
         .subcommand(crate::intent::ref_command())

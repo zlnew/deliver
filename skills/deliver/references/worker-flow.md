@@ -20,6 +20,10 @@ Read the goal, spec, criteria, notes, instructions and allowed answers. Keep `ta
 
 Use `done` or `step_done` with the same name and token. Include the artifact for successful work. Explain failures or questions in a note. Failed checks can send work back. When tries run out, a person decides what to do. Deliver makes the final decision.
 
+If `next` gives you `allowed_flags`, check the work against each name and meaning. When your answer moves on, report each finding with `--flag "database=It adds a table"`. Repeat the name to add another reason. If you found nothing, say so with `--no-flags`. For MCP or REST send `flags` as a list such as `[{"name":"database","because":["It adds a table"]}]` or `[]`. Omit the report on a retry, a question for a person or a step without this list.
+
+Each report replaces the previous one. New work clears it even if the bytes are identical. Deliver cannot prove that somebody looked well.
+
 - `TAKEN_BY_OTHER` means stop and ask for another step.
 - `TIME_IS_UP` means discard the old token and ask again.
 - `ANSWER_NOT_ALLOWED` means choose from `answers` and retry while you hold the step.

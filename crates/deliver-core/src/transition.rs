@@ -22,6 +22,8 @@ use crate::types::{AcKey, AttentionDecision, AttentionReason, GrantMode, RiskLev
 pub struct TaskSnapshot {
     pub state: TaskState,
     pub risk: RiskLevel,
+    /// None for tasks outside a flow.
+    pub flow_flags: Option<Vec<crate::flow::ReportedFlag>>,
     pub criteria: Vec<CriterionInput>,
     pub proofs: Vec<ProofInput>,
     pub ambiguity_flag: bool,
@@ -196,6 +198,7 @@ fn map_policy_error(error: PolicyError) -> RejectReason {
 
 fn evaluation_input(task: &TaskSnapshot) -> EvaluationInput {
     EvaluationInput {
+        flow_flags: task.flow_flags.clone(),
         risk: task.risk,
         ambiguity_flag: task.ambiguity_flag,
         drift_flag: task.drift_flag,
@@ -246,6 +249,7 @@ fn ambiguity_effects() -> Vec<Effect> {
         Effect::SetAmbiguityFlag,
         Effect::OpenOrUpdateAttention {
             reasons: vec![GateReason {
+                flag: None,
                 reason: AttentionReason::AmbiguityFlagged,
                 ac_key: None,
             }],

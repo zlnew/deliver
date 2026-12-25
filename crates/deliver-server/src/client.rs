@@ -121,7 +121,10 @@ impl ClientError {
             };
             let valid = match (key, value) {
                 ("field", Value::String(s)) => {
-                    matches!(s.as_str(), "artifact_text" | "stored_copy" | "flow")
+                    matches!(
+                        s.as_str(),
+                        "artifact_text" | "stored_copy" | "flow" | "flags"
+                    )
                 }
                 ("reason", Value::String(s)) => deliver_core::flow::Reason::is_code(s),
                 ("at", Value::String(s)) => deliver_core::flow::is_name(s),

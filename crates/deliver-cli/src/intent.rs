@@ -450,6 +450,25 @@ pub fn parse(name: &str, m: &ArgMatches) -> Result<Cmd, CliError> {
             if let Some(note) = get_str(m, "note") {
                 body["note"] = json!(note);
             }
+            if m.get_flag("no-flags") {
+                body["flags"] = json!([]);
+            } else if let Some(values) = m.get_many::<String>("flag") {
+                let mut flags: Vec<Value> = vec![];
+                for value in values {
+                    let (name, because) = value.split_once('=').ok_or_else(|| {
+                        CliError::from_store(&deliver_store::StoreError::InvalidFlags)
+                    })?;
+                    if let Some(entry) = flags.iter_mut().find(|f| f["name"] == name) {
+                        entry["because"]
+                            .as_array_mut()
+                            .expect("created as array")
+                            .push(json!(because));
+                    } else {
+                        flags.push(json!({"name":name,"because":[because]}));
+                    }
+                }
+                body["flags"] = json!(flags);
+            }
             if let Some(uri) = get_str(m, "artifact-uri") {
                 body["artifact"] =
                     json!({"artifact_uri":uri,"artifact_hash":get_req_str(m,"artifact-hash")?});

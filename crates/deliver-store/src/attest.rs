@@ -17,6 +17,7 @@ pub(crate) fn reason_items(reasons: Vec<deliver_core::policy::GateReason>) -> Ve
     for reason in reasons {
         use deliver_core::types::AttentionReason::*;
         let detail = match reason.reason {
+            FlagNotAllowed => "Flag requires review",
             LowRiskRequired => "Automatic delivery requires low risk",
             HumanCriterion => "A criterion requires human review",
             GateFailed => "The active receipt reports failure",
@@ -28,6 +29,16 @@ pub(crate) fn reason_items(reasons: Vec<deliver_core::policy::GateReason>) -> Ve
             SpecDrift => "The pinned specification has drifted",
         };
         let mut item = json!({"code":reason.reason,"detail":detail});
+        if let Some(flag) = reason.flag {
+            item["flag"] = json!(flag.name);
+            let detail = format!(
+                "{}: {} — {}",
+                flag.name,
+                flag.means,
+                flag.because.join("; ")
+            );
+            item["detail"] = json!(detail.chars().take(4000).collect::<String>());
+        }
         if let Some(ac) = reason.ac_key {
             item["ac_key"] = json!(ac);
         }
@@ -40,6 +51,10 @@ pub(crate) fn reason_items(reasons: Vec<deliver_core::policy::GateReason>) -> Ve
 impl Write<'_> {
     pub(crate) fn evidence(&self, key: &str) -> Result<ProofTask, Error> {
         let mut task = self.proof_task(key)?;
+        if task.flow {
+            task.snapshot.flow_flags =
+                Some(crate::steps::task_flags(self.db, &task.id)?.unwrap_or_default());
+        }
         // Start from every link. A wrong-project or wrong-pin join must fail,
         // not silently reduce the required set. Retain one stale marker per AC.
         let mut stmt = self.db.prepare_cached(
@@ -102,6 +117,7 @@ impl Write<'_> {
         // The transition guards the action. Re-evaluate the persisted snapshot
         // for ordered awaiting keys and reasons (not exposed by the state alone).
         let input = EvaluationInput {
+            flow_flags: snapshot.flow_flags,
             risk: snapshot.risk,
             criteria: snapshot.criteria,
             proofs: snapshot.proofs,

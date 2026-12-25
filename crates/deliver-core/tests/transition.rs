@@ -22,6 +22,7 @@ fn proof(key: AcKey, status: AttestationStatus, score: Option<f64>, fresh: bool)
 }
 fn gr(reason: AttentionReason, key: Option<AcKey>) -> GateReason {
     GateReason {
+        flag: None,
         reason,
         ac_key: key,
     }
@@ -45,6 +46,7 @@ fn resolve(decision: AttentionDecision) -> ResolveInput {
 }
 fn base() -> TaskSnapshot {
     TaskSnapshot {
+        flow_flags: None,
         state: TaskState::NeedsAttention,
         risk: RiskLevel::Low,
         criteria: vec![crit(ac(1), CriterionKind::Spec)],

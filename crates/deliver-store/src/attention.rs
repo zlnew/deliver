@@ -116,10 +116,11 @@ fn stored_reasons(raw: &str) -> Result<Vec<Value>, Error> {
 // Keep gate order from the oracle. Include earlier stops without duplicating a gate.
 fn merge_reasons(current: &mut Vec<Value>, previous: Vec<Value>, preserve_detail: bool) {
     for reason in previous {
-        match current
-            .iter_mut()
-            .find(|new| new["code"] == reason["code"] && new["ac_key"] == reason["ac_key"])
-        {
+        match current.iter_mut().find(|new| {
+            new["code"] == reason["code"]
+                && new["ac_key"] == reason["ac_key"]
+                && new["flag"] == reason["flag"]
+        }) {
             // On sealing, retain the original ambiguity note instead of generic gate text.
             Some(item) if preserve_detail => *item = reason,
             Some(_) => {}

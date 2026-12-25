@@ -424,6 +424,7 @@ impl Write<'_> {
             latest_rev: r.get(11)?,
             pin_count,
             snapshot: TaskSnapshot {
+                flow_flags: None,
                 state: r
                     .get::<_, String>(3)?
                     .parse()

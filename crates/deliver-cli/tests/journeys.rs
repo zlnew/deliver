@@ -771,8 +771,16 @@ fn mixed_step_race() {
 }
 #[test]
 fn step_journeys() {
-    for door in 0..4 {
+    for (door, flagged) in (0..4).flat_map(|door| [(door, false), (door, true)]) {
         let lab = flow_lab(1);
+        if flagged {
+            let path = lab.dir.path().join("flow.json");
+            let mut f: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            f["flags"] = json!({"db":{"means":"Adds a table","ask":true},"cost":{"means":"Costs money","ask":true}});
+            f["steps"]["check"]["flags"] = json!(true);
+            std::fs::write(path, f.to_string()).unwrap();
+            lab.ok("flow set --file flow.json");
+        }
         let (_server, url) = lab.serve();
         let mut peer = Mcp::start(&lab);
         for (index, (step, answer)) in [
@@ -827,7 +835,7 @@ fn step_journeys() {
             );
             let shown = lab.ok("task show TASK-001");
             assert_eq!(shown["holder"]["progress"], "busy");
-            assert_eq!(shown["flow_version"], 1);
+            assert_eq!(shown["flow_version"], if flagged { 2 } else { 1 });
             assert_eq!(shown["steps"].as_array().unwrap().len(), index);
             assert!(!shown.to_string().contains(take));
             let mut args = format!("TASK-001 {answer} --take {take} --note details");
@@ -837,9 +845,37 @@ fn step_journeys() {
                 args += &format!(" --artifact-uri urn:test --artifact-hash {hash}");
                 body["artifact"] = json!({"artifact_uri":"urn:test","artifact_hash":hash});
             }
+            if flagged && step == "check" {
+                let err = lab.json(
+                    (door == 1).then_some(&url),
+                    &format!("--actor {actor} done {args}"),
+                    2,
+                );
+                assert_eq!(err["error"]["details"]["field"], "flags");
+                if answer == "bad" {
+                    args += " --no-flags";
+                    body["flags"] = json!([]);
+                } else {
+                    args += " --flag db=orders --flag cost=fees --flag db=users";
+                    body["flags"] = json!([{"name":"db","because":["orders","users"]},{"name":"cost","because":["fees"]}]);
+                }
+            }
             let result = call("done", args, body);
             assert!(result.get("task_state").is_none());
-            if step == "review" {
+            if flagged && step == "review" {
+                assert!(lab.run(None, "task show TASK-001", 0).contains("orders"));
+                assert_eq!(shown["flags"], t["flags"]);
+                assert_eq!(t["flags"][0]["because"], json!(["orders", "users"]));
+                assert_eq!(result["state"], "NEEDS_ATTENTION");
+                assert_eq!(result["reasons"][0]["flag"], "db");
+                assert_eq!(result["reasons"][1]["flag"], "cost");
+                lab.ok("attention resolve ATN-001 --decision APPROVE --confirm");
+                assert_eq!(lab.ok("grant show GRT-001")["mode"], "HUMAN_APPROVED");
+                assert_eq!(
+                    lab.ok("attention show ATN-001")["reasons"],
+                    result["reasons"]
+                );
+            } else if step == "review" {
                 assert_eq!(result["state"], "DELIVERED", "{result}");
             }
         }
@@ -858,6 +894,7 @@ fn next_requires_a_name_and_bounded_wait() {
         .unwrap();
     assert_eq!(out.status.code(), Some(2));
     for args in [
+        "done TASK-001 ok --take t --flag db=x --no-flags",
         "next --wait 241",
         "next --wait 0 --idempotency-key once",
         "--idempotency-key once next --wait 1",

@@ -60,6 +60,12 @@ pub(crate) struct DoneBody {
     answer: String,
     note: Option<String>,
     artifact: Option<StepArtifact>,
+    #[serde(default, deserialize_with = "present")]
+    flags: Option<Value>,
+}
+// Keep explicit null distinct from omission for the store's field error.
+fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(d).map(Some)
 }
 #[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
@@ -134,6 +140,9 @@ pub(crate) async fn done(
     let mut body = serde_json::json!({"take":input.take,"answer":input.answer});
     if let Some(note) = input.note {
         body["note"] = Value::String(note);
+    }
+    if let Some(flags) = input.flags {
+        body["flags"] = flags;
     }
     if let Some(a) = input.artifact {
         body["artifact"] = serde_json::json!(a);

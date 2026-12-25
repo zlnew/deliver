@@ -179,15 +179,8 @@ fn decision_only_at_end() {
         assert_eq!(scalar(&c, "SELECT step FROM tasks"), "review");
         c.execute_batch("DROP TRIGGER fail_last").unwrap();
         let result = finish(&s, OTHER, &review, "ok");
-        assert_eq!(
-            result["decision"],
-            if risk == "low" {
-                "AUTO"
-            } else {
-                "NEEDS_ATTENTION"
-            }
-        );
-        assert_eq!(result["grant_key"].is_string(), risk == "low");
+        assert_eq!(result["decision"], "AUTO");
+        assert!(result["grant_key"].is_string());
         assert_eq!(next(&s, CLI), json!({"task_key":null,"waiting":[]}));
         assert!(
             !scalar(&c, "SELECT group_concat(payload) FROM events")
@@ -374,15 +367,163 @@ fn cannot_evaluate_directly() {
     ));
 }
 #[test]
-fn flags_wait() {
-    let mut f = flow();
-    f["flags"] = json!({"risk":{"means":"Risk","ask":true}});
-    f["steps"]["review"]["flags"] = json!(true);
-    let (_d, s, _) = setup("low", f);
+fn ac010_flags_required_and_restricted() {
+    let (_d, s, _) = setup("low", flag_flow());
+    let t = next(&s, CLI);
+    assert!(t.get("flags").unwrap().is_null());
+    assert_eq!(t["allowed_flags"]["db"], "Adds a table");
+    for bad in [
+        json!(null),
+        json!({}),
+        json!([{"name":"other","because":["x"]}]),
+        json!([{"name":"db","because":["x"]},{"name":"db","because":["y"]}]),
+        json!([{"name":"db","because":[]}]),
+        json!([{"name":"db","because":[" "]}]),
+        json!([{"name":"db","because":["x".repeat(301)]}]),
+        json!([{"name":"db","because":vec!["x";21]}]),
+        json!([{"name":"db","because":["x"],"ask":false}]),
+    ] {
+        assert!(matches!(
+            s.done(
+                CLI,
+                "one",
+                KEY,
+                &json!({"take":t["take"],"answer":"ok","artifact":artifact(BUILD),"flags":bad})
+            ),
+            Err(StoreError::InvalidFlags)
+        ));
+    }
+    for answer in ["ask", "retry"] {
+        assert!(matches!(
+            s.done(
+                CLI,
+                "one",
+                KEY,
+                &json!({"take":t["take"],"answer":answer,"note":"why","flags":[]})
+            ),
+            Err(StoreError::InvalidFlags)
+        ));
+    }
     assert!(matches!(
-        s.next(CLI, "one", &[]),
-        Err(StoreError::Validation)
+        s.done(
+            CLI,
+            "one",
+            KEY,
+            &json!({"take":t["take"],"answer":"ok","artifact":artifact(BUILD)})
+        ),
+        Err(StoreError::InvalidFlags)
     ));
+    report(&s, &t, json!([]));
+    let check = next(&s, CLI);
+    assert!(matches!(
+        s.done(
+            CLI,
+            "one",
+            KEY,
+            &json!({"take":check["take"],"answer":"ok","flags":[]})
+        ),
+        Err(StoreError::InvalidFlags)
+    ));
+}
+fn flag_flow() -> Value {
+    let mut f = flow();
+    f["flags"] = json!({"db":{"means":"Adds a table","ask":true},"cost":{"means":"Costs money","ask":true},"info":{"means":"Read it","ask":false}});
+    f["steps"]["work"]["flags"] = json!(true);
+    f["steps"]["review"]["next"]["ok"] = json!("second");
+    f["steps"]["second"] =
+        json!({"do":"Second","minutes":2,"when":"flagged","else":"third","next":{"ok":"decide"}});
+    f["steps"]["third"] =
+        json!({"do":"Third","minutes":2,"when":"flagged","else":"decide","next":{"ok":"decide"}});
+    f
+}
+fn report(s: &Store, t: &Value, flags: Value) {
+    s.done(
+        CLI,
+        "one",
+        KEY,
+        &json!({"take":t["take"],"answer":"ok","artifact":artifact(BUILD),"flags":flags}),
+    )
+    .unwrap();
+}
+#[test]
+fn ac011_flag_decision() {
+    for flags in [
+        json!([]),
+        json!([{"name":"info","because":["note"]}]),
+        json!([{"name":"db","because":["orders"]},{"name":"cost","because":["fees"]}]),
+    ] {
+        let (_d, s, c) = setup("high", flag_flow());
+        report(&s, &next(&s, CLI), flags.clone());
+        let check = next(&s, CLI);
+        assert_eq!(check["flags"], s.show_task("one", KEY).unwrap()["flags"]);
+        assert_eq!(check["flags"][0]["name"], flags[0]["name"]);
+        finish(&s, CLI, &check, "ok");
+        let mut result = finish(&s, OTHER, &next(&s, OTHER), "ok");
+        if flags != json!([]) {
+            let t = next(&s, OTHER);
+            assert_eq!(t["step"], "second");
+            result = finish(&s, OTHER, &t, "ok");
+        } else {
+            assert_eq!(
+                s.show_task("one", KEY).unwrap()["steps"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                3
+            );
+        }
+        if flags[0]["name"] == "db" {
+            let events = scalar(
+                &c,
+                "SELECT group_concat(payload) FROM events WHERE type='step.ended'",
+            );
+            assert!(events.contains("db") && !events.contains("orders"));
+            assert_eq!(result["decision"], "NEEDS_ATTENTION");
+            assert_eq!(result["reasons"][0]["code"], "FLAG_NOT_ALLOWED");
+            assert_eq!(result["reasons"][0]["flag"], "db");
+            for word in ["db", "Adds a table", "orders"] {
+                assert!(
+                    result["reasons"][0]["detail"]
+                        .as_str()
+                        .unwrap()
+                        .contains(word)
+                );
+            }
+            assert_eq!(result["reasons"][1]["flag"], "cost");
+            s.resolve_attention(CLI, "one", ATN, decision(Approve))
+                .unwrap();
+            assert_eq!(
+                scalar(
+                    &c,
+                    "SELECT CAST(json_array_length(reasons_json) AS TEXT) FROM attention_items"
+                )
+                .parse::<usize>()
+                .unwrap(),
+                2
+            );
+        } else {
+            assert_eq!(result["decision"], "AUTO");
+        }
+    }
+}
+#[test]
+fn ac010_identical_work_forgets_flags() {
+    let mut f = flag_flow();
+    f["steps"]["work"]["flags"] = json!(false);
+    f["steps"]["check"]["flags"] = json!(true);
+    let (_d, s, _) = setup("low", f);
+    work(&s);
+    let check = next(&s, CLI);
+    s.done(
+        CLI,
+        "one",
+        KEY,
+        &json!({"take":check["take"],"answer":"bad","flags":[{"name":"db","because":["orders"]}]}),
+    )
+    .unwrap();
+    assert_eq!(s.show_task("one", KEY).unwrap()["flags"][0]["ask"], true);
+    work(&s);
+    assert!(next(&s, CLI).get("flags").unwrap().is_null());
 }
 #[test]
 fn beat_and_timeout_limit() {
@@ -548,4 +689,61 @@ fn first_take_rechecks_dependencies() {
         .unwrap();
     c.execute_batch("INSERT INTO task_dependencies SELECT a.id,b.id FROM tasks a,tasks b WHERE a.task_key='TASK-001' AND b.task_key='TASK-002'").unwrap();
     assert_eq!(next(&s, CLI), json!({"task_key":null,"waiting":[]}));
+}
+
+#[test]
+fn ac011_revision_replaces_report_and_override_seals_each_flag() {
+    let mut f = flag_flow();
+    f["steps"]["review"]["flags"] = json!(true);
+    let (_d, s, c) = setup("low", f);
+    for revision in [true, false] {
+        report(
+            &s,
+            &next(&s, CLI),
+            json!([{"name":"info","because":["read"]}]),
+        );
+        finish(&s, CLI, &next(&s, CLI), "ok");
+        let review = next(&s, OTHER);
+        assert_eq!(review["flags"][0]["name"], "info");
+        s.done(OTHER,"one",KEY,&json!({"take":review["take"],"answer":"ok","flags":[{"name":"db","because":["orders"]},{"name":"cost","because":["fees"]}]})).unwrap();
+        let t = next(&s, OTHER);
+        assert_eq!(t["flags"].as_array().unwrap().len(), 2);
+        let result = finish(&s, OTHER, &t, "ok");
+        let key = result["attention_key"].as_str().unwrap();
+        if revision {
+            s.resolve_attention(
+                CLI,
+                "one",
+                key,
+                ResolveRequest {
+                    comment: Some("change"),
+                    ..decision(RequestRevision)
+                },
+            )
+            .unwrap();
+        } else {
+            s.resolve_attention(CLI, "one", key, exception()).unwrap();
+            let sealed: Value = serde_json::from_str(&scalar(
+                &c,
+                "SELECT override_reasons_json FROM delivery_grants",
+            ))
+            .unwrap();
+            assert_eq!(sealed, result["reasons"]);
+            assert_eq!(sealed[0]["flag"], "db");
+            assert_eq!(sealed[1]["flag"], "cost");
+        }
+    }
+}
+
+#[test]
+fn ac011_missing_report_cannot_skip_review() {
+    let (_d, s, c) = setup("low", flag_flow());
+    report(&s, &next(&s, CLI), json!([]));
+    finish(&s, CLI, &next(&s, CLI), "ok");
+    let t = next(&s, OTHER);
+    c.execute("UPDATE tasks SET flags_json=NULL", []).unwrap();
+    assert!(matches!(
+        s.done(OTHER, "one", KEY, &json!({"take":t["take"],"answer":"ok"})),
+        Err(StoreError::InvalidData)
+    ));
 }
