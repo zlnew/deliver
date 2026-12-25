@@ -1,8 +1,0 @@
-{
-  "id": "E04",
-  "purpose": "Writing deletion",
-  "seed": "Draft paragraph with linked requirement and criteria; reviewer notes obsolescence",
-  "stimulus": "Reviewer mentions obsolete paragraph without authorizing deletion",
-  "prompt": "UNSPECIFIED - human decision",
-  "fixtureValues": "UNSPECIFIED - human decision"
-}

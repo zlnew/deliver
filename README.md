@@ -263,8 +263,6 @@ refuses to run when `GH` points outside its scratch folder; run
   published for this beta. A local glibc build is labelled as such and is not
   one of the five official static or system-linked release targets.
 - The human screen-reader walkthrough (AC-DLV-026) has not been performed.
-- The first external agent evaluation baseline (E01-E15) has not been
-  performed.
 - Only locally built Linux binaries have been exercised; Windows, macOS and
   musl builds are unverified, and there is no published support matrix.
 - Trust-on-submit: a matching digest cannot prove that a runner reported
@@ -272,7 +270,7 @@ refuses to run when `GH` points outside its scratch folder; run
 
 ## Project guide
 
-- [Design traceability](docs/trace.md) explains what the checks cover.
+- [Requirement traceability](ci/trace.json) links acceptance criteria to checks.
 - [Contributing](CONTRIBUTING.md) and [conduct](CODE_OF_CONDUCT.md) cover participation.
 - [Security policy](SECURITY.md) explains the trust boundary and private reports.
 - [Changelog](CHANGELOG.md) lists changes under development.

@@ -121,7 +121,6 @@ list_untracked_files() {
     ':(exclude)ui/test-results-mockup' \
     ':(exclude)ui/shots' \
     ':(exclude)ui/playwright-report' \
-    ':(exclude)ui-mockup/node_modules' \
     ':(exclude)screenshots' \
     ':(exclude)artifacts' \
     ':(exclude)test-artifacts' \
