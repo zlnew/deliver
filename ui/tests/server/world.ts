@@ -3,10 +3,10 @@ import type { Page } from '@playwright/test';
 import type { Store } from '../../src/mock/store.ts';
 import { freePorts, serve, startDeliver, startSite } from './deliver.mjs';
 import type { Deliver } from './deliver.mjs';
-import { seedMockup } from './seed.ts';
+import { seedServer } from './seed.ts';
 
-/** The shipped app on a real `deliver serve` that has the data of the mockup. Every test has a server
- *  of its own, so the numbers are always those of the mockup. */
+/** The shipped app on a real `deliver serve` that has the simulated data. Every test has a server
+ *  of its own, so the numbers are always those of the simulator. */
 export interface World { deliver: Deliver; site: string; store: Store }
 export const test = base.extend<{ world: World }>({
   world: async ({}, use, info) => {
@@ -15,7 +15,7 @@ export const test = base.extend<{ world: World }>({
     let site: Awaited<ReturnType<typeof startSite>> | null = null;
     try {
       site = await startSite(address!, deliver.base, { serve, pagePort: pagePort! });
-      await use({ deliver, site: site.url, store: await seedMockup(deliver) });
+      await use({ deliver, site: site.url, store: await seedServer(deliver) });
     } finally {
       site?.close();
       await deliver.remove();

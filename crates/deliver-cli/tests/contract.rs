@@ -981,7 +981,7 @@ fn ac_dlv_015_serve_edges() {
     assert!(!out.stdout.is_empty());
 }
 
-/// Differential oracle for `--no-webhooks` (W2): a fresh DB holds a
+/// Differential oracle for `--no-webhooks`: a fresh DB holds a
 /// project + webhook subscription to a closed https loopback port and a
 /// due PENDING outbox row (attempts=0, created through the supported
 /// store API: create_project → add_webhook fan-out → flush). The worker
@@ -1089,8 +1089,8 @@ fn ac_dlv_015_no_webhooks_differential() {
 // ---------------------------------------------------------------------------
 // TASK-025 / REQ-DLV-002,008,009,015,019,021 / AC-DLV-015: all data verbs
 // and exports, direct and proxy, must produce the same envelopes.
-// Expected values below are HAND-WRITTEN literals from 01-cli-contract
-// sections 2-4 and 03-rest-sse-contract sections 2-4, never computed by
+// Expected values below are HAND-WRITTEN literals from the CLI contract
+// sections 2-4 and the REST contract sections 2-4, never computed by
 // the production CLI. File digests are the well-known SHA-256 of the
 // literal fixture bytes used here ("refund-policy-bytes\n" and 64 x 'b'
 // supplied text; the spec fixture digest is asserted only via keys).
@@ -2689,9 +2689,9 @@ fn ac_dlv_015_all_verbs() {
 }
 
 // ---------------------------------------------------------------------------
-// TASK-025 rework round 1 (reviewer W1-W4 + SSE partial-line bug):
-// hand-written expectations from 01-cli-contract sections 3-4 and
-// 03-rest-sse-contract sections 2-4. Sibling proofs to
+// Direct and proxy CLI behavior, including partial SSE lines:
+// hand-written expectations from the CLI contract sections 3-4 and
+// the REST contract sections 2-4. Sibling proofs to
 // ac_dlv_015_all_verbs; fixtures are built per mode so direct and
 // proxy must agree on every salient field.
 // ---------------------------------------------------------------------------
@@ -2822,7 +2822,7 @@ fn rework_exercise(mode: &Mode, dir: &Path, db: &Path) -> Value {
     let j = |mode: &Mode, args: &[&str]| mode_run(mode, true, false, None, args, &[]);
     let jp = |mode: &Mode, args: &[&str]| mode_run(mode, true, false, Some("rework"), args, &[]);
 
-    // W3: idempotency replay/conflict on project create + actor record.
+    // idempotency replay/conflict on project create + actor record.
     let v = okv(&full_run(
         mode,
         None,
@@ -2861,7 +2861,7 @@ fn rework_exercise(mode: &Mode, dir: &Path, db: &Path) -> Value {
         serde_json::json!(store_event_actor(db, "rework", "project.created")),
     );
 
-    // W1: ref add --uri explicit override beats encoded basename.
+    // ref add --uri explicit override beats encoded basename.
     let v = okv(&full_run(
         mode,
         Some("rework"),
@@ -2889,7 +2889,7 @@ fn rework_exercise(mode: &Mode, dir: &Path, db: &Path) -> Value {
         serde_json::json!(store_event_actor(db, "rework", "ref.added")),
     );
 
-    // W2: webhook list paging (3 hooks in `rework`).
+    // webhook list paging (3 hooks in `rework`).
     for i in 1..=3 {
         let wh = format!("WH-{i:03}");
         let v = okv(&jp(
@@ -2922,7 +2922,7 @@ fn rework_exercise(mode: &Mode, dir: &Path, db: &Path) -> Value {
         serde_json::json!({"page1": wp1, "page2": keylist(&v["data"], "webhooks", "wh_key"), "page2_cursor": v["meta"]["next_cursor"]}),
     );
 
-    // W2: outbox paging + --status in a dedicated project (3 rows).
+    // outbox paging + --status in a dedicated project (3 rows).
     let _ = okv(&j(
         mode,
         &["project", "create", "outboxproj", "--name", "Outbox Proj"],
@@ -3006,7 +3006,7 @@ fn rework_exercise(mode: &Mode, dir: &Path, db: &Path) -> Value {
         }),
     );
 
-    // Spec/req/ac + W3 idempotency on the approve decision verb.
+    // Spec/req/ac + idempotency on the approve decision verb.
     let _ = okv(&jp(
         mode,
         &[
@@ -3170,7 +3170,7 @@ fn rework_exercise(mode: &Mode, dir: &Path, db: &Path) -> Value {
         "task_filter_spec_other".into(),
         serde_json::json!(filter_keys(&["task", "list", "--spec", "SPEC-999"])),
     );
-    // W2: task list paging over the 5 DRAFT tasks.
+    // task list paging over the 5 DRAFT tasks.
     let v = okv(&jp(mode, &["task", "list", "--limit", "2"]));
     let tcur = v["meta"]["next_cursor"]
         .as_str()
@@ -3257,7 +3257,7 @@ fn rework_exercise(mode: &Mode, dir: &Path, db: &Path) -> Value {
         "task_filter_state_delivered".into(),
         serde_json::json!(filter_keys(&["task", "list", "--state", "DELIVERED"])),
     );
-    // W2: grant list paging + --task filter; W1: verify ONE grant.
+    // grant list paging + --task filter; verify ONE grant.
     let v = okv(&jp(mode, &["grant", "list", "--limit", "2"]));
     let gcur = v["meta"]["next_cursor"]
         .as_str()
@@ -3282,7 +3282,7 @@ fn rework_exercise(mode: &Mode, dir: &Path, db: &Path) -> Value {
     let v = okv(&jp(mode, &["grant", "verify", "GRT-001"]));
     s.insert("grant_verify_first".into(), pick(&v["data"], &["verified"]));
 
-    // W2: attest list + voided reachability on TASK-002.
+    // attest list + voided reachability on TASK-002.
     let _ = okv(&jp(
         mode,
         &[
@@ -3392,7 +3392,7 @@ fn rework_exercise(mode: &Mode, dir: &Path, db: &Path) -> Value {
         serde_json::json!({"active": active_atts, "all": all_atts, "page1": ap1, "page2": keylist(&v["data"], "attestations", "att_key")}),
     );
 
-    // W1: task flag-ambiguity body/effect on TASK-003.
+    // task flag-ambiguity body/effect on TASK-003.
     let v = okv(&jp(
         mode,
         &[
@@ -3448,7 +3448,7 @@ fn rework_exercise(mode: &Mode, dir: &Path, db: &Path) -> Value {
     ));
     let _ = okv(&jp(mode, &["task", "evaluate", "TASK-006"]));
 
-    // W2: attention paging + --status filter (excludes on RESOLVED).
+    // attention paging + --status filter (excludes on RESOLVED).
     let v = okv(&jp(mode, &["attention", "list", "--status", "OPEN"]));
     s.insert(
         "attention_open".into(),
@@ -3486,7 +3486,7 @@ fn rework_exercise(mode: &Mode, dir: &Path, db: &Path) -> Value {
         serde_json::json!({"page1": np1, "page2": keylist(&v["data"], "items", "attention_key"), "page2_cursor": v["meta"]["next_cursor"]}),
     );
 
-    // W2: events --limit/--cursor continuation.
+    // events --limit/--cursor continuation.
     let v = okv(&jp(mode, &["events", "--limit", "2"]));
     let ecur = v["meta"]["next_cursor"]
         .as_str()
@@ -3516,7 +3516,7 @@ fn rework_exercise(mode: &Mode, dir: &Path, db: &Path) -> Value {
     assert_eq!(ep1.len(), 2);
     assert_eq!(ep2.len(), 2);
 
-    // W1: export --out - goes to stdout, creates nothing named `-`.
+    // export --out - goes to stdout, creates nothing named `-`.
     let out_dir = dir.join("export-cwd");
     std::fs::create_dir_all(&out_dir).expect("export cwd");
     let out = run_cwd(
@@ -3548,7 +3548,7 @@ fn rework_exercise(mode: &Mode, dir: &Path, db: &Path) -> Value {
         serde_json::json!({"starts_header": v["data"]["markdown"].as_str().is_some_and(|m| m.starts_with("# Report: Rework")), "dash_created": out_dir.join("-").exists()}),
     );
 
-    // W1: broken grant chain -> CONFLICT exit 6, generic message.
+    // broken grant chain -> CONFLICT exit 6, generic message.
     tamper_first_grant(db);
     let out = jp(mode, &["grant", "verify", "--all"]);
     let v = errv(&out, 6, "CONFLICT");
@@ -3635,7 +3635,7 @@ fn ac_dlv_015_rework_coverage() {
     stop_serve(served, "-TERM");
 }
 
-// -- W4 fixtures ------------------------------------------------------------
+// -- HTTP fixtures ------------------------------------------------------------
 
 fn read_http_request(stream: &mut TcpStream) -> String {
     stream

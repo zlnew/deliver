@@ -1,4 +1,4 @@
-//! Intent verbs (01-cli-contract sections 4.2-4.4): project, ref,
+//! Intent verbs (the CLI contract sections 4.2-4.4): project, ref,
 //! spec, req and ac. Every verb runs through the shared proxy client
 //! or the direct store command with identical envelopes; files are
 //! hashed locally in both modes and never uploaded.

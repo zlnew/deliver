@@ -3,8 +3,7 @@ import { readBuild, releaseCheck, sha256 } from './build.mjs';
 import { cacheNames, cachedPaths, expect, installed, shownPage, test, visit, waitingWorker } from './shipped.ts';
 import { MANIFEST_ONLY, NEW_CODE, PAGE_ONLY, oldRelease, release } from './site.mjs';
 
-/** The service worker of the shipped build (REST contract §6.9). "Old test" names a test of
- *  the old UI's `offline.spec.ts`; README.md lists them all. */
+/** Service worker behavior in the shipped build (REST contract §6.9). */
 const REVIEW = '#/billing/attention';
 const publicUrl = (path: string): string => (path === 'index.html' ? '/' : `/${path}`);
 const inWorker = (source: string) => {
@@ -183,7 +182,6 @@ async function upgrade(site: import('./site.mjs').Site, dir: string): Promise<vo
 }
 const released = (page: Page): Promise<string | null> => page.locator('html').getAttribute('data-release');
 
-// Old test 6.
 test('an open tab goes on with its version, keeps what is typed, and changes when asked', async ({ site, page }, info) => {
   await visit(page, `${site.url}${REVIEW}/ATN-001`);
   const old = (await cacheNames(page))[0]!;
@@ -262,7 +260,6 @@ test('the first visit and a visit without news say nothing about versions', asyn
   expect(await page.evaluate(async () => (await navigator.serviceWorker.getRegistration())?.updateViaCache)).toBe('none');
 });
 
-// Old test 7.
 test('one missing file: nothing is kept, and the page works without a worker', async ({ site, page }) => {
   site.missing = '/icons/512.png';
   await page.goto(`${site.url}${REVIEW}`);
@@ -273,7 +270,6 @@ test('one missing file: nothing is kept, and the page works without a worker', a
   expect(await page.evaluate(async () => Boolean((await navigator.serviceWorker.getRegistration())?.active))).toBe(false);
 });
 
-// Old test 13, and the part of old test 9 about requests with a token.
 test('the worker never answers for the API, the event stream, a token, a write or itself', async ({ site, page }) => {
   await visit(page, `${site.url}${REVIEW}`);
   await expect(page.locator('.app')).toHaveAttribute('data-connection', 'healthy');

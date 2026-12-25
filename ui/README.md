@@ -2,8 +2,6 @@
 
 The Deliver web UI uses a real server in production and simulated data for local development.
 
-See [design notes](MOCKUP.md) and the [UX audit](UX-AUDIT.md) for the original design rationale.
-
 ## Commands
 
 | Command | Does |
@@ -69,30 +67,8 @@ Both entries call `src/start.ts`. Nothing outside `src/mock/` imports that folde
 - **Never touched:** the API, the event stream, writes, requests with a token, and `sw.js` itself.
 - **A new version** (`src/lib/updates.svelte.ts`) is looked for on each load and each time the event stream comes back, because a server that is replaced drops it. The next load always shows it. A page that is open goes on with its own version and says "A new version of Deliver is ready". Nothing is loaded again unless somebody presses the button.
 - **The message waits** until the project is open and healthy: the stream is open, everything on the page was read after that, and nothing is out of date. Closing the message about the connection does not change that. It also waits while a write is under way or got no answer (`updates.safe`), because the key that makes "Try again" and "Send again" safe is only in this page. Closing a dialog gives up trying again, and with it the reason to wait.
-- **The old UI** goes on until all its tabs are closed. Then the next load has the new UI, and only the new cache stays. An old page loads itself again as soon as another worker answers for it, also in other tabs, and loses what is typed there. So the new worker does not listen to the word of the old page (`DELIVER_SKIP_WAITING`), and takes over early only from a worker that answers its question (`DELIVER_FILES`). The old one does not answer. Whether the old cache is still there does not matter, because it can be deleted under a worker that goes on. The price: loading the only old tab again still shows the old UI. It has to be closed once.
-- **What the old UI saved** is deleted: its caches by the worker when it takes over, its database `deliver-offline` by the page at each start (`src/lib/old-ui.ts`).
 - **The saved list** (`src/lib/snapshots.ts`) has numbers, titles and states of tasks, only when the server wants no token. A start without a project in the address, as from the home screen, shows the list that was saved last. That need not be the project that somebody opened last, because a tab in the background saves its list too, and the page does not say so.
 - **A server that takes requests but never answers:** the page is there after 3 seconds, and the saved list 3 seconds later, under "The server does not answer yet". The page goes on asking. After 30 seconds the request is given up, and it says "You are offline" with "Reconnect". If nothing is saved, only the empty lines of a page that loads are there until then.
-
-### The old offline tests
-
-All 13 tests of the old `offline.spec.ts` (tag `ui-vanilla-final`). The new ones run on the shipped files, in `tests/offline.spec.ts` and `tests/worker.spec.ts`.
-
-| Old test | Now | Not kept, and why |
-|---|---|---|
-| 1. Cold start, nothing saved | "a cold start without a connection and without a saved list", "the build writes the list of files" | "Verify" and "Export" are not on this page any more, so there is nothing to switch off |
-| 2. Cold start with a saved list | "a cold start with the network cut shows the saved list" | The id of the last event is not saved: every start reads all lists again after the stream is open (§6.4) |
-| 3. Connection drops and returns | "writing is off without a connection and while the newest data loads" | |
-| 4. Switching project | "switching project ends the old stream and never mixes two lists" | The switch no longer signs out (UI design §5). The list of the other project stays saved, under its own project |
-| 5. 401 from the stream | "a server that begins to ask for a token" | |
-| 6. The old cache goes after the handover | "an open tab goes on with its version", "another tab that loads the new version", and both "a release that changes only …" | The old page loaded itself again when a new worker took over. Now it asks |
-| 7. One missing file | "one missing file: nothing is kept" | |
-| 8. A write without an answer | `offline.spec.ts` "a decision without an answer: after a look at the server it is sent again with the key of the first time", `smoke.spec.ts` "a lost request leaves a pending banner; sending again applies it once", `server/client.spec.ts` "a write counts once per key" | The old test used "Verify receipts". That has no banner now, because it changes nothing |
-| 9. The token is nowhere | "the token is kept for the tab and nowhere else", "the worker never answers for the API, …" | The token is in the session storage of the tab, by decision (UI design §5). Everywhere else is still checked |
-| 10. Unknown position | "a position that the server does not know" | The saved list is not deleted then: it has no position |
-| 11. The stream before the lists | "the page is not healthy before the stream is open and everything was read again after that", "nothing counts as new that was read before the stream was open" | The first read may be earlier, because all lists are read again after the stream is open (§6.4) |
-| 12. Verify and export off until all is live | "writing is off without a connection and while the newest data loads", `offline.spec.ts` "the export stays off for as long as the newest data loads", `contract.spec.ts` "the report cannot be downloaded from memory when …" | |
-| 13. The worker keeps out of the API | "the worker never answers for the API, the event stream, a token, a write or itself" | |
 
 ## Text that looks different from what a program reads
 
@@ -118,89 +94,30 @@ The text is isolated: each line runs left to right on its own, and quoted texts 
 
 Files of 256 KiB, in a window as wide as a phone (Chromium on a desktop computer, simulated data without delay, one measurement each):
 
-| File | Open the review | See all lines | Next page | Before pages: see all lines |
-|---|---|---|---|---|
-| Only line breaks (262,144 lines) | 0.1 s | 0.1 s | under 0.1 s | 22 s |
-| One letter in each line (131,072 lines) | 0.1 s | 0.1 s | under 0.1 s | 14 s |
-| One line, plain | 0.1 s | it is one line | under 0.1 s | not measured |
-| One line, every other character is U+0001 | 0.8 s | it is one line | 0.2 s | 2.1 s to open |
-| One line, every other character is U+202E | 0.7 s | it is one line | 0.2 s | not measured |
-| One line of JSON | 0.5 s | it is one line | 0.2 s | not measured |
-| 80 columns, every other character is U+0001 | 0.1 s | 1.2 s | 0.3 s | 2.4 s |
-| 80 columns, every other character is U+200B | 0.1 s | 0.9 s | 0.4 s | 1.0 s |
-| 80 columns, two alphabets | 0.1 s | 0.5 s | 0.2 s | 1.5 s |
+| File | Open the review | See all lines | Next page |
+|---|---|---|---|
+| Only line breaks (262,144 lines) | 0.1 s | 0.1 s | under 0.1 s |
+| One letter in each line (131,072 lines) | 0.1 s | 0.1 s | under 0.1 s |
+| One line, plain | 0.1 s | it is one line | under 0.1 s |
+| One line, every other character is U+0001 | 0.8 s | it is one line | 0.2 s |
+| One line, every other character is U+202E | 0.7 s | it is one line | 0.2 s |
+| One line of JSON | 0.5 s | it is one line | 0.2 s |
+| 80 columns, every other character is U+0001 | 0.1 s | 1.2 s | 0.3 s |
+| 80 columns, every other character is U+200B | 0.1 s | 0.9 s | 0.4 s |
+| 80 columns, two alphabets | 0.1 s | 0.5 s | 0.2 s |
 
 ## Contract tests
 
 `npm run test:server` starts `../target/debug/deliver` (or `DELIVER_BIN`) with a database, token, home folder and port of its own, and removes them afterwards. The client runs against it directly, and the shipped app runs in a browser with it behind.
 
-`journeys.spec.ts` and `carried.spec.ts` go through whole tasks of a person in the shipped app. Each of their tests has a server of its own with the data of the mockup: `seed.ts` runs the mockup's own `seed('normal')`, writes down each step, and sends the same steps to the REST API in the same order. So the numbers are the same, for example `ATN-003`. Where the rules of the real server do not allow a state of the mockup, `seed.ts` says so and the first journey names it.
+`journeys.spec.ts` and `carried.spec.ts` run each test against a separate server. `seed.ts` records the steps from `seed('normal')` and replays them through the REST API so identifiers such as `ATN-003` stay consistent. The first journey checks where server rules change the resulting state.
 
 The server has every part of section 6 (A1 to A8), so no test is expected to fail. For an older server, `DELIVER_HAS=A1,A2` names the parts that it has.
 
 ## Known gap
 
-When a review gets more urgent while its own row has the keyboard focus, the row moves and the focus is lost. The mockup does the same. The design (v1.1 section 6) says that a live event never does that. `carried.spec.ts` has a test for it that is marked as failing, and goes red when it is fixed.
-
-## Deviations from the mockup
-
-These historical design differences explain changes made for production. The last column records screenshot names from the original review.
-
-| What | Why | Seen |
-|---|---|---|
-| No "Demo" badge, demo door, demo notes or mock controls. "Sign in" is the main button | Production | only in `dist/` |
-| `size_bytes` is known only when the server holds a copy, and null when it does not. Then "Size" is left out | §6.3 | `file-binary`, `file-pdf`, `file-in-receipt`, `ledger-receipt`, `ledger-receipt-exact` at 1440, `detail-stale-check` |
-| The server cannot tell "too large" from "not sent". Both say "No copy of this file was handed in" | §6.3 | no |
-| File names follow the one algorithm of §6.3: decoded once, no query, no invisible characters | §6.3 | no |
-| A file that changes while it loads is read once more: one retry for the task and its text together. After that the decision closes, and "Load it again" is offered. The note is kept | §6.3 | no |
-| If the stored copy is broken, approving is refused with the reason and "Ask for changes" | §6.3 | no |
-| An exact message, record or text is never shown from memory. When it cannot be read again, or the connection dropped since, "Could not load the message" and "Try again" take its place. "Download the report" follows the same rule and is not offered then. An old answer does not come back with the connection either, also not one that arrives late: the text waits for a new one. The report is read again each time its dialog opens | §6.8 | `ledger-message-failed`, `ledger-receipt-failed`, `pulse-export-failed`, `pulse-export-offline` |
-| "Send again" for a decision without an answer first reads the review and its file again. If the file changed, or the stored copy is broken and the decision was to approve, it cannot be sent. The banner says why, and "Review it again" leads back with the comment kept. "Ask for changes" can still be sent about a broken copy | §6.3 | `pending-changed`, `pending-broken`, `pending-unread` |
-| When somebody else decided something different before a decision without an answer arrived, the banner says so. The mockup said "Decision confirmed" for every decided review. A real server takes a new file only after such a decision, and the new file gets a new review. Both comments are shown, each with its owner | §6.3 | `pending-overtaken` |
-| If the file or its stored copy changes while somebody decides, approving stops at once in the open dialog, which says why. A changed file stops every decision; a broken copy stops only approving. The comment is kept | §6.3 | `review-copy-broke`, `review-file-changed` |
-| While a decision without an answer is on the page, the message about the connection does not lie over it. The banner says what works, and the word in the top bar stays | §6.3 | `pending-unread` |
-| The server searches the history: words that only the UI uses ("receipt issued") do not match. Pick the type instead. The search starts when typing pauses | §6.4 | `ledger-events-search` |
-| The list of types shows all types. "Show 50 more" has no total | §6.4 | no |
-| All lists are read again once the stream has started. In a large project "Updating…" can show for a moment | §6.4 | `tasks-large` |
-| The approve dialog lists exactly the tasks that will pause, and says so | §6.5 | `specs-approve` |
-| A message that is not about a task shows only its type | §6.6 | no |
-| The exact message includes the receipt (`grant`), as it is sent | §6.8 | `ledger-message-exact`, `ledger-message-copied` ("Show all 34 lines", was 16) |
-| The sentence about a decision without an answer has a second wording, so it is two pieces of text. The words are the same; a few letters are drawn a fraction of a pixel further | §6.3 | `pending` at 1440 |
-| Errors are plain sentences for each code, because the server sends only short technical ones. The reason why a task was not started does not name the other task | §1, §3 | no |
-| A write without an answer is always "we don't know yet if this was saved", also when the server was never reached. A browser cannot tell the two apart | §2 | no |
-| Hidden characters, letters from another alphabet and lines that are not shown are marked in the text and named beside the decision. See the section above | Security review | `marks-*`, and the line in every review of a file with more than 14 lines |
-| "Show all 4,120 lines" and "See all lines" read the whole file. `getFile` still keeps the first 200 lines | §6.3, security review | `marks-all`, `marks-failed`, `marks-changed` |
-| With large text on a phone, the bar with such a line stands under the file and does not stick, so it cannot cover it | Room | `marks-top`, `marks-approve` at 200% text |
-| `Doctor.wal_pages` is gone. No view used it | §6.10 | no |
-| The page background moved from `index.html` into the stylesheet | strict policy | no |
-| The offline copy has its own database name, `deliver-summaries` | Production | no |
-| The saved list says "You can read it, but you cannot decide until you are back." | A page where nothing can be decided has to say why | `offline-copy` |
-| A start without a project in the address shows the list that was saved last, and names its project. The mockup said that nothing is saved | The installed app starts that way | new: `offline-copy-last` |
-| A start with a server that does not answer shows the saved list after a while, under "The server does not answer yet" | 30 seconds of empty lines are too long | new: `offline-copy-slow` |
-| "A new version of Deliver is ready.", with one new entry in the list of words | §6.9: an open page is not changed under the hands of a person | new: `update-ready`, `update-explained`, `update-loading`; `help-words`, `help-counters` |
-
-Bugs of the mockup that are fixed here:
-
-- A Markdown file with Windows line ends, or with U+2028 in a line, was shown with those lines empty. In code, a character outside the first 65,536 could be cut in two.
-- A byte order mark, spaces and empty lines at the end of a text were left out of the viewer.
-- A review opened from a link was not refreshed when only its task changed.
-- A first connection that took longer than 150 ms was announced to screen readers as "Updating." and "Everything is up to date.", as if something had been wrong. The word on the screen is the same as before.
-- Closing a view reported its old connection error again, which could drop a good connection.
-
-### Changes to the mockup's tests
-
-No test was removed or skipped. `file.spec.ts`, `newcomer.spec.ts` and `helpers.ts` are the same. The port comes from `tests/node.mjs`. These differ:
-
-- `smoke.spec.ts`, port: 7492 is now 7502.
-- `smoke.spec.ts`, "the skeleton waits 150 ms": its first part runs on the page's own clock, which the test moves in steps of 10 ms, so a busy machine cannot make it fail. It now expects that the skeleton was only ever `waiting`. Before, it expected only that it was never `shown`. The second part, with slow answers, is the same.
-- `connection.spec.ts`: one new test. A slow start shows "Updating…" but is not announced to screen readers; a real drop still is. The other tests are the same.
-- `clarity.spec.ts`: the word test walks seventeen more states.
-- `playwright.config.ts`: port 7502, a second server on 7504 for the shipped build in `dist/`, and `tests/server` is left out because it has its own command.
-
-New here, without a counterpart in the mockup: `contract.spec.ts`, `marks.spec.ts`, `offline.spec.ts`, `old-ui.spec.ts`, `policy.spec.ts`, `production.spec.ts`, `update.spec.ts`, `worker.spec.ts`, `unit/` and `server/`. `access.spec.ts` and `carried.spec.ts` have what the old UI proved and the mockup does not. The offline and worker tests start their own server, on ports 7530 to 7535: requests of a service worker do not pass through the tools of the test.
-
-In the simulated server, the stored record of a receipt event includes the receipt, as it is sent. The unchanged test of the exact message compares with that record.
+When a review gets more urgent while its own row has the keyboard focus, the row moves and the focus is lost. `carried.spec.ts` has a test for it that is marked as failing, and goes red when it is fixed.
 
 ## Size
 
-First visit, page plus styles plus code: 115.6 KiB gzip, 98.9 KiB brotli. The marks, the pages of a long text and the line beside the decision are 5.9 and 5.1 of that. The mockup had 102.8 and 88.4 without its mock layer. The rest of the difference is the client for the real server, and 1.2 KiB brotli for new versions and the offline start. `sw.js` comes after the page: 1.3 KiB brotli.
+For the first visit, see `ci/ui-shell.json` for the gzip and Brotli sizes of the HTML, styles and JavaScript. The service worker loads separately.

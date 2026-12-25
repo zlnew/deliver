@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { live, set, signedIn } from './helpers.ts';
 
-/** Round 4: the connection is only mentioned when it is not fine. */
+/** The connection is only mentioned when it is not fine. */
 const word = (page: Page) => page.getByRole('banner').locator('.slot button');
 const message = (page: Page) => page.getByRole('region', { name: 'Connection' });
 const decide = (page: Page) => page.getByRole('button', { name: 'Make a decision' });

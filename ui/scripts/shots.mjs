@@ -247,7 +247,7 @@ const EXTRA = [
 export const JOBS = [
   ...WIDTHS.flatMap((size) => SHOTS.map((shot) => [shot, size])),
   ...EXTRA.flatMap(([size, names]) => SHOTS.filter((s) => names.includes(s[0])).map((shot) => [shot, size])),
-  // Only here: they stand beside the states and the files of the mockup's own list.
+  // Only here: they stand beside the states and the files of the simulated task list.
   ...EXTRA.filter(([, names]) => names.includes('connection-stale')).flatMap(([size]) => SHOTS.filter((s) => s[0] === 'update-ready').map((shot) => [shot, size])),
   ...EXTRA.filter(([, names]) => names.includes('file-json')).flatMap(([size]) => SHOTS.filter((s) => MARKS.includes(s[0])).map((shot) => [shot, size])),
 ];
