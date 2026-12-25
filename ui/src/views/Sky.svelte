@@ -9,10 +9,12 @@
   import Rows from '../components/Rows.svelte';
   import Sign from '../components/Sign.svelte';
   import Star from '../components/Star.svelte';
+  import StarMap from '../components/StarMap.svelte';
+  import type { Thing } from '../components/StarMap.svelte';
   import { useQuery } from '../lib/query.svelte.ts';
   import { openTasksQuery, specsQuery, waitingQuery } from '../lib/resources.ts';
   import { href } from '../lib/router.svelte.ts';
-  import { LIGHT, finds, many, sentence, starOf } from '../lib/words.ts';
+  import { LIGHT, finds, many, sentence, starOf, upper } from '../lib/words.ts';
 
   let { slug }: { slug: string } = $props();
   const specs = useQuery(() => specsQuery(slug));
@@ -36,11 +38,11 @@
       ...items.map((a) => {
         const drift = a.reasons.some((r) => r.code === 'SPEC_DRIFT');
         const eyes = byKey.get(a.task_key)?.checks.filter((c) => c.kind === 'HUMAN') ?? [];
-        return { key: a.attention_key, to: href(slug, 'task', a.task_key), star: null, title: a.task_title, since: a.created_at, act: drift ? 'Decide' : 'Look', kind: drift ? 'The plan changed' : 'Only your yes is missing', text: drift ? 'Move it to the changed plan, or call it off.' : eyes.map((c) => c.description).join(' ') };
+        return { key: a.attention_key, plan: byKey.get(a.task_key)?.spec_key, to: href(slug, 'task', a.task_key), star: null, title: a.task_title, since: a.created_at, act: drift ? 'Decide' : 'Look', kind: drift ? 'The plan changed' : 'Only your yes is missing', text: drift ? 'Move it to the changed plan, or call it off.' : eyes.map((c) => c.description).join(' ') };
       }),
       ...plans.map((p) => {
         const star = stars.find((x) => x.s.spec_key === p.spec_key);
-        return { key: p.spec_key, to: href(slug, 'plan', p.spec_key), star: star ?? null, title: p.title, since: p.created_at, act: 'Read', kind: star && !star.draft ? 'A changed plan to read' : 'A plan to read', text: `Revision ${p.rev}, written by ${p.created_by}.` };
+        return { key: p.spec_key, plan: p.spec_key, to: href(slug, 'plan', p.spec_key), star: star ?? null, title: p.title, since: p.created_at, act: 'Read', kind: star && !star.draft ? 'A changed plan to read' : 'A plan to read', text: `Revision ${p.rev}, written by ${p.created_by}.` };
       }),
     ].sort((a, b) => a.since.localeCompare(b.since));
   });
@@ -54,22 +56,47 @@
       .filter((x) => x.rows.length || (x.waits && has(x.s.title))).sort((a, b) => b.failed - a.failed || (b.s.approved_at ?? '').localeCompare(a.s.approved_at ?? ''));
   });
   const bright = $derived(real.filter((x) => x.kind === 'bright'));
+
+  /** The stars of the map: what needs the owner first, then the newest. The bright ones are in the hole. */
+  const things = $derived.by((): Thing[] => {
+    const rank = new Map(needs.map((n, i) => [n.plan, i] as const).toReversed());
+    const at = (x: (typeof stars)[number]): number => rank.get(x.s.spec_key) ?? Infinity;
+    return stars.filter((x) => x.kind !== 'bright').sort((a, b) => (at(a) === at(b) ? Number(a.draft) - Number(b.draft) || b.s.spec_key.localeCompare(a.s.spec_key, 'en', { numeric: true }) : at(a) - at(b)))
+      .map((x) => {
+        const calls = rank.has(x.s.spec_key);
+        return {
+          body: x.draft ? { key: x.s.spec_key, kind: 'nebula', calls } : { key: x.s.spec_key, kind: 'star', share: x.done / Math.max(1, x.total), planets: x.proof.slice(0, 6), calls },
+          title: x.s.title, text: x.draft ? 'A nebula, not a star yet' : `${upper(x.kind)}. ${x.done} of ${many(x.total, 'planet')} lit`, to: href(slug, 'plan', x.s.spec_key),
+        };
+      });
+  });
+  const summary = $derived.by(() => {
+    const n = (kind: string): number => stars.filter((x) => x.kind === kind).length;
+    const all = [n('dim') && many(n('dim'), 'dim star'), n('dead') && many(n('dead'), 'dead star'), n('nebula') && many(n('nebula'), 'nebula')].filter(Boolean);
+    return `Map of your sky: ${all.join(', ') || 'no open star'}. ${bright.length ? `${many(bright.length, 'bright star')} fell into the event horizon.` : 'No star is bright yet.'}`;
+  });
   const empty = $derived(loaded && !stars.length && !tasks.length);
 </script>
 
+{#snippet map()}
+  <StarMap name="{slug}/sky" {things} fell={bright.map((x) => x.s.spec_key)} {summary} rest={href(slug, 'plans')}
+    middle={{ title: 'The event horizon', text: bright.length ? `${many(bright.length, 'bright star')} fell in` : 'No star is bright yet', to: href(slug, 'plans') }} />
+{/snippet}
+
 {#if empty}
-  <Page title="Before the first star" lead="Tell an agent what you want. It writes a plan, and here a nebula appears." hole="middle" />
+  <Page title="Before the first star" lead="Tell an agent what you want. It writes a plan, and here a nebula appears.">{@render map()}</Page>
 {:else}
   <Page title={!loaded ? 'Sky' : total ? `${lit.toLocaleString()} of ${total.toLocaleString()} ${total === 1 ? 'planet is' : 'planets are'} lit` : 'No planet yet'}>
     {#snippet about()}
       {#if loaded}<p class="lead">{!total ? 'A planet is something you asked for.' : lit === total ? 'Nothing is left to believe.' : 'The rest is dark: said, not proven.'} {#if needs.length}<b>{many(needs.length, 'thing')} {needs.length === 1 ? 'needs' : 'need'} you.</b>{:else}Nothing needs you.{/if}</p>{/if}
     {/snippet}
     <Load of={[specs.current, open.current, waiting.current]}>
+      {@render map()}
       {#if needs.length}
         <div class="needs">
           <Rows rows={needs} id={(n) => n.key} first={5} label="What needs you">
             {#snippet row(n)}
-              <a href={n.to}>{#if n.star}<Star proof={n.star.proof} draft={n.star.draft} />{:else}<Sign task={{ state: 'NEEDS_ATTENTION', checks: [] }} />{/if}
+              <a href={n.to} data-plan={n.plan}>{#if n.star}<Star proof={n.star.proof} draft={n.star.draft} />{:else}<Sign task={{ state: 'NEEDS_ATTENTION', checks: [] }} />{/if}
                 <span class="what"><b><Marked text={n.title} /></b><small><span class="gold">{n.kind}.</span> <Marked text={n.text} /></small></span>
                 <span class="act">{n.act}<Icon name="fly" /></span></a>
             {/snippet}
@@ -80,7 +107,7 @@
         <section class="part"><h2>On their way{#if flying.length > 6}<span class="count">{flying.length.toLocaleString()}</span>{/if}</h2>
           <Rows rows={flying} id={(t) => t.task_key} first={6} look="tasks">
             {#snippet row(t)}
-              <a class="row" href={href(slug, 'task', t.task_key)}><Sign task={t} /><span class="what"><b><Marked text={t.title} /></b><small>{sentence(t)}</small></span></a>
+              <a class="row" href={href(slug, 'task', t.task_key)} data-plan={t.spec_key}><Sign task={t} /><span class="what"><b><Marked text={t.title} /></b><small>{sentence(t)}</small></span></a>
               <Checks task={t} small />
             {/snippet}
           </Rows>
@@ -91,11 +118,11 @@
           <Find bind:value={find} total={real.filter((x) => x.kind !== 'bright').reduce((n, x) => n + x.total, 0)} what="planets" />
           <Rows rows={groups} id={(g) => g.s.spec_key} first={6} look="groups">
             {#snippet row(g)}
-              <h3><Star proof={g.proof} /><a class="link" href={href(slug, 'plan', g.s.spec_key)}><Marked text={g.s.title} /></a><small>{g.done} of {g.total} lit</small></h3>
+              <h3><Star proof={g.proof} /><a class="link" href={href(slug, 'plan', g.s.spec_key)} data-plan={g.s.spec_key}><Marked text={g.s.title} /></a><small>{g.done} of {g.total} lit</small></h3>
               {#if g.waits}<p class="dim">Revision {g.s.rev} waits to be read.</p>{/if}
               <Rows rows={g.rows} id={(r) => r.req_key} first={8} look="asked">
                 {#snippet row(r)}
-                  <a href={href(slug, 'plan', g.s.spec_key, r.req_key)}><i class={['ball', LIGHT[r.proof]]}></i><Marked text={r.title} /><Light state={LIGHT[r.proof]} /></a>
+                  <a href={href(slug, 'plan', g.s.spec_key, r.req_key)} data-plan={g.s.spec_key}><i class={['ball', LIGHT[r.proof]]}></i><Marked text={r.title} /><Light state={LIGHT[r.proof]} /></a>
                 {/snippet}
               </Rows>
             {/snippet}

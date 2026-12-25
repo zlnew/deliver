@@ -24,7 +24,7 @@
   });
 </script>
 
-<Page title="Stars" lead="A star is a plan, and its planets are what you asked for. It has no light of its own. It shines as much as is proven." hole="corner">
+<Page title="Stars" lead="A star is a plan, and its planets are what you asked for. It has no light of its own. It shines as much as is proven." hole>
   <Load of={[specs.current]}>
     <Find bind:value={find} total={all.length} what="stars" />
     {#each KINDS as [kind, name, text] (kind)}

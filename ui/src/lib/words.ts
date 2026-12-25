@@ -49,7 +49,8 @@ export const missing = (t: TaskRow, c: Check): string =>
     : !t.artifact_hash ? 'Not launched yet, so there is nothing to look at'
       : c.kind === 'PROOF' ? 'No proof for this launch yet'
         : t.state === 'NEEDS_ATTENTION' ? 'Only your yes is missing' : 'Only your own eyes count here. You are asked when all the rest has passed';
-export const LANDED: Record<GrantMode, string> = { AUTO: 'Landed with proof', HUMAN_APPROVED: 'Landed with proof and your yes', HUMAN_OVERRIDE: 'Landed on your word, without proof' };
+/** Whose yes it was stands behind it: Landed.svelte. */
+export const LANDED: Record<GrantMode, string> = { AUTO: 'Landed with proof', HUMAN_APPROVED: 'Landed with proof and a yes', HUMAN_OVERRIDE: 'Landed on your word, without proof' };
 
 /** What somebody searches for: every word has to be somewhere in the texts. */
 export function finds(find: string): (...texts: string[]) => boolean {

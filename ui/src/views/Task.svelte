@@ -4,6 +4,7 @@
   import Checks from '../components/Checks.svelte';
   import Diff from '../components/Diff.svelte';
   import File from '../components/File.svelte';
+  import Landed from '../components/Landed.svelte';
   import Load from '../components/Load.svelte';
   import Marked from '../components/Marked.svelte';
   import Moved from '../components/Moved.svelte';
@@ -22,7 +23,7 @@
   import { href, router } from '../lib/router.svelte.ts';
   import type { Decision, TaskBundle } from '../lib/types.ts';
   import { focusTitle } from '../lib/ui.svelte.ts';
-  import { LANDED, many, passed, sentence, upper, when } from '../lib/words.ts';
+  import { many, passed, sentence, upper, when } from '../lib/words.ts';
 
   let { slug }: { slug: string } = $props();
   // The page is made again for another task, so this never changes here.
@@ -102,7 +103,7 @@
     {const task = $derived(t!)}
     <div class="split">
       <div>
-        <section class="part"><h2>What has to be seen</h2><Checks {task} /></section>
+        <section class="part"><h2>What has to be seen</h2><Checks {task} yes={task.grant?.approved_by} /></section>
         {#if query.current!.data!.words && task.state !== 'CANCELED'}<section class="part"><h2>What you wrote</h2><p class="said"><Marked text={query.current!.data!.words} /></p></section>{/if}
         {#if hash}
           <section class="part"><h2>The work</h2>
@@ -123,7 +124,7 @@
           </section>
         {/if}
         {#if task.grant}
-          <section class="part"><h2>Beyond the horizon</h2><p>{LANDED[task.grant.mode]}, {when(task.grant.issued_at)}. <a class="link" href={href(slug, 'records', task.grant.grant_key)}>Record {task.grant.grant_key}</a></p></section>
+          <section class="part"><h2>Beyond the horizon</h2><p><Landed grant={task.grant} />, {when(task.grant.issued_at)}. <a class="link" href={href(slug, 'records', task.grant.grant_key)}>Record {task.grant.grant_key}</a></p></section>
         {/if}
       </div>
       <aside>

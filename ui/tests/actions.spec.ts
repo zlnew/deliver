@@ -35,7 +35,7 @@ for (const [width, height] of [[390, 844], [1280, 800]] as const) {
       await hold(page, YES);
       await expect(says(page)).toHaveText('You saw it, and it landed.');
       expect(await task(page, 'TASK-004')).toMatchObject({ state: 'DELIVERED', mode: 'HUMAN_APPROVED' });
-      await expect(main(page)).toContainText(/You looked and said yes.*Landed with proof and your yes/s);
+      await expect(main(page)).toContainText(/A yes from you.*Landed with proof and a yes from you/s);
       await expect(heading(page)).toBeFocused();
     });
     test('ask for a new version: only with words, which the page then shows', async ({ page }) => {

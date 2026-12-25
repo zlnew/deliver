@@ -115,7 +115,7 @@
 {#snippet proof(c: Criterion, requirement: string)}
   {const all = $derived(works.get(same(c, requirement)) ?? [])}
   {#snippet one({ t, c: check }: { t: TaskRow; c: Check })}
-    <small>{#if check.result}{#if check.status === 'FAILED'}The proof failed:{' '}{/if}<Result result={check.result} hash={t.artifact_hash} />, {#if check.status !== 'PASSED' && t.state === 'DELIVERED'}and it landed on your word without this proof:{:else}for{/if}{:else if check.status === 'PASSED'}You looked and said yes to{:else if t.state === 'DELIVERED'}Landed on your word, without this proof:{:else}{missing(t, check)}:{/if}
+    <small>{#if check.result}{#if check.status === 'FAILED'}The proof failed:{' '}{/if}<Result result={check.result} hash={t.artifact_hash} />, {#if check.status !== 'PASSED' && t.state === 'DELIVERED'}and it landed on your word without this proof:{:else}for{/if}{:else if check.status === 'PASSED'}Somebody looked and said yes to{:else if t.state === 'DELIVERED'}Landed on your word, without this proof:{:else}{missing(t, check)}:{/if}
       <a class="link" href={href(slug, 'task', t.task_key)}><Marked text={t.title} /></a>{#if check.status === 'PASSED' && t.state !== 'DELIVERED'}, still on its way{/if}</small>
   {/snippet}
   {#if !missions.current?.data}{:else if !all.length}<small>No mission yet</small>

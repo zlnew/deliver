@@ -5,6 +5,8 @@
   import Marked from '../components/Marked.svelte';
   import Page from '../components/Page.svelte';
   import Rows from '../components/Rows.svelte';
+  import StarMap from '../components/StarMap.svelte';
+  import type { Thing } from '../components/StarMap.svelte';
   import { useAct } from '../lib/act.svelte.ts';
   import { client } from '../lib/client.ts';
   import { connection } from '../lib/connection.svelte.ts';
@@ -41,6 +43,12 @@
   const lostOf = (h: Webhook): number => of.get(h.wh_key)?.filter((p) => p.status === 'DEAD').length ?? 0;
   /** Of beacons that still listen. Nothing goes to one that is off. */
   const lost = $derived((hooks.current?.data ?? []).filter((h) => h.enabled).reduce((n, h) => n + lostOf(h), 0));
+
+  /** The beacons of the map. All about them is in the list. */
+  const things = $derived((hooks.current?.data ?? []).map((h): Thing => {
+    const n = lostOf(h);
+    return { body: { key: h.wh_key, kind: 'beacon', light: !h.enabled ? 'none' : n ? 'failed' : 'proven' }, title: host(h.url), text: !h.enabled ? 'Silent' : n ? `${many(n, 'pulse')} lost` : 'Listening' };
+  }));
 
   const EVENTS = [['task.delivered', 'a mission landed'], ['attention.opened', 'something needs your eyes'], ['spec.drafted', 'somebody wrote a plan'], ['*', 'everything that happens']] as const;
   const HEARS = new Map<string, string>(EVENTS);
@@ -104,8 +112,9 @@
   const shown = $derived([...(hooks.current?.data ?? [])].sort((a, b) => Number(b.enabled) - Number(a.enabled)));
 </script>
 
-<Page title="Beacons" lead="When something lands, Deliver sends a pulse to your other tools. A beacon is a webhook. What they do with it is up to them." hole="corner">
+<Page title="Beacons" lead="When something lands, Deliver sends a pulse to your other tools. A beacon is a webhook. What they do with it is up to them." hole={!things.length}>
   <Load of={[hooks.current, open.current]}>
+    {#if things.length}<StarMap name="{slug}/beacons" {things} pulses middle={{ title: 'The event horizon', text: 'Each landing sends a pulse' }} />{/if}
     {#if lost}<div class="lost"><p><b class="bad">{many(lost, 'pulse')} got lost.</b> They can be sent again, to every beacon that is on.</p><button class="primary" disabled={!act.ready} onclick={again}>{act.busy ? 'Sending…' : 'Send the lost ones again'}</button></div>{/if}
     {#if !turning}<Answer {act} />{/if}
     <Rows rows={shown} id={(h) => h.wh_key} first={10} look="beacons">

@@ -5,7 +5,7 @@
   import Marked from './Marked.svelte';
   import Result from './Result.svelte';
   /** The checks of a task: what each one asks, how it is, and why. */
-  let { task: t, small = false }: { task: TaskRow; small?: boolean } = $props();
+  let { task: t, small = false, yes = null }: { task: TaskRow; small?: boolean; /** Who said yes, when that is known. */ yes?: string | null } = $props();
   const KIND = { PROOF: 'Proof', HUMAN: 'Your eyes' };
 </script>
 
@@ -15,7 +15,7 @@
     <li>
       <i class={['ball', light]}></i>
       <div><p class="ask"><Marked text={c.description} />{#if !small}{' '}<small class="kind">{KIND[c.kind]}</small>{/if}</p>
-        <small>{#if c.result}<Result result={c.result} hash={small ? null : t.artifact_hash} />{:else if c.status === 'PASSED'}You looked and said yes{:else if t.state === 'OPEN' || t.state === 'NEEDS_ATTENTION'}{missing(t, c)}{:else}It was never shown{/if}</small></div>
+        <small>{#if c.result}<Result result={c.result} hash={small ? null : t.artifact_hash} />{:else if c.status === 'PASSED'}{#if yes}A yes from <Marked text={yes} />{:else}Somebody looked and said yes{/if}{:else if t.state === 'OPEN' || t.state === 'NEEDS_ATTENTION'}{missing(t, c)}{:else}It was never shown{/if}</small></div>
       <Light state={light} />
     </li>
   {/each}

@@ -2,6 +2,7 @@
   import { untrack } from 'svelte';
   import Answer from '../components/Answer.svelte';
   import Find from '../components/Find.svelte';
+  import Landed from '../components/Landed.svelte';
   import Load from '../components/Load.svelte';
   import Marked from '../components/Marked.svelte';
   import Page from '../components/Page.svelte';
@@ -14,7 +15,7 @@
   import { grantsQuery, tasksQuery } from '../lib/resources.ts';
   import { href, router } from '../lib/router.svelte.ts';
   import type { StopReason } from '../lib/types.ts';
-  import { LANDED, finds, many, upper, when } from '../lib/words.ts';
+  import { finds, many, upper, when } from '../lib/words.ts';
 
   let { slug }: { slug: string } = $props();
   const grants = useQuery(() => grantsQuery(slug));
@@ -60,7 +61,7 @@
   const why = (r: StopReason): string => WHY[r.code] ?? r.code.toLowerCase().replaceAll('_', ' ');
 </script>
 
-<Page title="Event horizon" lead="What crosses it never comes back, and nobody can change it. Each landing holds on to the one before, so a lie leaves a crack." hole="corner">
+<Page title="Event horizon" lead="What crosses it never comes back, and nobody can change it. Each landing holds on to the one before, so a lie leaves a crack." hole>
   <Load of={[grants.current, tasks.current]}>
     {#if all.length}
       <div class="acts gap"><button class="primary" disabled={!act.ready} onclick={verify}>{act.busy ? 'Looking…' : 'Check all records'}</button><button disabled={saving} onclick={save}>{saving ? 'Saving…' : 'Save as a file'}</button></div>
@@ -73,7 +74,7 @@
       <Rows {rows} id={(g) => g.grant_key} first={20} look="chain">
         {#snippet row(g)}
           <details {@attach open}>
-            <summary><span class="what"><b><Marked text={names.get(g.task_key) ?? g.task_key} /></b><small>{upper(when(g.issued_at))}, {LANDED[g.mode].toLowerCase()}{#if cracked === g.grant_key}. <span class="bad">This one was changed</span>{/if}</small></span><span class="mono">{g.grant_hash.slice(0, 16)}</span></summary>
+            <summary><span class="what"><b><Marked text={names.get(g.task_key) ?? g.task_key} /></b><small>{upper(when(g.issued_at))}, <Landed grant={g} inside />{#if cracked === g.grant_key}. <span class="bad">This one was changed</span>{/if}</small></span><span class="mono">{g.grant_hash.slice(0, 16)}</span></summary>
             <dl class="facts">
               <div><dt>Record</dt><dd><span class="mono">{g.grant_key}</span>, <a class="link" href={href(slug, 'task', g.task_key)}>{g.task_key}</a>, <a class="link" href={href(slug, 'plan', g.spec_key, g.rev)}>{g.spec_key}, revision {g.rev}</a></dd></div>
               <div><dt>Launch, the exact version</dt><dd class="mono">{g.artifact_hash}</dd></div>

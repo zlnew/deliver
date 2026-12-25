@@ -1,5 +1,10 @@
+/** The name of the hole on the map. Here, because the code of the map comes later than the page. */
+export const MIDDLE = 'middle';
+/** Under this width the map has less on it. */
+export const SMALL = 620;
+
 /** From 0 at `a` to 1 at `b`, without a corner. */
-const smooth = (a: number, b: number, x: number): number => {
+export const smooth = (a: number, b: number, x: number): number => {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
 };
@@ -13,15 +18,12 @@ const soft = (row: number, v: number): number => {
   const from = NOISE[row]![i & 511]!;
   return from + (NOISE[row]![(i + 1) & 511]! - from) * smooth(0, 1, v - i);
 };
-/** How flat the disc looks from here. */
-const TILT = 0.3;
-
 /** Draws a black hole: the far half of its disc, bent up over the shadow, then the shadow, then the near
- *  half. `radius` is the radius of the shadow in CSS pixels. */
-export function paintHole(canvas: HTMLCanvasElement, radius: number): void {
+ *  half. `radius` is the radius of the shadow in CSS pixels, `tilt` how round the disc looks from here. */
+export function paintHole(canvas: HTMLCanvasElement, radius: number, tilt = 0.3): void {
   const density = Math.min(2, devicePixelRatio || 1);
   const width = Math.ceil(radius * 9.4);
-  const height = Math.ceil(radius * 4.4);
+  const height = Math.ceil(radius * Math.max(4.4, 9.4 * tilt));
   canvas.width = width * density;
   canvas.height = height * density;
   canvas.style.width = `${width}px`;
@@ -34,7 +36,7 @@ export function paintHole(canvas: HTMLCanvasElement, radius: number): void {
     const y = (row / density - height / 2) / radius;
     const near = y > 0;
     const p = Math.hypot(x, y);
-    const r = Math.hypot(x, y / TILT);
+    const r = Math.hypot(x, y / tilt);
     let light = 0;
     if (r > 1.32 && r < 4.6) light = smooth(1.32, 1.6, r) * ((4.6 - r) / 3.28) ** 2.1 * (0.42 + 0.4 * soft(0, r * 17) + 0.28 * soft(1, r * 41) + 0.22 * soft(2, r * 6 + 40)) * (1 - (0.34 * x) / r);
     let halo = near ? 0 : light;

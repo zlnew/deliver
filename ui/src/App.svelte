@@ -177,7 +177,8 @@
 <div class="toast" role="status">{#if toast.text}<p in:arrive={{ y: 8 }}>{toast.text}</p>{/if}</div>
 
 <style>
-  main { max-width: 1120px; margin: auto; padding: 30px max(var(--side), env(safe-area-inset-right)) 60px max(var(--side), env(safe-area-inset-left)); }
+  /* As wide as the window, so that the map can be too. What is in it is at most 1040px wide. */
+  main { --free: calc((100% - 1040px) / 2); padding: 30px max(var(--side), var(--free), env(safe-area-inset-right)) 60px max(var(--side), var(--free), env(safe-area-inset-left)); }
   main.low { padding-bottom: 130px; }
   main :global(.calm) { margin-top: 24px; max-width: 62ch; color: var(--dim); }
   .over { position: fixed; z-index: 7; inset: auto 0 calc(84px + env(safe-area-inset-bottom)); padding: 0 12px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; justify-items: center; pointer-events: none; }
