@@ -140,7 +140,7 @@ fn the_decision_belongs_to_deliver() {
         Reason::Unknown,
         Some("second"),
     );
-    // The decision without any work is a way around the work.
+    // Going straight from work to the decision skips the flag check.
     refused(
         with("/steps/work/next/skip", json!("decide")),
         Reason::NobodyLooked,
@@ -156,6 +156,22 @@ fn the_decision_belongs_to_deliver() {
         Reason::NoWork,
         Some("a"),
     );
+}
+
+#[test]
+fn flagged_step_needs_an_earlier_flag_check() {
+    let mut flow = with("/steps/work/next/ok", json!("early"));
+    flow["steps"]["early"] = json!({"do":"Look again.","minutes":1,"when":"flagged",
+        "else":"check","next":{"pass":"check"}});
+    refused(flow, Reason::NobodyLooked, Some("early"));
+}
+
+#[test]
+fn proof_needs_earlier_work() {
+    let mut flow = with("/start", json!("early"));
+    flow["steps"]["early"] = json!({"do":"Review.","minutes":1,"proves":["SPEC"],
+        "good":"pass","next":{"pass":"work"}});
+    refused(flow, Reason::NoWork, Some("early"));
 }
 
 #[test]

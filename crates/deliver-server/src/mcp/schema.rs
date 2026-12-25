@@ -345,6 +345,7 @@ pub(super) fn discovery() -> Vec<rmcp::model::Tool> {
         let mut schema=object(required,&optional);
         match name{
             "spec_draft"=>schema["oneOf"]=json!([{"required":["title"]},{"required":["spec_key"]}]),
+            "flow_get"=>schema["properties"]["version"]=json!({"type":"integer","minimum":1}),
             "attention_list"=>schema["properties"]["status"]=json!({"type":"string","enum":["OPEN","RESOLVED"]}),
             "attention_resolve"=>schema["allOf"]=json!([
                 {"if":{"required":["override"]},"then":{"properties":{"decision":{"const":"APPROVE"}}}},
@@ -355,4 +356,29 @@ pub(super) fn discovery() -> Vec<rmcp::model::Tool> {
         }
         rmcp::model::Tool::new(name,description,schema.as_object().cloned().unwrap_or_default())
     }).collect()
+}
+
+#[test]
+fn a3_safe_error_details_for_flow() {
+    use serde_json::json;
+
+    let render = |details| {
+        let error = crate::client::ClientError::Api {
+            status: 400,
+            code: "VALIDATION_ERROR".into(),
+            message: "untrusted".into(),
+            details: Some(details),
+        };
+        super::proxy_response(Err(error))["error"]["details"].clone()
+    };
+    let flow = json!({"field":"flow","reason":"NO_WORK","at":"review"});
+    assert_eq!(render(flow.clone()), flow);
+    for details in [
+        json!({"field":"flow","reason":"UNKNOWN_REASON","at":"bad name"}),
+        json!({"field":"flow","at":"a".repeat(41)}),
+        json!({"field":"flow","reason":true,"at":["review"]}),
+    ] {
+        assert_eq!(render(details), json!({"field":"flow"}));
+    }
+    assert_eq!(render(json!({"field":42})), Value::Null);
 }
