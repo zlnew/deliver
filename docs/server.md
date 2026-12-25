@@ -18,6 +18,10 @@ curl http://127.0.0.1:7420/api/v1/health
 
 The answer has `"data":{"ok":true}`.
 
+On a phone the page looks like this, here with an example project:
+
+<img src="images/phone.webp" width="300" alt="The first page of Deliver on a phone, with an example project: 6 of 12 planets are lit, a star map, and two things that need the owner.">
+
 To start it as a systemd service, see `--service` in [install](install.md).
 
 ## Use the server from commands
