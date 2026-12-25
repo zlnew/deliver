@@ -233,6 +233,19 @@ impl Approval<'_> {
             )
             .optional()?
             .ok_or(Error::NotFound)?;
+        if status == "SUPERSEDED" {
+            let replacement: Option<i64> = self
+                .db
+                .query_row(
+                    "SELECT rev+1 FROM spec_revisions WHERE id=? AND approved_at IS NULL",
+                    [&id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if let Some(next) = replacement {
+                return Err(Error::ReplacedDraft(next));
+            }
+        }
         if status != "DRAFT" {
             return Err(Error::InvalidTransition);
         }

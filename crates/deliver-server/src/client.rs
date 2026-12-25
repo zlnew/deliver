@@ -115,6 +115,7 @@ impl ClientError {
             "received",
             "limit_bytes",
             "grant_key",
+            "replacement_rev",
         ] {
             let Some(value) = details.get(key) else {
                 continue;
@@ -129,6 +130,7 @@ impl ClientError {
                 ("grant_key", Value::String(s)) => {
                     s.len() <= 32 && s.parse::<deliver_core::types::GrtKey>().is_ok()
                 }
+                ("replacement_rev", n) => n.as_i64().is_some_and(|v| v > 0),
                 ("limit_bytes", n) => n.is_u64(),
                 _ => false,
             };
@@ -137,6 +139,14 @@ impl ClientError {
             }
         }
         (!safe.is_empty()).then_some(Value::Object(safe))
+    }
+
+    pub fn replacement_message(&self) -> Option<String> {
+        if self.code() != "INVALID_TRANSITION" {
+            return None;
+        }
+        let rev = self.safe_details()?["replacement_rev"].as_i64()?;
+        Some(deliver_store::StoreError::ReplacedDraft(rev).to_string())
     }
 
     pub fn code(&self) -> &str {

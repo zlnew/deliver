@@ -344,7 +344,10 @@ impl Store {
                 }
             }
         }
-        Ok(v.detail)
+        let mut rows = [(v.spec_id, v.detail)];
+        crate::proof::annotate(&tx, &project, &mut rows)?;
+        let [(_, detail)] = rows;
+        Ok(detail)
     }
 
     pub fn create_spec(
@@ -402,7 +405,7 @@ impl Store {
             |w| {
                 let old = revision(w.db, &w.project_id, spec, None)?;
                 if old.detail["status"] == "DRAFT" {
-                    return Err(Error::Conflict);
+                    w.db.execute("UPDATE spec_revisions SET status='SUPERSEDED' WHERE id=? AND status='DRAFT'",[&old.id])?;
                 }
                 let next = old.number.checked_add(1).ok_or(Error::InvalidData)?;
                 let source = requirements(w.db, &w.project_id, &old.id)?;

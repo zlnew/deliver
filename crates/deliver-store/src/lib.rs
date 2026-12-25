@@ -13,6 +13,7 @@ mod grants;
 pub mod migrate;
 pub mod outbox;
 mod projects;
+mod proof;
 mod read;
 mod replay;
 mod revisions;

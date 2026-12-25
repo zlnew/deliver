@@ -229,7 +229,7 @@ fn proxy_response(response: Result<crate::client::Reply, ClientError>) -> Value 
                 | "DAEMON_UNREACHABLE") => c,
                 _ => "INTERNAL_ERROR",
             };
-            json!({"ok":false,"error":{"code":code,"message":"Daemon request failed","details":err.safe_details()}})
+            json!({"ok":false,"error":{"code":code,"message":err.replacement_message().as_deref().unwrap_or("Daemon request failed"),"details":err.safe_details()}})
         }
     }
 }

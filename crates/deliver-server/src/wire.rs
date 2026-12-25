@@ -45,7 +45,7 @@ pub enum ApiCode {
 pub struct ApiError {
     code: ApiCode,
     status: StatusCode,
-    message: &'static str,
+    message: String,
     /// Optional machine-readable `error.details` object. Set only where
     /// the REST contract names one (grant verification and artifact copies);
     /// all other errors keep the fixed generic message and no details.
@@ -89,7 +89,7 @@ impl From<ApiCode> for ApiError {
         Self {
             code,
             status,
-            message,
+            message: message.into(),
             details: None,
         }
     }
@@ -122,9 +122,16 @@ impl From<StoreError> for ApiError {
             NotFound => ApiCode::NotFound,
             Conflict | Archived => ApiCode::Conflict,
             InvalidTransition => ApiCode::InvalidTransition,
+            ReplacedDraft(rev) => {
+                return Self {
+                    message: error.to_string(),
+                    details: Some(json!({"replacement_rev":rev})),
+                    ..ApiCode::InvalidTransition.into()
+                };
+            }
             ApproveInstead => {
                 return Self {
-                    message: "Only approval is missing. Approve it instead.",
+                    message: "Only approval is missing. Approve it instead.".into(),
                     ..ApiCode::InvalidTransition.into()
                 };
             }

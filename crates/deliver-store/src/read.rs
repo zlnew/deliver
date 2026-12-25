@@ -231,8 +231,7 @@ fn normalize(q: &str) -> Result<String, Error> {
 }
 
 impl Store {
-    /// Latest revision per spec, without nested reqs. Fields agree with
-    /// [`Store::show_spec`] minus `reqs`. Paging id is the spec ULID.
+    /// Latest revision per spec with requirement summaries. Paging id is the spec ULID.
     pub fn list_specs(
         &self,
         slug: &str,
@@ -269,7 +268,8 @@ impl Store {
             ORDER BY s.id LIMIT ?4",
             crate::drafts::REVISIONS
         );
-        let rows = object_rows(&tx, sql, &[&project, &after, &status, &(limit as i64 + 1)])?;
+        let mut rows = object_rows(&tx, sql, &[&project, &after, &status, &(limit as i64 + 1)])?;
+        crate::proof::annotate(&tx, &project, &mut rows)?;
         drop(tx);
         finish_page(rows, limit, binding, "specs", slug)
     }
@@ -490,8 +490,21 @@ impl Store {
              ORDER BY a.id LIMIT ?4"
         );
         let rows = object_rows(&tx, &sql, &[&project, &after, &status, &(limit as i64 + 1)])?;
-        drop(tx);
-        finish_page(rows, limit, binding, "items", slug)
+        let mut page = finish_page(rows, limit, binding, "items", slug)?;
+        let mut plans = vec![];
+        if cursor.is_none() && status.is_none_or(|s| s == "OPEN") {
+            let mut stmt=tx.prepare("SELECT s.spec_key,s.title,v.rev,v.created_by,v.created_at
+                FROM spec_revisions v JOIN specs s ON s.id=v.spec_id AND s.project_id=v.project_id
+                WHERE v.project_id=? AND v.status='DRAFT' AND EXISTS (
+                SELECT 1 FROM requirements r JOIN criteria c ON c.requirement_id=r.id AND c.project_id=r.project_id
+                WHERE r.spec_rev_id=v.id AND r.project_id=v.project_id) ORDER BY v.id")?;
+            let mut rows = stmt.query([project])?;
+            while let Some(r) = rows.next()? {
+                plans.push(json!({"spec_key":r.get::<_,String>(0)?,"title":r.get::<_,String>(1)?,"rev":r.get::<_,i64>(2)?,"created_by":r.get::<_,String>(3)?,"created_at":r.get::<_,String>(4)?}));
+            }
+        }
+        page["data"]["plans"] = Value::Array(plans);
+        Ok(page)
     }
 
     /// Attention detail: list fields plus the full task row and every
@@ -713,19 +726,19 @@ impl Store {
 }
 
 fn checks(db: &Connection, id: &str) -> Result<Value, Error> {
-    let mut stmt=db.prepare_cached("SELECT c.ac_key,c.public_kind,c.description,a.att_key,a.status,a.attestor,a.attestor=t.submitted_by,a.evidence_summary,a.evidence_uri,a.created_at,g.mode
+    let mut stmt=db.prepare_cached(&format!("SELECT c.ac_key,c.public_kind,c.description,a.att_key,a.status,a.attestor,a.attestor=t.submitted_by,a.evidence_summary,a.evidence_uri,a.created_at,{}
  FROM current_tasks t JOIN task_criteria tc ON tc.task_id=t.id
  JOIN current_criteria c ON c.id=tc.criterion_id AND c.project_id=t.project_id
  LEFT JOIN attestations a ON a.task_id=t.id AND a.project_id=t.project_id AND a.criterion_id=c.id AND a.voided_at IS NULL AND a.artifact_hash=t.artifact_hash AND c.public_kind='PROOF'
  LEFT JOIN delivery_grants g ON g.task_id=t.id AND g.project_id=t.project_id
- WHERE t.id=? ORDER BY length(c.ac_key),c.ac_key")?;
+ WHERE t.id=? ORDER BY length(c.ac_key),c.ac_key",crate::proof::HUMAN_YES))?;
     let mut rows = stmt.query([id])?;
     let mut checks = vec![];
     while let Some(r) = rows.next()? {
         let kind = r.get::<_, String>(1)?;
         let status = r.get::<_, Option<String>>(4)?;
         let passed = if kind == "HUMAN" {
-            r.get::<_, Option<String>>(10)?.as_deref() == Some("HUMAN_APPROVED")
+            r.get::<_, Option<bool>>(10)?.unwrap_or(false)
         } else {
             status.as_deref() == Some("PASS")
         };

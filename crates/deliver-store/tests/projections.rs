@@ -384,6 +384,8 @@ fn a2_all_revisions_independent_of_filters() {
 
 const SPEC_LIST_KEYS: &[&str] = &[
     "revisions",
+    "proven",
+    "reqs",
     "approval_note",
     "approved_at",
     "approved_by",
@@ -699,7 +701,10 @@ fn inner() {
     assert_eq!(spec_items.len(), 2);
     for item in &spec_items {
         assert_eq!(key_set(item), keys(SPEC_LIST_KEYS), "spec list keys");
-        assert!(!item.as_object().unwrap().contains_key("reqs"));
+        assert_eq!(
+            key_set(&item["reqs"][0]),
+            keys(&["req_key", "title", "proof"])
+        );
     }
     let spec_detail = s.show_spec("one", "SPEC-001", None).unwrap();
     let mut detail_keys = keys(SPEC_LIST_KEYS);
@@ -710,6 +715,13 @@ fn inner() {
         3
     );
     for field in SPEC_LIST_KEYS {
+        if *field == "reqs" {
+            assert_eq!(
+                spec_items[0]["reqs"][0]["proof"],
+                spec_detail["reqs"][0]["proof"]
+            );
+            continue;
+        }
         assert_eq!(
             spec_items[0][*field], spec_detail[*field],
             "spec shared {field}"
@@ -1106,4 +1118,63 @@ fn ac_dlv_015_markdown() {
         Err(_) => panic!("projections watchdog: exceeded 20s"),
     }
     handle.join().unwrap();
+}
+
+#[test]
+fn proof_tracks_open_work_records_and_drafts() {
+    let (_dir, s, _, _) = fixture();
+    let show = || s.show_spec("one", "SPEC-002", None).unwrap();
+    assert_eq!(show()["reqs"][0]["proof"], "NO_PROOF");
+    s.cancel_task(AUDIT, "one", "TASK-005", "unused", true)
+        .unwrap();
+    assert_eq!(show()["reqs"][0]["criteria"][0]["proof"], "PROVEN");
+    s.draft_spec(AUDIT, "one", "SPEC-002", "next").unwrap();
+    assert_eq!(
+        show()["approved"],
+        json!({"rev":1,"proven":{"done":1,"total":1}})
+    );
+    assert_eq!(show()["reqs"][0]["criteria"][0]["proof"], "NO_PROOF");
+    s.draft_spec(AUDIT, "one", "SPEC-002", "again").unwrap();
+    assert_eq!(show()["rev"], 3);
+    assert_eq!(show()["revisions"][1]["status"], "SUPERSEDED");
+    assert!(
+        s.approve_spec(AUDIT, "one", "SPEC-002", 2, true, None)
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("revision 3")
+    );
+    s.approve_spec(AUDIT, "one", "SPEC-002", 3, true, None)
+        .unwrap();
+    assert_eq!(show()["proven"], json!({"done":1,"total":1}));
+}
+
+#[test]
+fn proof_page_cost() {
+    let (_dir,s,_,_)=fixture();
+    let a=AUDIT;
+    s.create_project(a,"perf","Benchmark",None).unwrap();
+    for i in 1..=200 {
+        let spec=format!("SPEC-{i:03}");
+        s.create_spec(a,"perf","Checkout","Show total").unwrap();
+        s.upsert_requirement(a,"perf",&spec,1,None,"Total","Add prices").unwrap();
+        s.set_criteria(a,"perf",&format!("REQ-{i:03}"),"append",&[json!({"kind":"PROOF","description":"Sum"})]).unwrap();
+        s.approve_spec(a,"perf",&spec,1,true,None).unwrap();
+        let ac=format!("AC-{i:03}");
+        let tasks=vec![json!({"title":"Add","ac_keys":[ac]});5];
+        let keys=s.plan_tasks(a,"perf",&spec,1,&tasks).unwrap();
+        for key in keys.body["data"]["task_keys"].as_array().unwrap(){
+            let task=key.as_str().unwrap();
+            bind(&s,"perf",task,"urn:test",H1);
+            attest(&s,"perf",task,&ac,H1,None);
+        }
+    }
+    let start=std::time::Instant::now();
+    let page=s.list_specs("perf",None,Some(200),None).unwrap();
+    let elapsed=start.elapsed();
+    eprintln!("200 specs, 1000 delivered tasks: {elapsed:?}");
+    let rows=page["data"]["specs"].as_array().unwrap();
+    assert_eq!(rows.len(),200);
+    assert!(rows.iter().all(|r|r["proven"]["done"]==1));
+    if !cfg!(debug_assertions){assert!(elapsed<Duration::from_millis(100));}
 }

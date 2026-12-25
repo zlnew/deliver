@@ -74,6 +74,12 @@ impl CliError {
                 exit: 4,
                 details: None,
             },
+            StoreError::ReplacedDraft(rev) => Self {
+                code: "INVALID_TRANSITION",
+                message: err.to_string(),
+                exit: 6,
+                details: Some(serde_json::json!({"replacement_rev":rev})),
+            },
             StoreError::ApproveInstead => Self {
                 code: "INVALID_TRANSITION",
                 message: "Only approval is missing. Approve it instead.".to_owned(),
@@ -146,7 +152,9 @@ impl CliError {
             // `code` borrows from the reused static table in ClientError
             // for the known codes; unknown codes are not echoed.
             code: static_code(code),
-            message: message.to_string(),
+            message: err
+                .replacement_message()
+                .unwrap_or_else(|| message.to_string()),
             exit,
             details: err.safe_details(),
         }

@@ -34,6 +34,8 @@ pub enum StoreError {
     InvalidTransition,
     #[error("Only approval is missing. Approve it instead.")]
     ApproveInstead,
+    #[error("This draft was replaced. Read revision {0}.")]
+    ReplacedDraft(i64),
     #[error("ARTIFACT_HASH_MISMATCH")]
     ArtifactHashMismatch,
     #[error("ARTIFACT_HASH_MISMATCH")]

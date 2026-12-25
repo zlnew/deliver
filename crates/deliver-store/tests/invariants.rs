@@ -692,10 +692,6 @@ fn ac_dlv_004_remove() {
     assert_eq!(req["id"], req["lineage_id"]);
     assert_eq!(req["req_key"], "REQ-001");
     assert_eq!(req["criteria"].as_array().unwrap().len(), 4);
-    assert!(matches!(
-        store.draft_spec(a, "one", "SPEC-001", "next"),
-        Err(StoreError::Conflict)
-    ));
     let events = || scalar_int(&db, "SELECT count(*) FROM events");
     for status in ["APPROVED", "SUPERSEDED"] {
         exec_ok(
