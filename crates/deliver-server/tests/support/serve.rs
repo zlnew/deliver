@@ -1,6 +1,4 @@
-//! Test-only served-build launcher (TASK-019, for P6; P7 reruns it
-//! against `deliver serve`). Included via `#[path]` by serve/events/assets
-//! test binaries.
+//! Shared server launcher for the serve, events and assets test binaries.
 use deliver_core::types::ActorSource;
 use deliver_server::{
     assets::UiMode, auth::ServerConfig, events::SseConfig, routes::AppState, serve_router,

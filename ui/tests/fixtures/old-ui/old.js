@@ -1,4 +1,4 @@
-// Stands in for the old UI (tag `ui-vanilla-final`) on a device that still has it. The part about the
+// Stands in for the old UI on a device that still has it. The part about the
 // service worker below, and `sw.js` beside this file, are the old code as it shipped.
 document.querySelector("#override").addEventListener("click", () => document.querySelector("dialog").showModal());
 

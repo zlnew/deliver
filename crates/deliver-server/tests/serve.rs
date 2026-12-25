@@ -1,5 +1,4 @@
-//! Test-only served-build launcher smoke (TASK-019 for P6; P7 reruns
-//! against `deliver serve`).
+//! Smoke test for the served-build launcher.
 #[allow(dead_code)]
 #[path = "support/serve.rs"]
 mod support;

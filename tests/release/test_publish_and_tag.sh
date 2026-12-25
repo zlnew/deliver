@@ -141,7 +141,7 @@ echo "PASS tag refuses when remote.origin.pushurl differs from the fetch URL"
 make_fixture publish-bad-origin fast
 install_build_stubs "$FIXTURE_BIN"
 cd "$FIXTURE_WORK"
-bad_url="git@github-personal:zlnew/deliver.git"
+bad_url="git@git-alias.invalid:zlnew/deliver.git"
 git remote set-url origin "$bad_url"
 git config url."$FIXTURE_ORIGIN".insteadOf "$bad_url"
 if ! PATH="$FIXTURE_BIN:$PATH" bash release.sh build >"$FIXTURE_BASE/badorigin-build.out" 2>&1; then
