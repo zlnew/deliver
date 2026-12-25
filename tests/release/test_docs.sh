@@ -30,6 +30,7 @@ for (const phrase of [
   '.build.json',
   'install.sh --from-source',
   'five official targets',
+  'env -u GH bash tests/release/run.sh',
 ]) {
   if (!section.includes(phrase)) throw Error(`README Release section is missing: ${phrase}`);
 }
