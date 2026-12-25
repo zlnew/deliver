@@ -243,14 +243,6 @@ const EXTRA = [
   [[1440, 900, 'text200'], ['attention', 'pulse', 'connection-reconnecting']],
 ];
 
-/** States that the real server forces and the mockup does not have, so there is nothing to compare. */
-export const NEW = new Set([
-  'review-copy-broke', 'review-file-changed', 'pending-changed', 'pending-broken', 'pending-unread', 'pending-overtaken',
-  'ledger-message-failed', 'ledger-receipt-failed', 'pulse-export-failed', 'pulse-export-offline',
-  'offline-copy-last', 'offline-copy-slow', 'update-ready', 'update-explained', 'update-loading',
-  'marks-top', 'marks-content', 'marks-all', 'marks-all-end', 'marks-failed', 'marks-word', 'marks-approve', 'marks-approve-end', 'marks-dock-end',
-  'marks-changed', 'marks-many', 'many-lines', 'many-lines-go', 'many-lines-wrong', 'many-parts', 'many-lines-approve', 'marks-record',
-]);
 /** [shot, size], each picture once. */
 export const JOBS = [
   ...WIDTHS.flatMap((size) => SHOTS.map((shot) => [shot, size])),
@@ -262,7 +254,7 @@ export const JOBS = [
 export const pictureName = ([name], [width, height, mode]) => `${name}-${width}${height < 500 ? '-landscape' : ''}${mode ? `-${mode}` : ''}`;
 
 /** Where every picture is taken. The page writes times and numbers the way of the browser, so the machine
- *  must not decide it.  */
+ *  must not decide it. */
 export const PLACE = { timezoneId: 'Asia/Jakarta', locale: 'en-US' };
 const NOW = new Date('2026-12-24T10:00:00Z');
 const STEP_MS = 25;

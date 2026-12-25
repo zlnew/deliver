@@ -117,8 +117,6 @@ list_untracked_files() {
     ':(exclude)ui/server-data' \
     ':(exclude)ui/test-results' \
     ':(exclude)ui/test-results-server' \
-    ':(exclude)ui/test-results-visual' \
-    ':(exclude)ui/test-results-mockup' \
     ':(exclude)ui/shots' \
     ':(exclude)ui/playwright-report' \
     ':(exclude)screenshots' \
