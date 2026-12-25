@@ -69,7 +69,7 @@ prove that a human reviewed the list.
 | host-path | Unix home and root directories, macOS user homes, Windows user and drive-letter runner roots, and recognizable temporary agent/scratch directories. |
 | email | Dotted-domain addresses except numeric ID plus login at GitHub's users no-reply domain, noreply@github.com and noreply@anthropic.com. Repeat `--allow-email ADDRESS` for individually reviewed case-insensitive exact exceptions only. ASCII-oriented; Unicode domains need human review. |
 | workspace | Private memory, delivery-card and worktree paths, workspace dev command, agent instruction filename, private owner alias and TASK-0NN explicitly qualified by workspace, task-card or private-card wording. Bare task IDs are product trace keys used in code, commits, docs and `ci/trace.json`; they alone do not identify a private workspace. |
-| version | Workspace package and local crate versions and Deliver lock entries must agree on `0.1.0-beta.1`; the changelog needs that exact bracketed second-level heading. The UI version must agree if present. Uses this project's single-line Cargo conventions; still run locked Cargo checks. |
+| version | Versions must agree with `[workspace.package] version` in `Cargo.toml`, which must be `X.Y.Z`, `X.Y.Z-beta.N` or `X.Y.Z-rc.N` (no leading zeros); local crate versions, Deliver lock entries and the changelog's exact bracketed second-level heading must agree. The UI versions in `ui/package.json` and `ui/package-lock.json` must agree if present. Uses this project's single-line Cargo conventions; still run locked Cargo checks. |
 
 For the Unix root user's directory, a slash followed by `root` starts
 an absolute path only if it is not preceded by an ASCII letter, digit,
