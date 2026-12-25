@@ -22,7 +22,7 @@ Angle brackets mark a key you must give, square brackets something you may leave
 | `--db` | `DELIVER_DB` | Database file |
 | `--server` | `DELIVER_SERVER` | Address of a running server, instead of a file |
 | `--token` | `DELIVER_TOKEN` | Token of the server. Use the variable, not the flag. |
-| `--actor` | `DELIVER_ACTOR` | Name written into the history |
+| `--actor` | `DELIVER_ACTOR` | Name written into the history. For a human decision, the owner's name; see [human decisions](human-decisions.md). |
 | `--idempotency-key` | | For writes: 1 to 128 letters, digits, `.`, `_`, `:` or `-`. The same request with the same key runs once in 24 hours. |
 | `--quiet`, `-q` | | Less text without `--json` |
 | `--help`, `-h` | | Help for any command |

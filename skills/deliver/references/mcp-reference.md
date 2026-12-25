@@ -15,7 +15,7 @@ The tools do the same as the commands with similar names, under the same rules. 
 
 - Leave out an optional argument you do not need. `null` is a `VALIDATION_ERROR`.
 - Every tool that writes also takes `actor` and `idempotency_key`. The default actor is the name of the MCP client. For a retry repeat both.
-- `"confirm": true` means that a person agreed to this action. See [human decisions](human-decisions.md).
+- `"confirm": true` means that a person agreed to this action. For a human decision, `actor` is the owner's name, set only on their explicit and current instruction and quoted in the comment; see [human decisions](human-decisions.md).
 - A refused call has `isError: true` and the error in `structuredContent.error.code`. What to do: [troubleshooting](troubleshooting.md). Any tool can return `VALIDATION_ERROR`, `NOT_FOUND`, `UNAUTHORIZED`, `DAEMON_UNREACHABLE` and `INTERNAL_ERROR`; a tool that writes also `IDEMPOTENCY_CONFLICT`, and `CONFLICT` in an archived project. The lists below name only the others.
 - In the examples, `<sha256 of the file>` stands for the 64 characters you computed.
 

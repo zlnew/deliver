@@ -9,9 +9,10 @@ Deliver answers one question: does the evidence for this exact version of a file
 
 ## Never
 
-- Never approve, reject or override your own work, and never ask another agent to do it for you. A person decides.
+- Never decide for the owner on your own, and never approve, reject or override your own work; never ask another agent to do it for you. A person decides.
 - Never invent an artifact hash, or copy one from a message. Compute it from the bytes of the file you submit or checked.
-- Never pass `--confirm` (or `"confirm": true`) for a human decision on your own initiative. First show the person the item. Pass it only after they chose that exact action on that exact key.
+- Never pass `--confirm` (or `"confirm": true`) for a human decision without the owner's explicit and current instruction to run exactly that decision. First show the person the item. Pass it only after they chose that exact action on that exact key.
+- Never treat an old or general instruction as permission for a new decision. For a human decision, record the owner's name in `--actor` only on the owner's explicit and current instruction to run exactly that decision; quote that instruction in `--comment` or `--note`. If you do not know the owner's name, ask; never guess or use your own name. For what you do yourself, such as claim, submit or attest, your own name in `--actor` is right.
 - Never print, log or save a token, and never put one in a command. The person sets `DELIVER_TOKEN`; you only use it.
 - Never edit the database file directly, not even to repair it. Use commands only.
 - Never retry a write with a new idempotency key when you do not know whether the first try worked. Repeat the same command with the same key and the same `--actor`. If you used no key, read the state first.

@@ -43,6 +43,21 @@ test('the never-do list comes first and names all six rules', () => {
   }
 });
 
+test('human decisions record the owner as actor and quote the explicit instruction', () => {
+  for (const name of ['SKILL.md', 'references/human-decisions.md']) {
+    const text = pages.get(name);
+    assert.ok(text, name + ' is missing');
+    assert.match(text, /owner's name in `--actor`/i, name + ': the actor is the owner');
+    assert.match(text, /explicit and current instruction to run exactly that decision/i, name + ': only on an explicit, current instruction');
+    assert.match(text, /quote that instruction in `--comment` or `--note`/i, name + ': quote the instruction');
+    assert.match(text, /(?:do not|don't) know the owner's name, ask/i, name + ': ask when the name is unknown');
+  }
+});
+
+test('the old rule to keep your own name for a human decision is gone', () => {
+  for (const [name, text] of pages) assert.doesNotMatch(text, /keep your own name/i, name);
+});
+
 test('the references are exactly the planned topics', () => {
   assert.deepEqual(references, ['cli-reference.md', 'evaluator-flow.md', 'events-and-webhooks.md', 'human-decisions.md',
     'mcp-reference.md', 'setup-and-operations.md', 'troubleshooting.md', 'worker-flow.md']);
