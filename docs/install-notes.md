@@ -32,7 +32,12 @@ Antigravity also has `~/.gemini/antigravity-cli/skills` and `~/.gemini/skills`. 
 - **The release file is the bare binary.** `ci/package.mjs` names it `deliver-<tag>-<target>` and packs nothing else, so the skill comes from the checkout and the script needs one.
 - **`DELIVER_RELEASE_BASE` is the folder with the files**, for example `file://` and the output folder of a local build. The version comes from `Cargo.toml`.
 - **A failed download does not start a build.** A build takes minutes and needs other tools, so the script names the option instead.
-- **The Linux gnu name is accepted with `--archive`.** `ci/package.mjs` lists only musl for Linux, but a local build without musl tools has the gnu name.
+- **On Linux the gnu name is accepted too.** `ci/package.mjs` lists only musl, but `release.sh` on a machine without musl tools builds a file with the gnu name. For a download, `SHA256SUMS.txt` decides: musl if it is listed, else gnu, else the script stops. A gnu file needs glibc, and the script says so.
+- **A release file must have the exact name**: `deliver-v`, a version such as `0.1.0` or `0.1.0-beta.1`, and a target of this machine.
+- **`--from-source` writes to `target/` in the checkout**, also if the checkout is outside the home folder. Cargo keeps its own cache as always.
+- **Links are followed before a write.** The script stops, or skips the step, if a place that you did not choose leads outside the home folder. This includes `~/.local/bin` and `~/.deliver-backup`.
+- **A dry run does not download or build.** If there is already a binary, it cannot know whether the new one is different, so the plan says what depends on that.
+- **`EnvironmentFile` in the unit has no quotes.** systemd takes the rest of the line as the path, spaces included. With quotes, `systemd-analyze verify` (262) says "path is not absolute, ignoring", and the server would run without its token.
 - **A different binary needs `--force`, like a different skill.** A newer binary changes the database for good on its first use.
 - **An existing database is not opened**, for the same reason.
 - **Backups are in `~/.deliver-backup`.** Next to the original, a tool would load the old skill as a second one.

@@ -24,7 +24,8 @@ which writes nothing:
 ```
 
 Then choose where the binary comes from. No release files are published for
-this beta, so build it here (this needs Rust and a C toolchain):
+this beta, so build it here (this needs Rust and a C toolchain, and writes to
+`target/` in this checkout):
 
 ```sh
 ./install.sh --from-source
@@ -42,6 +43,11 @@ To check it yourself first, run
 `shasum -a 256 --check --ignore-missing SHA256SUMS.txt`). A checksum finds a
 damaged or changed file. It does not prove who made it.
 
+Without either option the script downloads the release of this checkout and
+checks it in the same way. On Linux it takes the musl file, which does not need
+glibc. If the release has only the gnu file, it takes that one and says so;
+it needs a Linux with glibc.
+
 What the script does:
 
 - It puts the binary in `~/.local/bin/deliver` and creates the database if
@@ -56,6 +62,8 @@ What the script does:
   does not start the server, but prints the command that does.
 - It keeps anything of yours that is different and says so. With `--force` it
   moves the old one to `~/.deliver-backup` and then replaces it.
+- It writes only in your home folder and in the folder that you choose with
+  `--prefix`. It follows links to check this.
 
 Before you replace an older binary, stop the server and
 [back up the database](skills/deliver/references/setup-and-operations.md#back-up-and-restore).
