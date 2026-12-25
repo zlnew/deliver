@@ -412,7 +412,7 @@ impl Store {
         )
     }
 
-    /// Omitted ref_keys preserves the current links; supplied keys replace them.
+    /// Old links to references stay as they are.
     #[allow(clippy::too_many_arguments)]
     pub fn upsert_requirement(
         &self,
