@@ -69,6 +69,10 @@ checks can be only yours: then Deliver waits for your yes.
 
 Everything is in one SQLite file on your own computer.
 
+There is also a web page, in a browser or on a phone. It shows each plan as a
+star that gets brighter with every proof, and what waits for you. You
+[start it](docs/server.md) with `deliver serve`.
+
 ## Who it is for
 
 - **For you** if you give work to agents and want to know what is proven without
