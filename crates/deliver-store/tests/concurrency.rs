@@ -387,7 +387,7 @@ fn projects() {
     INSERT INTO attention_items(id,project_id,atn_key,task_id,reasons_json,status,created_at)
     SELECT slug,id,'ATN-001',CASE slug WHEN 'one' THEN 'one' ELSE 'three' END,'[{}]','OPEN',created_at FROM projects WHERE slug IN ('one','two')").unwrap();
     let one = db.show_project("one").unwrap();
-    assert_eq!(one["stats"]["by_state"]["READY"], 1);
+    assert_eq!(one["stats"]["by_state"]["OPEN"], 1);
     assert_eq!(one["stats"]["open_attention"], 1);
     assert_eq!(
         db.show_project("two").unwrap()["stats"]["open_attention"],
