@@ -57,13 +57,13 @@ test('a token that cannot be a header is refused without a request', async () =>
 });
 
 test('a write sends its key, its body and who is acting', async () => {
-  const { api, seen } = setup([ok({ dispatched: ['TASK-001'], blocked: [{ task_key: 'TASK-002', reason: 'DEPENDENCY_UNMET' }] })]);
-  const report = await api.dispatch('billing', { task_keys: ['TASK-001', 'TASK-002'] }, KEY);
+  const { api, seen } = setup([ok({ task_key: 'TASK-001', state: 'CANCELED' })]);
+  const done = await api.cancelTask('billing', 'TASK-001', { reason: 'Late', confirm: true }, KEY);
   const request = seen[0];
   expect(request?.method).toBe('POST');
   expect(Object.fromEntries(request?.headers ?? [])).toMatchObject({ 'idempotency-key': 'web-1', 'content-type': 'application/json', 'x-deliver-source': 'web', 'x-deliver-actor': 'you' });
-  expect(await request?.json()).toEqual({ task_keys: ['TASK-001', 'TASK-002'] });
-  expect(report.blocked).toEqual([{ task_key: 'TASK-002', reason: 'waiting for another task' }]);
+  expect(await request?.json()).toEqual({ reason: 'Late', confirm: true });
+  expect(done).toEqual({ task_key: 'TASK-001', state: 'CANCELED' });
 });
 
 for (const [status, code] of [

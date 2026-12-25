@@ -1,7 +1,7 @@
 import { deflateSync } from 'node:zlib';
-import { BRAND_BARS, BRAND_BOX, BRAND_CANVAS, BRAND_COLOR, brandPath } from '../src/lib/brand.ts';
+import { BRAND_BOX, BRAND_CANVAS, BRAND_COLOR, brandFor, brandPath } from '../src/lib/brand.ts';
 
-/** Draws every icon file from the brand points in src/lib/brand.ts. No image tool is needed. */
+/** Draws every icon file from the circles in src/lib/brand.ts. No image tool is needed. */
 const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
 const [INK, CANVAS] = [rgb(BRAND_COLOR), rgb(BRAND_CANVAS)];
 
@@ -24,19 +24,13 @@ function chunk(type, data) {
   return Buffer.concat([head, data, crc]);
 }
 
-const inside = (x, y, bar) => {
-  let hit = false;
-  for (let i = 0, j = bar.length - 1; i < bar.length; j = i, i += 1) {
-    const [xi, yi] = bar[i];
-    const [xj, yj] = bar[j];
-    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) hit = !hit;
-  }
-  return hit;
-};
+const inside = (x, y, [cx, cy, r]) => (x - cx) ** 2 + (y - cy) ** 2 <= r * r;
+const lit = (x, y, { ring: [edge, shade], star }) => inside(x, y, star) || (inside(x, y, edge) && !inside(x, y, shade));
 
 /** `scale` is the part of the canvas the mark fills. A maskable icon keeps it in the safe zone. */
 export function png(size, scale) {
   const SAMPLES = 4;
+  const brand = brandFor(size);
   const raw = Buffer.alloc(size * (1 + size * 3));
   const toBox = (p) => ((p / size - 0.5) / scale + 0.5) * BRAND_BOX;
   for (let y = 0; y < size; y += 1) {
@@ -45,7 +39,7 @@ export function png(size, scale) {
       for (let s = 0; s < SAMPLES * SAMPLES; s += 1) {
         const px = toBox(x + ((s % SAMPLES) + 0.5) / SAMPLES);
         const py = toBox(y + (Math.floor(s / SAMPLES) + 0.5) / SAMPLES);
-        if (BRAND_BARS.some((bar) => inside(px, py, bar))) hits += 1;
+        if (lit(px, py, brand)) hits += 1;
       }
       const cover = hits / (SAMPLES * SAMPLES);
       const at = y * (1 + size * 3) + 1 + x * 3;
@@ -80,5 +74,6 @@ export function ico(sizes) {
   return Buffer.concat([head, ...images]);
 }
 
+/** The browser shows this one small, in a tab. */
 export const svg = () =>
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-3 -3 34 34"><rect x="-3" y="-3" width="34" height="34" rx="7" fill="${BRAND_CANVAS}"/><path fill="${BRAND_COLOR}" d="${brandPath()}"/></svg>\n`;
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-7 -7 78 78"><rect x="-7" y="-7" width="78" height="78" rx="16" fill="${BRAND_CANVAS}"/><path fill="${BRAND_COLOR}" fill-rule="evenodd" d="${brandPath(32)}"/></svg>\n`;

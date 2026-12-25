@@ -1,9 +1,7 @@
 import { ApiError } from './api.ts';
 import type { ApiContext } from './api.ts';
 import { client } from './client.ts';
-import { forgetTexts } from './preview.ts';
 import { queries } from './query.svelte.ts';
-import { snapshots } from './snapshots.ts';
 
 const STORAGE_KEY = 'deliver.token';
 
@@ -56,8 +54,6 @@ class Session implements ApiContext {
     this.message = message;
     this.locked = true;
     queries.clear();
-    forgetTexts();
-    void snapshots.clear();
   }
 }
 export const session = new Session();

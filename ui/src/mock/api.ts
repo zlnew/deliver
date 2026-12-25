@@ -59,9 +59,7 @@ export function createMockApi(store: Store, controls: Controls, context: ApiCont
 
   async function write<T>(work: () => T, { idempotencyKey }: WriteOptions): Promise<T> {
     const token = context.token();
-    const { writeGate } = controls;
     await wait();
-    await writeGate;
     if (controls.offline) throw offline();
     authorize(token);
     if (answered.has(idempotencyKey)) return structuredClone(answered.get(idempotencyKey)) as T;
@@ -85,81 +83,45 @@ export function createMockApi(store: Store, controls: Controls, context: ApiCont
     return { items, next_cursor: last && start + limit < rows.length ? id(last) : null };
   };
 
+  /** A list with nothing in it yet, of a project that has to be there. */
+  const nothing = <T>(slug: string, o?: ReadOptions): Promise<Page<T>> => read(() => {
+    store.project(slug);
+    return { items: [], next_cursor: null };
+  }, o);
+  const notThere = (key: string, o?: ReadOptions): Promise<never> => read((): never => { throw missing(key); }, o);
+  const notDone = (key: string, o: WriteOptions): Promise<never> => write((): never => { throw missing(key); }, o);
+
   return {
-    doctor: (o) => read(() => {
-      const chainOk = store.projects.every((p) => {
-        try {
-          store.verify(p.slug);
-          return true;
-        } catch {
-          return false;
-        }
-      });
-      return { schema_version: 1, quick_check: 'ok', grant_chain_ok: chainOk, outbox: store.outboxCounts() };
-    }, o),
-    listProjects: (o) => read(() => page(store.projects.map((p) => store.viewProject(p)), (p) => p.slug, o), o),
-    getProject: (slug, o) => read(() => store.viewProject(store.project(slug)), o),
+    doctor: (o) => read(() => ({ schema_version: 1, quick_check: 'ok', grant_chain_ok: true, outbox: { PENDING: 0, DELIVERING: 0, SENT: 0, DEAD: 0 } }), o),
+    listProjects: (o) => read(() => page(store.projects.map((p) => store.view(p)), (p) => p.slug, o), o),
+    getProject: (slug, o) => read(() => store.view(store.project(slug)), o),
 
-    listRefs: (slug, o) => read(() => page(store.project(slug).refs.map((r) => store.viewRef(r)), (r) => r.ref_key, o), o),
-    getRef: (slug, key, o) => read(() => {
-      const ref = store.project(slug).refs.find((r) => r.ref_key === key);
-      if (!ref) throw missing(key);
-      return ref;
-    }, o),
+    listSpecs: nothing,
+    getSpec: (_slug, key, _rev, o) => notThere(key, o),
+    approveSpec: (_slug, key, _rev, _body, o) => notDone(key, o),
+    getSpecImpact: (_slug, key, _rev, o) => notThere(key, o),
 
-    listSpecs: (slug, o) => read(() => page(store.project(slug).specs.map((s) => store.viewSpec(s)), (s) => s.spec_key, o), o),
-    getSpec: (slug, key, rev, o) => read(() => store.specDetail(slug, key, rev), o),
-    approveSpec: (slug, key, rev, body, o) => write(() => store.approveSpec(slug, key, rev, body.note ?? null), o),
-    getSpecImpact: (slug, key, rev, o) => read(() => store.impact(slug, key, rev), o),
+    listTasks: nothing,
+    getTask: (_slug, key, o) => notThere(key, o),
+    listAttestations: (_slug, key, o) => notThere(key, o),
+    getFile: (_slug, key, o) => notThere(key, o),
+    getWholeFile: (_slug, key, _hash, o) => notThere(key, o),
+    cancelTask: (_slug, key, _body, o) => notDone(key, o),
 
-    listTasks: (slug, o) => read(() => {
-      const p = store.project(slug);
-      return page(p.tasks.filter((t) => !o?.state || t.state === o.state).map((t) => store.viewTask(p, t)), (t) => t.task_key, o);
-    }, o),
-    getTask: (slug, key, o) => read(() => store.taskBundle(slug, key), o),
-    listAttestations: (slug, key, o) => read(() => page(store.project(slug).attestations.filter((a) => a.task_key === key), (a) => a.att_key, o), o),
-    getFile: async (slug, key, o) => {
-      await read(() => null, o);
-      if (controls.movingFile) throw new ApiError('ARTIFACT_HASH_MISMATCH', 'The file is no longer the one that you see here.', 409);
-      return store.file(slug, key);
-    },
-    getWholeFile: async (slug, key, hash, o) => {
-      await read(() => null, o);
-      return store.wholeFile(slug, key, hash);
-    },
-    dispatch: (slug, body, o) => write(() => store.dispatch(slug, body.task_keys), o),
-    cancelTask: (slug, key, body, o) => write(() => store.cancelTask(slug, key, body.reason), o),
+    listAttention: (slug, _status, o) => nothing(slug, o),
+    getAttention: (_slug, key, o) => notThere(key, o),
+    resolveAttention: (_slug, key, _body, o) => notDone(key, o),
 
-    listAttention: (slug, status, o) => read(() => {
-      const p = store.project(slug);
-      return page(p.attention.filter((a) => a.status === status).map((a) => store.viewAttention(p, a)), (a) => a.attention_key, o);
-    }, o),
-    getAttention: (slug, key, o) => read(() => store.attentionDetail(slug, key), o),
-    resolveAttention: (slug, key, body, o) => write(() => {
-      const { task } = store.resolve(slug, key, body);
-      return {
-        attention_key: key, task_key: task.task_key, task_state: task.state,
-        ...(body.decision === 'APPROVE' && task.grant ? { grant_key: task.grant.grant_key, grant_mode: task.grant.mode } : {}),
-      };
-    }, o),
-
-    listGrants: (slug, o) => read(() => page(store.project(slug).grants, (g) => g.grant_key, o), o),
-    getGrant: (slug, key, o) => read(() => {
-      const grant = store.project(slug).grants.find((g) => g.grant_key === key);
-      if (!grant) throw missing(key);
-      return grant;
-    }, o),
-    verifyGrants: (slug, o) => write(() => store.verify(slug), o),
+    listGrants: nothing,
+    getGrant: (_slug, key, o) => notThere(key, o),
+    verifyGrants: (_slug, o) => write(() => ({ verified: 0 }), o),
     listEvents: (slug, o) => read(() => page(store.events(slug, o), (e) => e.event_id, o), o),
-    exportMarkdown: (slug, o) => read(() => store.exportMarkdown(slug), o),
+    exportMarkdown: (slug, o) => read(() => `# ${store.project(slug).name}\n`, o),
 
-    listWebhooks: (slug, o) => read(() => page(store.project(slug).webhooks, (w) => w.wh_key, o), o),
-    listOutbox: (slug, o) => read(() => {
-      const p = store.project(slug);
-      return page(p.outbox.map((x) => store.viewOutbox(p, x)), (x) => x.id, o);
-    }, o),
-    flushWebhooks: (slug, body, o) => write(() => store.flush(slug, body.retry_dead === true), o),
-    disableWebhook: (slug, key, _body, o) => write(() => store.disableWebhook(slug, key), o),
+    listWebhooks: nothing,
+    listOutbox: nothing,
+    flushWebhooks: (_slug, _body, o) => write(() => ({ queued: 0 }), o),
+    disableWebhook: (_slug, key, _body, o) => notDone(key, o),
 
     openEvents(slug: string, since: string | null, stream: EventStream) {
       controls.starts.push(since);

@@ -1,19 +1,15 @@
 import { untrack } from 'svelte';
 import { ApiError } from './api.ts';
 
-/** A skeleton that shows for a moment is worse than none, so it waits this long. */
-export const SKELETON_DELAY_MS = 150;
+/** A message about waiting that shows for a moment is worse than none, so it waits this long. */
+const SLOW_MS = 150;
 
 export interface QueryOptions<T> {
   /** Identity. Two components asking for one key share one request and one result. */
   key: string;
   /** Live events and writes invalidate by tag. */
   tags: string[];
-  /** More tags, for what only the answer tells: from a link, a review does not know its task yet. */
-  tagsOf?: (data: T) => string[];
   fetch: (signal: AbortSignal) => Promise<T>;
-  /** Shows the data of this query until its own is there: the same list with another filter. */
-  after?: Query<T> | null;
 }
 
 const asApiError = (e: unknown): ApiError =>
@@ -27,28 +23,22 @@ export class Query<T> {
   data = $state.raw<T | undefined>(undefined);
   error = $state.raw<ApiError | null>(null);
   fetching = $state(false);
-  /** True once a first load has taken longer than SKELETON_DELAY_MS. */
+  /** True once a first load has taken longer than SLOW_MS. */
   slow = $state(false);
   updatedAt = $state(0);
 
   stale = $state(true);
-  /** The data was asked for before the connection dropped, so a change may have been missed. An
-   *  answer that was on its way during the drop is doubted too. Only an answer to a request that
-   *  began after the drop ends it. Coming back does not: it makes everything stale, which starts
-   *  such a request for what is on screen, and for the rest when it is shown again. */
-  doubted = $state(false);
   /** Goes up with every drop and every invalidation. An answer counts as fresh only when the request
    *  began in the current one, so a late answer to an older request can never clear `stale`. */
   #epoch = 0;
   /** The epoch in which the running request began. */
   #asked = 0;
-  #dropped = 0;
   #observers = 0;
   #abort: AbortController | null = null;
   #timer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(
-    readonly key: string, private readonly tags: string[], private readonly tagsOf: (data: T) => string[],
+    readonly key: string, private readonly tags: string[],
     private readonly load: (signal: AbortSignal) => Promise<T>,
     /** A request was answered or failed, and it was one of now. Only this is news about the server. */
     private readonly settled: (q: Query<T>) => void,
@@ -57,33 +47,17 @@ export class Query<T> {
   ) {}
 
   tagged(hit: Set<string>): boolean {
-    return [...this.tags, ...(this.data === undefined ? [] : this.tagsOf(this.data))].some((tag) => hit.has(tag));
+    return this.tags.some((tag) => hit.has(tag));
   }
 
   get observed(): boolean {
     return this.#observers > 0;
-  }
-  /** First load only: 'quiet' until the skeleton delay has passed, then 'shown'. */
-  get loading(): 'quiet' | 'shown' | null {
-    return this.data !== undefined || this.error ? null : this.slow ? 'shown' : 'quiet';
   }
   /** Fresh data from the last attempt. */
   get healthy(): boolean {
     return !this.stale && !this.fetching && this.error === null;
   }
 
-  /** Whether the data may be offered as exact: the last request worked, nothing asks for a newer
-   *  answer, and the connection did not drop since. A cached answer alone is never enough. */
-  get certain(): boolean {
-    return this.healthy && !this.doubted;
-  }
-  /** The connection dropped. */
-  doubt(): void {
-    this.#epoch += 1;
-    this.#dropped = this.#epoch;
-    this.doubted = true;
-    this.stale = true;
-  }
   /** Something may have changed. The next one who looks asks again. */
   outdate(): void {
     this.#epoch += 1;
@@ -112,8 +86,8 @@ export class Query<T> {
     this.fetching = true;
     const asked = this.#epoch;
     this.#asked = asked;
-    // A first load that starts over keeps its skeleton and its delay.
-    if (this.data === undefined) this.#timer ??= setTimeout(() => (this.slow = true), SKELETON_DELAY_MS);
+    // A first load that starts over keeps its delay.
+    if (this.data === undefined) this.#timer ??= setTimeout(() => (this.slow = true), SLOW_MS);
     else this.slow = false;
     try {
       const data = await this.load(abort.signal);
@@ -121,7 +95,6 @@ export class Query<T> {
       this.data = data;
       this.error = null;
       this.stale = asked !== this.#epoch;
-      this.doubted = asked < this.#dropped;
       this.updatedAt = Date.now();
     } catch (e) {
       // The failure of an older request says nothing about the connection of now.
@@ -160,22 +133,13 @@ class QueryCache {
   #pending = new Set<string>();
   #timer: ReturnType<typeof setTimeout> | undefined;
 
-  get<T>({ key, tags, tagsOf = () => [], fetch, after }: QueryOptions<T>): Query<T> {
+  get<T>({ key, tags, fetch }: QueryOptions<T>): Query<T> {
     const found = this.#byKey.get(key);
     // A key always belongs to one resource type, so the stored query has this T.
     if (found) return found as Query<T>;
-    const query = new Query<T>(key, tags, tagsOf, fetch, (q) => this.#listeners.forEach((fn) => fn(q as Query<unknown>)), () => this.#leavers.forEach((fn) => fn()));
-    if (after?.data !== undefined) {
-      query.data = after.data;
-      query.updatedAt = after.updatedAt;
-    }
+    const query = new Query<T>(key, tags, fetch, (q) => this.#listeners.forEach((fn) => fn(q as Query<unknown>)), () => this.#leavers.forEach((fn) => fn()));
     this.#byKey.set(key, query as Query<unknown>);
     return query;
-  }
-
-  /** Starts loading before navigation, e.g. on pointerdown. */
-  prefetch<T>(options: QueryOptions<T>): void {
-    this.get(options).ensure();
   }
 
   /** A request of now was answered or failed. */
@@ -205,8 +169,8 @@ class QueryCache {
     }, 40);
   }
   /** The connection dropped. This only marks: nothing is read before it is back. */
-  doubtAll(): void {
-    for (const q of this.#byKey.values()) q.doubt();
+  outdateAll(): void {
+    for (const q of this.#byKey.values()) q.outdate();
   }
   invalidateAll(): void {
     this.#refreshWhere(() => true);
@@ -219,11 +183,6 @@ class QueryCache {
     }
   }
 
-  /** Forgets one answer, so that the next one who asks gets a new one and never the old. */
-  forget(key: string): void {
-    this.#byKey.get(key)?.dispose();
-    this.#byKey.delete(key);
-  }
   /** Session end or project switch: abort everything and forget private data. */
   clear(keep: (key: string) => boolean = () => false): void {
     clearTimeout(this.#timer);

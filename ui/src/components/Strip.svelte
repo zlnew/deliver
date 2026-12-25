@@ -12,14 +12,9 @@
 </section>
 
 <style>
-  section {
-    pointer-events: auto; display: flex; align-items: flex-start; gap: var(--sp1); width: 100%; max-width: 560px; padding: 2px 2px var(--sp2) var(--sp4);
-    border: 1px solid var(--rim); border-radius: 12px; background: #1d1d1a; box-shadow: var(--sheen), 0 12px 36px #0008;
-  }
-  div { flex: 1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp2) var(--sp3); padding-top: var(--sp2); }
-  div > :global(p) { flex: 1 1 15rem; }
-  div :global(p > strong) { color: var(--gold); }
-  .flat { flex: none; }
-  /* Very large text: only what matters, so the buttons below stay in sight. */
-  @container app (max-width: 18rem) { div :global(.more) { display: none; } }
+  section { pointer-events: auto; display: flex; align-items: flex-start; gap: 4px; width: 100%; max-width: 560px; padding: 6px 6px 12px 18px; border-radius: 20px; background: #1e1c17; box-shadow: 0 0 0 1px var(--edge), 0 12px 36px #0008; font-size: .9375rem; }
+  div { flex: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding-top: 8px; }
+  div > :global(p) { flex: 1 1 15rem; color: var(--dim); }
+  div :global(p > strong) { color: var(--ink); font-weight: 560; }
+  .flat { flex: none; min-width: 44px; padding: 0; }
 </style>

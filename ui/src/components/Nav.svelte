@@ -1,95 +1,45 @@
 <script lang="ts">
-  import { prefetchView } from '../lib/resources.ts';
-  import { VIEWS, VIEW_TITLE, href, router } from '../lib/router.svelte.ts';
+  import { VIEWS, VIEW_TITLE, href } from '../lib/router.svelte.ts';
   import type { View } from '../lib/router.svelte.ts';
-  import type { Project } from '../lib/types.ts';
-  import { overlay } from '../lib/ui.svelte.ts';
   import Icon from './Icon.svelte';
 
-  /** `slug` is null while there is nothing to navigate: signed out, offline start, no projects. */
-  let { slug, project }: { slug: string | null; project: Project | undefined } = $props();
-
-  const badge = $derived.by((): Record<View, number | null> => {
-    const s = project?.stats;
-    return {
-      attention: s?.open_attention ?? null, specs: s?.draft_specs ?? null, tasks: s ? (s.by_state.READY ?? 0) : null,
-      ledger: s ? (s.by_state.DELIVERED ?? 0) : null, pulse: null,
-    };
+  let { slug, view }: { slug: string; view: View | null } = $props();
+  let nav: HTMLElement;
+  /** Changes with the window and when the font arrives. */
+  let width = $state(0);
+  let place = $state({ left: 0, width: 0 });
+  $effect(() => {
+    void [width, view];
+    const here = nav.querySelector<HTMLElement>('[aria-current]');
+    if (here) place = { left: here.offsetLeft, width: here.offsetWidth };
   });
-  /** The number is never alone: a wide menu shows the word, a small one has it for screen readers and
-   *  as a tooltip, and Help lists all four. */
-  const MEANING: Record<View, [string, string]> = { attention: ['waiting', 'waiting'], specs: ['draft', 'drafts'], tasks: ['ready', 'ready'], ledger: ['receipt', 'receipts'], pulse: ['', ''] };
-  const wordOf = (view: View): string => MEANING[view][badge[view] === 1 ? 0 : 1];
 </script>
 
-<nav aria-label="Workspace">
-  {#each VIEWS as view (view)}
-    {const current = $derived(router.route.view === view)}
-    <a
-      href={slug ? href(slug, view) : undefined}
-      role={slug ? undefined : 'link'}
-      aria-disabled={slug ? undefined : 'true'}
-      aria-current={current ? 'page' : undefined}
-      title={badge[view] ? `${VIEW_TITLE[view]}: ${badge[view]} ${wordOf(view)}` : undefined}
-      onpointerenter={() => slug && prefetchView(slug, view)}
-      onpointerdown={() => slug && prefetchView(slug, view)}
-    >
-      <Icon name={view} /><span class="name">{VIEW_TITLE[view]}</span>
-      {#if badge[view]}
-        <span class="badge" aria-hidden="true">{badge[view]}{' '}<span class="word">{wordOf(view)}</span></span><span class="sr">, {badge[view]} {wordOf(view)}</span>
-      {/if}
-    </a>
+<nav aria-label="Main" bind:this={nav} bind:clientWidth={width}>
+  {#if view}<span class="mark" aria-hidden="true" style:width="{place.width}px" style:transform="translateX({place.left}px)"></span>{/if}
+  {#each VIEWS as v (v)}
+    <a href={href(slug, v)} aria-current={v === view ? 'page' : undefined}><Icon name={v} />{VIEW_TITLE[v]}</a>
   {/each}
-  <button class="flat help" aria-haspopup="dialog" onclick={() => overlay.help()}><Icon name="help" /><span class="name">Help</span></button>
 </nav>
 
 <style>
-  /* Four shapes. Phone: icon over label. Very large text: two rows, so no label is cut or shrunk,
-     with Help as the sixth cell. Tablet: icon beside label. Wide, or a phone on its side: a rail. */
-  nav {
-    grid-area: nav; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); border-top: 1px solid var(--line); background: var(--chrome); box-shadow: var(--sheen);
-    padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
-    -webkit-backdrop-filter: var(--frost); backdrop-filter: var(--frost);
+  .mark { position: absolute; left: 0; top: 4px; bottom: 4px; z-index: -1; border-radius: 999px; background: rgba(236, 232, 222, .12); transition: transform 420ms var(--ease), width 420ms var(--ease); }
+  a { display: flex; align-items: center; justify-content: center; color: var(--dim); font-size: .9375rem; font-weight: 540; white-space: nowrap; transition: color 140ms; }
+  a[aria-current] { color: var(--ink); }
+  a:focus-visible { outline-offset: -3px; border-radius: 20px; }
+  @media (hover: hover) { a:hover { color: var(--ink); } }
+  @media (max-width: 899px) {
+    nav {
+      position: fixed; z-index: 5; inset: auto max(12px, env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+      display: grid; grid-template-columns: repeat(4, 1fr); height: 62px; border-radius: 24px; background: var(--panel); isolation: isolate;
+    }
+    .mark { border-radius: 20px; }
+    /* Large text grows until four names no longer fit beside each other. */
+    a { flex-direction: column; gap: 3px; font-size: min(.75rem, 3.8vw); line-height: 1.3; }
   }
-  a, .help {
-    position: relative; display: grid; justify-items: center; align-content: center; gap: var(--sp1); min-height: 56px; padding: var(--sp1) 0; border-radius: 8px;
-    color: var(--dim); font-size: var(--s12); font-weight: 500; transition: color var(--t-base), background-color var(--t-fast);
-  }
-  .help { display: none; }
-  .name { overflow-wrap: normal; }
-  .badge { position: absolute; top: var(--sp1); left: calc(50% + .75rem); font: var(--s12) var(--mono); }
-  .word { display: none; font-family: var(--sans); }
-  a::before { content: ""; position: absolute; top: 0; width: 24px; height: 2px; background: var(--gold); scale: 0 1; transition: scale var(--t-slow) var(--ease); }
-  a[aria-current] { color: var(--gold); }
-  a[aria-current]::before { scale: 1 1; }
-  @media (hover: hover) { a[href]:hover { color: var(--hover); background: var(--raised); } }
-  a[aria-disabled] { opacity: .52; cursor: not-allowed; }
-  @container app (max-width: 18rem) {
-    nav { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-    .help { display: grid; }
-  }
-  @container app (min-width: 44rem) {
-    a { display: flex; align-items: center; justify-content: center; gap: var(--sp2); font-size: .875rem; }
-    .badge { position: static; }
-    a::before { left: calc(50% - 12px); }
-  }
-  /* Phone on its side: height is what is missing, so the bar moves to the edge. */
-  @media (max-height: 480px) and (min-width: 560px) and (max-width: 1023px) {
-    nav { grid-template-columns: minmax(0, 1fr); align-content: start; overflow: auto; border-top: 0; border-right: 1px solid var(--line); }
-    a { display: grid; gap: 2px; min-height: 52px; font-size: var(--s12); }
-    .help { display: none; }
-    .badge { position: absolute; }
-    a::before { left: 0; top: calc(50% - 12px); width: 2px; height: 24px; scale: 1 0; }
-  }
-  @media (min-width: 1024px) {
-    nav { display: flex; flex-direction: column; align-items: stretch; gap: var(--sp1); padding: var(--sp3); border-top: 0; border-right: 1px solid var(--line); overflow: auto; }
-    a, .help { flex: none; display: flex; align-items: center; justify-content: start; gap: var(--sp3); min-height: 44px; padding: var(--sp2) var(--sp3); font-size: .875rem; }
-    .help { margin-top: auto; }
-    a[aria-current] { background: var(--raised); }
-    .badge { position: static; margin-left: auto; overflow-wrap: normal; }
-    .word { display: inline; }
-    a::before { left: 0; top: calc(50% - 12px); width: 2px; height: 24px; scale: 1 0; }
-    /* Very large text: the number stays, its word is in the tooltip and for screen readers. */
-    @container app (max-width: 50rem) { .word { display: none; } a, .help { gap: var(--sp1); padding-inline: var(--sp2); } }
+  @media (min-width: 900px) {
+    nav { position: fixed; z-index: 6; top: calc(12px + env(safe-area-inset-top)); left: 50%; translate: -50%; display: flex; height: 48px; padding: 0 4px; border-radius: 999px; background: rgba(28, 26, 21, .88); isolation: isolate; }
+    a { padding: 0 20px; }
+    nav :global(svg) { display: none; }
   }
 </style>

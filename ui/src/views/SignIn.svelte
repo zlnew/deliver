@@ -1,18 +1,13 @@
 <script lang="ts">
-  import ActionError from '../components/ActionError.svelte';
-  import Flow from '../components/Flow.svelte';
-  import Info from '../components/Info.svelte';
-  import Pane from '../components/Pane.svelte';
+  import Page from '../components/Page.svelte';
   import { client } from '../lib/client.ts';
   import { session } from '../lib/session.svelte.ts';
-  import { Submission } from '../lib/submission.svelte.ts';
 
   let token = $state('');
   let busy = $state<'door' | 'token' | null>(null);
   let problem = $state('');
   let failed = $state<'door' | 'token'>('token');
   let field: HTMLInputElement;
-  const submission = new Submission();
 
   async function enter(how: 'door' | 'token', value: string): Promise<boolean> {
     failed = how;
@@ -35,47 +30,21 @@
   }
 </script>
 
-<Pane name="sign-in">
-  <div class="welcome">
-    <div class="words">
-      <h1 tabindex="-1">{session.message ? 'Sign in again' : 'Welcome to Deliver'}</h1>
-      {#if session.message}<p class="gold" role="status">{session.message}</p>{/if}
-      <p class="lead">AI agents do the work. You decide what gets finished.</p>
-    </div>
-    <div class="doors">
-      {#if client.extras}
-        <client.extras.Door busy={busy !== null} opening={busy === 'door'} problem={failed === 'door' ? problem : ''} onenter={(value) => enter('door', value)} />
-      {/if}
-      <form class="panel" onsubmit={unlock} novalidate>
-        <h2>I have an access token</h2>
-        <div class="field">
-          <span class="label"><label for="token">Access token</label><Info id="token" /></span>
-          <input id="token" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" bind:this={field} bind:value={token} aria-invalid={problem !== '' && failed === 'token'} aria-describedby="token-note" />
-          <p class="dim" id="token-note">Kept for this tab only. Closing the tab signs you out.</p>
-        </div>
-        {#if failed === 'token'}<ActionError {submission} {problem} />{/if}
-        <button class={['wide', { primary: !client.extras }]} disabled={busy !== null}>{busy === 'token' ? 'Checking…' : 'Sign in'}</button>
-      </form>
-    </div>
-    <section class="how" aria-labelledby="how-title"><h2 id="how-title">How it works</h2><Flow /></section>
-  </div>
-</Pane>
+<Page title={session.message ? 'Sign in again' : 'Welcome to Deliver'} lead="Agents say “done”. Deliver looks if there is proof.">
+  {#if session.message}<p class="said" role="status">{session.message}</p>{/if}
+  {#if client.extras}
+    <client.extras.Door busy={busy !== null} opening={busy === 'door'} problem={failed === 'door' ? problem : ''} onenter={(value) => enter('door', value)} />
+  {/if}
+  <form onsubmit={unlock} novalidate>
+    <h2><label for="token">Access token</label></h2>
+    <input id="token" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" bind:this={field} bind:value={token} aria-invalid={problem !== '' && failed === 'token'} aria-describedby="token-note" />
+    <p class="dim" id="token-note">It is kept for this tab only. Closing the tab signs you out.</p>
+    {#if failed === 'token' && problem}<p role="alert" class="bad">{problem}</p>{/if}
+    <button class={{ primary: !client.extras }} disabled={busy !== null}>{busy === 'token' ? 'Checking…' : 'Sign in'}</button>
+  </form>
+</Page>
 
 <style>
-  .welcome { display: grid; gap: var(--sp5); width: 100%; max-width: 480px; margin: auto; padding-block: var(--sp3); }
-  .words { display: grid; gap: var(--sp2); }
-  h1 { font-size: 1.75rem; }
-  .lead { font-size: 1.0625rem; color: var(--bone); }
-  .doors { display: grid; gap: var(--sp4); }
-  .field { display: grid; gap: var(--sp1); }
-  .label { display: flex; align-items: center; }
-  .wide { width: 100%; }
-  .how { display: grid; gap: var(--sp4); }
-  @media (min-width: 1024px) {
-    .welcome { max-width: 960px; grid-template: "words doors" auto "how doors" 1fr / minmax(0, 1fr) minmax(0, 1fr); gap: var(--sp5) var(--sp7); padding-block: var(--sp7); }
-    .words { grid-area: words; }
-    .doors { grid-area: doors; align-content: start; }
-    .how { grid-area: how; align-content: start; }
-    h1 { font-size: 2rem; }
-  }
+  .said { margin-top: 24px; color: var(--gold); }
+  form { display: grid; gap: 12px; justify-items: start; max-width: 26rem; margin-top: 40px; }
 </style>

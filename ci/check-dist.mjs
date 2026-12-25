@@ -23,7 +23,7 @@ const urls = [];
 for (const row of files) {
   const { path, cache } = row;
   assert(!/^(\/|[a-z]:|api\/)|\.\.|\\|[?#{}]/i.test(path), path);
-  assert.match(path, /\.(html|js|css|webmanifest|png|svg|ico)$/);
+  assert.match(path, /\.(html|js|css|webmanifest|png|svg|ico|woff2)$/);
   const bytes = check(path, row);
   assert(row.br && row.gzip, path + ": missing compressed variant");
   if (/\.(html|js|css|webmanifest|svg)$/.test(path)) {

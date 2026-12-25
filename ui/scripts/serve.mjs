@@ -7,7 +7,7 @@ import { MANIFEST, cacheOf } from './manifest.mjs';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png',
-  '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json',
+  '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2',
 };
 const CACHE = { revalidate: 'no-cache', immutable: 'public, max-age=31536000, immutable' };
 /** The same as the real server sends (REST §6.9), so what breaks there breaks here first. */

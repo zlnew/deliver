@@ -6,7 +6,7 @@ import { SHIPPED_SITE as ORIGIN } from './node.mjs';
 const shipped = () => readBuild('dist');
 const TEXT = /\.(html|js|css|webmanifest|svg)$/;
 /** Words that only the practice build may have. The second build proves that they would be found. */
-const PRACTICE = [/demo/i, /mock/i, /made[- ]up/i, /just looking/i, /sessionStorage\.getItem\("seeded/, /finishRunning|decideElsewhere|tamper/, /Break receipt chain/];
+const PRACTICE = [/demo/i, /mock/i, /made[- ]up/i, /just looking/i, /sessionStorage\.getItem\("seeded/, /forgetPosition|writeFault/, /Cut the connection once/];
 
 test('no practice data, panel, token or word is in the shipped files', () => {
   const build = shipped();
@@ -27,13 +27,13 @@ test('the manifest lists every file, with the right hash, size and packed forms'
   expect(files.map((f) => f.path)).toEqual(files.map((f) => f.path).toSorted());
   expect(build.names).toEqual(['manifest.json', ...files.flatMap((f) => [f.path, `${f.path}.br`, `${f.path}.gz`])].sort());
   for (const { path, sha256, size, cache, br, gzip } of files) {
-    expect(path).toMatch(/\.(html|js|css|webmanifest|png|svg|ico)$/);
+    expect(path).toMatch(/\.(html|js|css|webmanifest|png|svg|ico|woff2)$/);
     expect(build.describe(path)).toEqual({ sha256, size });
     expect(build.describe(`${path}.br`)).toEqual(br);
     expect(build.describe(`${path}.gz`)).toEqual(gzip);
     expect(build.same(path)).toBe(true);
     // Kept for ever only under a name that changes with the content.
-    expect(cache).toBe(/^assets\/.+-[A-Z2-7]{8}\.(js|css)$/.test(path) ? 'immutable' : 'revalidate');
+    expect(cache).toBe(/^assets\/.+-[A-Z2-7]{8}\.(js|css|woff2)$/.test(path) ? 'immutable' : 'revalidate');
   }
   for (const path of ['index.html', 'manifest.webmanifest']) expect(files.map((f) => f.path)).toContain(path);
   const icons = (JSON.parse(build.text('manifest.webmanifest')) as { icons: { src: string }[] }).icons;
@@ -56,7 +56,7 @@ test('the shipped app starts under the strict policy, asks its own server, and o
   });
   const answer = await page.goto(`${ORIGIN}/`);
   expect(answer?.headers()['content-security-policy']).toContain("style-src 'self';");
-  await expect(page.getByRole('heading', { name: 'I have an access token' })).toBeVisible();
+  await expect(page.getByLabel('Access token')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Just looking?' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Sign in' })).toHaveClass(/primary/);
   await expect(page.getByText('Demo', { exact: true })).toHaveCount(0);

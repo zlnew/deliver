@@ -1,137 +1,85 @@
-import { LOOKS_DIFFERENT } from '../node.mjs';
-import { expect, needs, sha256, test } from './fixtures.ts';
+import type { Page } from '@playwright/test';
+import { expect, test } from './fixtures.ts';
 
 /** The files that ship, in a browser, with the real server behind them. */
-test('the app signs in and shows what waits, with every answer from the real server', async ({ page, deliver, site, slug }) => {
+const healthy = (page: Page) => expect(page.locator('.app')).toHaveAttribute('data-connection', 'healthy');
+const galaxy = (page: Page) => page.getByRole('combobox', { name: 'Galaxy, your project' });
+const h1 = (page: Page) => page.locator('main h1');
+const signedIn = (page: Page, token: string) => page.addInitScript((t) => sessionStorage.setItem('deliver.token', t), token);
+
+test('the app signs in and shows its four pages, with every answer from the real server and nothing from elsewhere', async ({ page, deliver, site, slug }) => {
   const broken: string[] = [];
+  const foreign: string[] = [];
   page.on('pageerror', (e) => broken.push(e.message));
-  await page.addInitScript(() => localStorage.setItem('deliver.guide', 'seen'));
-  await page.goto(`${site}#/${slug}/attention`);
-  await page.locator('#token').fill('not-the-token');
+  page.on('console', (m) => { if (/Content Security Policy/.test(m.text())) broken.push(m.text()); });
+  page.on('request', (r) => { if (new URL(r.url()).origin !== new URL(site).origin) foreign.push(r.url()); });
+  await page.goto(`${site}#/${slug}/now`);
+  // Without a token the server tells nothing, not even that there is a project.
+  await expect(page.getByLabel('Access token')).toBeVisible();
+  await expect(page.locator('body')).not.toContainText('Payments');
+  await page.getByLabel('Access token').fill('not-the-token');
   await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page.getByRole('alert')).toContainText('That token was not accepted.');
-  await page.locator('#token').fill(deliver.token);
+  await page.getByLabel('Access token').fill(deliver.token);
   await page.getByRole('button', { name: 'Sign in' }).click();
-  await expect(page.locator('[data-row]')).toHaveCount(2);
-  await page.locator('[data-row]').first().click();
-  await expect(page.locator('.ticket')).toBeVisible();
-  await page.goto(`${site}#/${slug}/tasks/TASK-001`);
-  await expect(page.locator('main > div:not([inert]) .ticket h2')).toHaveText('Write the header');
-  await page.goto(`${site}#/${slug}/ledger`);
-  await expect(page.getByRole('article', { name: 'Receipt for Write the header' })).toBeVisible();
-  expect(broken).toEqual([]);
-});
-for (const withText of [false, true]) test(`the whole way: live, a new file arrives ${withText ? 'with its text' : 'without its text'}, a person approves it, and the receipt is there`, async ({ page, deliver, site, slug }) => {
-  needs('A1 task titles and check states on rows', 'A4 history and stream from now', ...(withText ? ['A3 text of the submitted file'] as const : []));
-  // Not live means that the server lacks a part. The rest would only wait.
-  test.setTimeout(20_000);
-  const at = `/projects/${slug}`;
-  await page.addInitScript((token) => { localStorage.setItem('deliver.guide', 'seen'); sessionStorage.setItem('deliver.token', token); }, deliver.token);
-  await page.goto(`${site}#/${slug}/attention`);
-  await expect(page.locator('.app')).toHaveAttribute('data-connection', 'healthy', { timeout: 3000 });
-  await expect(page.locator('[data-row]').filter({ hasText: 'Export invoices as a file' })).toHaveCount(1);
-  // Meanwhile somebody sends the task back, and the agent hands in a new file with its text.
-  const { items } = await deliver.call<{ items: { attention_key: string; task_key: string }[] }>('GET', `${at}/attention?status=OPEN`);
-  await deliver.call('POST', `${at}/attention/${items.find((a) => a.task_key === 'TASK-002')!.attention_key}/resolve`, { decision: 'REQUEST_REVISION', confirm: true });
-  await expect(page.locator('[data-row]')).toHaveCount(1);
-  const text = 'Invoice export\nrows: 43\n';
-  await deliver.call('POST', `${at}/tasks/TASK-002/claim`, { agent_name: 'writer' }).catch(() => null);
-  await deliver.call('POST', `${at}/tasks/TASK-002/artifact`, { artifact_uri: 'billing://artifacts/invoice-export.txt', artifact_hash: sha256(text), ...(withText ? { artifact_text: text } : {}) });
-  await deliver.call('POST', `${at}/tasks/TASK-002/attestations`, { ac_key: 'AC-001', artifact_hash: sha256(text), status: 'PASS' });
-  await page.locator('[data-row]').filter({ hasText: 'Export invoices as a file' }).click();
-  await expect(page.locator('.file')).toContainText(withText ? 'rows: 43' : 'No copy of this file was handed in');
-  await page.locator('.ticket footer button.primary').first().click();
-  const dialog = page.getByRole('dialog');
-  await dialog.getByRole('button', { name: 'Continue' }).click();
-  await dialog.getByRole('button', { name: 'Approve and finish' }).click();
-  await expect(page.getByText('Receipt number GRT-002')).toBeVisible();
-  await page.goto(`${site}#/${slug}/ledger`);
-  await expect(page.getByRole('article', { name: 'Receipt for Export invoices as a file' })).toBeVisible();
-});
-
-for (const what of ['changes', 'breaks'] as const) test(`a decision gets lost and then the file ${what}: it cannot be sent again`, async ({ page, deliver, site, slug }) => {
-  needs('A1 task titles and check states on rows', 'A3 text of the submitted file', 'A4 history and stream from now');
-  const at = `/projects/${slug}/tasks/TASK-002`;
-  const handIn = async (text: string): Promise<void> => {
-    await deliver.call('POST', `${at}/artifact`, { artifact_uri: 'out/rows.txt', artifact_hash: sha256(text), artifact_text: text });
-    await deliver.call('POST', `${at}/attestations`, { ac_key: 'AC-001', artifact_hash: sha256(text), status: 'PASS' });
-  };
-  /** The server takes a new file only after somebody sent the task back. The new file gets a new review. */
-  const again = async (text: string): Promise<void> => {
-    const { items } = await deliver.call<{ items: { attention_key: string; task_key: string }[] }>('GET', `/projects/${slug}/attention?status=OPEN`);
-    await deliver.call('POST', `/projects/${slug}/attention/${items.find((a) => a.task_key === 'TASK-002')!.attention_key}/resolve`, { decision: 'REQUEST_REVISION', confirm: true });
-    await deliver.call('POST', `${at}/claim`, { agent_name: 'writer' }).catch(() => null);
-    await handIn(text);
-  };
-  await again('rows: 43\n');
-  await page.addInitScript((token) => { localStorage.setItem('deliver.guide', 'seen'); sessionStorage.setItem('deliver.token', token); }, deliver.token);
-  await page.goto(`${site}#/${slug}/attention`);
-  await page.locator('[data-row]').filter({ hasText: 'Export invoices as a file' }).click();
-  await expect(page.locator('.file')).toContainText('rows: 43');
-  let sent = 0;
-  await page.route('**/resolve', (route) => { sent += 1; return route.abort(); });
-  await page.locator('.ticket footer button.primary').first().click();
-  const dialog = page.getByRole('dialog');
-  await dialog.getByRole('button', { name: 'Continue' }).click();
-  await dialog.getByRole('textbox').fill('My note');
-  await dialog.getByRole('button', { name: 'Approve and finish' }).click();
-  const banner = page.locator('main > div:not([inert])').getByRole('region', { name: 'Pending decision' });
-  await expect(banner).toBeVisible();
-  // The review is read again a moment after the request got lost.
-  await page.waitForTimeout(400);
-  await expect(banner.getByRole('button', { name: 'Send again' })).toBeEnabled();
-  if (what === 'changes') {
-    await again('rows: 44\n');
-    await expect(banner).toContainText('Somebody decided this before you.');
-    await expect(banner.getByRole('button', { name: 'Send again' })).toHaveCount(0);
-    expect(sent).toBe(1);
-    await banner.getByRole('button', { name: 'OK' }).click();
-    await page.goto(`${site}#/${slug}/attention`);
-    await page.locator('[data-row]').filter({ hasText: 'Export invoices as a file' }).click();
-    await expect(page.locator('.file')).toContainText('rows: 44');
-    return;
-  } else {
-    deliver.breakCopy(slug, 'TASK-002', 'rows: 99\n');
-    await banner.getByRole('button', { name: 'Send again' }).click();
-    await expect(banner).toContainText('Somebody or something changed the stored copy. Do not approve it.');
+  await healthy(page);
+  await expect(galaxy(page)).toHaveValue(slug);
+  for (const [name, title] of [['Stars', 'Stars'], ['Horizon', 'Event horizon'], ['Beacons', 'Beacons'], ['Sky', 'Before the first star']] as const) {
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name }).click();
+    await expect(h1(page)).toHaveText(title);
   }
-  expect(sent).toBe(1);
-  await banner.getByRole('button', { name: 'Review it again' }).click();
-  await expect(page.locator('.file')).toContainText('rows: 99');
-  await expect(page.getByText('You cannot approve this.')).toBeVisible();
+  expect(broken).toEqual([]);
+  expect(foreign).toEqual([]);
+  // The token is kept for the tab, and nowhere else.
+  const kept = await page.evaluate(async () => JSON.stringify({ local: { ...localStorage }, cookies: document.cookie, databases: await indexedDB.databases(), address: location.href }));
+  expect(kept).not.toContain(deliver.token);
 });
 
-test('a file that looks different from what it says: marks, the first lines, and all 400 of them from the real server', async ({ page, deliver, site, slug }) => {
-  needs('A1 task titles and check states on rows', 'A3 text of the submitted file', 'A4 history and stream from now');
+test('without the token, no address of the server says anything', async ({ deliver, slug }) => {
   const at = `/projects/${slug}`;
-  const { items } = await deliver.call<{ items: { attention_key: string; task_key: string }[] }>('GET', `${at}/attention?status=OPEN`);
-  await deliver.call('POST', `${at}/attention/${items.find((a) => a.task_key === 'TASK-002')!.attention_key}/resolve`, { decision: 'REQUEST_REVISION', confirm: true });
-  await deliver.call('POST', `${at}/tasks/TASK-002/claim`, { agent_name: 'writer' }).catch(() => null);
-  await deliver.call('POST', `${at}/tasks/TASK-002/artifact`, { artifact_uri: 'out/p\u0430yee.txt', artifact_hash: sha256(LOOKS_DIFFERENT), artifact_text: LOOKS_DIFFERENT, summary: 'All \u202egood.' });
-  await deliver.call('POST', `${at}/tasks/TASK-002/attestations`, { ac_key: 'AC-001', artifact_hash: sha256(LOOKS_DIFFERENT), status: 'PASS' });
-  const refused: string[] = [];
-  page.on('console', (m) => { if (/Content Security Policy/.test(m.text())) refused.push(m.text()); });
-  await page.addInitScript((token) => { localStorage.setItem('deliver.guide', 'seen'); sessionStorage.setItem('deliver.token', token); }, deliver.token);
-  await page.goto(`${site}#/${slug}/attention`);
-  await page.locator('[data-row]').filter({ hasText: 'Export invoices as a file' }).click();
-  const file = page.locator('.file');
-  const names = ['Hidden character that changes the reading direction', 'Hidden character', 'The letter “\u0430” is from another alphabet: Cyrillic'];
-  for (const name of names) await expect(file.locator('pre').getByRole('img', { name, exact: true })).toBeVisible();
-  await expect(page.locator('.ticket footer')).toContainText('Only the first 12 of 400 lines are shown.');
-  await page.locator('.ticket footer button.primary').click();
-  const dialog = page.getByRole('dialog');
-  await dialog.getByRole('button', { name: 'Continue' }).click();
-  await expect(dialog.getByRole('button', { name: 'Approve and finish' })).toBeVisible();
-  await expect(dialog.locator('footer')).toContainText('Only the first 12 of 400 lines are shown.');
-  await dialog.getByRole('button', { name: 'See all lines' }).click();
-  await expect(file.locator('pre .line')).toHaveCount(400);
-  await expect(page.locator('.ticket footer')).not.toContainText('lines are shown');
-  // Exactly what was handed in, with only marks added.
-  expect(await file.locator('pre').evaluate((e) => e.textContent)).toBe(LOOKS_DIFFERENT);
-  // The history has the words of the agent, as the server returned them.
-  await page.goto(`${site}#/${slug}/ledger/events?q=${encodeURIComponent('good')}`);
-  await page.locator('details:has(.event) > summary').first().click();
-  await page.getByText('Show exact record').first().click();
-  await expect(page.locator('figure').getByRole('img', { name: names[0]!, exact: true })).toBeVisible();
-  expect(refused).toEqual([]);
+  for (const path of ['/projects', at, `${at}/events`, `${at}/tasks`, `${at}/attention`, `${at}/webhooks`, `/events?project=${slug}`]) {
+    for (const authorization of [undefined, 'Bearer wrong']) {
+      const answer = await fetch(`${deliver.base}/api/v1${path}`, authorization ? { headers: { authorization } } : {});
+      expect(answer.status, path).toBe(401);
+      expect(await answer.text(), path).not.toContain('Payments');
+    }
+  }
+});
+
+test('a name with markup in it stays text', async ({ page, deliver, site, slug }) => {
+  const name = '<img src=x onerror="document.title=1"> & <b>bold</b>';
+  await deliver.call('POST', '/projects', { slug: `${slug}-x`, name });
+  await signedIn(page, deliver.token);
+  await page.goto(`${site}#/${slug}-x/plans`);
+  await healthy(page);
+  await expect(galaxy(page).locator('option:checked')).toHaveText(name);
+  await expect(page.locator('img')).toHaveCount(0);
+  await expect(page).toHaveTitle('Stars, Deliver');
+});
+
+test('switching project: nothing is asked about the old one any more, and its late refusal does not sign out', async ({ page, deliver, site, slug }) => {
+  const other = `${slug}-b`;
+  await deliver.call('POST', '/projects', { slug: other, name: 'Publishing' });
+  await signedIn(page, deliver.token);
+  // The stream of the first project is held, and answers with a refusal after the person has left.
+  let refuse = (): void => {};
+  let answered: Promise<unknown> = Promise.resolve();
+  const left = new Promise<void>((done) => { refuse = done; });
+  await page.route((url) => url.pathname.endsWith('/events') && url.searchParams.get('project') === slug, async (route) => {
+    await left;
+    answered = route.fulfill({ status: 401, contentType: 'application/json', body: '{"ok":false,"error":{"code":"UNAUTHORIZED","message":"No"}}' }).catch(() => null);
+  });
+  const held = page.waitForRequest((r) => r.url().includes('/events') && r.url().includes(slug));
+  await page.goto(`${site}#/${slug}/now`);
+  await held;
+  await galaxy(page).selectOption(other);
+  await healthy(page);
+  const late: string[] = [];
+  page.on('request', (r) => { if (r.url().includes(`${slug}`) && !r.url().includes(other)) late.push(r.url()); });
+  refuse();
+  await page.waitForTimeout(1500);
+  await answered;
+  await healthy(page);
+  await expect(page.getByLabel('Access token')).toHaveCount(0);
+  expect(late).toEqual([]);
 });

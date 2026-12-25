@@ -2,8 +2,7 @@ import { expect, test } from '@playwright/test';
 import { paintLine } from '../../src/lib/highlight.ts';
 import type { Language } from '../../src/lib/highlight.ts';
 import { cutPieces, findMarks, marksIn, marksText, splitMarks } from '../../src/lib/marks.ts';
-import { PAGE_CHARACTERS, PAGE_LINES, cutPages, drawPage, onlyPart, placeOf } from '../../src/lib/pages.ts';
-import { linesOf } from '../../src/lib/preview.ts';
+import { PAGE_CHARACTERS, PAGE_LINES, cutPages, drawPage, linesOf, onlyPart, placeOf } from '../../src/lib/pages.ts';
 import { LOOKS_DIFFERENT } from '../node.mjs';
 
 const tokenize = (text: string, language: Language) => linesOf(text).map((line) => paintLine(line, language));

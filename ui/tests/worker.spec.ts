@@ -1,10 +1,10 @@
 import type { BrowserContext, Page } from '@playwright/test';
 import { readBuild, releaseCheck, sha256 } from './build.mjs';
-import { cacheNames, cachedPaths, expect, installed, shownPage, test, visit, waitingWorker } from './shipped.ts';
+import { cacheNames, cachedPaths, expect, installed, healthy, test, visit, waitingWorker } from './shipped.ts';
 import { MANIFEST_ONLY, NEW_CODE, PAGE_ONLY, oldRelease, release } from './site.mjs';
 
 /** Service worker behavior in the shipped build (REST contract §6.9). */
-const REVIEW = '#/billing/attention';
+const START = '#/billing/plans';
 const publicUrl = (path: string): string => (path === 'index.html' ? '/' : `/${path}`);
 const inWorker = (source: string) => {
   const list = (name: string): string[] => JSON.parse(new RegExp(`const ${name} = (\\[[^\\]]+\\]);`).exec(source)?.[1] ?? 'null') as string[];
@@ -39,9 +39,9 @@ for (const [what, change, isNew] of [
   test.setTimeout(60_000);
   // 1. Build 1, loaded twice. Then build 2 at the same address.
   let page = await context.newPage();
-  await visit(page, `${site.url}${REVIEW}`);
+  await visit(page, `${site.url}${START}`);
   await page.reload();
-  await expect(shownPage(page).locator('[data-row]')).toHaveCount(2);
+  await healthy(page);
   const first = inWorker(await text(page, '/sw.js'));
   expect(await cacheNames(page)).toEqual([first.cache]);
   expect(await isNew(page)).toBe(false);
@@ -59,7 +59,7 @@ for (const [what, change, isNew] of [
   await page.close();
   page = await context.newPage();
   await blank.close();
-  await page.goto(`${site.url}${REVIEW}`);
+  await page.goto(`${site.url}${START}`);
   await expect.poll(() => cacheNames(page)).toEqual([second.cache]);
   // 5. A cold start without the server, with a proxy that has no server, and with one that never answers.
   for (const [state, cut] of [
@@ -71,7 +71,7 @@ for (const [what, change, isNew] of [
     const next = await context.newPage();
     await page.close();
     page = next;
-    await page.goto(`${site.url}${REVIEW}`);
+    await page.goto(`${site.url}${START}`);
     await expect(page.locator('.app'), state).toBeVisible();
     expect(await isNew(page), state).toBe(true);
   }
@@ -120,7 +120,7 @@ test('two open tabs of the old UI go on until they are closed, with what is type
   for (const tab of [page, second, third]) await tab.close();
   const next = await context.newPage();
   await blank.close();
-  await next.goto(`${site.url}${REVIEW}`);
+  await next.goto(`${site.url}${START}`);
   await expect(next.locator('.app')).toBeVisible();
   await expect.poll(async () => (await cacheNames(next)).toSorted()).toEqual([cache, 'of-somebody-else'].toSorted());
   // And the new files are complete without a server.
@@ -147,7 +147,7 @@ test('tabs of the old UI go on too when the saved files were deleted under them'
   await site.use('dist');
   const cache = inWorker(readBuild('dist').text('sw.js')).cache!;
   const third = await context.newPage();
-  await third.goto(`${site.url}${REVIEW}`);
+  await third.goto(`${site.url}${START}`);
   await expect(third.locator('.app')).toBeVisible();
   await expect.poll(() => cacheNames(third)).toEqual([cache]);
   // It asks the new worker to take over, and so does its next load.
@@ -165,7 +165,7 @@ test('tabs of the old UI go on too when the saved files were deleted under them'
   for (const tab of [page, second, third]) await tab.close();
   const next = await context.newPage();
   await blank.close();
-  await visit(next, `${site.url}${REVIEW}`);
+  await visit(next, `${site.url}${START}`);
   await expect(next.locator('.app')).toBeVisible();
   expect(await waitingWorker(next)).toBe(false);
   await site.stop();
@@ -182,39 +182,38 @@ async function upgrade(site: import('./site.mjs').Site, dir: string): Promise<vo
 }
 const released = (page: Page): Promise<string | null> => page.locator('html').getAttribute('data-release');
 
-test('an open tab goes on with its version, keeps what is typed, and changes when asked', async ({ site, page }, info) => {
-  await visit(page, `${site.url}${REVIEW}/ATN-001`);
+test('an open tab goes on with its version, keeps what is open, and changes when asked', async ({ site, page }, info) => {
+  await visit(page, `${site.url}${START}`);
   const old = (await cacheNames(page))[0]!;
-  await page.getByRole('button', { name: 'Make a decision' }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Continue' }).click();
-  await page.getByRole('dialog').getByRole('textbox').fill('Half a thought');
+  await page.evaluate(() => Object.assign(window, { untouched: true }));
+  await page.keyboard.press('?');
   await upgrade(site, info.outputPath('build-2'));
   await expect(update(page)).toContainText('A new version of Deliver is ready.');
   // Both are there while the new one waits, and nothing was loaded again.
   expect(await waitingWorker(page)).toBe(true);
   expect(await cacheNames(page)).toHaveLength(2);
   expect(await released(page)).toBeNull();
-  await expect(page.getByRole('dialog').getByRole('textbox')).toHaveValue('Half a thought');
-  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toBeVisible();
+  expect(await page.evaluate(() => 'untouched' in window)).toBe(true);
   await page.keyboard.press('Escape');
   await update(page).getByRole('button', { name: 'Load the new version' }).click();
   await expect.poll(() => released(page).catch(() => null)).toBe('2');
   await expect.poll(() => cacheNames(page)).not.toContain(old);
   await expect(update(page)).toHaveCount(0);
-  await expect(shownPage(page).locator('.ticket')).toBeVisible();
+  await healthy(page);
 });
 
 test('another tab that loads the new version does not touch the open one', async ({ site, page, context }, info) => {
-  await visit(page, `${site.url}${REVIEW}/ATN-001`);
+  await visit(page, `${site.url}${START}`);
   await page.evaluate(() => Object.assign(window, { untouched: true }));
   await upgrade(site, info.outputPath('build-2'));
   await expect(update(page)).toBeVisible();
   const other = await context.newPage();
-  await other.goto(`${site.url}${REVIEW}`);
+  await other.goto(`${site.url}${START}`);
   expect(await released(other)).toBe('2');
   await expect.poll(() => cacheNames(other)).toHaveLength(1);
   // It has the new version already, so it says nothing.
-  await expect(shownPage(other).locator('[data-row]')).toHaveCount(2);
+  await healthy(other);
   await expect(update(other)).toHaveCount(0);
   expect(await page.evaluate(() => 'untouched' in window)).toBe(true);
   await expect(update(page)).toBeVisible();
@@ -225,7 +224,7 @@ test('another tab that loads the new version does not touch the open one', async
 });
 
 test('the message about a new version can be closed, and the next load has the new version', async ({ site, page }, info) => {
-  await visit(page, `${site.url}${REVIEW}`);
+  await visit(page, `${site.url}${START}`);
   await upgrade(site, info.outputPath('build-2'));
   await update(page).getByRole('button', { name: 'Close this message' }).click();
   await expect(update(page)).toHaveCount(0);
@@ -235,7 +234,7 @@ test('the message about a new version can be closed, and the next load has the n
 });
 
 test('a start without a connection while a new version waits: only the offline page speaks, and the new version comes after it', async ({ site, page }, info) => {
-  await visit(page, `${site.url}${REVIEW}`);
+  await visit(page, `${site.url}${START}`);
   await upgrade(site, info.outputPath('build-2'));
   await expect(update(page)).toBeVisible();
   await site.stop();
@@ -245,15 +244,15 @@ test('a start without a connection while a new version waits: only the offline p
   await expect(update(page)).toHaveCount(0);
   await site.start();
   await page.getByRole('button', { name: 'Reconnect' }).click();
-  await expect(shownPage(page).locator('[data-row]')).toHaveCount(2);
+  await healthy(page);
   await expect(update(page)).toBeVisible();
 });
 
 test('the first visit and a visit without news say nothing about versions', async ({ site, page }) => {
-  await visit(page, `${site.url}${REVIEW}`);
-  await expect(page.locator('.app')).toHaveAttribute('data-connection', 'healthy');
+  await visit(page, `${site.url}${START}`);
+  await healthy(page);
   await page.reload();
-  await expect(page.locator('.app')).toHaveAttribute('data-connection', 'healthy');
+  await healthy(page);
   await page.waitForTimeout(500);
   await expect(update(page)).toHaveCount(0);
   // The browser compares the worker with the server each time, whatever its own cache says.
@@ -262,8 +261,8 @@ test('the first visit and a visit without news say nothing about versions', asyn
 
 test('one missing file: nothing is kept, and the page works without a worker', async ({ site, page }) => {
   site.missing = '/icons/512.png';
-  await page.goto(`${site.url}${REVIEW}`);
-  await expect(shownPage(page).locator('[data-row]')).toHaveCount(2);
+  await page.goto(`${site.url}${START}`);
+  await healthy(page);
   await expect.poll(() => site.count('GET', '/icons/512.png')).toBeGreaterThan(0);
   await page.waitForTimeout(500);
   expect(await cachedPaths(page)).toEqual([]);
@@ -271,8 +270,8 @@ test('one missing file: nothing is kept, and the page works without a worker', a
 });
 
 test('the worker never answers for the API, the event stream, a token, a write or itself', async ({ site, page }) => {
-  await visit(page, `${site.url}${REVIEW}`);
-  await expect(page.locator('.app')).toHaveAttribute('data-connection', 'healthy');
+  await visit(page, `${site.url}${START}`);
+  await healthy(page);
   const before = await cachedPaths(page);
   const ask = (path: string, init: RequestInit = {}): Promise<number> => page.evaluate(async ([p, i]) => (await fetch(p as string, i as RequestInit)).status, [path, init] as const);
   const cases: [string, string, RequestInit, number][] = [
@@ -303,7 +302,7 @@ test('the worker never answers for the API, the event stream, a token, a write o
 });
 
 test('files with a hash in the name come from the device; the others are asked for each time', async ({ site, page }) => {
-  await visit(page, `${site.url}${REVIEW}`);
+  await visit(page, `${site.url}${START}`);
   const code = (await cachedPaths(page)).find((p) => p.endsWith('.js'))!;
   const [codeBefore, pageBefore] = [site.count('GET', code), site.count('GET', '/')];
   await page.evaluate((p) => fetch(p, { cache: 'no-store' }), code);
@@ -319,7 +318,7 @@ test('an answer from the server is not kept, and no other cache is read', async 
   // Older than ours, so a search through all caches would find it first.
   await page.goto(`${site.url}favicon.svg`);
   await page.evaluate(async () => { await (await caches.open('of-somebody-else')).put('/manifest.webmanifest', new Response('{"name":"Wrong"}')); });
-  await visit(page, `${site.url}${REVIEW}`);
+  await visit(page, `${site.url}${START}`);
   const cache = (await cacheNames(page)).find((n) => n.startsWith('deliver-shell-'))!;
   const before = await kept(page, cache, '/');
   expect(before).toContain('<div id="app">');
@@ -336,7 +335,7 @@ test('an answer from the server is not kept, and no other cache is read', async 
 });
 
 test('an address with a query still starts without a connection', async ({ site, page }) => {
-  await visit(page, `${site.url}${REVIEW}`);
+  await visit(page, `${site.url}${START}`);
   await site.stop();
   await page.goto(`${site.url}?from=home`);
   await expect(page.getByRole('heading', { name: 'You are offline' })).toBeVisible();
