@@ -12,7 +12,20 @@ const privateKey = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/i;
 const apiKey = /(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}/;
 const credential = /(?:AKIA|ASIA)[A-Z0-9]{16}|gh[pousr]_[\w]{20,}|github_pat_[\w]{20,}|AIza[\w-]{35}|xox[baprscdeo]-[\w-]{12,}|\bbearer\s+[\w.+/=-]{16,}|\beyJ[\w-]+\.[\w-]+\.[\w-]+/i;
 const host = /\/(?:home|Users)\/[^/\s"'`]+|(?<![a-z\d_.-])[/]root(?![a-z\d_-]|\.[a-z\d_-])|(?<![a-z\d/:])[a-z]:[\\/]+(?:Users|a)[\\/]+|\/(?:var\/)?tmp\/(?:claude-|tmp[.-]|scratch)|\/private\/var\/folders\//i;
-const internal = /_memory\/|work\/DELIVER\b|\.worktrees\/|\.\/dev\s|\bAGENTS\.md\b|\bMaul\b|(?:workspace|task[- ]card|private card)\s+(?:card\s+)?TASK-0\d\d\b/i;
+const internal = /\bAGENTS\.md\b|(?:workspace|task[- ]card|private card)\s+(?:card\s+)?TASK-0\d\d\b/i;
+
+function privateMarkers() {
+  const path = 'ci/public-audit.private.json';
+  if (!existsSync(path)) {
+    console.error('Private markers were not checked (no local configuration).');
+    return [];
+  }
+  const patterns = JSON.parse(readFileSync(path));
+  if (!Array.isArray(patterns) || !patterns.length ||
+      patterns.some(pattern => typeof pattern !== 'string' || !pattern.trim())) throw Error();
+  return patterns.map(pattern => new RegExp(pattern, 'i'));
+}
+
 
 function highEntropy(line) {
   const assignment = /\b([\w-]{0,64}(?:key|secret|token|password)[\w-]{0,24})["']?\s*[:=]\s*(["']?)([a-z\d.!+#$%/@_~^&*?=-]{16,})(?=[\s"'`,;}]|$)/gi;
@@ -30,7 +43,7 @@ function highEntropy(line) {
   return false;
 }
 
-export function scan(text, allowed = new Set(), binary = false) {
+export function scan(text, allowed = new Set(), binary = false, markers = []) {
   const findings = [];
   text.split('\n').forEach((line, i) => {
     const hit = kind => findings.push({
@@ -39,7 +52,7 @@ export function scan(text, allowed = new Set(), binary = false) {
     });
     if (privateKey.test(line) || apiKey.test(line) || credential.test(line) || highEntropy(line)) hit('secret');
     if (host.test(line)) hit('host-path');
-    if (internal.test(line)) hit('workspace');
+    if (internal.test(line) || markers.some(marker => marker.test(line))) hit('workspace');
     if (binary && /canary/i.test(line)) hit('canary');
     if (line.includes('@') && line.match(address)?.some(e => !allowed.has(e.toLowerCase()) && !noreply.test(e))) hit('email');
   });
@@ -301,10 +314,11 @@ function audit(options) {
   const exceptions = options.exceptions !== undefined || existsSync(defaultFile)
     ? loadExceptions(options.exceptions ?? defaultFile) : new Map();
   const allowed = new Set((options['allow-email'] ?? []).map(e => e.toLowerCase()));
-  const inspect = text => scan(text, allowed);
+  const markers = privateMarkers();
+  const inspect = text => scan(text, allowed, false, markers);
   const hidden = new Map();
   function label(name) {
-    if (!scan(name).length && !/[\x00-\x1f\x7f]/.test(name)) return name;
+    if (!scan(name, undefined, false, markers).length && !/[\x00-\x1f\x7f]/.test(name)) return name;
     if (!hidden.has(name)) hidden.set(name, `[redacted-${hidden.size + 1}]`);
     return hidden.get(name);
   }
@@ -324,7 +338,7 @@ function audit(options) {
   for (const [i, path] of (options.binary ?? []).entries()) {
     const bytes = readFileSync(path);
     for (const [encoding, offset] of [['utf8', 0], ['utf16le', 0], ['utf16le', 1]]) {
-      record(scan(bytes.subarray(offset).toString(encoding), allowed, true), `binary-${i + 1}:${encoding}+${offset}`, undefined, undefined, 'binary');
+      record(scan(bytes.subarray(offset).toString(encoding), allowed, true, markers), `binary-${i + 1}:${encoding}+${offset}`, undefined, undefined, 'binary');
     }
   }
   const { findings, ...stats } = summary(options['suggest-exceptions']);

@@ -45,11 +45,5 @@ Thumbs.db
 # Local release build output
 dist-release/
 
-# Private design and evaluation material
-/ui-mockup/
-/evals/
-/docs/eval-plan.md
-/docs/ui-test-mapping.cards
-/docs/ui-test-mapping.md
-/docs/ui-test-mapping.old.json
-/docs/trace.md
+# Local audit configuration
+/ci/public-audit.private.json
