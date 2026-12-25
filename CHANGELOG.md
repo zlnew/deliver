@@ -4,6 +4,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.2.0-beta.3]
+
 This version does not change the form of the database again after 0.2.0-beta.2. If you come from an older version, read the warning there first: **back up your database before you upgrade.**
 
 - **The star map.** The first page shows all plans as stars around a black hole. The more of a plan is proven, the brighter it is and the closer it comes; a plan with everything proven falls in. The map only shows what the lists under it say, works with mouse, touch and keyboard, and stops when you ask it to or when your system asks for less motion. Beacons have the same map, with a pulse for each message.
