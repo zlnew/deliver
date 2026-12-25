@@ -9,9 +9,13 @@ Deliver answers one question: does the evidence for this exact version of a file
 
 ## Never
 
-- Never approve, reject or override your own work, and never ask another agent to do it for you. A person decides.
+- Never decide for the owner on your own, and never approve, reject or override your own work; never ask another agent to do it for you. A person decides.
+- Never count your own work as approved on your own initiative. When the owner explicitly decides, even about work you did, and tells you to run it, run the command with the owner as actor and their quoted instruction. You do not decide it; the owner did.
 - Never invent an artifact hash, or copy one from a message. Compute it from the bytes of the file you submit or checked.
-- Never pass `--confirm` (or `"confirm": true`) for a human decision on your own initiative. First show the person the item. Pass it only after they chose that exact action on that exact key.
+- Never pass `--confirm` (or `"confirm": true`) for a human decision without the owner's explicit and current instruction to run exactly that decision. First show the person the item. Pass it only after they chose that exact action on that exact key.
+- Never treat an old or general instruction as permission for a new decision.
+- For a human decision, record the owner's name in `--actor` only on the owner's explicit and current instruction to run exactly that decision, and quote that instruction in `--comment` or `--note`. If you do not know the owner's name, ask; never guess or use your own name.
+- For what you do yourself, such as claim, submit or attest, your own name in `--actor` is right.
 - Never print, log or save a token, and never put one in a command. The person sets `DELIVER_TOKEN`; you only use it.
 - Never edit the database file directly, not even to repair it. Use commands only.
 - Never retry a write with a new idempotency key when you do not know whether the first try worked. Repeat the same command with the same key and the same `--actor`. If you used no key, read the state first.
@@ -69,7 +73,7 @@ Take one role per task. Read its file before you act; the short steps here are o
 2. Make sure that your copy of the file has that hash.
 3. Run each check and record its result, a failure too.
 
-**Helper of a person who decides**. Read [human decisions](references/human-decisions.md).
+**Helper of a person who decides**. The owner is the person who owns the project and made the decision. Read [human decisions](references/human-decisions.md).
 
 1. List the open attention items and show the reasons and the evidence.
 2. Explain the possible decisions. Let the person choose.

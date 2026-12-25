@@ -22,7 +22,7 @@ Angle brackets mark a key you must give, square brackets something you may leave
 | `--db` | `DELIVER_DB` | Database file |
 | `--server` | `DELIVER_SERVER` | Address of a running server, instead of a file |
 | `--token` | `DELIVER_TOKEN` | Token of the server. Use the variable, not the flag. |
-| `--actor` | `DELIVER_ACTOR` | Name written into the history |
+| `--actor` | `DELIVER_ACTOR` | Name written into the history. For a human decision, the owner's name; see [human decisions](human-decisions.md). |
 | `--idempotency-key` | | For writes: 1 to 128 letters, digits, `.`, `_`, `:` or `-`. The same request with the same key runs once in 24 hours. |
 | `--quiet`, `-q` | | Less text without `--json` |
 | `--help`, `-h` | | Help for any command |
@@ -129,7 +129,8 @@ For a person to decide. The project becomes read only, for good.
 Errors: `CONFIRM_REQUIRED`; `CONFLICT` it is archived already.
 
 ```sh
-deliver project archive example --confirm --json
+# Owner said: "Archive project example."
+deliver project archive example --actor owner-1 --confirm --json
 ```
 
 ## References
@@ -219,7 +220,8 @@ For a person to decide. Freezes the revision. `data.drifted_tasks` lists open ta
 Errors: `CONFIRM_REQUIRED`; `INVALID_TRANSITION` the revision is not a draft.
 
 ```sh
-deliver spec approve SPEC-001 --rev 1 --confirm --json
+deliver spec approve SPEC-001 --rev 1 --actor owner-1 \
+  --note 'Owner said: "Approve SPEC-001 rev 1."' --confirm --json
 ```
 
 ### deliver req add
@@ -243,7 +245,8 @@ Removes a requirement and its criteria from a draft. Ask the person first.
 Errors: `CONFIRM_REQUIRED`; `INVALID_TRANSITION` the revision is approved, or was replaced by a newer one.
 
 ```sh
-deliver req remove SPEC-001 --rev 1 REQ-001 --confirm --json
+# Owner said: "Remove REQ-001 from SPEC-001 rev 1."
+deliver req remove SPEC-001 --rev 1 REQ-001 --actor owner-1 --confirm --json
 ```
 
 ### deliver req list
@@ -401,7 +404,8 @@ For a person to decide. Ends the task.
 Errors: `CONFIRM_REQUIRED`; `INVALID_TRANSITION` the task is finished.
 
 ```sh
-deliver task cancel TASK-001 --reason "Not needed" --confirm --json
+deliver task cancel TASK-001 --actor owner-1 \
+  --reason 'Owner said: "Cancel TASK-001, not needed."' --confirm --json
 ```
 
 ## Evidence and decisions
@@ -457,7 +461,8 @@ For a person to decide: `APPROVE`, `REQUEST_REVISION`, `REJECT`, `REPIN_SPEC` or
 Errors: `CONFIRM_REQUIRED`; `CONFLICT` it is resolved already; `INVALID_TRANSITION` the reasons do not allow this decision.
 
 ```sh
-deliver attention resolve ATN-001 --decision APPROVE --confirm --json
+deliver attention resolve ATN-001 --decision APPROVE --actor owner-1 \
+  --comment 'Owner said: "Approve ATN-001."' --confirm --json
 ```
 
 ### deliver grant list
@@ -523,7 +528,8 @@ For a person to decide. Turns the webhook off.
 Errors: `CONFIRM_REQUIRED`.
 
 ```sh
-deliver webhook remove WH-001 --confirm --json
+# Owner said: "Remove webhook WH-001."
+deliver webhook remove WH-001 --actor owner-1 --confirm --json
 ```
 
 ### deliver webhook outbox
