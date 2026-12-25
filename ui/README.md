@@ -95,7 +95,7 @@ The text is isolated: each line runs left to right on its own, and quoted texts 
 Files of 256 KiB, in a window as wide as a phone (Chromium on a desktop computer, simulated data without delay, one measurement each):
 
 | File | Open the review | See all lines | Next page |
-|---|---|---|---|---|
+|---|---|---|---|
 | Only line breaks (262,144 lines) | 0.1 s | 0.1 s | under 0.1 s |
 | One letter in each line (131,072 lines) | 0.1 s | 0.1 s | under 0.1 s |
 | One line, plain | 0.1 s | it is one line | under 0.1 s |
