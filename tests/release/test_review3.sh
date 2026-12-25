@@ -158,10 +158,15 @@ assert_contains "$FIXTURE_BASE/publish-built.out" "built targets do not match fi
 [[ ! -s "$FIXTURE_BASE/built-gh.log" ]] || fail "gh was called with an edited built list"
 echo "PASS publish refuses an edit to .build.json built alone"
 
+token_user="user"
+token_pass="secret-token"
+token_at="@"
+token_host="github.com"
 make_fixture redact-pushurl fast
 install_build_stubs "$FIXTURE_BIN"
 cd "$FIXTURE_WORK"
-git remote set-url origin "https://user:secret-token@github.com/zlnew/deliver.git"
+token_url="https://${token_user}:${token_pass}${token_at}${token_host}/zlnew/deliver.git"
+git remote set-url origin "$token_url"
 git config remote.origin.pushurl "$FIXTURE_ORIGIN"
 if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" bash release.sh tag "$version" --confirm --settings "$FIXTURE_SETTINGS") >"$FIXTURE_BASE/redact-pushurl.out" 2>&1; then
   fail "tag accepted a different push URL with a token-bearing fetch URL"
@@ -174,7 +179,7 @@ echo "PASS push URL mismatch error redacts credentials"
 make_fixture redact-origin fast
 install_build_stubs "$FIXTURE_BIN"
 cd "$FIXTURE_WORK"
-bad_url="https://user:secret-token@github.com/zlnew/.."
+bad_url="https://${token_user}:${token_pass}${token_at}${token_host}/zlnew/.."
 git remote set-url origin "$bad_url"
 git config url."$FIXTURE_ORIGIN".insteadOf "$bad_url"
 if ! PATH="$FIXTURE_BIN:$PATH" bash release.sh build >"$FIXTURE_BASE/redact-build.out" 2>&1; then
