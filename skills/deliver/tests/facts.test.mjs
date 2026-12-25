@@ -99,8 +99,11 @@ const cases = [
   ['spec approve', 'CONFIRM_REQUIRED', 'draft', 'deliver spec approve SPEC-001 --rev 1'],
   ['spec approve', 'INVALID_TRANSITION', 'approved', 'deliver spec approve SPEC-001 --rev 1 --confirm'],
   ['req add', 'INVALID_TRANSITION', 'approved', 'deliver req add SPEC-001 --rev 1 --title a --body b'],
+  ['req add', 'INVALID_TRANSITION', 'drift', 'deliver req add SPEC-001 --rev 1 --title a --body b'],
   ['req remove', 'CONFIRM_REQUIRED', 'draft', 'deliver req remove SPEC-001 --rev 1 REQ-001'],
   ['req remove', 'INVALID_TRANSITION', 'approved', 'deliver req remove SPEC-001 --rev 1 REQ-001 --confirm'],
+  ['req remove', 'INVALID_TRANSITION', 'drift', 'deliver req remove SPEC-001 --rev 1 REQ-001 --confirm'],
+  ['ac add', 'INVALID_TRANSITION', 'drift', 'deliver ac add REQ-001 --kind HUMAN --description x'],
   ['ac add', 'INVALID_TRANSITION', 'approved', 'deliver ac add REQ-001 --kind HUMAN --description x'],
   ['task create', 'SPEC_NOT_APPROVED', 'draft', 'deliver task create --spec SPEC-001 --rev 1 --title a --risk low --criteria AC-001'],
   ['task ready', 'DEPENDENCY_UNMET', 'chain', 'deliver task ready TASK-002'],
@@ -111,10 +114,12 @@ const cases = [
   ['task submit', 'INVALID_TRANSITION', 'review', submit],
   ['task flag-ambiguity', 'INVALID_TRANSITION', 'dispatched', 'deliver task flag-ambiguity TASK-001 --reason r'],
   ['task evaluate', 'INVALID_TRANSITION', 'claimed', 'deliver task evaluate TASK-001'],
+  ['task evaluate', 'INVALID_TRANSITION', 'delivered', 'deliver task evaluate TASK-001'],
   ['task cancel', 'CONFIRM_REQUIRED', 'claimed', 'deliver task cancel TASK-001 --reason r'],
   ['task cancel', 'INVALID_TRANSITION', 'delivered', 'deliver task cancel TASK-001 --reason r --confirm'],
   ['attest', 'ARTIFACT_HASH_MISMATCH', 'submitted', `deliver attest TASK-001 --criterion AC-001 --artifact-hash ${X} --status PASS`],
   ['attest', 'INVALID_TRANSITION', 'claimed', attest],
+  ['attest', 'INVALID_TRANSITION', 'delivered', attest],
   ['attention resolve', 'CONFIRM_REQUIRED', 'review', resolve + 'APPROVE'],
   ['attention resolve', 'CONFLICT', 'revise', resolve + 'APPROVE --confirm'],
   ['attention resolve', 'INVALID_TRANSITION', 'failed', resolve + 'APPROVE --confirm'],
@@ -128,7 +133,7 @@ test('the errors listed per command are the ones the binary returns', () => {
   for (const [title, body] of documented) {
     const path = title.slice('deliver '.length);
     const mine = cases.filter(([command]) => command === path);
-    assert.deepEqual(listed(body), mine.map(([, code]) => code).sort(), path);
+    assert.deepEqual(listed(body), [...new Set(mine.map(([, code]) => code))].sort(), path);
   }
   for (const [path, code, from, script] of cases) {
     const { status, body } = json(script + ' --json', state(from));
@@ -195,6 +200,7 @@ const refusals = [
   ['criteria_set', 'INVALID_TRANSITION', 'approved', {}],
   ['spec_approve', 'CONFIRM_REQUIRED', 'draft', { confirm: undefined }],
   ['spec_approve', 'INVALID_TRANSITION', 'approved', {}],
+  ...['req_upsert', 'req_remove', 'criteria_set'].map(tool => [tool, 'INVALID_TRANSITION', 'drift', {}]),
   ['task_plan', 'SPEC_NOT_APPROVED', 'draft', {}],
   ['task_claim', 'CONFLICT', 'claimed', {}],
   ['task_claim', 'INVALID_TRANSITION', 'ready', {}],
@@ -204,6 +210,8 @@ const refusals = [
   ['attest_submit', 'ARTIFACT_HASH_MISMATCH', 'submitted', { artifact_hash: X }],
   ['attest_submit', 'INVALID_TRANSITION', 'claimed', {}],
   ['task_evaluate', 'INVALID_TRANSITION', 'claimed', {}],
+  ['attest_submit', 'INVALID_TRANSITION', 'delivered', {}],
+  ['task_evaluate', 'INVALID_TRANSITION', 'delivered', {}],
   ['attention_resolve', 'CONFIRM_REQUIRED', 'review', { confirm: undefined }],
   ['attention_resolve', 'CONFLICT', 'revise', {}],
   ['attention_resolve', 'INVALID_TRANSITION', 'failed', {}],
@@ -218,7 +226,8 @@ test('every MCP example runs, and the errors listed per tool are real', async ()
   await Promise.all([...documented].map(async ([name, body]) => {
     const result = await call(name, example(name), from[name]);
     assert.equal(result.isError, false, name + ': ' + result.content?.[0].text);
-    assert.deepEqual(listed(body), refusals.filter(([tool, code]) => tool === name && code !== 'VALIDATION_ERROR').map(([, code]) => code).sort(), name);
+    const mine = refusals.filter(([tool, code]) => tool === name && code !== 'VALIDATION_ERROR').map(([, code]) => code);
+    assert.deepEqual(listed(body), [...new Set(mine)].sort(), name);
   }));
   await Promise.all(refusals.map(async ([name, code, start, change]) => {
     const result = await call(name, { ...example(name), ...change }, start);
@@ -232,6 +241,22 @@ test('the documented MCP resources are the real ones and can be read', async () 
   const real = [...templates.resourceTemplates.map(item => item.uriTemplate), ...resources.resources.map(item => item.uri)];
   const named = [...new Set(page('mcp-reference.md').match(/deliver:\/\/\{project\}[\w/{}]*/g))];
   assert.deepEqual(named.sort(), [...new Set(real)].filter(uri => uri.includes('{project}')).sort());
+
+  const rows = [...page('mcp-reference.md').matchAll(/^\| `(deliver:[^`]+)` \| (\S+) \|/gm)].map(([, uri, format]) => [uri, format]);
+  assert.deepEqual(rows.map(([uri]) => uri).sort(), named, 'one table row per address');
+  const keys = { project: 'example', ref_key: 'REF-001', spec_key: 'SPEC-001', task_key: 'TASK-001', grant_key: 'GRT-001' };
+  const uris = rows.map(([uri]) => uri.replace(/\{(\w+)\}/g, (_, name) => keys[name]));
+  const answers = await mcp(state('delivered'), uris.map(uri => ['resources/read', { uri }]));
+  for (const [i, answer] of answers.entries()) {
+    const [content] = answer.contents ?? assert.fail(uris[i] + ': ' + JSON.stringify(answer));
+    assert.equal(content.mimeType, { JSON: 'application/json', Markdown: 'text/markdown' }[rows[i][1]], uris[i]);
+    if (rows[i][1] === 'JSON') assert.equal(JSON.parse(content.text).ok, true, uris[i]);
+    else assert.match(content.text, /^# .+\n\n~~~json\n\{[\s\S]*\n\}\n~~~\n\n/, uris[i]);
+  }
+});
+
+test('the MCP page gives the real number of tools', () => {
+  assert.equal(Number(page('mcp-reference.md').match(/Only the (\d+) tools/)?.[1]), tools.length);
 });
 
 test('the event table lists exactly the real event types', () => {
@@ -242,7 +267,8 @@ test('the event table lists exactly the real event types', () => {
 test('every other name in the skill exists in the source', () => {
   const words = new Set([...tools.map(tool => tool.name), ...tools.flatMap(props)]);
   for (const [name, text] of pages) {
-    for (const [word] of prose(text).matchAll(/\b[A-Z]{2,}(?:_[A-Z]+)+\b/g)) {
+    // `env:NAME` is a variable the user chooses.
+    for (const [word] of prose(text).replace(/\benv:\w+/g, '').matchAll(/\b[A-Z]{2,}(?:_[A-Z]+)+\b/g)) {
       assert.ok(new RegExp(`\\b(${word}|${pascal(word)})\\b`).test(source), `${name}: ${word}`);
     }
     for (const span of spans(text)) {

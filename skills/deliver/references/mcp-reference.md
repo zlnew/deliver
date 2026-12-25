@@ -67,7 +67,7 @@ Required: `project`, `spec_key`, `rev`, `title`, `body`
 
 Optional: `req_key`, `ref_keys`
 
-Errors: `INVALID_TRANSITION` the revision is approved.
+Errors: `INVALID_TRANSITION` the revision is approved, or was replaced by a newer one.
 
 ```json
 {"project": "example", "spec_key": "SPEC-001", "rev": 1, "title": "Currency", "body": "Amounts are in EUR.", "ref_keys": ["REF-001"]}
@@ -81,7 +81,7 @@ Required: `project`, `spec_key`, `rev`, `req_key`, `confirm`
 
 Optional: none
 
-Errors: `CONFIRM_REQUIRED`; `INVALID_TRANSITION` the revision is approved.
+Errors: `CONFIRM_REQUIRED`; `INVALID_TRANSITION` the revision is approved, or was replaced by a newer one.
 
 ```json
 {"project": "example", "spec_key": "SPEC-001", "rev": 1, "req_key": "REQ-001", "confirm": true}
@@ -97,7 +97,7 @@ Optional: none
 
 Each item of `criteria` has `kind` and `description`, and may have `ac_key` (to keep an existing one), `threshold`, `borderline_min` and `rule_json`.
 
-Errors: `INVALID_TRANSITION` the revision is approved.
+Errors: `INVALID_TRANSITION` the revision is approved, or was replaced by a newer one.
 
 ```json
 {"project": "example", "req_key": "REQ-001", "mode": "append", "criteria": [{"kind": "DETERMINISTIC", "description": "npm test exits with 0"}]}
@@ -235,7 +235,7 @@ Required: `project`, `task_key`, `ac_key`, `artifact_hash`, `status`
 
 Optional: `score`, `summary`, `evidence_uri`, `attestor`
 
-Errors: `ARTIFACT_HASH_MISMATCH` the task has another hash; `INVALID_TRANSITION` nothing is submitted, or a person must decide.
+Errors: `ARTIFACT_HASH_MISMATCH` the task has another hash; `INVALID_TRANSITION` nothing is submitted, a person must decide, or the task is already finished.
 
 ```json
 {"project": "example", "task_key": "TASK-001", "ac_key": "AC-001", "artifact_hash": "<sha256 of the file>", "status": "PASS", "summary": "12 tests passed"}
@@ -249,7 +249,7 @@ Required: `project`, `task_key`
 
 Optional: none
 
-Errors: `INVALID_TRANSITION` nothing is submitted, or a person must decide.
+Errors: `INVALID_TRANSITION` nothing is submitted, a person must decide, or the task is already finished.
 
 ```json
 {"project": "example", "task_key": "TASK-001"}
@@ -283,18 +283,18 @@ Errors: `CONFIRM_REQUIRED`; `CONFLICT` it is resolved already; `INVALID_TRANSITI
 
 ## Resources
 
-Read only, in JSON. Handy when the client can read resources:
+Read only. Handy when the client can read resources. A Markdown answer has the title, a JSON block with the other fields, and then the stored text.
 
-| Address | Content |
-|---|---|
-| `deliver://{project}/overview` | Counts and last grants |
-| `deliver://{project}/refs` | Reference documents |
-| `deliver://{project}/refs/{ref_key}` | One reference |
-| `deliver://{project}/specs/{spec_key}` | The newest revision of a spec |
-| `deliver://{project}/tasks/{task_key}` | One task |
-| `deliver://{project}/attention` | Open attention items |
-| `deliver://{project}/grants/{grant_key}` | One grant |
+| Address | Format | Content |
+|---|---|---|
+| `deliver://{project}/overview` | JSON | Counts and last grants |
+| `deliver://{project}/refs` | JSON | Reference documents |
+| `deliver://{project}/refs/{ref_key}` | Markdown | One reference |
+| `deliver://{project}/specs/{spec_key}` | Markdown | The newest revision of a spec, even a draft |
+| `deliver://{project}/tasks/{task_key}` | JSON | One task |
+| `deliver://{project}/attention` | JSON | Open attention items |
+| `deliver://{project}/grants/{grant_key}` | JSON | One grant |
 
 ## Only in the CLI
 
-No tool exists for `task ready`, `task cancel`, `attention show`, receipts lists, grant checks, events, webhooks, export and all setup. Use the [CLI reference](cli-reference.md) for them. If you have no shell, ask the person to run the command.
+Only the 19 tools on this page exist over MCP. Every other command is in the CLI only: see the [CLI reference](cli-reference.md). If you have no shell, ask the person to run the command.

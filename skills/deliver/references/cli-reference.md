@@ -228,7 +228,7 @@ deliver spec approve SPEC-001 --rev 1 --confirm --json
 
 Adds a requirement to a draft.
 
-Errors: `INVALID_TRANSITION` the revision is approved.
+Errors: `INVALID_TRANSITION` the revision is approved, or was replaced by a newer one.
 
 ```sh
 deliver req add SPEC-001 --rev 1 --title "Currency" --body "Amounts are in EUR." --refs REF-001 --json
@@ -240,7 +240,7 @@ deliver req add SPEC-001 --rev 1 --title "Currency" --body "Amounts are in EUR."
 
 Removes a requirement and its criteria from a draft. Ask the person first.
 
-Errors: `CONFIRM_REQUIRED`; `INVALID_TRANSITION` the revision is approved.
+Errors: `CONFIRM_REQUIRED`; `INVALID_TRANSITION` the revision is approved, or was replaced by a newer one.
 
 ```sh
 deliver req remove SPEC-001 --rev 1 REQ-001 --confirm --json
@@ -262,7 +262,7 @@ deliver req list SPEC-001 --rev 1 --json
 
 Adds a criterion to a draft. Kinds: `SPEC`, `DETERMINISTIC`, `EVAL`, `HUMAN`. `EVAL` needs `--threshold`; the others refuse it. `--rule-json` is stored, not run.
 
-Errors: `INVALID_TRANSITION` the revision is approved.
+Errors: `INVALID_TRANSITION` the revision is approved, or was replaced by a newer one.
 
 ```sh
 deliver ac add REQ-001 --kind EVAL --description "Answer quality" --threshold 0.8 --borderline-min 0.6 --json
@@ -386,7 +386,7 @@ deliver task flag-ambiguity TASK-001 --reason "Which currency?" --json
 
 Decides now with the receipts there are. Missing ones count against the task.
 
-Errors: `INVALID_TRANSITION` nothing is submitted, or a person must decide.
+Errors: `INVALID_TRANSITION` nothing is submitted, a person must decide, or the task is already finished.
 
 ```sh
 deliver task evaluate TASK-001 --json
@@ -412,7 +412,7 @@ deliver task cancel TASK-001 --reason "Not needed" --confirm --json
 
 Records a check result: `PASS`, `FAIL` or `BORDERLINE`.
 
-Errors: `ARTIFACT_HASH_MISMATCH` the task has another hash; `INVALID_TRANSITION` nothing is submitted, or a person must decide.
+Errors: `ARTIFACT_HASH_MISMATCH` the task has another hash; `INVALID_TRANSITION` nothing is submitted, a person must decide, or the task is already finished.
 
 ```sh
 deliver attest TASK-001 --criterion AC-001 --artifact-hash "$(sha256sum report.md | cut -d ' ' -f 1)" --status PASS --summary "12 tests passed" --json

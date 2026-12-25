@@ -26,8 +26,9 @@ Do: compare the call with the [CLI reference](cli-reference.md) or the [MCP refe
 - A hash that is not 64 lowercase hex characters.
 - `--score` missing for an `EVAL` criterion, given for another kind, or not in agreement with `--status`.
 - A receipt for a `HUMAN` criterion, or for one that is not pinned to the task.
+- A webhook secret without `env:` in front of the variable name.
 - `--ambiguity` without `--note`, or `--override` without `--comment`.
-- `init`, `serve` or `mcp http` while `DELIVER_SERVER` is set.
+- `init`, `serve`, `mcp http` or the flag `--db` while `DELIVER_SERVER` is set.
 - In MCP, `null` for an optional argument. Leave it out.
 
 ### UNAUTHORIZED
@@ -65,9 +66,10 @@ Do: read the state and use this table.
 | Claim | The task is not `DISPATCHED` | Ask the planner |
 | Submit | `NEEDS_ATTENTION` | A person decides first |
 | Submit, cancel | The task is finished | It needs a new task |
-| Attest | Nothing is submitted, or a person must decide | Wait |
+| Attest, evaluate | Nothing is submitted, or a person must decide | Wait |
+| Attest, evaluate | The task is already finished | Nothing; no more evidence is taken |
 | Approve an item | A check failed or is missing, or the spec changed | Show the reasons to the person |
-| Change a requirement or criterion | The revision is approved | Make a new one with `spec draft-rev` |
+| Change a requirement or criterion | The revision is approved, or was replaced by a newer one | Change the open draft, or make one with `spec draft-rev` |
 
 ### SPEC_NOT_APPROVED
 
