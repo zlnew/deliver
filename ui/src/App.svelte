@@ -12,20 +12,22 @@
   import { arrive } from './lib/motion.ts';
   import { notice } from './lib/notice.svelte.ts';
   import { queries, useQuery } from './lib/query.svelte.ts';
-  import { projectsQuery } from './lib/resources.ts';
-  import { VIEW_TITLE, href, router } from './lib/router.svelte.ts';
+  import { projectsQuery, waitingQuery } from './lib/resources.ts';
+  import { VIEW_TITLE, href, router, sectionOf } from './lib/router.svelte.ts';
   import { session } from './lib/session.svelte.ts';
-  import { focusTitle } from './lib/ui.svelte.ts';
+  import { focusTitle, toast } from './lib/ui.svelte.ts';
   import { updates } from './lib/updates.svelte.ts';
   import Beacons from './views/Beacons.svelte';
   import Horizon from './views/Horizon.svelte';
+  import Plan from './views/Plan.svelte';
   import SignIn from './views/SignIn.svelte';
   import Sky from './views/Sky.svelte';
   import Stars from './views/Stars.svelte';
+  import Task from './views/Task.svelte';
 
   /** As long as the service worker waits for the page itself. */
   const LATE_MS = 3000;
-  const VIEW = { now: Sky, plans: Stars, records: Horizon, beacons: Beacons };
+  const VIEW = { now: Sky, plans: Stars, records: Horizon, beacons: Beacons, plan: Plan, task: Task };
 
   const projects = useQuery(() => (session.locked ? null : projectsQuery()));
   const known = $derived(projects.current?.data ?? []);
@@ -64,7 +66,11 @@
     interrupted = now !== null;
     spoken = now === null ? 'Everything is up to date.' : { Updating: 'Updating.', Reconnecting: 'Reconnecting. You can still read this page.', Offline: 'You are offline. You can still read this page.', 'Out of date': 'This page may be out of date.' }[now];
   });
-  const page = $derived(phase === 'ready' ? `${slug}/${view}` : phase);
+  /** Another plan, task or revision is another page. A requirement is only a place on one. */
+  const revision = $derived(/^\d+$/.test(router.route.part ?? '') ? router.route.part : '');
+  const page = $derived(phase === 'ready' ? [slug, view, view === 'records' ? '' : router.route.key, revision].join('/') : phase);
+  const waits = useQuery(() => (slug ? waitingQuery(slug) : null));
+  const waiting = $derived((waits.current?.data?.items.length ?? 0) + (waits.current?.data?.plans.length ?? 0));
 
   $effect(() => {
     const first = known[0];
@@ -95,7 +101,8 @@
 
   let shownPage = '';
   $effect(() => {
-    document.title = phase === 'ready' && view ? `${VIEW_TITLE[view]}, Deliver` : 'Deliver';
+    const section = sectionOf(view);
+    document.title = phase === 'ready' && section ? `${waiting ? `(${waiting}) ` : ''}${view === section ? VIEW_TITLE[section] : router.route.key}, Deliver` : 'Deliver';
     // The first paint keeps focus where the browser put it.
     if (shownPage && shownPage !== 'loading' && shownPage !== page) {
       scrollTo(0, 0);
@@ -121,13 +128,13 @@
 <Backdrop />
 <div class="app" data-connection={phase === 'ready' && connection.status === 'Live' && !notice.shown ? 'healthy' : undefined}>
   <Header projects={phase === 'signed-out' ? [] : known} {slug} onhelp={() => (helping = true)} />
-  {#if slug}<Nav {slug} {view} />{/if}
+  {#if slug}<Nav {slug} {view} {waiting} />{/if}
   <main class={{ low: slug !== null }}>
     {#key page}
       <div in:arrive={{ y: 8 }}>
-        {#if phase === 'ready' && view}
+        {#if phase === 'ready' && view && slug}
           {const Current = $derived(VIEW[view])}
-          <Current />
+          <Current {slug} />
         {:else if phase === 'ready' && slug}
           <Page title="Empty space" lead="This page does not exist, or it is in another project.">
             <p class="calm"><a class="button primary" href={href(slug, 'now')}>Back to your sky</a></p>
@@ -167,13 +174,17 @@
 
 {#if helping}<HelpDialog onclose={() => (helping = false)} />{/if}
 <p class="sr" aria-live="polite" data-spoken>{spoken}</p>
+<div class="toast" role="status">{#if toast.text}<p in:arrive={{ y: 8 }}>{toast.text}</p>{/if}</div>
 
 <style>
   main { max-width: 1120px; margin: auto; padding: 30px max(var(--side), env(safe-area-inset-right)) 60px max(var(--side), env(safe-area-inset-left)); }
   main.low { padding-bottom: 130px; }
   main :global(.calm) { margin-top: 24px; max-width: 62ch; color: var(--dim); }
   .over { position: fixed; z-index: 7; inset: auto 0 calc(84px + env(safe-area-inset-bottom)); padding: 0 12px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; justify-items: center; pointer-events: none; }
+  .toast { position: fixed; z-index: 9; inset: auto 0 calc(92px + env(safe-area-inset-bottom)); display: grid; justify-items: center; padding: 0 20px; pointer-events: none; }
+  .toast p { padding: 10px 16px; border-radius: 8px; background: var(--ink); color: var(--on); font-size: .9375rem; font-weight: 540; }
   @media (min-width: 900px) {
+    .toast { inset: 72px 0 auto; }
     main { padding-top: 64px; }
     .over { inset: 80px 0 auto; }
   }

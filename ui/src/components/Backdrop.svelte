@@ -1,6 +1,6 @@
 <script lang="ts">
   import { prefersReducedMotion } from 'svelte/motion';
-  import { VIEWS, router } from '../lib/router.svelte.ts';
+  import { VIEWS, router, sectionOf } from '../lib/router.svelte.ts';
 
   /** The same faint stars behind every page. They stand still. Going to another page moves along them. */
   let canvas: HTMLCanvasElement;
@@ -41,7 +41,7 @@
   $effect(() => {
     if (!width || !height) return undefined;
     const from = at;
-    const to = Math.max(0, VIEWS.findIndex((v) => v === router.route.view));
+    const to = Math.max(0, VIEWS.findIndex((v) => v === sectionOf(router.route.view)));
     if (from === to || prefersReducedMotion.current) {
       at = to;
       draw();

@@ -1,29 +1,24 @@
-/**
- * Wire types. Names and enums follow the REST contract and the data schema.
- * Members marked with a number such as A1 come from section 6 of the contract
- * ("UI v1.1 additions"). They may be null here, because a server without that addition does not
- * send them. The client then says less; it never invents a value.
- */
+/** Wire types. Names and enums follow the REST contract. */
 export type SpecStatus = 'DRAFT' | 'APPROVED' | 'SUPERSEDED';
-export type CriterionKind = 'SPEC' | 'DETERMINISTIC' | 'EVAL' | 'HUMAN';
-export type Risk = 'low' | 'medium' | 'high';
-export type TaskState =
-  | 'DRAFT' | 'READY' | 'DISPATCHED' | 'IN_PROGRESS' | 'SUBMITTED'
-  | 'EVALUATING' | 'NEEDS_ATTENTION' | 'DELIVERED' | 'REJECTED' | 'CANCELED';
+/** Somebody sends a result, or only the owner can say yes. */
+export type CriterionKind = 'PROOF' | 'HUMAN';
+export type TaskState = 'OPEN' | 'NEEDS_ATTENTION' | 'DELIVERED' | 'REJECTED' | 'CANCELED';
+/** BORDERLINE is only in results from before. */
 export type AttestationStatus = 'PASS' | 'FAIL' | 'BORDERLINE';
 export type VoidReason = 'ARTIFACT_HASH_CHANGED' | 'SUPERSEDED' | 'REPIN_SPEC';
-export type ReasonCode =
-  | 'FLAG_NOT_ALLOWED' | 'LOW_RISK_REQUIRED' | 'HUMAN_CRITERION' | 'GATE_FAILED' | 'EVAL_BORDERLINE'
-  | 'MISSING_EVIDENCE' | 'STALE_EVIDENCE' | 'AMBIGUITY_FLAGGED' | 'SPEC_DRIFT' | 'TRIES_USED';
 export type AttentionStatus = 'OPEN' | 'RESOLVED';
 export type Decision = 'APPROVE' | 'REQUEST_REVISION' | 'REJECT' | 'REPIN_SPEC' | 'CANCEL';
 export type GrantMode = 'AUTO' | 'HUMAN_APPROVED' | 'HUMAN_OVERRIDE';
 export type Source = 'cli' | 'mcp' | 'http' | 'web' | 'system';
 export type OutboxStatus = 'PENDING' | 'DELIVERING' | 'SENT' | 'DEAD';
 
-/** One gate of the R/T/E/H strip. NONE means the task does not require that kind of check. */
-export type GateStatus = AttestationStatus | 'WAIT' | 'VOID' | 'SIGN' | 'CLEAR' | 'NONE';
-export type Gates = Record<CriterionKind, GateStatus>;
+/** What is known about a requirement or a check. FAILED speaks only about open tasks. */
+export type ProofState = 'PROVEN' | 'FAILED' | 'NO_PROOF';
+/** Counted in requirements. */
+export interface Proven {
+  done: number;
+  total: number;
+}
 
 export interface Project {
   slug: string;
@@ -35,80 +30,100 @@ export interface Project {
     by_state: Partial<Record<TaskState, number>>;
     open_attention: number;
     latest_grants: Pick<Grant, 'grant_key' | 'task_key' | 'issued_at' | 'mode'>[];
-    /** A2: the Specs badge counts drafts waiting for approval. */
-    draft_specs: number | null;
+    draft_specs: number;
   };
 }
 
-export interface RefMeta {
-  ref_key: string;
-  title: string;
-  version: string;
-  uri: string | null;
-  sha256: string;
-  created_by: string;
-  created_at: string;
-}
 export interface Criterion {
   ac_key: string;
+  /** The same in every revision. The key is not. */
   lineage_id: string;
   kind: CriterionKind;
   description: string;
-  threshold: number | null;
-  borderline_min: number | null;
+}
+export interface SpecCriterion extends Criterion {
+  proof: ProofState;
 }
 export interface Requirement {
   req_key: string;
   lineage_id: string;
   title: string;
   body: string;
-  content_hash: string;
-  refs: RefMeta[];
-  criteria: Criterion[];
+  proof: ProofState;
+  criteria: SpecCriterion[];
 }
 export interface RevisionSummary {
   rev: number;
   status: SpecStatus;
   approved_at: string | null;
 }
-export interface SpecRow {
+interface SpecBase {
   spec_key: string;
   title: string;
   created_at: string;
-  /** A2: every version, oldest first. Without the addition only the version of the row itself. */
-  revisions: RevisionSummary[];
-}
-export interface SpecDetail extends SpecRow {
+  created_by: string;
+  approved_at: string | null;
   rev: number;
   status: SpecStatus;
+  /** Every revision, oldest first. */
+  revisions: RevisionSummary[];
+  proven: Proven;
+  /** Only while the revision here is a draft: the approved one before it, if there is one. */
+  approved?: { rev: number; proven: Proven } | null;
+}
+export interface SpecRow extends SpecBase {
+  reqs: Pick<Requirement, 'req_key' | 'title' | 'proof'>[];
+}
+export interface SpecDetail extends SpecBase {
   content: string;
   content_hash: string;
   approval_note: string | null;
   approved_by: string | null;
-  approved_at: string | null;
-  created_by: string;
   reqs: Requirement[];
 }
+/** A draft with at least one check waits for the owner. */
+export interface PlanToRead {
+  spec_key: string;
+  title: string;
+  rev: number;
+  created_by: string;
+  created_at: string;
+}
 
+/** One check of a task, about its current version only. */
+export interface Check {
+  ac_key: string;
+  kind: CriterionKind;
+  description: string;
+  status: 'PASSED' | 'FAILED' | 'MISSING';
+  result: {
+    att_key: string;
+    attestor: string;
+    /** The name that handed in the work sent this result too. */
+    by_worker: boolean;
+    summary: string | null;
+    uri: string | null;
+    created_at: string;
+  } | null;
+}
 export interface TaskRow {
   task_key: string;
   spec_key: string;
   rev: number;
   title: string;
   description: string;
-  risk: Risk;
   state: TaskState;
-  claimed_by: string | null;
+  /** Who handed in the current version. */
+  submitted_by: string | null;
   artifact_uri: string | null;
   artifact_hash: string | null;
-  ambiguity_flag: boolean;
-  ambiguity_note: string | null;
   spec_drift_flag: boolean;
   spec_drift_rev: number | null;
+  /** The owner asked for another version, and it has not come in yet. */
+  needs_new_work: boolean;
+  checks: Check[];
   created_at: string;
   updated_at: string;
-  /** A1: the check strip of a list row. */
-  gates: Gates | null;
 }
 export interface Attestation {
   /** What `Grant.attestation_ids` holds. */
@@ -118,6 +133,7 @@ export interface Attestation {
   ac_key: string;
   artifact_hash: string;
   status: AttestationStatus;
+  /** Only in results from before. */
   score: number | null;
   summary: string | null;
   evidence_uri: string | null;
@@ -128,8 +144,8 @@ export interface Attestation {
   created_at: string;
 }
 export interface StopReason {
-  code: ReasonCode;
-  flag?: string;
+  /** HUMAN_CRITERION, SPEC_DRIFT, or a word from before. */
+  code: string;
   detail: string;
   ac_key?: string;
 }
@@ -144,26 +160,22 @@ export interface AttentionRow {
   resolved_src: Source | null;
   resolved_at: string | null;
   created_at: string;
-  /** A1: title and check strip of the task. Without the addition the title is the task number. */
   task_title: string;
-  gates: Gates | null;
 }
 export interface TaskBundle extends TaskRow {
-  depends_on: string[];
   criteria: Criterion[];
-  /** Active only; GET .../attestations?include_voided=true returns the history too. */
+  /** Active only. */
   attestations: Attestation[];
   attention: AttentionRow | null;
   grant: Grant | null;
-  missing_gates: string[];
 }
 export interface AttentionDetail extends AttentionRow {
-  task: TaskBundle;
-  /** Includes voided checks. */
+  task: TaskRow;
+  /** Includes those that no longer count. */
   attestations: Attestation[];
 }
 
-/** A3: what is known about the file and the text of the stored copy. Put together by `getFile`. */
+/** What is known about the file and the text of the stored copy. Put together by `getFile`. */
 export interface SubmittedFile {
   task_key: string;
   /** The version of the file all of this is about. Compare it with the fingerprint shown beside it. */
@@ -227,8 +239,8 @@ export interface OutboxRow {
   id: string;
   wh_key: string;
   event_id: string;
-  /** A6: what the message is about. The task is null for an event that is about something else. */
-  event_type: string | null;
+  event_type: string;
+  /** Null for an event that is about something else. */
   task_key: string | null;
   task_title: string | null;
   status: OutboxStatus;
@@ -247,13 +259,17 @@ export interface Doctor {
   outbox: Record<OutboxStatus, number>;
 }
 
-/** A5: what approving a draft would pause now. */
+/** What approving a draft would pause now. */
 export interface SpecImpact {
   spec_key: string;
   rev: number;
   affected_tasks: { task_key: string; title: string; state: TaskState; rev: number }[];
 }
 
+/** The first page of `GET attention` also has the plans that wait to be read. */
+export interface AttentionPage extends Page<AttentionRow> {
+  plans: PlanToRead[];
+}
 export interface Page<T> {
   items: T[];
   next_cursor: string | null;

@@ -33,6 +33,8 @@ export class Query<T> {
   #epoch = 0;
   /** The epoch in which the running request began. */
   #asked = 0;
+  /** Something changed while a request was running: ask once more after it. */
+  #again = false;
   #observers = 0;
   #abort: AbortController | null = null;
   #timer: ReturnType<typeof setTimeout> | undefined;
@@ -68,6 +70,15 @@ export class Query<T> {
     if (this.stale && (!this.fetching || this.#asked !== this.#epoch)) void this.refresh();
   }
 
+  /** An event says that this changed. A running request may finish first, so that a long list also
+   *  arrives while many events come in. */
+  follow(): void {
+    this.outdate();
+    if (!this.observed) return;
+    if (this.fetching) this.#again = true;
+    else void this.refresh();
+  }
+
   /** Called from an effect while a component shows this query. */
   observe(): () => void {
     this.#observers += 1;
@@ -84,6 +95,7 @@ export class Query<T> {
     const abort = new AbortController();
     this.#abort = abort;
     this.fetching = true;
+    this.#again = false;
     const asked = this.#epoch;
     this.#asked = asked;
     // A first load that starts over keeps its delay.
@@ -108,7 +120,7 @@ export class Query<T> {
         this.#quiet();
         if (asked === this.#epoch) this.settled(this);
         // Somebody waits for a first answer: only a request of now can say what is wrong.
-        else if (this.observed && this.data === undefined) this.ensure();
+        else if (this.observed && (this.data === undefined || this.#again)) this.ensure();
       }
     }
   }
@@ -125,6 +137,9 @@ export class Query<T> {
     this.slow = false;
   }
 }
+
+/** What a part of a page needs from any query. */
+export type AnyQuery = Pick<Query<unknown>, 'data' | 'error' | 'fetching' | 'slow' | 'healthy' | 'refresh'>;
 
 class QueryCache {
   readonly #byKey = new Map<string, Query<unknown>>();
@@ -165,7 +180,7 @@ class QueryCache {
       this.#timer = undefined;
       const hit = this.#pending;
       this.#pending = new Set();
-      this.#refreshWhere((q) => q.tagged(hit));
+      for (const q of this.#byKey.values()) if (q.tagged(hit)) q.follow();
     }, 40);
   }
   /** The connection dropped. This only marks: nothing is read before it is back. */
@@ -173,11 +188,7 @@ class QueryCache {
     for (const q of this.#byKey.values()) q.outdate();
   }
   invalidateAll(): void {
-    this.#refreshWhere(() => true);
-  }
-  #refreshWhere(match: (q: Query<unknown>) => boolean): void {
     for (const q of this.#byKey.values()) {
-      if (!match(q)) continue;
       q.outdate();
       if (q.observed) void q.refresh();
     }

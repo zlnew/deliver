@@ -15,10 +15,11 @@ function tagsFor(event: DeliverEvent): string[] {
   const own = [event.entity_key, ...(typeof task === 'string' ? [task] : [])];
   const [area] = event.type.split('.');
   const lists: Record<string, string[]> = {
-    task: ['tasks', 'project'], attestation: ['tasks', 'attention'], attention: ['attention', 'project', 'tasks'],
-    grant: ['grants', 'project', 'outbox'], spec: ['specs', 'project'], webhook: ['webhooks', 'outbox'], project: ['project'],
+    task: ['tasks', 'specs', 'attention'], attestation: ['tasks', 'specs', 'attention'], attention: ['attention', 'tasks'],
+    grant: ['grants', 'specs', 'tasks'], spec: ['specs', 'attention', 'tasks'], webhook: ['webhooks'], project: ['project'],
   };
-  return ['events', ...own, ...(lists[area ?? ''] ?? [])];
+  // Any event can be a message to a webhook.
+  return ['outbox', ...own, ...(lists[area ?? ''] ?? [])];
 }
 
 /**

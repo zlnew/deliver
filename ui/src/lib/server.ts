@@ -2,7 +2,7 @@ import { ApiError, textBudget } from './api.ts';
 import type { Api, ApiContext, ErrorCode, FileOptions, PageOptions, ReadOptions, WriteOptions } from './api.ts';
 import { SseParser } from './sse.ts';
 import type {
-  Attestation, AttentionDetail, AttentionRow, DeliverEvent, OutboxRow, Page, Project, SpecDetail, SpecRow, SpecStatus, SubmittedFile, TaskBundle, TaskRow,
+  Attestation, AttentionPage, AttentionRow, DeliverEvent, Page, PlanToRead, SubmittedFile, TaskBundle,
 } from './types.ts';
 
 /** The server sends a code and a bare message ("Conflict"). These are the words people read. */
@@ -11,15 +11,11 @@ const SAYS: Record<ErrorCode, string> = {
   UNAUTHORIZED: 'The access token was not accepted.',
   CONFIRM_REQUIRED: 'The server asks for a confirmation first.',
   NOT_FOUND: 'This was not found.',
-  TAKEN_BY_OTHER: 'This take does not belong to you.',
-  TIME_IS_UP: 'The time for this step ran out.',
-  ANSWER_NOT_ALLOWED: 'The step does not allow this answer.',
-  CONFLICT: 'Someone changed this first. Load it again and review.',
-  INVALID_TRANSITION: 'This is no longer possible, because something changed first. Load it again and review.',
+  CONFLICT: 'Somebody changed this first. You see how it is now.',
+  INVALID_TRANSITION: 'This is no longer possible, because something changed first. You see how it is now.',
   ARTIFACT_HASH_MISMATCH: 'The file is no longer the one that you see here.',
   IDEMPOTENCY_CONFLICT: 'This was already sent with other content.',
-  SPEC_NOT_APPROVED: 'The spec is not approved yet.',
-  DEPENDENCY_UNMET: 'Another task has to finish first.',
+  SPEC_NOT_APPROVED: 'The plan is not approved yet.',
   INTERNAL_ERROR: 'The server had a problem.',
   NETWORK: 'The server cannot be reached.',
   UNKNOWN_OUTCOME: 'No answer came back from the server.',
@@ -27,7 +23,7 @@ const SAYS: Record<ErrorCode, string> = {
 /** What a number such as TASK-002 is the number of. */
 const KEYS: Record<string, string> = {
   TASK: 'Task number', SPEC: 'Spec number', REQ: 'Requirement number', AC: 'Check number', ATT: 'Result number',
-  ATN: 'Review number', GRT: 'Receipt number', WH: 'Notification number',
+  ATN: 'Question number', GRT: 'Record number', WH: 'Webhook number',
 };
 const keyLabel = (key: string): string => KEYS[key.split('-')[0] ?? ''] ?? 'Number';
 /** What a proxy answers while the server behind it is stopped. */
@@ -56,20 +52,8 @@ export interface ServerOptions {
   timeout?: number | undefined;
 }
 
-// Members of section 6 that a server may not send yet. Missing is null, never a guess.
-type Sent<T, K extends keyof T> = Omit<T, K> & Partial<Pick<T, K>>;
-type TaskSent = Sent<TaskRow, 'gates'>;
-type AttentionSent = Sent<AttentionRow, 'gates' | 'task_title'>;
-type SpecSent = Sent<SpecRow, 'revisions'> & { rev: number; status: SpecStatus; approved_at: string | null };
 type FileSent = Omit<SubmittedFile, 'task_key' | 'artifact_hash' | 'text' | 'content_hash'> & { has_copy: boolean };
-type BundleSent = TaskSent & Omit<TaskBundle, keyof TaskRow | 'attention'> & { attention: AttentionSent | null; file?: FileSent | null };
-
-const task = <T extends TaskSent>(t: T): T & TaskRow => ({ ...t, gates: t.gates ?? null });
-const attention = (a: AttentionSent, title = a.task_key): AttentionRow => ({ ...a, task_title: a.task_title ?? title, gates: a.gates ?? null });
-const spec = <T extends SpecSent>(s: T): T & SpecRow => ({ ...s, revisions: s.revisions ?? [{ rev: s.rev, status: s.status, approved_at: s.approved_at }] });
-const project = (p: Project): Project => ({ ...p, stats: { ...p.stats, draft_specs: p.stats.draft_specs ?? null } });
-const message = (o: Sent<OutboxRow, 'event_type' | 'task_key' | 'task_title'>): OutboxRow =>
-  ({ ...o, event_type: o.event_type ?? null, task_key: o.task_key ?? null, task_title: o.task_title ?? null });
+type BundleSent = TaskBundle & { file: FileSent | null };
 
 /** The start of a text, cut after a whole line and not changed in any other way. */
 function firstLines(text: string, count: number): string {
@@ -155,13 +139,12 @@ export function createServerApi(context: ApiContext, { base = '', send = (url, i
   const get = async <T>(path: string, o?: ReadOptions, more: Call = {}): Promise<T> => (await request(path, { ...more, signal: o?.signal }, envelope)).data as T;
   const post = async <T>(path: string, body: object, o: WriteOptions, method: 'POST' | 'DELETE' = 'POST'): Promise<T> =>
     (await request(path, { write: { method, body, key: o.idempotencyKey } }, envelope)).data as T;
-  async function list<Row, T = Row>(path: string, name: string, o: PageOptions = {}, query: Query = {}, view: (row: Row) => T = (row) => row as unknown as T): Promise<Page<T>> {
+  async function list<T>(path: string, name: string, o: PageOptions = {}, query: Query = {}): Promise<Page<T>> {
     const { data, meta } = await request(path, { query: { ...query, limit: o.limit, cursor: o.cursor }, signal: o.signal }, envelope);
-    return { items: (data as Record<string, Row[]>)[name]!.map((row) => view(row)), next_cursor: meta?.next_cursor ?? null };
+    return { items: (data as Record<string, T[]>)[name]!, next_cursor: meta?.next_cursor ?? null };
   }
 
   const readTask = (slug: string, key: string, o?: ReadOptions): Promise<BundleSent> => get(within(slug, 'tasks', key), o, { key });
-  const bundle = (t: BundleSent): TaskBundle => ({ ...task(t), attention: t.attention && attention(t.attention, t.title) });
 
   const getWholeFile: Api['getWholeFile'] = (slug, key, artifact_hash, o) =>
     request(within(slug, 'tasks', key, 'file'), { query: { artifact_hash }, signal: o?.signal, key }, async (response) => {
@@ -199,28 +182,27 @@ export function createServerApi(context: ApiContext, { base = '', send = (url, i
 
   return {
     doctor: (o) => get('/doctor', o),
-    listProjects: (o) => list('/projects', 'projects', o, {}, project),
-    getProject: async (slug, o) => project(await get(project_(slug), o, { key: slug })),
+    listProjects: (o) => list('/projects', 'projects', o),
+    getProject: (slug, o) => get(project_(slug), o, { key: slug }),
 
-    listSpecs: (slug, o) => list(within(slug, 'specs'), 'specs', o, {}, spec<SpecSent>),
-    getSpec: async (slug, key, rev, o) => spec(await get<Sent<SpecDetail, 'revisions'>>(within(slug, 'specs', key), o, { key, query: { rev } })),
+    listSpecs: (slug, o) => list(within(slug, 'specs'), 'specs', o),
+    getSpec: (slug, key, rev, o) => get(within(slug, 'specs', key), o, { key, query: { rev } }),
     approveSpec: (slug, key, rev, body, o) => post(within(slug, 'specs', key, 'revisions', String(rev), 'approve'), body, o),
     getSpecImpact: (slug, key, rev, o) => get(within(slug, 'specs', key, 'revisions', String(rev), 'impact'), o, { key }),
 
-    listTasks: (slug, o) => list(within(slug, 'tasks'), 'tasks', o, { state: o?.state }, task<TaskSent>),
-    getTask: async (slug, key, o) => bundle(await readTask(slug, key, o)),
+    listTasks: (slug, o) => list(within(slug, 'tasks'), 'tasks', o, { state: o?.state, spec_key: o?.spec_key }),
+    getTask: readTask,
     listAttestations: (slug, key, o) => list<Attestation>(within(slug, 'tasks', key, 'attestations'), 'attestations', o, { include_voided: 'true' }),
     getFile,
     getWholeFile,
     cancelTask: (slug, key, body, o) => post(within(slug, 'tasks', key, 'cancel'), body, o),
+    acceptTask: (slug, key, body, o) => post(within(slug, 'tasks', key, 'accept'), body, o),
 
-    listAttention: (slug, status, o) => list<AttentionSent, AttentionRow>(within(slug, 'attention'), 'items', o, { status }, (a) => attention(a)),
-    getAttention: async (slug, key, o): Promise<AttentionDetail> => {
-      const found = await get<AttentionSent & { task: TaskSent; attestations: Attestation[] }>(within(slug, 'attention', key), o, { key });
-      // The task inside is only the row. The whole of it has the checks and the receipt.
-      const whole = bundle(await readTask(slug, found.task_key, o));
-      return { ...attention(found, found.task.title), task: whole, attestations: found.attestations.toReversed() };
+    listAttention: async (slug, status, o): Promise<AttentionPage> => {
+      const { data, meta } = await request(within(slug, 'attention'), { query: { status, limit: o?.limit, cursor: o?.cursor }, signal: o?.signal }, envelope);
+      return { ...(data as { items: AttentionRow[]; plans: PlanToRead[] }), next_cursor: meta?.next_cursor ?? null };
     },
+    getAttention: (slug, key, o) => get(within(slug, 'attention', key), o, { key }),
     resolveAttention: (slug, key, body, o) => post(within(slug, 'attention', key, 'resolve'), body, o),
 
     listGrants: (slug, o) => list(within(slug, 'grants'), 'grants', o),
@@ -230,7 +212,8 @@ export function createServerApi(context: ApiContext, { base = '', send = (url, i
     exportMarkdown: (slug, o) => request(within(slug, 'export', 'markdown'), { signal: o?.signal, key: slug }, (response) => response.text()),
 
     listWebhooks: (slug, o) => list(within(slug, 'webhooks'), 'webhooks', o),
-    listOutbox: (slug, o) => list(within(slug, 'webhooks', 'outbox'), 'outbox', o, {}, message),
+    listOutbox: (slug, o) => list(within(slug, 'webhooks', 'outbox'), 'outbox', o, { status: o?.status }),
+    addWebhook: (slug, body, o) => post(within(slug, 'webhooks'), body, o),
     flushWebhooks: (slug, body, o) => post(within(slug, 'webhooks', 'flush'), body, o),
     disableWebhook: (slug, key, body, o) => post(within(slug, 'webhooks', key), body, o, 'DELETE'),
 

@@ -1,15 +1,23 @@
+/** The pages in the menu. */
 export const VIEWS = ['now', 'plans', 'records', 'beacons'] as const;
-export type View = (typeof VIEWS)[number];
+/** One plan and one task have a page too. They belong to the stars. */
+export type View = (typeof VIEWS)[number] | 'plan' | 'task';
 /** The names in the menu. The addresses say what is there in plain words. */
-export const VIEW_TITLE: Record<View, string> = { now: 'Sky', plans: 'Stars', records: 'Horizon', beacons: 'Beacons' };
+export const VIEW_TITLE: Record<(typeof VIEWS)[number], string> = { now: 'Sky', plans: 'Stars', records: 'Horizon', beacons: 'Beacons' };
+export const sectionOf = (view: View | null): (typeof VIEWS)[number] | null => (view === 'plan' || view === 'task' ? 'plans' : view);
 
-/** `#/billing/plans` */
+/** `#/billing/plans`, `#/billing/plan/SPEC-001/REQ-002`, `#/billing/task/TASK-001`, `#/billing/records/GRT-001` */
 export interface Route {
   slug: string | null;
   /** Null when there is no such page. */
   view: View | null;
+  key: string | null;
+  /** For a plan: a requirement to go to, or the number of a revision. */
+  part: string | null;
 }
 
+/** What may stand behind the name of a page. */
+const SHAPE: Record<View, RegExp> = { now: /^$/, plans: /^$/, beacons: /^$/, records: /^(GRT-\d+)?$/, plan: /^SPEC-\d+(\/(REQ-\d+|\d+))?$/, task: /^TASK-\d+$/ };
 function parse(hash: string): Route {
   const [slug = null, name = 'now', ...rest] = hash.replace(/^#\/?/, '').split('/').filter(Boolean).map((part) => {
     try {
@@ -18,10 +26,11 @@ function parse(hash: string): Route {
       return part;
     }
   });
-  return { slug, view: rest.length ? null : (VIEWS.find((v) => v === name) ?? null) };
+  const view = Object.hasOwn(SHAPE, name) && SHAPE[name as View].test(rest.join('/')) ? (name as View) : null;
+  return { slug, view, key: (view && rest[0]) ?? null, part: (view && rest[1]) ?? null };
 }
 
-export const href = (slug: string, view: View): string => `#/${encodeURIComponent(slug)}/${view}`;
+export const href = (slug: string, view: View, ...parts: (string | number)[]): string => `#/${[slug, view, ...parts].map(encodeURIComponent).join('/')}`;
 
 class Router {
   route = $state.raw<Route>(parse(location.hash));
