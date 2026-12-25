@@ -3,7 +3,7 @@
 use crate::{Audit, Request, Response, Store, StoreError as Error, Write, write::IdTable};
 use deliver_core::{
     canonical::canonical_digest,
-    types::{AcKey, CriterionRule, RefKey, ReqKey, SpecKey},
+    types::{AcKey, CriterionKind, ReqKey, SpecKey},
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
@@ -97,23 +97,12 @@ fn objects(db: &Connection, sql: &str, id: &str) -> Result<Vec<Value>, Error> {
         .collect()
 }
 
-fn refs(db: &Connection, id: &str) -> Result<Vec<Value>, Error> {
-    objects(
-        db,
-        "SELECT json_object('project',p.slug,'id',f.id,'ref_key',f.ref_key,'title',f.title,
-        'version',f.version,'uri',f.uri,'sha256',f.sha256,'created_by',f.created_by,'created_at',f.created_at)
-        FROM requirement_refs l JOIN refs f ON f.id=l.ref_id JOIN projects p ON p.id=f.project_id
-        WHERE l.requirement_id=? ORDER BY f.id",
-        id,
-    )
-}
-
 fn criteria(db: &Connection, id: &str) -> Result<Vec<Value>, Error> {
     // Read REALs directly, avoiding SQLite JSON's decimal formatting in JCS inputs.
     let mut stmt = db.prepare_cached(
         "SELECT json_object('project',p.slug,'id',c.id,'req_key',r.req_key,'lineage_id',c.lineage_id,
-         'ac_key',c.ac_key,'kind',c.kind,'description',c.description,'created_at',c.created_at),
-         c.threshold,c.borderline_min,c.rule_json FROM criteria c JOIN requirements r ON r.id=c.requirement_id
+         'ac_key',c.ac_key,'kind',c.kind,'public_kind',c.public_kind,'description',c.description,'created_at',c.created_at),
+         c.threshold,c.borderline_min,c.rule_json FROM current_criteria c JOIN requirements r ON r.id=c.requirement_id
          JOIN projects p ON p.id=c.project_id WHERE c.requirement_id=? ORDER BY c.id",
     )?;
     let mut rows = stmt.query([id])?;
@@ -142,7 +131,6 @@ fn requirements(db: &Connection, project: &str, rev: &str) -> Result<Vec<Value>,
         rev,
     )?;
     for req in &mut reqs {
-        req["refs"] = Value::Array(refs(db, field(req, "id")?)?);
         req["criteria"] = Value::Array(criteria(db, field(req, "id")?)?);
     }
     Ok(reqs)
@@ -177,10 +165,13 @@ impl Write<'_> {
             [id],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
-        let ids: Vec<_> = refs(self.db, id)?
-            .into_iter()
-            .map(|r| r["id"].clone())
-            .collect();
+        let ids = self
+            .db
+            .prepare_cached(
+                "SELECT ref_id FROM requirement_refs WHERE requirement_id=? ORDER BY ref_id",
+            )?
+            .query_map([id], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
         let mut acs = criteria(self.db, id)?;
         acs.sort_by(|a, b| a["lineage_id"].as_str().cmp(&b["lineage_id"].as_str()));
         let rules: Vec<_> = acs
@@ -341,6 +332,19 @@ impl Store {
             .ok_or(Error::NotFound)?;
         let mut v = revision(&tx, &project, spec, rev)?;
         v.detail["reqs"] = Value::Array(requirements(&tx, &project, &v.id)?);
+        for req in v.detail["reqs"].as_array_mut().ok_or(Error::InvalidData)? {
+            for ac in req["criteria"].as_array_mut().ok_or(Error::InvalidData)? {
+                ac["kind"] = ac
+                    .as_object_mut()
+                    .ok_or(Error::InvalidData)?
+                    .remove("public_kind")
+                    .ok_or(Error::InvalidData)?;
+                for k in ["threshold", "borderline_min", "rule_json"] {
+                    ac.as_object_mut().ok_or(Error::InvalidData)?.remove(k);
+                }
+            }
+        }
+        crate::proof::annotate(&tx, &project, &mut [&mut v.detail])?;
         Ok(v.detail)
     }
 
@@ -399,7 +403,7 @@ impl Store {
             |w| {
                 let old = revision(w.db, &w.project_id, spec, None)?;
                 if old.detail["status"] == "DRAFT" {
-                    return Err(Error::Conflict);
+                    w.db.execute("UPDATE spec_revisions SET status='SUPERSEDED' WHERE id=? AND status='DRAFT'",[&old.id])?;
                 }
                 let next = old.number.checked_add(1).ok_or(Error::InvalidData)?;
                 let source = requirements(w.db, &w.project_id, &old.id)?;
@@ -408,7 +412,7 @@ impl Store {
         )
     }
 
-    /// Omitted ref_keys preserves the current links; supplied keys replace them.
+    /// Old links to references stay as they are.
     #[allow(clippy::too_many_arguments)]
     pub fn upsert_requirement(
         &self,
@@ -419,7 +423,6 @@ impl Store {
         key: Option<&str>,
         title: &str,
         body: &str,
-        ref_keys: Option<&[&str]>,
     ) -> Result<Response, Error> {
         validate(slug, Some(spec), Some(rev))?;
         if title.trim().is_empty()
@@ -428,16 +431,6 @@ impl Store {
         {
             return Err(Error::Validation);
         }
-        if let Some(keys) = ref_keys {
-            let mut seen = HashSet::new();
-            if keys.is_empty()
-                || keys
-                    .iter()
-                    .any(|k| k.parse::<RefKey>().is_err() || !seen.insert(k))
-            {
-                return Err(Error::Validation);
-            }
-        }
         self.write(
             Request {
                 audit,
@@ -445,7 +438,7 @@ impl Store {
                 method: "POST",
                 route: "/api/v1/projects/{slug}/specs/{spec_key}/revisions/{rev}/reqs",
                 path: json!({"slug":slug,"spec_key":spec,"rev":rev}),
-                body: json!({"req_key":key,"title":title,"body":body,"ref_keys":ref_keys}),
+                body: json!({"req_key":key,"title":title,"body":body}),
             },
             |w| {
                 let v = w.draft(spec, rev)?;
@@ -459,19 +452,6 @@ impl Store {
                 } else {
                     w.insert_req(&v.id, None, title, body)?
                 };
-                if let Some(keys) = ref_keys {
-                    w.db.execute("DELETE FROM requirement_refs WHERE requirement_id=?", [&id])?;
-                    for k in keys {
-                        if w.db.execute(
-                            "INSERT INTO requirement_refs(requirement_id,ref_id)
-                        SELECT ?,id FROM refs WHERE project_id=? AND ref_key=?",
-                            params![id, w.project_id, k],
-                        )? != 1
-                        {
-                            return Err(Error::NotFound);
-                        }
-                    }
-                }
                 w.hash_requirement(&id)?;
                 w.finish_spec(
                     &v.id,
@@ -599,8 +579,6 @@ impl Store {
     }
 }
 
-// Core owns the kind/threshold/band rules. Strip only the two additional
-// transport fields before decoding its closed CriterionRule object.
 fn validate_criteria(mode: &str, items: &[Value]) -> Result<Vec<Value>, Error> {
     if !matches!(mode, "append" | "replace") || items.is_empty() {
         return Err(Error::Validation);
@@ -624,9 +602,17 @@ fn validate_criteria(mode: &str, items: &[Value]) -> Result<Vec<Value>, Error> {
                 return Err(Error::Validation);
             }
         }
-        let parsed: CriterionRule =
-            serde_json::from_value(Value::Object(rule)).map_err(|_| Error::Validation)?;
-        item["rule_json"] = json!(parsed.rule_json());
+        let kind: CriterionKind =
+            serde_json::from_value(rule.remove("kind").ok_or(Error::Validation)?)
+                .map_err(|_| Error::Validation)?;
+        if !rule.is_empty() {
+            return Err(Error::Validation);
+        }
+        item["kind"] = json!(match kind {
+            CriterionKind::Proof => "DETERMINISTIC",
+            CriterionKind::Human => "HUMAN",
+        });
+        item["rule_json"] = json!({});
         if !seen.insert(item.to_string()) {
             return Err(Error::Validation);
         }

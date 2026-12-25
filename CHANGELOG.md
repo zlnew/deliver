@@ -4,6 +4,13 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+**Back up your database before upgrading.** Schema 4 saves a private copy beside the database before it changes anything. Look for the printed path ending in `.before-schema-4` or a numbered copy. To go back, stop Deliver and use the previous binary with a separate copy of that backup. Keep the newer database for any work done since the upgrade.
+
+- Spec lists count proven requirements. Spec details show proof for each requirement and check. Task checks show who sent each result and whether that name also submitted the work.
+- A new draft copies the newest revision and replaces any waiting draft. Attention lists include drafts with checks. The existing `spec.drafted` event announces each new draft.
+- Tasks start open. Submit work and send pass or fail results for proof checks. The last passing result delivers the work or asks the owner for sign-off. Owners can accept missing proof with a reason.
+- Removed steps, flags, references, dependencies, risk levels, scoring, and the ready, dispatch, claim and evaluate commands. Old records, results, scores, reasons, references, events and hashes stay in the database. The report keeps historical evidence.
+
 ## [0.2.0-beta.1]
 
 **Back up your database before you upgrade.** This version changes its form to schema 3. It only adds tables and columns, but the older version cannot open it any more: going back means putting that backup back.

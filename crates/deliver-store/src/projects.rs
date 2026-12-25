@@ -25,10 +25,10 @@ const DASHBOARD: &str =
          'archived_at',p.archived_at,'created_at',p.created_at,'stats',json_object(
          'draft_specs',(SELECT count(*) FROM spec_revisions v WHERE v.project_id=p.id AND v.status='DRAFT'),
          'by_state',(SELECT json_group_object(state,n) FROM (
-             SELECT t.state,count(*) n FROM tasks t
+             SELECT t.public_state AS state,count(*) n FROM current_tasks t
              JOIN specs s ON s.id=t.spec_id AND s.project_id=t.project_id
              JOIN spec_revisions r ON r.id=t.spec_rev_id AND r.project_id=t.project_id AND r.spec_id=s.id
-             WHERE t.project_id=p.id GROUP BY t.state)),
+             WHERE t.project_id=p.id GROUP BY t.public_state)),
          'open_attention',(SELECT count(*) FROM attention_items a
              JOIN tasks t ON t.id=a.task_id AND t.project_id=a.project_id
              WHERE a.project_id=p.id AND a.status='OPEN'),

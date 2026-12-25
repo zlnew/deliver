@@ -34,22 +34,13 @@ This prints one JSON object per line and does not end. Without `--since` it firs
 |---|---|
 | `project.created` | A project was created |
 | `project.archived` | A project was archived and is now read only |
-| `step.taken` | Someone took a step |
-| `step.timeout` | The time for a step ran out |
-| `step.ended` | Someone answered a step. A report includes the flag names only. |
-| `flow.saved` | A new version of the steps was saved |
-| `ref.added` | A reference document was added |
-| `spec.drafted` | A spec or a new draft revision was created |
+| `spec.drafted` | A spec or a new draft revision was created, including a replacement draft |
 | `spec.updated` | Requirements or criteria of a draft changed |
 | `spec.approved` | A revision was approved |
 | `spec.drift_detected` | An open task is pinned to an older revision |
 | `task.created` | A task was created |
-| `task.ready` | A task may be dispatched |
-| `task.dispatched` | A task may be claimed |
-| `task.claimed` | A worker took the task |
 | `task.artifact_submitted` | An artifact was submitted |
 | `task.artifact_changed` | The submitted hash is different from the one before |
-| `task.evaluating` | The gate started to look at the evidence |
 | `task.delivered` | The task is finished, with a grant |
 | `task.rejected` | A person rejected the task |
 | `task.canceled` | The task was canceled |

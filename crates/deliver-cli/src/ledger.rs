@@ -34,7 +34,6 @@ pub enum Cmd {
     AttentionResolve {
         key: String,
         decision: String,
-        override_flag: bool,
         comment: Option<String>,
         to_rev: Option<i64>,
         criteria: Option<String>,
@@ -114,11 +113,6 @@ pub fn attention_command() -> Command {
                             "CANCEL",
                         ]),
                 )
-                .arg(flag_arg(
-                    "override",
-                    "override",
-                    "Human override (APPROVE only)",
-                ))
                 .arg(opt_arg("comment", "comment", "TEXT", "Resolution comment"))
                 .arg(
                     opt_arg("to-rev", "to-rev", "N", "Target revision for REPIN_SPEC")
@@ -264,7 +258,6 @@ pub fn parse(name: &str, m: &ArgMatches) -> Result<Cmd, CliError> {
         ("attention", Some(("resolve", s))) => Cmd::AttentionResolve {
             key: get_req_str(s, "attention_key")?,
             decision: get_req_str(s, "decision")?,
-            override_flag: s.get_flag("override"),
             comment: get_str(s, "comment"),
             to_rev: s.get_one::<i64>("to-rev").copied(),
             criteria: get_str(s, "criteria"),
@@ -813,7 +806,6 @@ pub async fn run(g: &Globals, cmd: &Cmd, broken: &mut Option<GrtKey>) -> Result<
         Cmd::AttentionResolve {
             key,
             decision,
-            override_flag,
             comment,
             to_rev,
             criteria,
@@ -824,9 +816,6 @@ pub async fn run(g: &Globals, cmd: &Cmd, broken: &mut Option<GrtKey>) -> Result<
             match select_backend(g)? {
                 Backend::Proxy(client) => {
                     let mut body = json!({"decision": decision, "confirm": confirm});
-                    if *override_flag {
-                        body["override"] = json!(true);
-                    }
                     if let Some(c) = comment {
                         body["comment"] = json!(c);
                     }
@@ -859,7 +848,6 @@ pub async fn run(g: &Globals, cmd: &Cmd, broken: &mut Option<GrtKey>) -> Result<
                             deliver_store::ResolveRequest {
                                 decision: parsed,
                                 confirm: *confirm,
-                                override_flag: (*override_flag).then_some(true),
                                 comment: comment.as_deref(),
                                 to_rev: *to_rev,
                                 ac_keys: refs.as_deref(),

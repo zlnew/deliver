@@ -47,8 +47,50 @@ impl Outcome {
     }
 }
 
-/// Deterministic human rendering: one `key: value` line per scalar
-/// field, or one key per line for collections.
+fn text<'a>(row: &'a Value, key: &str) -> &'a str {
+    row[key].as_str().unwrap_or_default()
+}
+
+fn proof_line(row: &Value, key: &str, label: &str) -> String {
+    let state = match text(row, "proof") {
+        "PROVEN" => "proven",
+        "FAILED" => "failed",
+        _ => "no proof yet",
+    };
+    format!("{} {state} {}", text(row, key), text(row, label))
+}
+
+fn list_line(name: &str, row: &Value) -> String {
+    let fields: &[&str] = match name {
+        "tasks" => &["task_key", "state", "title"],
+        "projects" => &["slug", "name"],
+        "webhooks" => &["wh_key", "url"],
+        "outbox" => &["wh_key", "status", "event_id"],
+        "attestations" => &["att_key", "status", "ac_key", "attestor"],
+        "items" => &["attention_key", "status", "task_key", "task_title"],
+        "grants" => &["grant_key", "mode", "task_key"],
+        "events" => &["event_id", "type", "entity_key"],
+        "criteria" => return proof_line(row, "ac_key", "description"),
+        "reqs" => return proof_line(row, "req_key", "title"),
+        "specs" => {
+            return format!(
+                "{} {} {} of {} proven {}",
+                text(row, "spec_key"),
+                text(row, "status"),
+                row["proven"]["done"],
+                row["proven"]["total"],
+                text(row, "title")
+            );
+        }
+        _ => return String::new(),
+    };
+    fields
+        .iter()
+        .map(|k| text(row, k))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn humanize(data: &Value) -> String {
     let scalar = |v: &Value| -> Option<String> {
         match v {
@@ -58,64 +100,29 @@ fn humanize(data: &Value) -> String {
             _ => None,
         }
     };
-    let key_field = |row: &Value| -> Option<String> {
-        for field in [
-            "slug",
-            "ref_key",
-            "spec_key",
-            "req_key",
-            "ac_key",
-            "task_key",
-            "att_key",
-            "attention_key",
-            "grant_key",
-            "wh_key",
-            "event_id",
-        ] {
-            if let Some(s) = row.get(field).and_then(Value::as_str) {
-                return Some(s.to_string());
-            }
-        }
-        None
-    };
     if let Some(obj) = data.as_object() {
-        if let Some(waiting) = obj.get("waiting") {
-            return format!("Waiting: {waiting}");
-        }
-        if let Some(take) = obj.get("take") {
-            let allowed = obj
-                .get("allowed_flags")
-                .map(|v| format!("\nallowed_flags: {v}"))
-                .unwrap_or_default();
-            return format!(
-                "{} {} until {}\n{}\nanswers: {}\nflags: {}{allowed}\ntake: {}",
-                data["task_key"].as_str().unwrap_or_default(),
-                data["step"].as_str().unwrap_or_default(),
-                data["until"].as_str().unwrap_or_default(),
-                data["do"]
-                    .as_str()
-                    .or_else(|| data["run"].as_str())
-                    .unwrap_or_default(),
-                data["answers"],
-                data["flags"],
-                take.as_str().unwrap_or_default()
-            );
-        }
-        if !data["flow_version"].is_null() && obj.contains_key("holder") {
-            return format!(
-                "{} {}\nflow: {} step: {}\nholder: {}\nflags: {}\nsteps: {}",
-                data["task_key"],
-                data["state"],
-                data["flow_version"],
-                data["step"],
-                data["holder"],
-                data["flags"],
-                data["steps"]
-            );
+        if let (Some(task), Some(state)) = (data["task_key"].as_str(), data["state"].as_str()) {
+            let mut lines = vec![format!("task_key: {task}\nstate: {state}")];
+            for check in data["checks"].as_array().into_iter().flatten() {
+                let mut line = format!(
+                    "{} {} {}",
+                    text(check, "ac_key"),
+                    text(check, "status"),
+                    text(check, "description")
+                );
+                let result = &check["result"];
+                if let Some(sender) = result["attestor"].as_str() {
+                    line.push_str(&format!(" (sent by {sender})"));
+                    if result["by_worker"] == true {
+                        line.push_str(" (the same name did the work)");
+                    }
+                }
+                lines.push(line);
+            }
+            return lines.join("\n");
         }
         for name in [
             "projects",
-            "refs",
             "specs",
             "tasks",
             "attestations",
@@ -128,11 +135,26 @@ fn humanize(data: &Value) -> String {
             "criteria",
         ] {
             if let Some(Value::Array(rows)) = obj.get(name) {
-                return rows
-                    .iter()
-                    .filter_map(key_field)
-                    .collect::<Vec<_>>()
-                    .join("\n");
+                let mut lines = vec![];
+                if name == "items" {
+                    for plan in data["plans"].as_array().into_iter().flatten() {
+                        lines.push(format!(
+                            "{} draft revision {} {}",
+                            text(plan, "spec_key"),
+                            plan["rev"],
+                            text(plan, "title")
+                        ));
+                    }
+                }
+                for row in rows {
+                    lines.push(list_line(name, row));
+                    if name == "reqs" && data.get("proven").is_some() {
+                        for ac in row["criteria"].as_array().into_iter().flatten() {
+                            lines.push(format!("  {}", list_line("criteria", ac)));
+                        }
+                    }
+                }
+                return lines.join("\n");
             }
         }
         let mut lines = Vec::new();
@@ -140,11 +162,6 @@ fn humanize(data: &Value) -> String {
             if let Some(text) = scalar(value) {
                 lines.push(format!("{key}: {text}"));
             }
-        }
-        if lines.is_empty()
-            && let Some(k) = key_field(data)
-        {
-            return k;
         }
         return lines.join("\n");
     }

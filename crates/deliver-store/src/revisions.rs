@@ -2,7 +2,6 @@
 use crate::{Audit, Request, Response, Store, StoreError as Error, Write};
 use deliver_core::{
     canonical::canonical_digest,
-    transition::{Decision, RejectReason, TaskSnapshot, transition},
     types::{AcKey, AttentionDecision, SpecKey, TaskState},
 };
 use rusqlite::{OptionalExtension, params};
@@ -74,51 +73,45 @@ impl Store {
         to_rev: Option<i64>,
         ac_keys: Option<&[&str]>,
         comment: Option<&str>,
-        override_flag: Option<bool>,
     ) -> Result<Response, Error> {
         let req = crate::ResolveRequest {
             decision,
             confirm,
-            override_flag,
             comment,
             to_rev,
             ac_keys,
         };
         self.write(req.request(audit, slug, attention)?, |w| {
             let task = w.open_drift(attention)?;
+            if decision == AttentionDecision::Cancel && to_rev.is_none() && ac_keys.is_none() {
+                return w.resolve(
+                    &task,
+                    attention,
+                    decision,
+                    TaskState::Canceled,
+                    HashSet::new(),
+                    comment,
+                );
+            }
+            if decision != AttentionDecision::RepinSpec {
+                return Err(Error::InvalidTransition);
+            }
             let ids = w.replacements(&task.latest_id, ac_keys.unwrap_or_default())?;
             // ac_keys is a complete replacement set, not a partial patch.
             let valid = ids.len() >= task.pin_count;
-            let action = req.action(Some(task.latest_rev), valid);
-            let to = match transition(&task.snapshot, action) {
-                Decision::Accepted { to, .. } => to,
-                Decision::Rejected { reasons } => return Err(rejection(reasons.first())),
-            };
+            if decision != AttentionDecision::RepinSpec || to_rev != Some(task.latest_rev) || !valid
+            {
+                return Err(Error::Validation);
+            }
+            let to = TaskState::Open;
             w.resolve(&task, attention, decision, to, ids, comment)
         })
-    }
-}
-
-pub(crate) fn rejection(reason: Option<&RejectReason>) -> Error {
-    use RejectReason::*;
-    match reason {
-        Some(ConfirmationRequired) => Error::ConfirmRequired,
-        Some(
-            RepinFieldsRequired
-            | RepinFieldsOnNonRepin
-            | RepinRequiresLatestApproved
-            | RepinRequiresValidAcKeys
-            | OverridePresentOnNonApprove
-            | OverrideCommentRequired,
-        ) => Error::Validation,
-        _ => Error::InvalidTransition,
     }
 }
 
 struct DriftTask {
     id: String,
     key: String,
-    snapshot: TaskSnapshot,
     latest_id: String,
     latest_rev: i64,
     pin_count: usize,
@@ -240,16 +233,30 @@ impl Approval<'_> {
             )
             .optional()?
             .ok_or(Error::NotFound)?;
+        if status == "SUPERSEDED" {
+            let replacement: Option<i64> = self
+                .db
+                .query_row(
+                    "SELECT (SELECT max(n.rev) FROM spec_revisions n WHERE n.spec_id=v.spec_id)
+                     FROM spec_revisions v WHERE v.id=? AND v.approved_at IS NULL",
+                    [&id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if let Some(next) = replacement {
+                return Err(Error::ReplacedDraft(next));
+            }
+        }
         if status != "DRAFT" {
             return Err(Error::InvalidTransition);
         }
 
         let hashes = self.hash_tree(&id, &content)?;
         let mut q=self.db.prepare(
-            "SELECT t.id,t.task_key,t.title,t.state,v.rev,t.spec_drift_flag OR v.content<>?1,
+            "SELECT t.id,t.task_key,t.title,t.public_state,v.rev,t.spec_drift_flag OR v.content<>?1,
                 v.project_id=t.project_id AND v.spec_id=t.spec_id AND v.rev<?2 AND
                 v.status IN ('APPROVED','SUPERSEDED'),r.lineage_id,r.content_hash
-             FROM tasks t JOIN spec_revisions v ON v.id=t.spec_rev_id
+             FROM current_tasks t JOIN spec_revisions v ON v.id=t.spec_rev_id
              LEFT JOIN task_criteria tc ON tc.task_id=t.id
              LEFT JOIN criteria c ON c.id=tc.criterion_id AND c.project_id=t.project_id
              LEFT JOIN requirements r ON r.id=c.requirement_id AND r.project_id=t.project_id AND r.spec_rev_id=v.id
@@ -352,7 +359,6 @@ impl Write<'_> {
     }
 
     fn flag_drift(&self, task: &str, key: &str, spec: &str, rev: i64) -> Result<(), Error> {
-        self.stop_step(task)?;
         self.db.execute(
             "UPDATE tasks SET state='NEEDS_ATTENTION',spec_drift_flag=1,spec_drift_rev=?,
                 updated_at=? WHERE id=? AND project_id=?",
@@ -392,8 +398,8 @@ impl Write<'_> {
 
     fn open_drift(&self, attention: &str) -> Result<DriftTask, Error> {
         let mut stmt = self.db.prepare(
-            "SELECT a.status,t.id,t.task_key,t.state,t.risk,t.ambiguity_flag,t.spec_drift_flag,
-                t.artifact_hash IS NOT NULL,t.claimed_by IS NOT NULL,t.spec_rev_id,v.id,v.rev
+            "SELECT a.status,t.id,t.task_key,t.spec_drift_flag,
+                t.spec_rev_id,v.id,v.rev
                 FROM attention_items a JOIN tasks t ON t.id=a.task_id AND t.project_id=a.project_id
                 JOIN specs s ON s.id=t.spec_id AND s.project_id=t.project_id
                 JOIN spec_revisions p ON p.id=t.spec_rev_id AND p.spec_id=s.id AND
@@ -407,12 +413,12 @@ impl Write<'_> {
         if r.get::<_, String>(0)? != "OPEN" {
             return Err(Error::Conflict);
         }
-        if !r.get::<_, bool>(6)? {
+        if !r.get::<_, bool>(3)? {
             return Err(Error::InvalidTransition);
         }
         let id: String = r.get(1)?;
-        let pin: String = r.get(9)?;
-        let latest_id: String = r.get(10)?;
+        let pin: String = r.get(4)?;
+        let latest_id: String = r.get(5)?;
         if latest_id == pin {
             return Err(Error::InvalidData);
         }
@@ -421,27 +427,8 @@ impl Write<'_> {
             id,
             key: r.get(2)?,
             latest_id,
-            latest_rev: r.get(11)?,
+            latest_rev: r.get(6)?,
             pin_count,
-            snapshot: TaskSnapshot {
-                flow_flags: None,
-                state: r
-                    .get::<_, String>(3)?
-                    .parse()
-                    .map_err(|_| Error::InvalidData)?,
-                risk: r
-                    .get::<_, String>(4)?
-                    .parse()
-                    .map_err(|_| Error::InvalidData)?,
-                ambiguity_flag: r.get(5)?,
-                drift_flag: true,
-                artifact_bound: r.get(7)?,
-                claimed: r.get(8)?,
-                // Neither allowed drift decision depends on gate evidence or the DAG.
-                criteria: vec![],
-                proofs: vec![],
-                dependencies_delivered: false,
-            },
         })
     }
 
@@ -457,7 +444,7 @@ impl Write<'_> {
         self.resolve_open(&task.id, Some(attention), decision, comment)?
             .ok_or(Error::Conflict)?;
         match to {
-            TaskState::Draft => {
+            TaskState::Open => {
                 let mut q = self.db.prepare(
                     "SELECT att_key,project_id FROM attestations
                      WHERE task_id=? AND voided_at IS NULL ORDER BY id",
@@ -477,7 +464,6 @@ impl Write<'_> {
                         &json!({"task_key":task.key,"void_reason":"REPIN_SPEC"}),
                     )?;
                 }
-                self.reset_steps(&task.id)?;
                 // task_rebind voids active receipts exactly once on the pin change.
                 self.db.execute(
                     "UPDATE tasks SET spec_rev_id=?,state='DRAFT',claimed_by=NULL,

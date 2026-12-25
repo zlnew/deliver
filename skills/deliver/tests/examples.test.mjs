@@ -8,12 +8,11 @@ import { blocks, commands, json, pages, sections, shell, state } from './lib.mjs
 // page -> heading -> starting state. '+' continues in the folder of the block above.
 const plan = {
   'SKILL.md': { 'Plan the work': 'project', 'Create tasks after approval': 'approved' },
-  'references/worker-flow.md': { '1. Read the task and its spec': 'dispatched', '2. Claim it': '+', '3. Do the work and hash the file': '+',
-    '4. Submit': '+', '5. Wait for the gate': '+', 'When the spec is unclear': 'claimed', 'When a person asks for changes': 'revise' },
+  'references/worker-flow.md': { '1. Read the task and its spec':'planned','2. Do the work and hash the file':'+','3. Submit':'+','4. Wait for the gate':'+','When a person asks for changes':'revise' },
   'references/evaluator-flow.md': { '1. Read what is pinned': 'submitted', '2. Check that you have the same bytes': '+', '3. Run the check': '+',
-    '4. Record the result': '+', '5. Close the evaluation': 'human' },
-  'references/human-decisions.md': { 'Read the queue': 'review', 'Approve a spec revision': 'draft', APPROVE: 'review', 'APPROVE with an override': 'failed',
-    REQUEST_REVISION: 'failed', REJECT: 'failed', REPIN_SPEC: 'drift', CANCEL: 'drift' },
+    '4. Record the result': '+' },
+  'references/human-decisions.md': { 'Read the queue': 'review', 'Approve a spec revision': 'draft', APPROVE: 'review', 'Accept without proof': 'failed',
+    REQUEST_REVISION: 'review', REJECT: 'review', REPIN_SPEC: 'drift', CANCEL: 'drift' },
   'references/setup-and-operations.md': { 'First setup': 'blank', 'Check health': 'delivered', 'Run a server': 'serve', 'Use a server': 'server',
     'Back up and restore': 'delivered', 'Upgrade the schema': 'delivered' },
   'references/events-and-webhooks.md': { 'Read events': 'delivered', 'Follow events': 'follow', 'Add a webhook': 'project', 'Inspect and retry': 'hook', 'Remove a webhook': 'hook' },
@@ -22,12 +21,10 @@ const plan = {
 const reference = {
   init: 'blank', doctor: 'project', serve: 'serve', 'mcp stdio': 'project', 'mcp http': 'serve',
   'project create': 'blank', 'project list': 'project', 'project show': 'project', 'project archive': 'project',
-  next: 'available', beat: 'available', done: 'available',
-  'flow set': 'project', 'flow show': 'flow',
-  'ref add': 'project', 'ref list': 'draft', 'ref show': 'draft', 'spec create': 'project', 'spec draft-rev': 'approved', 'spec list': 'draft',
+  'spec create':'project','spec draft-rev':'approved','spec list':'draft',
   'spec show': 'approved', 'spec approve': 'draft', 'req add': 'draft', 'req remove': 'draft', 'req list': 'draft', 'ac add': 'draft', 'ac list': 'draft',
-  'task create': 'approved', 'task list': 'claimed', 'task show': 'claimed', 'task ready': 'planned', 'task dispatch': 'ready', dispatch: 'ready',
-  'task claim': 'dispatched', 'task submit': 'claimed', 'task flag-ambiguity': 'claimed', 'task evaluate': 'submitted', 'task cancel': 'claimed',
+  'task create':'approved','task list':'planned','task show':'planned',
+  'task accept':'failed','task submit':'planned','task cancel':'planned',
   attest: 'submitted', 'attest list': 'delivered', 'attention list': 'review', 'attention show': 'review', 'attention resolve': 'review',
   'grant list': 'delivered', 'grant show': 'delivered', 'grant verify': 'delivered', 'webhook add': 'project', 'webhook list': 'hook',
   'webhook remove': 'hook', 'webhook outbox': 'hook', 'webhook flush': 'hook', events: 'delivered', export: 'approved',
@@ -78,7 +75,7 @@ async function run(script, start, dir, label) {
   await server?.stop();
   assert.equal(result.status, 0, `${label}\n${script}\n${result.stdout}${result.stderr}`);
 }
-const folder = start => state({ serve: 'project', follow: 'delivered', server: 'claimed' }[start] ?? start);
+const folder = start => state({ serve: 'project', follow: 'delivered', server: 'planned' }[start] ?? start);
 
 // Only the backup example needs a program that is not part of Deliver or the shell.
 const sqlite = !spawnSync('sqlite3', ['-version']).error;
@@ -113,22 +110,11 @@ test('pages without a plan have no shell examples', () => {
 });
 
 test('the table of decisions per reason is what the gate allows', () => {
-  const hash = '--artifact-hash "$(cat report.sha256)"';
-  const both = `deliver task create --spec SPEC-001 --rev 1 --title E --risk low --criteria AC-001,AC-002; deliver task ready TASK-001
-    deliver dispatch TASK-001; deliver task claim TASK-001; deliver task submit TASK-001 --artifact-uri report.md ${hash}
-    deliver attest TASK-001 --criterion AC-001 ${hash} --status PASS`;
-  const open = { // reason -> state and the commands that open the item
-    LOW_RISK_REQUIRED: ['review', ''],
-    HUMAN_CRITERION: ['human', 'deliver task evaluate TASK-001'],
-    EVAL_BORDERLINE: ['approved', `${both}; deliver attest TASK-001 --criterion AC-002 ${hash} --status BORDERLINE --score 0.7`],
-    GATE_FAILED: ['failed', ''],
-    MISSING_EVIDENCE: ['submitted', 'deliver task evaluate TASK-001'],
-    STALE_EVIDENCE: ['approved', `${both}; deliver task submit TASK-001 --artifact-uri policy.md --artifact-hash "$(sha256sum policy.md | cut -d ' ' -f 1)"; deliver task evaluate TASK-001`],
-    AMBIGUITY_FLAGGED: ['claimed', `deliver task submit TASK-001 --artifact-uri report.md ${hash} --ambiguity --note unclear`],
-    SPEC_DRIFT: ['drift', ''],
+  const open = { HUMAN_CRITERION:['review',''],
+    SPEC_DRIFT: ["drift",""],
   };
-  const flags = { approve: 'APPROVE', revise: 'REQUEST_REVISION', reject: 'REJECT', cancel: 'CANCEL',
-    override: 'APPROVE --override --comment reason', repin: 'REPIN_SPEC --to-rev 2 --criteria AC-004' };
+  const flags = { approve: 'APPROVE', revise: 'REQUEST_REVISION --comment changes', reject: 'REJECT', cancel: 'CANCEL',
+    repin: 'REPIN_SPEC --to-rev 2 --criteria AC-003' };
   const rows = [...pages.get('references/human-decisions.md').matchAll(/^\| `([A-Z_]+)` \|.*\| ([^|]+) \|$/gm)];
   assert.deepEqual(rows.map(row => row[1]).sort(), Object.keys(open).sort());
   for (const [, reason, cell] of rows) {
@@ -138,8 +124,6 @@ test('the table of decisions per reason is what the gate allows', () => {
       assert.equal(shell(script, dir).status, 0, reason);
       assert.ok(json('deliver attention show ATN-001 --json', dir).body.data.reasons.some(item => item.code === reason), reason);
       const allowed = json(`deliver attention resolve ATN-001 --decision ${decision} --confirm --json`, dir).body.ok;
-      // An override is possible wherever a plain approval is, but only named where it is needed.
-      if (word === 'override' && /approve/i.test(cell)) continue;
       assert.equal(new RegExp(word, 'i').test(cell), allowed, `${reason}: ${word}`);
     }
   }
@@ -147,102 +131,34 @@ test('the table of decisions per reason is what the gate allows', () => {
 
 // Statements an agent relies on that no single example proves.
 test('the gate behaves as the skill says', () => {
-  const hash = '--artifact-hash "$(cat report.sha256)"';
-  const show = (dir, key = 'task show TASK-001') => json(`deliver ${key} --json`, dir).body.data;
-
-  let dir = state('planned');
-  let result = json('deliver dispatch TASK-001 --json', dir);
-  assert.equal(result.status, 0, 'dispatch exits 0 although nothing was dispatched');
-  assert.deepEqual(result.body.data, { blocked: [{ reason: 'INVALID_TRANSITION', task_key: 'TASK-001' }], dispatched: [] });
-
-  dir = state('drafted');
-  assert.deepEqual([show(dir, 'spec show SPEC-001').status, show(dir, 'spec show SPEC-001 --rev 1').status], ['DRAFT', 'APPROVED']);
-
-  dir = state('human');
-  assert.equal(show(dir).state, 'SUBMITTED', 'a HUMAN criterion alone waits for evaluate');
-  assert.equal(json(`deliver attest TASK-001 --criterion AC-003 ${hash} --status PASS --json`, dir).body.error.code, 'VALIDATION_ERROR');
-  assert.equal(json('deliver task evaluate TASK-001 --json', dir).body.data.reasons[0].code, 'HUMAN_CRITERION');
-
-  dir = state('delivered');
-  assert.equal(show(dir).state, 'DELIVERED');
-  assert.equal(show(dir, 'grant show GRT-001').mode, 'AUTO');
-
-  dir = state('failed');
-  assert.equal(json('deliver attention resolve ATN-001 --decision APPROVE --override --confirm --json', dir).body.error.code, 'VALIDATION_ERROR');
-  assert.equal(json('deliver attention resolve ATN-001 --decision APPROVE --override --comment "Known issue" --confirm --json', dir).body.data.grant_mode, 'HUMAN_OVERRIDE');
-
-  dir = state('drift');
-  for (const decision of ['APPROVE', 'REJECT', 'REQUEST_REVISION']) {
-    assert.equal(json(`deliver attention resolve ATN-001 --decision ${decision} --confirm --json`, dir).body.error.code, 'INVALID_TRANSITION', decision);
+  for (const [from, expected] of [['planned','OPEN'],['submitted','OPEN'],['failed','OPEN'],['delivered','DELIVERED'],['review','NEEDS_ATTENTION'],['revise','OPEN'],['drift','NEEDS_ATTENTION']]) {
+    const dir = state(from);
+    const task = json('deliver task show TASK-001 --json',dir).body.data;
+    assert.equal(task.state,expected,from);
+    assert.equal(task.needs_new_work,from==='revise');
+    if(from==='failed') assert.equal(task.checks[0].status,'FAILED');
+    if(from==='delivered') assert.equal(task.checks[0].status,'PASSED');
   }
-
-  // New bytes void the old receipts; the reviewer's comment stays on the resolved item.
-  dir = state('revise');
-  assert.equal(show(dir, 'attention show ATN-001').comment, 'Add the totals');
-  result = json(`echo changed > report.md; deliver task submit TASK-001 --artifact-uri report.md --artifact-hash "$(sha256sum report.md | cut -d ' ' -f 1)" --json`, dir);
-  assert.equal(result.body.data.voided_attestations, 1);
-
-  // Same key and same command replay; another actor is another request.
-  dir = state('dispatched');
-  const claim = 'deliver task claim TASK-001 --agent worker-1 --idempotency-key claim-1 --json --actor ';
-  const first = json(claim + 'a', dir), again = json(claim + 'a', dir);
-  assert.deepEqual([first.status, again.status, again.body.data], [0, 0, first.body.data]);
-  assert.equal(json(claim + 'b', dir).body.error.code, 'IDEMPOTENCY_CONFLICT');
-
-  // Scores: above the threshold passes, the threshold itself is borderline.
-  dir = state('approved');
-  const setup = shell(`deliver task create --spec SPEC-001 --rev 1 --title E --risk low --criteria AC-002; deliver task ready TASK-001
-    deliver dispatch TASK-001; deliver task claim TASK-001; deliver task submit TASK-001 --artifact-uri report.md ${hash}`, dir);
-  assert.equal(setup.status, 0, setup.stderr);
-  const score = (value, status) => json(`deliver attest TASK-001 --criterion AC-002 ${hash} --status ${status} --score ${value} --json`, dir);
-  assert.equal(score(0.8, 'PASS').status, 2);
-  assert.equal(score(0.8, 'BORDERLINE').status, 0);
-  assert.equal(show(dir, 'attention show ATN-001').reasons[0].code, 'EVAL_BORDERLINE');
-
-  // Without borderline_min there is no borderline range: the threshold itself fails.
-  const flat = shell(`deliver ac add REQ-001 --kind EVAL --description Tone --threshold 0.8; deliver spec approve SPEC-001 --rev 1 --confirm
-    deliver task create --spec SPEC-001 --rev 1 --title E --risk low --criteria AC-004; deliver task ready TASK-001
-    deliver dispatch TASK-001; deliver task claim TASK-001; deliver task submit TASK-001 --artifact-uri report.md ${hash}`, dir = state('draft'));
-  assert.equal(flat.status, 0, flat.stderr);
-  const plain = (value, status) => json(`deliver attest TASK-001 --criterion AC-004 ${hash} --status ${status} --score ${value} --json`, dir);
-  for (const status of ['BORDERLINE', 'PASS']) {
-    const refused = plain(0.8, status);
-    assert.deepEqual([refused.body.error?.code, refused.status], ['VALIDATION_ERROR', 2], status);
-  }
-  assert.equal(plain(0.8, 'FAIL').status, 0);
-  assert.equal(show(dir, 'attention show ATN-001').reasons[0].code, 'GATE_FAILED');
-
-  // A webhook secret is a reference, never a bare name.
-  dir = state('project');
-  const hook = secret => json(`deliver webhook add --url https://hooks.example.com/deliver --events task.delivered --secret ${secret} --json`, dir);
-  assert.deepEqual([hook('HOOK_SECRET').body.error?.code, hook('HOOK_SECRET').status], ['VALIDATION_ERROR', 2]);
-  assert.equal(hook('env:HOOK_SECRET').status, 0);
-
-  // A server from the environment beats DELIVER_DB; both as flags is refused.
-  dir = state('project');
-  assert.equal(json('deliver task list --json', dir, { DELIVER_SERVER: 'http://127.0.0.1:1' }).body.error.code, 'DAEMON_UNREACHABLE');
-  assert.equal(json('deliver --db deliver.db --server http://127.0.0.1:1 task list --json', dir).body.error.code, 'VALIDATION_ERROR');
-  assert.equal(json('deliver --db deliver.db task list --json', dir, { DELIVER_SERVER: 'http://127.0.0.1:1' }).body.error.code, 'VALIDATION_ERROR');
-  assert.equal(json('deliver init --json', dir, { DELIVER_SERVER: 'http://127.0.0.1:1' }).body.error.code, 'VALIDATION_ERROR');
 });
 
-test('the warning about output without --json is still true', () => {
-  const note = 'the CLI prints keys now: update the warning in SKILL.md';
-  const dir = state('claimed');
+test('human lists show task keys and checks', () => {
+  const dir = state('planned');
   const list = shell('deliver task list', dir), show = shell('deliver task show TASK-001', dir);
   assert.deepEqual([list.status, show.status], [0, 0]);
-  assert.ok(list.stdout.includes('SPEC-001') && !list.stdout.includes('TASK-001'), note);
-  assert.ok(!show.stdout.includes('TASK-001'), note);
-  assert.match(pages.get('SKILL.md'), /without it `task list` shows the spec key and `task show` prints no key/i);
+  assert.match(list.stdout, /TASK-001 OPEN Write the report/);
+  assert.match(show.stdout, /task_key: TASK-001\nstate: OPEN\nAC-001 MISSING Unit tests pass/);
+  assert.match(pages.get('SKILL.md'), /Read `checks` in `task show`/);
+  assert.match(shell('deliver req list SPEC-001', dir).stdout, /REQ-001 no proof yet Refund window/);
+  assert.match(shell('deliver ac list --spec SPEC-001', dir).stdout, /AC-002 no proof yet The text reads well/);
 });
 
 test('a server needs its token', async () => {
-  const dir = state('claimed');
+  const dir = state('planned');
   const server = await listen('deliver serve', dir, { DELIVER_TOKEN: 'test-only' });
   try {
     const call = token => json('deliver task show TASK-001 --json', dir, { DELIVER_DB: undefined, DELIVER_SERVER: server.url, DELIVER_TOKEN: token });
     assert.deepEqual([call('wrong').body.error.code, call('wrong').status], ['UNAUTHORIZED', 3]);
-    assert.equal(call('test-only').body.data.state, 'IN_PROGRESS');
+    assert.equal(call('test-only').body.data.state, 'OPEN');
     assert.equal((await fetch(server.url + '/api/v1/health')).status, 200);
   } finally { await server.stop(); }
 });

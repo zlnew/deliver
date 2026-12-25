@@ -1,6 +1,6 @@
 //! REST routes: transport validation plus exactly one store command per
 //! handler, with no policy logic of its own. Phase A covers system,
-//! projects, references, and specs (§§3.1-3.4 of the REST contract); later
+//! projects, and specs (§§3.1-3.4 of the REST contract); later
 //! phases append their modules behind the same helpers.
 //!
 //! Callers compose `boundary_router(config, api_router(state))`; the
@@ -22,10 +22,8 @@ use std::sync::Arc;
 mod attention;
 mod events;
 mod export;
-mod flow;
 mod grants;
 mod projects;
-mod refs;
 mod specs;
 mod system;
 mod tasks;
@@ -34,15 +32,10 @@ mod webhooks;
 // Share only request shapes with the client, never handler logic.
 pub(crate) use {
     attention::ResolveWire,
-    flow::{BeatBody, DoneBody, NextBody, SetFlow},
     grants::VerifyBody,
     projects::CreateProject,
-    refs::CreateRef,
     specs::{ApproveRevision, CreateSpec, DraftRevision, SetCriteria, UpsertRequirement},
-    tasks::{
-        AmbiguityBody, ArtifactBody, AttestBody, CancelBody, ClaimBody, DispatchBody, EmptyBody,
-        PlanTasks,
-    },
+    tasks::{AcceptBody, ArtifactBody, AttestBody, CancelBody, PlanTasks},
     webhooks::{FlushBody, RegisterWebhook},
 };
 
@@ -79,27 +72,6 @@ pub fn api_router(state: AppState) -> Router {
             "/api/v1/projects/{slug}/archive",
             post(projects::archive_project),
         )
-        .route("/api/v1/projects/{slug}/next", post(flow::next))
-        .route(
-            "/api/v1/projects/{slug}/tasks/{task_key}/beat",
-            post(flow::beat),
-        )
-        .route(
-            "/api/v1/projects/{slug}/tasks/{task_key}/done",
-            post(flow::done),
-        )
-        .route(
-            "/api/v1/projects/{slug}/flow",
-            get(flow::show_flow).post(flow::set_flow),
-        )
-        .route(
-            "/api/v1/projects/{slug}/refs",
-            get(refs::list_refs).post(refs::create_ref),
-        )
-        .route(
-            "/api/v1/projects/{slug}/refs/{ref_key}",
-            get(refs::show_ref),
-        )
         .route(
             "/api/v1/projects/{slug}/specs",
             get(specs::list_specs).post(specs::create_spec),
@@ -134,40 +106,24 @@ pub fn api_router(state: AppState) -> Router {
         )
         // Static segments are registered before the `{task_key}` /
         // `{wh_key}` / `{grant_key}` parameter routes so a literal
-        // `dispatch` / `outbox` / `flush` / `verify` can never be read
+        // `outbox` / `flush` / `verify` can never be read
         // as a human key.
         .route(
             "/api/v1/projects/{slug}/tasks",
             get(tasks::list_tasks).post(tasks::plan_tasks),
         )
         .route(
-            "/api/v1/projects/{slug}/tasks/dispatch",
-            post(tasks::dispatch_tasks),
-        )
-        .route(
             "/api/v1/projects/{slug}/tasks/{task_key}",
             get(tasks::show_task),
         )
+        .route(
+            "/api/v1/projects/{slug}/tasks/{task_key}/accept",
+            post(tasks::accept_task),
+        )
         .route(crate::wire::TASK_FILE, get(tasks::task_file))
-        .route(
-            "/api/v1/projects/{slug}/tasks/{task_key}/ready",
-            post(tasks::ready_task),
-        )
-        .route(
-            "/api/v1/projects/{slug}/tasks/{task_key}/claim",
-            post(tasks::claim_task),
-        )
         .route(
             "/api/v1/projects/{slug}/tasks/{task_key}/artifact",
             post(tasks::submit_artifact),
-        )
-        .route(
-            "/api/v1/projects/{slug}/tasks/{task_key}/ambiguity",
-            post(tasks::flag_ambiguity),
-        )
-        .route(
-            "/api/v1/projects/{slug}/tasks/{task_key}/evaluate",
-            post(tasks::evaluate_task),
         )
         .route(
             "/api/v1/projects/{slug}/tasks/{task_key}/cancel",
@@ -351,7 +307,7 @@ pub(crate) fn check_unique<T: Eq + std::hash::Hash>(values: &[T]) -> Result<(), 
 }
 
 /// Only the two PartialEq-only DTOs use this O(n²) path (bounded by
-/// the 1 MiB body limit). CriterionBody includes floating-point thresholds.
+/// the 1 MiB body limit).
 fn check_unique_eq<T: PartialEq>(values: &[T]) -> Result<(), ApiError> {
     if values
         .iter()
@@ -673,7 +629,7 @@ pub(crate) fn write_response(response: deliver_store::Response) -> HttpResponse 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use deliver_core::types::{RefKey, SpecKey};
+    use deliver_core::types::{SpecKey, TaskKey};
 
     #[test]
     fn slug_shapes() {
@@ -690,15 +646,15 @@ mod tests {
 
     #[test]
     fn human_key_shapes() {
-        assert!(check_key::<RefKey>("REF-001").is_ok());
-        assert!(check_key::<RefKey>("REF-999").is_ok());
-        assert!(check_key::<RefKey>("REF-1000").is_ok());
+        assert!(check_key::<TaskKey>("TASK-001").is_ok());
+        assert!(check_key::<TaskKey>("TASK-999").is_ok());
+        assert!(check_key::<TaskKey>("TASK-1000").is_ok());
         assert!(check_key::<SpecKey>("SPEC-001").is_ok());
-        assert!(check_key::<RefKey>("REF-000").is_err());
-        assert!(check_key::<RefKey>("REF-01").is_err());
-        assert!(check_key::<RefKey>("REF-0001").is_err());
-        assert!(check_key::<RefKey>("ref-001").is_err());
-        assert!(check_key::<RefKey>("SPEC-001").is_err());
+        assert!(check_key::<TaskKey>("TASK-000").is_err());
+        assert!(check_key::<TaskKey>("TASK-01").is_err());
+        assert!(check_key::<TaskKey>("TASK-0001").is_err());
+        assert!(check_key::<TaskKey>("task-001").is_err());
+        assert!(check_key::<TaskKey>("SPEC-001").is_err());
     }
 
     #[test]
@@ -744,11 +700,11 @@ mod tests {
 
     #[test]
     fn array_inputs_must_be_nonempty_without_duplicates() {
-        let task = serde_json::json!({"title":"x","risk":"low","ac_keys":["AC-001"]});
+        let task = serde_json::json!({"title":"x","ac_keys":["AC-001"]});
         let tasks: Vec<tasks::TaskItem> =
             serde_json::from_value(serde_json::json!([task, task])).unwrap();
         assert!(check_array(&tasks).is_err());
-        let criterion = serde_json::json!({"kind":"EVAL","description":"x","threshold":0.5});
+        let criterion = serde_json::json!({"kind":"PROOF","description":"x"});
         let criteria: Vec<specs::CriterionBody> =
             serde_json::from_value(serde_json::json!([criterion, criterion])).unwrap();
         assert!(check_array(&criteria).is_err());

@@ -387,7 +387,7 @@ fn projects() {
     INSERT INTO attention_items(id,project_id,atn_key,task_id,reasons_json,status,created_at)
     SELECT slug,id,'ATN-001',CASE slug WHEN 'one' THEN 'one' ELSE 'three' END,'[{}]','OPEN',created_at FROM projects WHERE slug IN ('one','two')").unwrap();
     let one = db.show_project("one").unwrap();
-    assert_eq!(one["stats"]["by_state"]["READY"], 1);
+    assert_eq!(one["stats"]["by_state"]["OPEN"], 1);
     assert_eq!(one["stats"]["open_attention"], 1);
     assert_eq!(
         db.show_project("two").unwrap()["stats"]["open_attention"],
@@ -805,13 +805,9 @@ fn disable() {
     );
 }
 
-fn planned(acs: &[&str], deps: &[&str]) -> Value {
-    json!({"title":"unit","risk":"medium","ac_keys":acs,"depends_on":deps,
+fn planned(acs: &[&str]) -> Value {
+    json!({"title":"unit","ac_keys":acs,
         "description":"scope","target_uri":"urn:test"})
-}
-
-fn event_tip(c: &Connection) -> String {
-    scalar(c, "SELECT json_array(count(*),max(id)) FROM events")
 }
 
 fn keyed_audit(key: &str) -> Audit<'_> {
@@ -821,325 +817,15 @@ fn keyed_audit(key: &str) -> Audit<'_> {
     }
 }
 
-#[test]
-fn task_claim_error_codes_and_closed_items() {
-    let (_dir, db, c) = fixture();
-    let db = at(db, 1700000000);
-    let spec = "SPEC-001";
-    db.create_spec(CLI, "one", spec, "intent").unwrap();
-    db.upsert_requirement(CLI, "one", spec, 1, None, "R", "B", None)
-        .unwrap();
-    db.set_criteria(
-        CLI,
-        "one",
-        "REQ-001",
-        "append",
-        &[json!({"kind":"DETERMINISTIC","description":"test"})],
-    )
-    .unwrap();
-    db.approve_spec(CLI, "one", spec, 1, true, None).unwrap();
-
-    let plan = |items: &[Value]| db.plan_tasks(CLI, "one", spec, 1, items);
-    let valid = planned(&["AC-001"], &[]);
-    let key = "TASK-001";
-    assert_eq!(
-        plan(std::slice::from_ref(&valid)).unwrap().body["data"]["task_keys"],
-        json!(["TASK-001"])
-    );
-    let claim = |k| db.claim_task(CLI, "one", k, None);
-    assert!(matches!(claim("TASK-999"), Err(StoreError::NotFound)));
-    assert!(matches!(claim(key), Err(StoreError::InvalidTransition)));
-    db.ready_task(CLI, "one", key).unwrap();
-    assert!(matches!(claim(key), Err(StoreError::InvalidTransition)));
-    db.dispatch_tasks(CLI, "one", &[key]).unwrap();
-    assert_eq!(claim(key).unwrap().body["data"]["state"], "IN_PROGRESS");
-    assert!(matches!(claim(key), Err(StoreError::Conflict)));
-    db.cancel_task(CLI, "one", key, "stop", true).unwrap();
-    assert!(matches!(claim(key), Err(StoreError::InvalidTransition)));
-
-    let tip = event_tip(&c);
-    let mut invalid = vec![json!("not an object")];
-    for (field, value) in [
-        ("depend_on", json!([key])),
-        ("depends-on", json!([key])),
-        ("bogus", json!(1)),
-        ("state", json!("DELIVERED")),
-        ("depends_on", json!(key)),
-        ("depends_on", json!([1])),
-        ("ac_keys", json!("AC-001")),
-        ("ac_keys", json!([1])),
-        ("description", json!(null)),
-        ("target_uri", json!(false)),
-    ] {
-        let mut item = valid.clone();
-        item[field] = value;
-        invalid.push(item);
-    }
-    for item in invalid {
-        let batch = [valid.clone(), item];
-        assert!(
-            matches!(plan(&batch), Err(StoreError::Validation)),
-            "{batch:?}"
-        );
-    }
-    assert_eq!(event_tip(&c), tip);
-    assert_eq!(
-        plan(&[valid]).unwrap().body["data"]["task_keys"],
-        json!(["TASK-002"])
-    );
-}
-
-#[test]
-fn ac_dlv_008_one_claim() {
-    let (dir, db, c) = fixture();
-    let db = at(db, 1700000000);
-    let spec = "SPEC-001";
-    for (slug, s, req, n) in [
-        ("one", spec, "REQ-001", 1),
-        ("one", "SPEC-002", "REQ-002", 1),
-        ("two", spec, "REQ-001", 4),
-    ] {
-        db.create_spec(CLI, slug, s, "intent").unwrap();
-        db.upsert_requirement(CLI, slug, s, 1, None, "R", "B", None)
-            .unwrap();
-        db.set_criteria(
-            CLI,
-            slug,
-            req,
-            "append",
-            &(0..n)
-                .map(|i| json!({"kind":"DETERMINISTIC","description":format!("test {i}")}))
-                .collect::<Vec<_>>(),
-        )
-        .unwrap();
-        db.approve_spec(CLI, slug, s, 1, true, None).unwrap();
-    }
-    let root = planned(&["AC-001"], &[]);
-    let foreign = db.plan_tasks(CLI, "two", spec, 1, std::slice::from_ref(&root));
-    assert!(foreign.is_ok(), "valid DRAFT: {foreign:?}");
-    db.plan_tasks(
-        CLI,
-        "two",
-        spec,
-        1,
-        &[root.clone(), root.clone(), root.clone()],
-    )
-    .unwrap();
-    db.draft_spec(CLI, "one", spec, "intent").unwrap();
-    let plan = |rev, items: &[Value]| db.plan_tasks(CLI, "one", spec, rev, items);
-    assert!(matches!(
-        plan(2, &[planned(&["AC-003"], &[])]),
-        Err(StoreError::SpecNotApproved)
-    ));
-    assert!(matches!(
-        plan(3, std::slice::from_ref(&root)),
-        Err(StoreError::NotFound)
-    ));
-    let before = state(&c);
-    let dep = |key: &str| planned(&["AC-001"], &[key]);
-    for items in [
-        vec![planned(&[], &[])],
-        vec![planned(&["AC-001", "AC-001"], &[])],
-        vec![planned(&["AC-002"], &[])],
-        vec![planned(&["AC-003"], &[])],
-        vec![planned(&["AC-004"], &[])],
-        vec![root.clone(), planned(&["AC-999"], &[])],
-        vec![dep("TASK-004")],
-        vec![dep("TASK-001")],
-        vec![dep("TASK-002"), dep("TASK-003"), dep("TASK-001")],
-    ] {
-        assert!(
-            matches!(plan(1, &items), Err(StoreError::Validation)),
-            "{items:?}"
-        );
-    }
-    assert_eq!(state(&c), before);
-    let batch = [
-        dep("TASK-002"),
-        root.clone(),
-        dep("TASK-007"),
-        root.clone(),
-        root.clone(),
-        root.clone(),
-        root.clone(),
-    ];
-    let create = || {
-        db.plan_tasks(keyed_audit("plan"), "one", spec, 1, &batch)
-            .unwrap()
-    };
-    let first = create();
-    assert_eq!(
-        first.body["data"],
-        json!({"state":"DRAFT","task_keys":["TASK-001","TASK-002","TASK-003","TASK-004","TASK-005","TASK-006","TASK-007"]})
-    );
-    let tip = event_tip(&c);
-    let replay = create();
-    assert!(replay.replayed);
-    assert_eq!(first.body, replay.body);
-    assert_eq!(event_tip(&c), tip);
-    assert!(dir.path().join("test.db").exists());
-    db.approve_spec(CLI, "one", spec, 2, true, None).unwrap();
-    assert!(matches!(
-        plan(1, std::slice::from_ref(&root)),
-        Err(StoreError::SpecNotApproved)
-    ));
-    let ready = |k| db.ready_task(CLI, "one", k);
-    assert!(matches!(
-        ready("TASK-001"),
-        Err(StoreError::DependencyUnmet)
-    ));
-    // TASK-014 owns delivery. Seed it and adversarial stale READY rows directly;
-    // valid writes can never ready a task with unmet dependencies or drift.
-    c.execute_batch("UPDATE tasks SET state='DELIVERED' WHERE task_key='TASK-002' AND project_id=(SELECT id FROM projects WHERE slug='one');
-        UPDATE tasks SET state='READY' WHERE task_key='TASK-003' AND project_id=(SELECT id FROM projects WHERE slug='one');
-        UPDATE tasks SET state='READY',spec_drift_flag=1 WHERE task_key='TASK-004' AND project_id=(SELECT id FROM projects WHERE slug='one')").unwrap();
-    for key in ["TASK-001", "TASK-005", "TASK-006"] {
-        assert_eq!(ready(key).unwrap().body["data"]["state"], "READY");
-        assert!(matches!(ready(key), Err(StoreError::InvalidTransition)));
-    }
-    let dispatch = || {
-        db.dispatch_tasks(
-            keyed_audit("dispatch"),
-            "one",
-            &[
-                "TASK-006", "TASK-003", "TASK-007", "TASK-999", "TASK-006", "TASK-004", "TASK-001",
-                "TASK-005", "TASK-003",
-            ],
-        )
-        .unwrap()
-    };
-    let sent = dispatch();
-    assert_eq!(
-        sent.body["data"],
-        json!({"dispatched":["TASK-006","TASK-001","TASK-005"],"blocked":[
-            {"task_key":"TASK-003","reason":"DEPENDENCY_UNMET"},
-            {"task_key":"TASK-007","reason":"INVALID_TRANSITION"},
-            {"task_key":"TASK-999","reason":"NOT_FOUND"},
-            {"task_key":"TASK-004","reason":"SPEC_NOT_APPROVED"}
-        ]})
-    );
-    let tip = event_tip(&c);
-    let replay = dispatch();
-    assert!(replay.replayed);
-    assert_eq!(sent.body, replay.body);
-    assert_eq!(event_tip(&c), tip);
-    let events = |kind: &str| {
-        c.query_row("SELECT group_concat(entity_key,',' ORDER BY id) FROM events WHERE type=? AND project_id=(SELECT id FROM projects WHERE slug='one')",[kind],|r|r.get::<_,String>(0)).unwrap()
-    };
-    assert_eq!(
-        events("task.created"),
-        "TASK-001,TASK-002,TASK-003,TASK-004,TASK-005,TASK-006,TASK-007"
-    );
-    assert_eq!(events("task.ready"), "TASK-001,TASK-005,TASK-006");
-    assert_eq!(events("task.dispatched"), "TASK-006,TASK-001,TASK-005");
-    assert_eq!(
-        scalar(
-            &c,
-            "SELECT group_concat(state,',' ORDER BY id) FROM tasks WHERE project_id=(SELECT id FROM projects WHERE slug='one')"
-        ),
-        "DISPATCHED,DELIVERED,READY,READY,DISPATCHED,DISPATCHED,DRAFT"
-    );
-    c.execute_batch("UPDATE tasks SET state='DISPATCHED' WHERE task_key IN ('TASK-003','TASK-004') AND project_id=(SELECT id FROM projects WHERE slug='one')").unwrap();
-    // TASK-003's dependency (TASK-007) is undelivered; TASK-004 is drift-flagged.
-    assert!(matches!(
-        db.claim_task(CLI, "one", "TASK-003", None),
-        Err(StoreError::DependencyUnmet)
-    ));
-    assert!(matches!(
-        db.claim_task(CLI, "one", "TASK-004", None),
-        Err(StoreError::SpecNotApproved)
-    ));
-    for key in ["TASK-001", "TASK-005", "TASK-006"] {
-        use std::sync::{Arc, Barrier};
-        let barrier = Arc::new(Barrier::new(2));
-        let (tx, rx) = mpsc::channel();
-        let mut handles = Vec::new();
-        for agent in ["bot-a", "bot-b"] {
-            let competitor = at(Store::open(dir.path().join("test.db")).unwrap(), 1700000000);
-            let gate = barrier.clone();
-            let tx = tx.clone();
-            handles.push(thread::spawn(move || {
-                gate.wait();
-                let result = competitor.claim_task(
-                    keyed_audit(&format!("{key}-{agent}")),
-                    "one",
-                    key,
-                    Some(agent),
-                );
-                drop(competitor);
-                tx.send((agent, result)).unwrap();
-            }));
-        }
-        let deadline = Instant::now() + Duration::from_secs(20);
-        let mut winner = None;
-        for _ in 0..2 {
-            let (agent, result) = rx
-                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-                .unwrap();
-            match result {
-                Ok(r) => assert!(winner.replace((agent, r)).is_none()),
-                Err(StoreError::Conflict) => (),
-                other => panic!("{other:?}"),
-            }
-        }
-        for h in handles {
-            h.join().unwrap();
-        }
-        let (agent, won) = winner.unwrap();
-        assert_eq!(
-            won.body["data"],
-            json!({"task_key":key,"state":"IN_PROGRESS","pinned_criteria":["AC-001"]})
-        );
-        assert_eq!(c.query_row("SELECT claimed_by FROM tasks WHERE task_key=? AND project_id=(SELECT id FROM projects WHERE slug='one')",[key],|r|r.get::<_,String>(0)).unwrap(),agent);
-        let tip = event_tip(&c);
-        let replay = db
-            .claim_task(
-                keyed_audit(&format!("{key}-{agent}")),
-                "one",
-                key,
-                Some(agent),
-            )
-            .unwrap();
-        assert!(replay.replayed);
-        assert_eq!(won.body, replay.body);
-        assert_eq!(event_tip(&c), tip);
-    }
-    assert_eq!(events("task.claimed"), "TASK-001,TASK-005,TASK-006");
-    db.draft_spec(CLI, "one", spec, "changed").unwrap();
-    db.approve_spec(CLI, "one", spec, 3, true, None).unwrap();
-    let cancel = |yes| db.cancel_task(CLI, "one", "TASK-001", "stop", yes);
-    let tip = event_tip(&c);
-    assert!(matches!(cancel(false), Err(StoreError::ConfirmRequired)));
-    assert_eq!(event_tip(&c), tip);
-    assert_eq!(cancel(true).unwrap().body["data"]["state"], "CANCELED");
-    assert!(matches!(cancel(true), Err(StoreError::InvalidTransition)));
-    assert_eq!(events("task.canceled"), "TASK-001");
-    assert_eq!(events("attention.resolved"), "ATN-001");
-    assert_eq!(
-        scalar(
-            &c,
-            "SELECT status||':'||decision||':'||comment FROM attention_items WHERE atn_key='ATN-001'"
-        ),
-        "RESOLVED:CANCEL:stop"
-    );
-    db.archive_project(CLI, "one", true).unwrap();
-    assert!(matches!(
-        plan(3, &[planned(&["AC-004"], &[])]),
-        Err(StoreError::Archived)
-    ));
-}
-
-use deliver_core::types::AttentionDecision::{self, *};
-use deliver_store::ResolveRequest;
-
 const BUILD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const ATN: &str = "ATN-001";
 
+use deliver_core::types::{AttentionDecision, AttentionDecision::*};
+use deliver_store::ResolveRequest;
 fn decision(decision: AttentionDecision) -> ResolveRequest<'static> {
     ResolveRequest {
         decision,
         confirm: true,
-        override_flag: None,
         comment: None,
         to_rev: None,
         ac_keys: None,
@@ -1150,7 +836,7 @@ fn review_fixture() -> (tempfile::TempDir, Store, Connection) {
     let (dir, db, c) = fixture();
     let db = at(db, 1700000000);
     db.create_spec(CLI, "one", "Review", "intent").unwrap();
-    db.upsert_requirement(CLI, "one", "SPEC-001", 1, None, "R", "B", None)
+    db.upsert_requirement(CLI, "one", "SPEC-001", 1, None, "R", "B")
         .unwrap();
     db.set_criteria(
         CLI,
@@ -1158,9 +844,9 @@ fn review_fixture() -> (tempfile::TempDir, Store, Connection) {
         "REQ-001",
         "append",
         &[
-            json!({"kind":"SPEC","description":"spec"}),
-            json!({"kind":"DETERMINISTIC","description":"test"}),
-            json!({"kind":"EVAL","description":"quality","threshold":0.9,"borderline_min":0.8}),
+            json!({"kind":"PROOF","description":"spec"}),
+            json!({"kind":"PROOF","description":"test"}),
+            json!({"kind":"PROOF","description":"quality"}),
             json!({"kind":"HUMAN","description":"inspect"}),
         ],
     )
@@ -1180,12 +866,9 @@ fn review_fixture() -> (tempfile::TempDir, Store, Connection) {
 
 fn review_task(db: &Store, acs: &[&str]) -> String {
     let plan = db
-        .plan_tasks(CLI, "one", "SPEC-001", 1, &[planned(acs, &[])])
+        .plan_tasks(CLI, "one", "SPEC-001", 1, &[planned(acs)])
         .unwrap();
     let key = plan.body["data"]["task_keys"][0].as_str().unwrap();
-    db.ready_task(CLI, "one", key).unwrap();
-    db.dispatch_tasks(CLI, "one", &[key]).unwrap();
-    db.claim_task(CLI, "one", key, None).unwrap();
     key.to_owned()
 }
 
@@ -1199,8 +882,8 @@ fn submit_build(db: &Store, key: &str, hash: &str) {
     .unwrap();
 }
 
-fn borderline(db: &Store) {
-    let key = review_task(db, &["AC-001", "AC-003"]);
+fn review_pending(db: &Store) {
+    let key = review_task(db, &["AC-001", "AC-003", "AC-004"]);
     submit_build(db, &key, BUILD);
     db.attest(
         CLI,
@@ -1209,20 +892,18 @@ fn borderline(db: &Store) {
         &json!({"ac_key":"AC-001","status":"PASS","artifact_hash":BUILD}),
     )
     .unwrap();
-    let result = db
-        .attest(
-            CLI,
-            "one",
-            &key,
-            &json!({"ac_key":"AC-003","status":"BORDERLINE","score":0.87,"artifact_hash":BUILD}),
-        )
-        .unwrap();
-    assert_eq!(result.body["data"]["task_state"], "NEEDS_ATTENTION");
+    db.attest(
+        CLI,
+        "one",
+        &key,
+        &json!({"ac_key":"AC-003","status":"PASS","artifact_hash":BUILD}),
+    )
+    .unwrap();
 }
 
 fn resolve_race(choices: &[AttentionDecision]) {
     let (dir, db, c) = review_fixture();
-    borderline(&db);
+    review_pending(&db);
     let gate = std::sync::Barrier::new(choices.len());
     let stores: Vec<_> = choices
         .iter()
@@ -1278,10 +959,6 @@ fn ac_dlv_012_resolve_once() {
         tx.send(std::panic::catch_unwind(|| {
             resolve_race(&[Approve; 4]);
             resolve_race(&[Approve, Reject, Cancel]);
-            lifecycle();
-            drift_resolution();
-            machine_blockers();
-            override_snapshot();
             commit_boundary();
         }))
         .unwrap();
@@ -1293,277 +970,6 @@ fn ac_dlv_012_resolve_once() {
         std::panic::resume_unwind(e);
     }
     handle.join().unwrap();
-}
-
-fn exception() -> ResolveRequest<'static> {
-    ResolveRequest {
-        override_flag: Some(true),
-        comment: Some("accepted risk"),
-        ..decision(Approve)
-    }
-}
-
-fn lifecycle() {
-    let (_dir, db, c) = review_fixture();
-    let task = review_task(&db, &["AC-004"]);
-    db.flag_ambiguity(CLI, "one", &task, "unclear").unwrap();
-    let before = state(&c);
-    let resolve = |req| db.resolve_attention(keyed_audit("choice"), "one", ATN, req);
-    assert!(matches!(
-        db.resolve_attention(CLI, "two", ATN, decision(Cancel)),
-        Err(StoreError::NotFound)
-    ));
-    assert!(matches!(
-        db.resolve_attention(CLI, "one", "ATN-099", decision(Cancel)),
-        Err(StoreError::NotFound)
-    ));
-    for req in [decision(Approve), exception()] {
-        assert!(matches!(resolve(req), Err(StoreError::InvalidTransition)));
-    }
-    for flag in [true, false] {
-        assert!(matches!(
-            resolve(ResolveRequest {
-                override_flag: Some(flag),
-                ..decision(Reject)
-            }),
-            Err(StoreError::Validation)
-        ));
-    }
-    assert_eq!(state(&c), before);
-    assert_eq!(
-        resolve(decision(RequestRevision)).unwrap().body["data"]["task_state"],
-        "IN_PROGRESS"
-    );
-    assert_eq!(
-        scalar(
-            &c,
-            "SELECT state FROM tasks WHERE ambiguity_flag=0 AND ambiguity_note IS NULL AND claimed_by IS NOT NULL"
-        ),
-        "IN_PROGRESS"
-    );
-    submit_build(&db, &task, BUILD);
-    db.flag_ambiguity(CLI, "one", &task, "scope unclear")
-        .unwrap();
-    let before = state(&c);
-    assert!(matches!(
-        db.resolve_attention(CLI, "one", "ATN-002", decision(Approve)),
-        Err(StoreError::InvalidTransition)
-    ));
-    assert_eq!(state(&c), before);
-    db.resolve_attention(CLI, "one", "ATN-002", exception())
-        .unwrap();
-    assert_eq!(
-        scalar(&c, "SELECT attestation_ids FROM delivery_grants"),
-        "[]"
-    );
-    assert_eq!(
-        scalar(&c, "SELECT override_reasons_json FROM delivery_grants"),
-        json!([
-            {"code":"AMBIGUITY_FLAGGED","detail":"scope unclear"},
-            {"code":"HUMAN_CRITERION","detail":"A criterion requires human review"},
-            {"code":"LOW_RISK_REQUIRED","detail":"Automatic delivery requires low risk"}
-        ])
-        .to_string()
-    );
-    assert_eq!(db.verify_grants("one", None).unwrap(), Ok(1));
-    for (atn, choice, target, kind) in [
-        ("ATN-003", Reject, "REJECTED", "task.rejected"),
-        ("ATN-004", Cancel, "CANCELED", "task.canceled"),
-    ] {
-        let key = review_task(&db, &["AC-001"]);
-        db.flag_ambiguity(CLI, "one", &key, "unclear").unwrap();
-        db.resolve_attention(CLI, "one", atn, decision(choice))
-            .unwrap();
-        let actual: String = c
-            .query_row(
-                "SELECT state FROM tasks t JOIN attention_items a ON a.task_id=t.id
-             JOIN events e ON e.entity_key=t.task_key WHERE a.atn_key=? AND a.status='RESOLVED'
-             AND a.decision=? AND e.type=?",
-                [atn, &choice.to_string(), kind],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(actual, target);
-    }
-    assert_eq!(
-        scalar(&c, "SELECT json_array(count(*)) FROM delivery_grants"),
-        "[1]"
-    );
-}
-
-fn drift_resolution() {
-    let (_dir, db, c) = review_fixture();
-    borderline(&db);
-    db.draft_spec(CLI, "one", "SPEC-001", "changed").unwrap();
-    db.approve_spec(CLI, "one", "SPEC-001", 2, true, None)
-        .unwrap();
-    let before = state(&c);
-    for req in [
-        decision(Approve),
-        exception(),
-        decision(RequestRevision),
-        decision(Reject),
-    ] {
-        assert!(matches!(
-            db.resolve_attention(CLI, "one", ATN, req),
-            Err(StoreError::InvalidTransition)
-        ));
-    }
-    assert_eq!(state(&c), before);
-    let repin = ResolveRequest {
-        to_rev: Some(2),
-        ac_keys: Some(&["AC-005", "AC-007"]),
-        ..decision(RepinSpec)
-    };
-    assert_eq!(
-        db.resolve_attention(CLI, "one", ATN, repin).unwrap().body["data"]["task_state"],
-        "DRAFT"
-    );
-    assert_eq!(
-        scalar(
-            &c,
-            "SELECT state FROM tasks WHERE spec_drift_flag=0 AND artifact_hash IS NULL AND NOT EXISTS (SELECT 1 FROM delivery_grants)"
-        ),
-        "DRAFT"
-    );
-}
-
-fn machine_blockers() {
-    for reason in ["MISSING_EVIDENCE", "STALE_EVIDENCE", "GATE_FAILED"] {
-        let (_dir, db, c) = review_fixture();
-        let key = review_task(&db, &["AC-001", "AC-002"]);
-        if reason == "STALE_EVIDENCE" {
-            let old = "b".repeat(64);
-            submit_build(&db, &key, &old);
-            db.attest(
-                CLI,
-                "one",
-                &key,
-                &json!({"ac_key":"AC-002","status":"PASS","artifact_hash":old}),
-            )
-            .unwrap();
-        }
-        submit_build(&db, &key, BUILD);
-        db.attest(
-            CLI,
-            "one",
-            &key,
-            &json!({"ac_key":"AC-001","status":"PASS","artifact_hash":BUILD}),
-        )
-        .unwrap();
-        if reason == "GATE_FAILED" {
-            db.attest(
-                CLI,
-                "one",
-                &key,
-                &json!({"ac_key":"AC-002","status":"FAIL","artifact_hash":BUILD}),
-            )
-            .unwrap();
-        } else {
-            db.evaluate_task(CLI, "one", &key).unwrap();
-        }
-        assert_eq!(
-            scalar(&c, "SELECT reasons_json->>'$[0].code' FROM attention_items"),
-            reason
-        );
-        let before = state(&c);
-        assert!(matches!(
-            db.resolve_attention(CLI, "one", ATN, decision(Approve)),
-            Err(StoreError::InvalidTransition)
-        ));
-        assert_eq!(state(&c), before);
-        assert_eq!(
-            scalar(
-                &c,
-                "SELECT status FROM attention_items WHERE NOT EXISTS(SELECT 1 FROM delivery_grants)"
-            ),
-            "OPEN"
-        );
-    }
-}
-
-fn override_snapshot() {
-    let (_dir, db, c) = review_fixture();
-    let key = review_task(&db, &["AC-001", "AC-002", "AC-003", "AC-004"]);
-    let old = "b".repeat(64);
-    submit_build(&db, &key, &old);
-    db.attest(
-        CLI,
-        "one",
-        &key,
-        &json!({"ac_key":"AC-001","status":"PASS","artifact_hash":old}),
-    )
-    .unwrap();
-    submit_build(&db, &key, BUILD);
-    db.attest(
-        CLI,
-        "one",
-        &key,
-        &json!({"ac_key":"AC-002","status":"FAIL","artifact_hash":BUILD}),
-    )
-    .unwrap();
-    let before = state(&c);
-    let resolve = |req| db.resolve_attention(keyed_audit("approve"), "one", ATN, req);
-    assert!(matches!(
-        resolve(decision(Approve)),
-        Err(StoreError::InvalidTransition)
-    ));
-    assert!(matches!(
-        resolve(ResolveRequest {
-            confirm: false,
-            ..exception()
-        }),
-        Err(StoreError::ConfirmRequired)
-    ));
-    assert!(matches!(
-        resolve(ResolveRequest {
-            comment: Some("  "),
-            ..exception()
-        }),
-        Err(StoreError::Validation)
-    ));
-    assert_eq!(state(&c), before);
-    let approved = resolve(exception()).unwrap();
-    assert_eq!(approved.body["data"]["grant_mode"], "HUMAN_OVERRIDE");
-    let after = state(&c);
-    let replay = resolve(exception()).unwrap();
-    assert!(replay.replayed);
-    assert_eq!(approved.body, replay.body);
-    assert!(matches!(
-        resolve(decision(Reject)),
-        Err(StoreError::IdempotencyConflict)
-    ));
-    assert_eq!(state(&c), after);
-    assert_eq!(
-        scalar(
-            &c,
-            "SELECT comment FROM attention_items WHERE status='RESOLVED' AND decision='APPROVE'"
-        ),
-        "accepted risk"
-    );
-    let reasons = json!([
-        {"code":"STALE_EVIDENCE","detail":"Only voided receipts remain","ac_key":"AC-001"},
-        {"code":"GATE_FAILED","detail":"The active receipt reports failure","ac_key":"AC-002"},
-        {"code":"MISSING_EVIDENCE","detail":"No receipt submitted","ac_key":"AC-003"},
-        {"code":"HUMAN_CRITERION","detail":"A criterion requires human review"},
-        {"code":"LOW_RISK_REQUIRED","detail":"Automatic delivery requires low risk"}
-    ]);
-    assert_eq!(
-        scalar(
-            &c,
-            "SELECT json_array(count(*),sum(voided_at IS NULL)) FROM attestations"
-        ),
-        "[2,1]"
-    );
-    assert_eq!(
-        scalar(&c, "SELECT attestation_ids FROM delivery_grants"),
-        scalar(
-            &c,
-            "SELECT json_array(id) FROM attestations WHERE att_key='ATT-002'"
-        )
-    );
-    check_delivery(&c, "HUMAN_OVERRIDE", reasons);
-    assert_eq!(db.verify_grants("one", None).unwrap(), Ok(1));
 }
 
 fn check_delivery(c: &Connection, mode: &str, reasons: Value) {
@@ -1615,7 +1021,7 @@ fn check_delivery(c: &Connection, mode: &str, reasons: Value) {
             )
             .unwrap();
         let expected = if kind == "attention.resolved" {
-            json!({"task_key":"TASK-001","attention_key":ATN,"decision":"APPROVE","override":mode=="HUMAN_OVERRIDE"})
+            json!({"task_key":"TASK-001","attention_key":ATN,"decision":"APPROVE"})
         } else {
             json!({"task_key":"TASK-001","grant_key":"GRT-001","artifact_hash":BUILD,"mode":mode,"override_reasons_json":reasons})
         };
@@ -1625,7 +1031,7 @@ fn check_delivery(c: &Connection, mode: &str, reasons: Value) {
 
 fn commit_boundary() {
     let (dir, db, c) = review_fixture();
-    borderline(&db);
+    review_pending(&db);
     c.execute_batch(
         "CREATE TRIGGER abort_delivery BEFORE INSERT ON events
         WHEN NEW.type='task.delivered' AND EXISTS(SELECT 1 FROM delivery_grants)
@@ -1666,14 +1072,10 @@ fn commit_boundary() {
         )
     );
     assert_eq!(reopened.verify_grants("one", None).unwrap(), Ok(1));
-    borderline(&reopened);
+    review_pending(&reopened);
     reopened
-        .resolve_attention(CLI, "one", "ATN-002", exception())
+        .resolve_attention(CLI, "one", "ATN-002", decision(Approve))
         .unwrap();
-    assert_eq!(scalar(&c,"SELECT override_reasons_json FROM delivery_grants WHERE grant_key='GRT-002'"),json!([
-        {"code":"EVAL_BORDERLINE","ac_key":"AC-003","detail":"The score is in the borderline band"},
-        {"code":"LOW_RISK_REQUIRED","detail":"Automatic delivery requires low risk"}
-    ]).to_string());
     drop(reopened);
     drop(c);
     for (file, sql, broken) in [
@@ -1713,129 +1115,10 @@ fn commit_boundary() {
     );
 }
 
-// Approval rules, cancellation after drift, and comment length limits.
-
-fn guarded_run(body: fn()) {
-    let (tx, rx) = mpsc::channel();
-    let handle = thread::spawn(move || {
-        tx.send(std::panic::catch_unwind(body)).unwrap();
-    });
-    if let Err(e) = rx
-        .recv_timeout(Duration::from_secs(20))
-        .expect("resolution watchdog")
-    {
-        std::panic::resume_unwind(e);
-    }
-    handle.join().unwrap();
-}
-
-fn planned_risk(risk: &str, acs: &[&str]) -> Value {
-    json!({"title":"unit","risk":risk,"ac_keys":acs,"depends_on":[],
-        "description":"scope","target_uri":"urn:test"})
-}
-
-fn review_task_risk(db: &Store, risk: &str, acs: &[&str]) -> String {
-    let plan = db
-        .plan_tasks(CLI, "one", "SPEC-001", 1, &[planned_risk(risk, acs)])
-        .unwrap();
-    let key = plan.body["data"]["task_keys"][0].as_str().unwrap();
-    db.ready_task(CLI, "one", key).unwrap();
-    db.dispatch_tasks(CLI, "one", &[key]).unwrap();
-    db.claim_task(CLI, "one", key, None).unwrap();
-    key.to_owned()
-}
-
-fn normal_approval_low_risk_required() {
-    let (_dir, db, c) = review_fixture();
-    let key = review_task(&db, &["AC-002"]);
-    submit_build(&db, &key, BUILD);
-    let attested = db
-        .attest(
-            CLI,
-            "one",
-            &key,
-            &json!({"ac_key":"AC-002","status":"PASS","artifact_hash":BUILD}),
-        )
-        .unwrap();
-    assert_eq!(attested.body["data"]["task_state"], "NEEDS_ATTENTION");
-    assert_eq!(
-        scalar(
-            &c,
-            "SELECT reasons_json FROM attention_items WHERE atn_key='ATN-001'"
-        ),
-        json!([{"code":"LOW_RISK_REQUIRED","detail":"Automatic delivery requires low risk"}])
-            .to_string()
-    );
-    let resolved = db
-        .resolve_attention(CLI, "one", ATN, decision(Approve))
-        .unwrap();
-    assert_eq!(resolved.body["data"]["task_state"], "DELIVERED");
-    assert_eq!(resolved.body["data"]["grant_mode"], "HUMAN_APPROVED");
-    assert_eq!(
-        scalar(&c, "SELECT state FROM tasks WHERE task_key='TASK-001'"),
-        "DELIVERED"
-    );
-    assert_eq!(
-        scalar(
-            &c,
-            "SELECT mode FROM delivery_grants WHERE grant_key='GRT-001'"
-        ),
-        "HUMAN_APPROVED"
-    );
-    assert_eq!(db.verify_grants("one", None).unwrap(), Ok(1));
-    // (e) Event order on the winning human delivery, by ascending event id.
-    assert_eq!(
-        scalar(
-            &c,
-            "SELECT group_concat(type,',' ORDER BY id) FROM events WHERE type IN ('attention.resolved','grant.issued','task.delivered')"
-        ),
-        "attention.resolved,grant.issued,task.delivered"
-    );
-}
-
 #[test]
-fn normal_approval_low_risk_required_event_order() {
-    guarded_run(normal_approval_low_risk_required);
-}
-
-fn normal_approval_human_criterion() {
-    let (_dir, db, c) = review_fixture();
-    let key = review_task_risk(&db, "low", &["AC-004"]);
-    submit_build(&db, &key, BUILD);
-    let evaluated = db.evaluate_task(CLI, "one", &key).unwrap();
-    assert_eq!(evaluated.body["data"]["task_state"], "NEEDS_ATTENTION");
-    assert_eq!(
-        scalar(
-            &c,
-            "SELECT reasons_json FROM attention_items WHERE atn_key='ATN-001'"
-        ),
-        json!([{"code":"HUMAN_CRITERION","detail":"A criterion requires human review"}])
-            .to_string()
-    );
-    let resolved = db
-        .resolve_attention(CLI, "one", ATN, decision(Approve))
-        .unwrap();
-    assert_eq!(resolved.body["data"]["task_state"], "DELIVERED");
-    assert_eq!(resolved.body["data"]["grant_mode"], "HUMAN_APPROVED");
-    assert_eq!(
-        scalar(&c, "SELECT state FROM tasks WHERE task_key='TASK-001'"),
-        "DELIVERED"
-    );
-    assert_eq!(
-        scalar(&c, "SELECT attestation_ids FROM delivery_grants"),
-        "[]"
-    );
-    assert_eq!(db.verify_grants("one", None).unwrap(), Ok(1));
-}
-
-#[test]
-fn normal_approval_human_criterion_low_risk() {
-    guarded_run(normal_approval_human_criterion);
-}
-
 fn drift_cancel_allowed() {
     let (_dir, db, c) = review_fixture();
-    borderline(&db);
+    review_pending(&db);
     db.draft_spec(CLI, "one", "SPEC-001", "changed").unwrap();
     db.approve_spec(CLI, "one", "SPEC-001", 2, true, None)
         .unwrap();
@@ -1876,53 +1159,29 @@ fn drift_cancel_allowed() {
 }
 
 #[test]
-fn drift_cancel_allowed_no_grant() {
-    guarded_run(drift_cancel_allowed);
-}
-
 fn comment_length_boundaries() {
     // Override approval: 2001 chars rejected (nothing written), 2000 accepted.
     let (_dir, db, c) = review_fixture();
-    borderline(&db);
+    let key = review_task(&db, &["AC-001"]);
+    submit_build(&db, &key, BUILD);
     let too_long = "\u{e9}".repeat(2001);
     assert_eq!(too_long.chars().count(), 2001);
     // Confirm stays first: absent confirm is ConfirmRequired even when long.
     assert!(matches!(
-        db.resolve_attention(
-            keyed_audit("no-confirm"),
-            "one",
-            ATN,
-            ResolveRequest {
-                confirm: false,
-                comment: Some(&too_long),
-                ..exception()
-            },
-        ),
+        db.accept_task(keyed_audit("no-confirm"), "one", &key, &too_long, false),
         Err(StoreError::ConfirmRequired)
     ));
-    let before = event_tip(&c);
-    let override_with = |comment: &str| {
-        db.resolve_attention(
-            keyed_audit("long-comment"),
-            "one",
-            ATN,
-            ResolveRequest {
-                comment: Some(comment),
-                ..exception()
-            },
-        )
-    };
+    let before = state(&c);
+    let override_with =
+        |comment: &str| db.accept_task(keyed_audit("long-comment"), "one", &key, comment, true);
     assert!(matches!(
         override_with(&too_long),
         Err(StoreError::Validation)
     ));
-    assert_eq!(event_tip(&c), before);
+    assert_eq!(state(&c), before);
     assert_eq!(
-        scalar(
-            &c,
-            "SELECT status FROM attention_items WHERE atn_key='ATN-001'"
-        ),
-        "OPEN"
+        scalar(&c, "SELECT json_array(count(*)) FROM attention_items"),
+        "[0]"
     );
     let exact = "\u{e9}".repeat(2000);
     assert_eq!(exact.chars().count(), 2000);
@@ -1938,9 +1197,9 @@ fn comment_length_boundaries() {
     assert_eq!(db.verify_grants("one", None).unwrap(), Ok(1));
     // Non-APPROVE decision: 2001-char REJECT comment rejected, nothing written.
     let (_dir, db, c) = review_fixture();
-    borderline(&db);
+    review_pending(&db);
     let too_long = "\u{e9}".repeat(2001);
-    let before = event_tip(&c);
+    let before = state(&c);
     let reject_with = |comment: &str| {
         db.resolve_attention(
             keyed_audit("reject-long"),
@@ -1956,7 +1215,7 @@ fn comment_length_boundaries() {
         reject_with(&too_long),
         Err(StoreError::Validation)
     ));
-    assert_eq!(event_tip(&c), before);
+    assert_eq!(state(&c), before);
     assert_eq!(
         scalar(
             &c,
@@ -1980,11 +1239,3 @@ fn comment_length_boundaries() {
     );
     assert_eq!(db.verify_grants("one", None).unwrap(), Ok(0));
 }
-
-#[test]
-fn resolve_comment_length_boundaries() {
-    guarded_run(comment_length_boundaries);
-}
-
-#[path = "concurrency/steps.rs"]
-mod steps;

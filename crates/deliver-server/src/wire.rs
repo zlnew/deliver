@@ -33,15 +33,11 @@ pub enum ApiCode {
     Unauthorized,
     ConfirmRequired,
     NotFound,
-    TakenByOther,
-    TimeIsUp,
-    AnswerNotAllowed,
     Conflict,
     InvalidTransition,
     ArtifactHashMismatch,
     IdempotencyConflict,
     SpecNotApproved,
-    DependencyUnmet,
     InternalError,
 }
 
@@ -49,7 +45,7 @@ pub enum ApiCode {
 pub struct ApiError {
     code: ApiCode,
     status: StatusCode,
-    message: &'static str,
+    message: String,
     /// Optional machine-readable `error.details` object. Set only where
     /// the REST contract names one (grant verification and artifact copies);
     /// all other errors keep the fixed generic message and no details.
@@ -83,21 +79,17 @@ impl From<ApiCode> for ApiError {
             Unauthorized => (StatusCode::UNAUTHORIZED, "Unauthorized"),
             ConfirmRequired => (StatusCode::FORBIDDEN, "Confirmation required"),
             NotFound => (StatusCode::NOT_FOUND, "Not found"),
-            TakenByOther => (StatusCode::CONFLICT, "This take does not belong to you"),
-            TimeIsUp => (StatusCode::CONFLICT, "The time for this step ran out"),
-            AnswerNotAllowed => (StatusCode::CONFLICT, "The step does not allow this answer"),
             Conflict => (StatusCode::CONFLICT, "Conflict"),
             InvalidTransition => (StatusCode::CONFLICT, "Invalid transition"),
             ArtifactHashMismatch => (StatusCode::CONFLICT, "Artifact hash mismatch"),
             IdempotencyConflict => (StatusCode::CONFLICT, "Idempotency conflict"),
             SpecNotApproved => (StatusCode::UNPROCESSABLE_ENTITY, "Spec not approved"),
-            DependencyUnmet => (StatusCode::UNPROCESSABLE_ENTITY, "Dependency unmet"),
             InternalError => (StatusCode::INTERNAL_SERVER_ERROR, "Internal server error"),
         };
         Self {
             code,
             status,
-            message,
+            message: message.into(),
             details: None,
         }
     }
@@ -109,17 +101,11 @@ impl From<StoreError> for ApiError {
     fn from(error: StoreError) -> Self {
         use StoreError::*;
         match error {
-            InvalidFlags => {
-                return Self::with_details(ApiCode::ValidationError, json!({"field":"flags"}));
-            }
             InvalidCopy => {
                 return Self::with_details(
                     ApiCode::ValidationError,
                     json!({"field":"artifact_text","limit_bytes":262144}),
                 );
-            }
-            InvalidFlow(error) => {
-                return Self::with_details(ApiCode::ValidationError, flow_details(&error));
             }
             CopyMismatch {
                 field,
@@ -134,15 +120,24 @@ impl From<StoreError> for ApiError {
             Validation => ApiCode::ValidationError,
             ConfirmRequired => ApiCode::ConfirmRequired,
             NotFound => ApiCode::NotFound,
-            TakenByOther => ApiCode::TakenByOther,
-            TimeIsUp => ApiCode::TimeIsUp,
-            AnswerNotAllowed => ApiCode::AnswerNotAllowed,
             Conflict | Archived => ApiCode::Conflict,
             InvalidTransition => ApiCode::InvalidTransition,
+            ReplacedDraft(rev) => {
+                return Self {
+                    message: error.to_string(),
+                    details: Some(json!({"replacement_rev":rev})),
+                    ..ApiCode::InvalidTransition.into()
+                };
+            }
+            ApproveInstead => {
+                return Self {
+                    message: "Only approval is missing. Approve it instead.".into(),
+                    ..ApiCode::InvalidTransition.into()
+                };
+            }
             ArtifactHashMismatch => ApiCode::ArtifactHashMismatch,
             IdempotencyConflict => ApiCode::IdempotencyConflict,
             SpecNotApproved => ApiCode::SpecNotApproved,
-            DependencyUnmet => ApiCode::DependencyUnmet,
             Busy
             | LockPoisoned
             | Sqlite(_)
@@ -155,16 +150,6 @@ impl From<StoreError> for ApiError {
         }
         .into()
     }
-}
-
-/// Why a flow was refused. Both parts are safe to repeat: the reason comes
-/// from a closed list and the name has passed the name rule.
-pub fn flow_details(error: &deliver_core::flow::FlowError) -> Value {
-    let mut details = json!({"field":"flow","reason":error.reason.code()});
-    if let Some(at) = &error.at {
-        details["at"] = json!(at);
-    }
-    details
 }
 
 impl IntoResponse for ApiError {

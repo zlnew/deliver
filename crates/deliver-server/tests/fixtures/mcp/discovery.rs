@@ -211,14 +211,8 @@ async fn boundary(h: &Http) {
     }
 }
 
-const NAMES: [&str; 24] = [
+const NAMES: [&str; 15] = [
     "project_list",
-    "flow_get",
-    "flow_set",
-    "step_next",
-    "step_beat",
-    "step_done",
-    "ref_upsert",
     "spec_draft",
     "req_upsert",
     "req_remove",
@@ -227,13 +221,10 @@ const NAMES: [&str; 24] = [
     "spec_get",
     "task_plan",
     "task_list",
+    "task_accept",
     "task_get",
-    "task_dispatch",
-    "task_claim",
     "task_submit_artifact",
-    "task_flag_ambiguity",
     "attest_submit",
-    "task_evaluate",
     "attention_list",
     "attention_resolve",
 ];
@@ -258,7 +249,7 @@ async fn tool(peer: &mut Peer, name: &str, mut args: Value, expected: Option<&st
     body["data"].clone()
 }
 
-async fn qualify(mut peer: Peer, f: &Fixture) {
+async fn qualify(mut peer: Peer, _f: &Fixture) {
     let init = peer.init(1, "2000-01-01").await;
     assert_eq!(init["result"]["protocolVersion"], REVISION, "{init}");
     for cap in ["tools", "resources"] {
@@ -309,13 +300,8 @@ async fn qualify(mut peer: Peer, f: &Fixture) {
         assert_eq!(t["inputSchema"]["additionalProperties"], false);
     }
     let patterns = templates["result"]["resourceTemplates"].as_array().unwrap();
-    assert_eq!(patterns.len(), 7);
+    assert_eq!(patterns.len(), 5);
     let frozen = json!([tools["result"], resources["result"], templates["result"]]);
-    let flow_get = list.iter().find(|t| t["name"] == "flow_get").unwrap();
-    assert_eq!(
-        flow_get["inputSchema"]["properties"]["version"],
-        json!({"type":"integer","minimum":1})
-    );
     let submission = list
         .iter()
         .find(|t| t["name"] == "task_submit_artifact")
@@ -327,7 +313,7 @@ async fn qualify(mut peer: Peer, f: &Fixture) {
     assert!(submission["description"].as_str().unwrap().contains("The text is stored with the task and shown to reviewers. Once the task is finished it cannot be deleted. Never include secrets."));
     assert_eq!(
         hex::encode(Sha256::digest(frozen.to_string())),
-        "7ac4eabd15e39b6e1261da2b9faa341a2eab446639377aa26187ef3d42ee2df3"
+        "0db50114ae3fd0f24a678ad9ca6ebfe4d8ae94bded749380c4e559cf03cc054e"
     );
     error(
         peer.call(20, "tools/call", json!({"name":"task_list","arguments":[]}))
@@ -381,66 +367,35 @@ async fn qualify(mut peer: Peer, f: &Fixture) {
     let projects = ok!("project_list",{"limit":1});
     assert_eq!(projects["projects"].as_array().unwrap().len(), 1);
     assert_eq!(projects["projects"][0]["slug"], "demo");
-    ok!("ref_upsert",{"title":"Policy","version":"1","sha256":"a".repeat(64),"text_excerpt":"λ雪"});
     ok!("spec_draft",{"title":"Spec","content":"Revision λ"});
     for title in ["Primary", "Obsolete"] {
         ok!("req_upsert",{"spec_key":"SPEC-001","rev":1,"title":title,"body":"Body"});
     }
     ok!("req_remove",{"spec_key":"SPEC-001","rev":1,"req_key":"REQ-002","confirm":true});
-    ok!("criteria_set",{"req_key":"REQ-001","mode":"append","criteria":[{"kind":"SPEC","description":"Check"}]});
+    ok!("criteria_set",{"req_key":"REQ-001","mode":"append","criteria":[{"kind":"PROOF","description":"Check"}]});
     ok!("spec_approve",{"spec_key":"SPEC-001","rev":1,"confirm":true});
     assert_eq!(
         ok!("spec_get",{"spec_key":"SPEC-001"})["reqs"][0]["criteria"][0]["ac_key"],
         "AC-001"
     );
-    ok!("task_plan",{"spec_key":"SPEC-001","rev":1,"tasks":[{"title":"First","risk":"low","ac_keys":["AC-001"]},{"title":"Second","risk":"low","ac_keys":["AC-001"]}]});
+    ok!("task_plan",{"spec_key":"SPEC-001","rev":1,"tasks":[{"title":"First","ac_keys":["AC-001"]},{"title":"Second","ac_keys":["AC-001"]}]});
     assert_eq!(
-        ok!("task_list",{"state":"DRAFT"})["tasks"]
+        ok!("task_list",{"state":"OPEN"})["tasks"]
             .as_array()
             .unwrap()
             .len(),
         2
     );
-    for key in ["TASK-001", "TASK-002"] {
-        f.db.ready_task(crate::HUMAN, "demo", key).unwrap();
-    }
-    ok!("task_dispatch",{"task_keys":["TASK-001","TASK-002"]});
-    for key in ["TASK-001", "TASK-002"] {
-        ok!("task_claim",{"task_key":key});
-    }
-    // Tasks already claimed when the flow is saved keep the old workflow.
-    let steps = json!({"start":"write","steps":{"write":{"do":"Write it.","minutes":5,"makes":"artifact","next":{"ok":"decide"}}}});
-    assert_eq!(ok!("flow_set",{"flow":steps})["version"], 1);
-    assert_eq!(ok!("flow_get",{"version":1})["body"], steps);
-    assert_eq!(ok!("step_next", {})["waiting"], json!([]));
-    for (name, args) in [
-        (
-            "step_beat",
-            json!({"task_key":"TASK-001","take":"a".repeat(32)}),
-        ),
-        (
-            "step_done",
-            json!({"task_key":"TASK-001","take":"a".repeat(32),"answer":"ok"}),
-        ),
-    ] {
-        tool(&mut peer, name, args, Some("TAKEN_BY_OTHER")).await;
-    }
-
-    let refused = json!({"flow":{"start":"write","steps":{"write":{"run":"sh x","minutes":5,"next":{"ok":"decide"}}}}});
-    tool(&mut peer, "flow_set", refused, Some("VALIDATION_ERROR")).await;
-    ok!("task_flag_ambiguity",{"task_key":"TASK-002","reason":"unclear"});
+    ok!("task_submit_artifact",{"task_key":"TASK-002","artifact_uri":"urn:proof","artifact_hash":"a".repeat(64)});
+    ok!("task_accept",{"task_key":"TASK-002","comment":"Reviewed","confirm":true});
     assert_eq!(
-        ok!("attention_list",{"status":"OPEN"})["items"][0]["attention_key"],
+        ok!("attention_list",{"status":"RESOLVED"})["items"][0]["attention_key"],
         "ATN-001"
     );
-    tool(
-        &mut peer,
-        "task_evaluate",
-        json!({"task_key":"TASK-002"}),
-        Some("INVALID_TRANSITION"),
-    )
-    .await;
-    ok!("attention_resolve",{"attention_key":"ATN-001","decision":"CANCEL","confirm":true});
+    assert_eq!(
+        ok!("task_get",{"task_key":"TASK-002"})["grant"]["mode"],
+        "HUMAN_OVERRIDE"
+    );
     for (text, code) in [
         (Value::Null, "VALIDATION_ERROR"),
         (json!("a\0"), "VALIDATION_ERROR"),
@@ -459,20 +414,18 @@ async fn qualify(mut peer: Peer, f: &Fixture) {
     assert_eq!(
         ok!("attest_submit",{"task_key":"TASK-001","ac_key":"AC-001","artifact_hash":"c".repeat(64),"status":"PASS"})
             ["grant_key"],
-        "GRT-001"
+        "GRT-002"
     );
     assert_eq!(
-        ok!("task_get",{"task_key":"TASK-001"})["claimed_by"],
+        ok!("task_get",{"task_key":"TASK-001"})["submitted_by"],
         "wire"
     );
     for (i, (pattern, path, needle)) in [
         ("overview", "overview", ""),
-        ("refs", "refs", ""),
-        ("refs/{ref_key}", "refs/REF-001", "λ雪"),
         ("specs/{spec_key}", "specs/SPEC-001", "Revision λ"),
         ("tasks/{task_key}", "tasks/TASK-001", ""),
         ("attention", "attention", ""),
-        ("grants/{grant_key}", "grants/GRT-001", ""),
+        ("grants/{grant_key}", "grants/GRT-002", ""),
     ]
     .into_iter()
     .enumerate()

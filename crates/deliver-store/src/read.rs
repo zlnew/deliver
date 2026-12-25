@@ -4,12 +4,10 @@
 //! connection, no events, counters or idempotency rows. Lists are paged by
 //! exclusive ULID seek (`WHERE id > last ORDER BY id LIMIT n+1`) with the
 //! shared cursor bound to (project, route path, normalized filters).
-//! Projects, refs and single-spec reads already live in
-//! `projects.rs`/`refs.rs`/`drafts.rs` and are not duplicated here.
 use crate::{Store, StoreError as Error};
 use deliver_core::{
     cursor::{self, Binding, Cursor},
-    types::{AtnKey, AttentionStatus, GrtKey, ProjectId, RiskLevel, SpecKey, TaskKey, TaskState},
+    types::{AtnKey, AttentionStatus, GrtKey, ProjectId, SpecKey, TaskKey, TaskState},
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
@@ -21,51 +19,23 @@ const ATTENTION: &str = "/api/v1/projects/{slug}/attention";
 const GRANTS: &str = "/api/v1/projects/{slug}/grants";
 const EVENTS: &str = "/api/v1/projects/{slug}/events";
 
-// One expression shared by lists and details. MIN takes the highest priority
-// per kind; a void only counts when there is no active result for that pin.
-macro_rules! with_gates {
-    ($fields:literal) => {
-        concat!("json_object('gates',json_patch(
-        json_object('SPEC','NONE','DETERMINISTIC','NONE','EVAL','NONE','HUMAN','NONE'),
-        (SELECT json_group_object(kind,substr(worst,2)) FROM (
-          SELECT c.kind, min(CASE
-            WHEN c.kind='HUMAN' THEN iif(g.id IS NULL,'5SIGN','7CLEAR')
-            WHEN active.status='FAIL' THEN '1FAIL'
-            WHEN active.status='BORDERLINE' THEN '4BORDERLINE'
-            WHEN active.status='PASS' THEN '6PASS'
-            WHEN EXISTS (SELECT 1 FROM attestations old WHERE old.task_id=t.id
-              AND old.project_id=t.project_id AND old.criterion_id=c.id) THEN '2VOID'
-            ELSE '3WAIT' END) AS worst
-          FROM task_criteria tc JOIN criteria c ON c.id=tc.criterion_id AND c.project_id=t.project_id
-          LEFT JOIN attestations active ON active.task_id=t.id AND active.project_id=t.project_id
-            AND active.criterion_id=c.id AND active.voided_at IS NULL
-          LEFT JOIN delivery_grants g ON g.task_id=t.id AND g.project_id=t.project_id
-          WHERE tc.task_id=t.id GROUP BY c.kind))),", $fields)
-    };
-}
-
-const TASK_OBJECT: &str = with_gates!(
-    "'id',t.id,'project',p.slug,'task_key',t.task_key,\
-'spec_key',s.spec_key,'rev',v.rev,'title',t.title,'description',t.description,'risk',t.risk,\
-'state',t.state,'target_uri',t.target_uri,'claimed_by',t.claimed_by,\
+const TASK_OBJECT: &str = "json_object('id',t.id,'project',p.slug,'task_key',t.task_key,\
+'spec_key',s.spec_key,'rev',v.rev,'title',t.title,'description',t.description,\
+'state',t.public_state,'target_uri',t.target_uri,'submitted_by',t.submitted_by,'needs_new_work',json(iif(t.needs_new_work,'true','false')),\
 'artifact_uri',t.artifact_uri,'artifact_hash',t.artifact_hash,\
-'ambiguity_flag',json(iif(t.ambiguity_flag,'true','false')),'ambiguity_note',t.ambiguity_note,\
 'spec_drift_flag',json(iif(t.spec_drift_flag,'true','false')),'spec_drift_rev',t.spec_drift_rev,\
-'created_at',t.created_at,'updated_at',t.updated_at)"
-);
+'created_at',t.created_at,'updated_at',t.updated_at)";
 
-const ATT_OBJECT: &str = "json_object('id',a.id,'project',p.slug,'att_key',a.att_key,\
+const ATT_OBJECT: &str = "json_patch(json_object('id',a.id,'project',p.slug,'att_key',a.att_key,\
 'task_key',t.task_key,'ac_key',c.ac_key,'artifact_hash',a.artifact_hash,'status',a.status,\
-'score',a.score,'summary',a.evidence_summary,'evidence_uri',a.evidence_uri,\
+'summary',a.evidence_summary,'evidence_uri',a.evidence_uri,\
 'attestor',a.attestor,'source',a.source,'voided_at',a.voided_at,'void_reason',a.void_reason,\
-'created_at',a.created_at)";
+'created_at',a.created_at),json_object('score',a.score))";
 
-const ATN_OBJECT: &str = with_gates!(
-    "'task_title',t.title,'id',a.id,'project',p.slug,'attention_key',a.atn_key,\
+const ATN_OBJECT: &str = "json_object('task_title',t.title,'id',a.id,'project',p.slug,'attention_key',a.atn_key,\
 'task_key',t.task_key,'reasons',json(a.reasons_json),'status',a.status,'decision',a.decision,\
 'comment',a.comment,'resolved_by',a.resolved_by,'resolved_src',a.resolved_src,\
-'resolved_at',a.resolved_at,'created_at',a.created_at)"
-);
+'resolved_at',a.resolved_at,'created_at',a.created_at)";
 
 const GRANT_OBJECT: &str = "json_object('id',g.id,'project_id',g.project_id,'project',p.slug,\
 'grant_key',g.grant_key,'task_id',g.task_id,'task_key',t.task_key,'spec_rev_id',g.spec_rev_id,\
@@ -167,12 +137,14 @@ fn one_object(
 
 fn task_object(db: &Connection, project: &str, task_id: &str) -> Result<Value, Error> {
     let sql = format!(
-        "SELECT {TASK_OBJECT} FROM tasks t JOIN projects p ON p.id=t.project_id \
+        "SELECT {TASK_OBJECT} FROM current_tasks t JOIN projects p ON p.id=t.project_id \
          JOIN specs s ON s.id=t.spec_id AND s.project_id=t.project_id \
          JOIN spec_revisions v ON v.id=t.spec_rev_id AND v.project_id=t.project_id \
          AND v.spec_id=s.id WHERE t.project_id=?1 AND t.id=?2"
     );
-    one_object(db, &sql, &[&project, &task_id])?.ok_or(Error::InvalidData)
+    let mut task = one_object(db, &sql, &[&project, &task_id])?.ok_or(Error::InvalidData)?;
+    task["checks"] = checks(db, task_id)?;
+    Ok(task)
 }
 
 fn attestations(
@@ -217,25 +189,18 @@ fn grant_object(db: &Connection, project: &str, grant_id: &str) -> Result<Value,
 }
 
 fn task_criteria(db: &Connection, task_id: &str) -> Result<Vec<Value>, Error> {
-    // Gate order: SPEC -> DETERMINISTIC -> EVAL -> HUMAN, then AC key.
     let mut stmt = db.prepare(
         "SELECT json_object('project',p.slug,'id',c.id,'req_key',r.req_key,\
-         'lineage_id',c.lineage_id,'ac_key',c.ac_key,'kind',c.kind,\
-         'description',c.description,'created_at',c.created_at),\
-         c.threshold,c.borderline_min,c.rule_json \
-         FROM task_criteria tc JOIN criteria c ON c.id=tc.criterion_id \
+         'lineage_id',c.lineage_id,'ac_key',c.ac_key,'kind',c.public_kind,\
+         'description',c.description,'created_at',c.created_at) \
+         FROM task_criteria tc JOIN current_criteria c ON c.id=tc.criterion_id \
          JOIN requirements r ON r.id=c.requirement_id \
-         JOIN projects p ON p.id=c.project_id WHERE tc.task_id=?1 \
-         ORDER BY CASE c.kind WHEN 'SPEC' THEN 0 WHEN 'DETERMINISTIC' THEN 1 \
-         WHEN 'EVAL' THEN 2 ELSE 3 END, c.ac_key",
+         JOIN projects p ON p.id=c.project_id WHERE tc.task_id=?1 ORDER BY length(c.ac_key),c.ac_key",
     )?;
     let mut rows = stmt.query([task_id])?;
     let mut out = Vec::new();
     while let Some(row) = rows.next()? {
-        let mut item = parse_json(row.get::<_, String>(0)?)?;
-        item["threshold"] = json!(row.get::<_, Option<f64>>(1)?);
-        item["borderline_min"] = json!(row.get::<_, Option<f64>>(2)?);
-        item["rule_json"] = parse_json(row.get::<_, String>(3)?)?;
+        let item = parse_json(row.get::<_, String>(0)?)?;
         out.push(item);
     }
     Ok(out)
@@ -266,8 +231,7 @@ fn normalize(q: &str) -> Result<String, Error> {
 }
 
 impl Store {
-    /// Latest revision per spec, without nested reqs. Fields agree with
-    /// [`Store::show_spec`] minus `reqs`. Paging id is the spec ULID.
+    /// Latest revision per spec with requirement summaries. Paging id is the spec ULID.
     pub fn list_specs(
         &self,
         slug: &str,
@@ -304,31 +268,29 @@ impl Store {
             ORDER BY s.id LIMIT ?4",
             crate::drafts::REVISIONS
         );
-        let rows = object_rows(&tx, sql, &[&project, &after, &status, &(limit as i64 + 1)])?;
+        let mut rows = object_rows(&tx, sql, &[&project, &after, &status, &(limit as i64 + 1)])?;
+        let mut specs: Vec<_> = rows.iter_mut().take(limit).map(|(_, v)| v).collect();
+        crate::proof::annotate(&tx, &project, &mut specs)?;
         drop(tx);
         finish_page(rows, limit, binding, "specs", slug)
     }
 
-    /// Flat task rows for one project, filtered by state/risk/spec_key.
-    /// Nested expansions are omitted; see [`Store::show_task`].
     pub fn list_tasks(
         &self,
         slug: &str,
         state: Option<&str>,
-        risk: Option<&str>,
         spec_key: Option<&str>,
         limit: Option<u16>,
         token: Option<&str>,
     ) -> Result<Value, Error> {
         validate_slug(slug)?;
         if state.is_some_and(|s| s.parse::<TaskState>().is_err())
-            || risk.is_some_and(|s| s.parse::<RiskLevel>().is_err())
             || spec_key.is_some_and(|s| s.parse::<SpecKey>().is_err())
         {
             return Err(Error::Validation);
         }
         let limit = page_limit(limit)?;
-        let filters = json!({"state": state, "risk": risk, "spec_key": spec_key});
+        let filters = json!({"state": state, "spec_key": spec_key});
         let binding = Binding {
             project: Some(slug),
             path: TASKS,
@@ -340,26 +302,23 @@ impl Store {
         let tx = db.transaction()?;
         let project = project_id(&tx, slug)?;
         let sql = format!(
-            "SELECT t.id, {TASK_OBJECT} FROM tasks t JOIN projects p ON p.id=t.project_id \
+            "SELECT t.id, {TASK_OBJECT} FROM current_tasks t JOIN projects p ON p.id=t.project_id \
              JOIN specs s ON s.id=t.spec_id AND s.project_id=t.project_id \
              JOIN spec_revisions v ON v.id=t.spec_rev_id AND v.project_id=t.project_id \
              AND v.spec_id=s.id \
-             WHERE t.project_id=?1 AND t.id>?2 AND (?3 IS NULL OR t.state=?3) \
-             AND (?4 IS NULL OR t.risk=?4) AND (?5 IS NULL OR s.spec_key=?5) \
-             ORDER BY t.id LIMIT ?6"
+             WHERE t.project_id=?1 AND t.id>?2 AND (?3 IS NULL OR t.public_state=?3) \
+             AND (?4 IS NULL OR s.spec_key=?4) \
+             ORDER BY t.id LIMIT ?5"
         );
         let rows = object_rows(
             &tx,
             &sql,
-            &[
-                &project,
-                &after,
-                &state,
-                &risk,
-                &spec_key,
-                &(limit as i64 + 1),
-            ],
+            &[&project, &after, &state, &spec_key, &(limit as i64 + 1)],
         )?;
+        let mut rows = rows;
+        for (id, row) in &mut rows {
+            row["checks"] = checks(&tx, id)?;
+        }
         drop(tx);
         finish_page(rows, limit, binding, "tasks", slug)
     }
@@ -397,10 +356,6 @@ impl Store {
         ))
     }
 
-    /// Task bundle: scalar fields plus depends_on, gate-ordered criteria,
-    /// active attestations, the OPEN attention item (or null), the grant
-    /// (or null) and missing machine gates. With no machine criteria the
-    /// HUMAN keys are the missing gates (mirrors the triage oracle).
     pub fn show_task(&self, slug: &str, task_key: &str) -> Result<Value, Error> {
         validate_slug(slug)?;
         task_key.parse::<TaskKey>().map_err(|_| Error::Validation)?;
@@ -416,86 +371,15 @@ impl Store {
             .optional()?
             .ok_or(Error::NotFound)?;
         let mut bundle = task_object(&tx, &project, &task_id)?;
-        let (version, step): (Option<i64>, Option<String>) = tx.query_row(
-            "SELECT f.version,t.step FROM tasks t LEFT JOIN flows f ON f.id=t.flow_id WHERE t.id=?",
-            [&task_id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )?;
-        bundle["flags"] = json!(crate::steps::task_flags(&tx, &task_id)?);
-        bundle["flow_version"] = json!(version);
-        bundle["step"] = json!(step);
-        bundle["holder"] = tx
-            .query_row(
-                "SELECT step,try,taken_by,until,progress,progress_at FROM task_steps
-             WHERE task_id=? AND ended_at IS NULL",
-                [&task_id],
-                |r| {
-                    Ok(json!({
-                        "step": r.get::<_,String>(0)?,
-                        "try": r.get::<_,u32>(1)?,
-                        "name": r.get::<_,String>(2)?,
-                        "until": r.get::<_,String>(3)?,
-                        "progress": r.get::<_,Option<String>>(4)?,
-                        "progress_at": r.get::<_,Option<String>>(5)?
-                    }))
-                },
-            )
-            .optional()?
-            .unwrap_or(Value::Null);
-        let history = tx
-            .prepare(
-                "SELECT step,try,taken_by,ltrim(answer,':'),note,taken_at,ended_at FROM task_steps
-             WHERE task_id=? AND ended_at IS NOT NULL ORDER BY id DESC LIMIT 50",
-            )?
-            .query_map([&task_id], |r| {
-                Ok(json!({
-                    "step": r.get::<_,String>(0)?,
-                    "try": r.get::<_,u32>(1)?,
-                    "name": r.get::<_,String>(2)?,
-                    "answer": r.get::<_,String>(3)?,
-                    "note": r.get::<_,Option<String>>(4)?,
-                    "taken_at": r.get::<_,String>(5)?,
-                    "ended_at": r.get::<_,String>(6)?
-                }))
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        bundle["steps"] = Value::Array(history);
-
         bundle["file"] = if let Some(uri) = bundle["artifact_uri"].as_str() {
             crate::file::metadata(&tx, &project, &task_id, task_key, uri)?
         } else {
             Value::Null
         };
-        let depends_on: Vec<String> = tx
-            .prepare(
-                "SELECT t.task_key FROM task_dependencies d JOIN tasks t ON t.id=d.depends_on_id \
-                 WHERE d.task_id=? ORDER BY t.id",
-            )?
-            .query_map([&task_id], |r| r.get(0))?
-            .collect::<Result<_, _>>()?;
-        bundle["depends_on"] = json!(depends_on);
         let criteria = task_criteria(&tx, &task_id)?;
         let active = attestations(&tx, &project, &task_id, false)?;
-        let artifact_hash = bundle["artifact_hash"].as_str().map(str::to_owned);
-        let mut missing: Vec<Value> = Vec::new();
-        let machine: Vec<&Value> = criteria.iter().filter(|c| c["kind"] != "HUMAN").collect();
-        if machine.is_empty() {
-            missing = criteria.iter().map(|c| c["ac_key"].clone()).collect();
-        } else {
-            for criterion in &machine {
-                let ac = criterion["ac_key"].as_str().ok_or(Error::InvalidData)?;
-                let fresh = active.iter().any(|a| {
-                    a["ac_key"].as_str() == Some(ac)
-                        && artifact_hash.as_deref() == a["artifact_hash"].as_str()
-                });
-                if !fresh {
-                    missing.push(criterion["ac_key"].clone());
-                }
-            }
-        }
         bundle["criteria"] = Value::Array(criteria);
         bundle["attestations"] = Value::Array(active);
-        bundle["missing_gates"] = Value::Array(missing);
         let open: Option<String> = tx
             .query_row(
                 "SELECT id FROM attention_items WHERE project_id=? AND task_id=? AND status='OPEN'",
@@ -607,8 +491,21 @@ impl Store {
              ORDER BY a.id LIMIT ?4"
         );
         let rows = object_rows(&tx, &sql, &[&project, &after, &status, &(limit as i64 + 1)])?;
-        drop(tx);
-        finish_page(rows, limit, binding, "items", slug)
+        let mut page = finish_page(rows, limit, binding, "items", slug)?;
+        let mut plans = vec![];
+        if cursor.is_none() && status.is_none_or(|s| s == "OPEN") {
+            let mut stmt=tx.prepare("SELECT s.spec_key,s.title,v.rev,v.created_by,v.created_at
+                FROM spec_revisions v JOIN specs s ON s.id=v.spec_id AND s.project_id=v.project_id
+                WHERE v.project_id=? AND v.status='DRAFT' AND EXISTS (
+                SELECT 1 FROM requirements r JOIN criteria c ON c.requirement_id=r.id AND c.project_id=r.project_id
+                WHERE r.spec_rev_id=v.id AND r.project_id=v.project_id) ORDER BY v.id")?;
+            let mut rows = stmt.query([project])?;
+            while let Some(r) = rows.next()? {
+                plans.push(json!({"spec_key":r.get::<_,String>(0)?,"title":r.get::<_,String>(1)?,"rev":r.get::<_,i64>(2)?,"created_by":r.get::<_,String>(3)?,"created_at":r.get::<_,String>(4)?}));
+            }
+        }
+        page["data"]["plans"] = Value::Array(plans);
+        Ok(page)
     }
 
     /// Attention detail: list fields plus the full task row and every
@@ -785,7 +682,6 @@ impl Store {
         if q.is_some() {
             sql.push_str("LEFT JOIN tasks t ON t.project_id=e.project_id AND t.task_key=e.entity_key
                 LEFT JOIN specs s ON s.project_id=e.project_id AND s.spec_key=e.entity_key
-                LEFT JOIN refs r ON r.project_id=e.project_id AND r.ref_key=e.entity_key
                 LEFT JOIN tasks u ON u.project_id=e.project_id AND u.task_key=json_extract(e.payload,'$.task_key') ");
         }
         sql.push_str("WHERE e.project_id=? AND e.id>? ");
@@ -814,7 +710,7 @@ impl Store {
                 OR instr(lower(e.entity_key),?{n}) OR instr(lower(e.source),?{n})
                 OR instr(lower(e.created_at),?{n}) OR instr(lower(e.id),?{n})
                 OR instr(lower(e.payload),?{n}) OR instr(lower(t.title),?{n})
-                OR instr(lower(s.title),?{n}) OR instr(lower(r.title),?{n})
+                OR instr(lower(s.title),?{n})
                 OR instr(lower(u.title),?{n})) "
             ));
         }
@@ -828,4 +724,31 @@ impl Store {
         let rows = object_rows(&tx, &sql, &args)?;
         finish_page(rows, limit, binding, "events", slug)
     }
+}
+
+fn checks(db: &Connection, id: &str) -> Result<Value, Error> {
+    let mut stmt=db.prepare_cached(&format!("SELECT c.ac_key,c.public_kind,c.description,a.att_key,a.status,a.attestor,a.attestor=t.submitted_by,a.evidence_summary,a.evidence_uri,a.created_at,{}
+ FROM current_tasks t JOIN task_criteria tc ON tc.task_id=t.id
+ JOIN current_criteria c ON c.id=tc.criterion_id AND c.project_id=t.project_id
+ LEFT JOIN attestations a ON a.task_id=t.id AND a.project_id=t.project_id AND a.criterion_id=c.id AND a.voided_at IS NULL AND a.artifact_hash=t.artifact_hash AND c.public_kind='PROOF'
+ LEFT JOIN delivery_grants g ON g.task_id=t.id AND g.project_id=t.project_id
+ WHERE t.id=? ORDER BY length(c.ac_key),c.ac_key",crate::proof::HUMAN_YES))?;
+    let mut rows = stmt.query([id])?;
+    let mut checks = vec![];
+    while let Some(r) = rows.next()? {
+        let kind = r.get::<_, String>(1)?;
+        let status = r.get::<_, Option<String>>(4)?;
+        let passed = if kind == "HUMAN" {
+            r.get::<_, Option<bool>>(10)?.unwrap_or(false)
+        } else {
+            status.as_deref() == Some("PASS")
+        };
+        let result = if status.is_some() {
+            json!({"att_key":r.get::<_,String>(3)?,"attestor":r.get::<_,String>(5)?,"by_worker":r.get::<_,Option<bool>>(6)?.unwrap_or(false),"summary":r.get::<_,Option<String>>(7)?,"uri":r.get::<_,Option<String>>(8)?,"created_at":r.get::<_,String>(9)?})
+        } else {
+            Value::Null
+        };
+        checks.push(json!({"ac_key":r.get::<_,String>(0)?,"description":r.get::<_,String>(2)?,"kind":kind,"status":if passed{"PASSED"}else if status.is_some(){"FAILED"}else{"MISSING"},"result":result}));
+    }
+    Ok(json!(checks))
 }

@@ -26,11 +26,11 @@ let tools;
 before(async () => { [{ tools }] = await mcp(state('project'), [['tools/list', {}]]); });
 
 test('the parsers see the whole surface', () => {
-  assert.equal(codes.length, 15);
-  assert.equal(http.size, 14);
-  assert.equal(types.length, 30);
-  assert.equal(tools.length, 24);
-  assert.ok([...help.values()].filter(spec => spec.leaf).length >= 45);
+  assert.equal(codes.length, 11);
+  assert.equal(http.size, 10);
+  assert.equal(types.length, 21);
+  assert.equal(tools.length, 15);
+  assert.ok([...help.values()].filter(spec => spec.leaf).length >= 35);
 });
 
 test('the command checker itself rejects wrong calls', () => {
@@ -58,7 +58,7 @@ test('every deliver command in the skill exists with those flags', () => {
     const flags = new Set([...help.values()].flatMap(spec => [...spec.flags.keys()]));
     for (const [flag] of text.matchAll(/(?<![\w-])--[a-z][\w-]*/g)) assert.ok(flags.has(flag), `${name}: ${flag}`);
   }
-  assert.ok(count >= 80, 'commands checked: ' + count);
+  assert.ok(count >= 50, 'commands checked: ' + count);
 });
 
 test('the CLI reference covers every command, argument and default', () => {
@@ -94,8 +94,6 @@ const cases = [
   ['project create', 'CONFLICT', 'project', 'deliver project create example --name Again'],
   ['project archive', 'CONFIRM_REQUIRED', 'project', 'deliver project archive example'],
   ['project archive', 'CONFLICT', 'archived', 'deliver project archive example --confirm'],
-  ['ref add', 'ARTIFACT_HASH_MISMATCH', 'project', `deliver ref add --title Policy --version v1 --file policy.md --sha256 ${X}`],
-  ['spec draft-rev', 'CONFLICT', 'draft', 'deliver spec draft-rev SPEC-001 --content x'],
   ['spec approve', 'CONFIRM_REQUIRED', 'draft', 'deliver spec approve SPEC-001 --rev 1'],
   ['spec approve', 'INVALID_TRANSITION', 'approved', 'deliver spec approve SPEC-001 --rev 1 --confirm'],
   ['req add', 'INVALID_TRANSITION', 'approved', 'deliver req add SPEC-001 --rev 1 --title a --body b'],
@@ -105,24 +103,19 @@ const cases = [
   ['req remove', 'INVALID_TRANSITION', 'drift', 'deliver req remove SPEC-001 --rev 1 REQ-001 --confirm'],
   ['ac add', 'INVALID_TRANSITION', 'drift', 'deliver ac add REQ-001 --kind HUMAN --description x'],
   ['ac add', 'INVALID_TRANSITION', 'approved', 'deliver ac add REQ-001 --kind HUMAN --description x'],
-  ['task create', 'SPEC_NOT_APPROVED', 'draft', 'deliver task create --spec SPEC-001 --rev 1 --title a --risk low --criteria AC-001'],
-  ['task ready', 'DEPENDENCY_UNMET', 'chain', 'deliver task ready TASK-002'],
-  ['task ready', 'INVALID_TRANSITION', 'ready', 'deliver task ready TASK-001'],
-  ['task claim', 'CONFLICT', 'claimed', 'deliver task claim TASK-001 --agent worker-2'],
-  ['task claim', 'INVALID_TRANSITION', 'ready', 'deliver task claim TASK-001'],
-  ['task submit', 'ARTIFACT_HASH_MISMATCH', 'claimed', submit + ' --text-file policy.md'],
-  ['task submit', 'INVALID_TRANSITION', 'review', submit],
-  ['task flag-ambiguity', 'INVALID_TRANSITION', 'dispatched', 'deliver task flag-ambiguity TASK-001 --reason r'],
-  ['task evaluate', 'INVALID_TRANSITION', 'claimed', 'deliver task evaluate TASK-001'],
-  ['task evaluate', 'INVALID_TRANSITION', 'delivered', 'deliver task evaluate TASK-001'],
-  ['task cancel', 'CONFIRM_REQUIRED', 'claimed', 'deliver task cancel TASK-001 --reason r'],
+  ['task accept','CONFIRM_REQUIRED','failed','deliver task accept TASK-001 --comment reason'],
+  ['task accept','INVALID_TRANSITION','review','deliver task accept TASK-001 --comment reason --confirm'],
+  ['task create','SPEC_NOT_APPROVED','draft','deliver task create --spec SPEC-001 --rev 1 --title a --criteria AC-001'],
+  ['task submit', 'ARTIFACT_HASH_MISMATCH', 'planned', submit + ' --text-file policy.md'],
+  ['task submit','INVALID_TRANSITION','review',submit],
+  ['task cancel', 'CONFIRM_REQUIRED', 'planned', 'deliver task cancel TASK-001 --reason r'],
   ['task cancel', 'INVALID_TRANSITION', 'delivered', 'deliver task cancel TASK-001 --reason r --confirm'],
   ['attest', 'ARTIFACT_HASH_MISMATCH', 'submitted', `deliver attest TASK-001 --criterion AC-001 --artifact-hash ${X} --status PASS`],
-  ['attest', 'INVALID_TRANSITION', 'claimed', attest],
+  ['attest', 'INVALID_TRANSITION', 'planned', attest],
   ['attest', 'INVALID_TRANSITION', 'delivered', attest],
   ['attention resolve', 'CONFIRM_REQUIRED', 'review', resolve + 'APPROVE'],
   ['attention resolve', 'CONFLICT', 'revise', resolve + 'APPROVE --confirm'],
-  ['attention resolve', 'INVALID_TRANSITION', 'failed', resolve + 'APPROVE --confirm'],
+  ['attention resolve', 'INVALID_TRANSITION', 'drift', resolve + 'APPROVE --confirm'],
   ['grant verify', 'CONFLICT', 'project', 'deliver grant verify GRT-009'],
   ['webhook remove', 'CONFIRM_REQUIRED', 'hook', 'deliver webhook remove WH-001'],
 ];
@@ -149,7 +142,7 @@ test('troubleshooting explains every error code with its real exit and HTTP numb
     if (http.has(code)) assert.match(body, new RegExp(`HTTP ${http.get(code)}\\b`), code);
     assert.match(body, /^Do: /m, code);
   }
-  const dir = state('claimed');
+  const dir = state('planned');
   const run = (script, env) => { const { status, body } = json(script, dir, env); return [body.error.code, status]; };
   // Port 1 is never served; the other shared codes need no server.
   assert.deepEqual(run('deliver --server http://127.0.0.1:1 task list --json', { DELIVER_DB: undefined }), ['DAEMON_UNREACHABLE', 7]);
@@ -186,14 +179,12 @@ test('the MCP reference covers every tool and argument', () => {
 });
 
 const report = sha('Report\n');
-const from = { step_next: 'available', step_beat: 'available', step_done: 'available', project_list: 'project', flow_get: 'flow', flow_set: 'project', ref_upsert: 'project', spec_draft: 'project', req_upsert: 'draft', req_remove: 'draft', criteria_set: 'draft',
-  spec_approve: 'draft', spec_get: 'approved', task_plan: 'approved', task_list: 'claimed', task_get: 'claimed', task_dispatch: 'ready',
-  task_claim: 'dispatched', task_submit_artifact: 'claimed', task_flag_ambiguity: 'claimed', attest_submit: 'submitted', task_evaluate: 'human',
+const from = { project_list:'project',spec_draft:'project',req_upsert:'draft',req_remove:'draft',criteria_set:'draft',
+  spec_approve: 'draft', spec_get: 'approved', task_plan: 'approved', task_list: 'planned', task_get: 'planned',
+  task_accept:'failed', task_submit_artifact:'planned', attest_submit:'submitted',
   attention_list: 'review', attention_resolve: 'review' };
 // Tool errors a CLI case cannot stand for: [tool, code, state, changed arguments].
 const refusals = [
-  ['ref_upsert', 'VALIDATION_ERROR', 'project', { uri: null }],
-  ['spec_draft', 'CONFLICT', 'draft', { title: undefined, spec_key: 'SPEC-001' }],
   ['req_upsert', 'INVALID_TRANSITION', 'approved', {}],
   ['req_remove', 'CONFIRM_REQUIRED', 'draft', { confirm: false }],
   ['req_remove', 'INVALID_TRANSITION', 'approved', {}],
@@ -202,19 +193,16 @@ const refusals = [
   ['spec_approve', 'INVALID_TRANSITION', 'approved', {}],
   ...['req_upsert', 'req_remove', 'criteria_set'].map(tool => [tool, 'INVALID_TRANSITION', 'drift', {}]),
   ['task_plan', 'SPEC_NOT_APPROVED', 'draft', {}],
-  ['task_claim', 'CONFLICT', 'claimed', {}],
-  ['task_claim', 'INVALID_TRANSITION', 'ready', {}],
-  ['task_submit_artifact', 'ARTIFACT_HASH_MISMATCH', 'claimed', { artifact_text: 'other' }],
+  ['task_accept','CONFIRM_REQUIRED','failed',{confirm:false}],
+  ['task_accept','INVALID_TRANSITION','review',{}],
+  ['task_submit_artifact', 'ARTIFACT_HASH_MISMATCH', 'planned', { artifact_text: 'other' }],
   ['task_submit_artifact', 'INVALID_TRANSITION', 'review', {}],
-  ['task_flag_ambiguity', 'INVALID_TRANSITION', 'dispatched', {}],
   ['attest_submit', 'ARTIFACT_HASH_MISMATCH', 'submitted', { artifact_hash: X }],
-  ['attest_submit', 'INVALID_TRANSITION', 'claimed', {}],
-  ['task_evaluate', 'INVALID_TRANSITION', 'claimed', {}],
+  ['attest_submit', 'INVALID_TRANSITION', 'planned', {}],
   ['attest_submit', 'INVALID_TRANSITION', 'delivered', {}],
-  ['task_evaluate', 'INVALID_TRANSITION', 'delivered', {}],
   ['attention_resolve', 'CONFIRM_REQUIRED', 'review', { confirm: undefined }],
   ['attention_resolve', 'CONFLICT', 'revise', {}],
-  ['attention_resolve', 'INVALID_TRANSITION', 'failed', {}],
+  ['attention_resolve', 'INVALID_TRANSITION', 'drift', {}],
 ];
 test('every MCP example runs, and the errors listed per tool are real', async () => {
   const documented = sections(page('mcp-reference.md'));
@@ -227,6 +215,9 @@ test('every MCP example runs, and the errors listed per tool are real', async ()
     if (args.take === '<take from next>') args.take = json('deliver next --actor worker-1 --json', dir).body.data.take;
     return (await mcp(dir, [['tools/call', { name, arguments: args }]]))[0];
   };
+  const replaced = await call('spec_draft', { project: 'example', spec_key: 'SPEC-001', content: 'Next' }, 'draft');
+  assert.equal(replaced.structuredContent.data.rev, 2);
+  assert.equal(json('deliver spec draft-rev SPEC-001 --content Next --json', state('draft')).body.data.rev, 2);
   await Promise.all([...documented].map(async ([name, body]) => {
     const result = await call(name, example(name), from[name]);
     assert.equal(result.isError, false, name + ': ' + result.content?.[0].text);
@@ -283,5 +274,12 @@ test('every other name in the skill exists in the source', () => {
         for (const key of span.split(/[.[\]]+/).slice(1).filter(Boolean)) assert.ok(new RegExp(`\\b${key}\\b`).test(source), `${name}: ${span}`);
       }
     }
+  }
+});
+
+test('skill teaches the current checks and the limits of actor names', () => {
+  assert.match(pages.get('SKILL.md'), /Deliver believes the result it gets, and anybody can write a name/);
+  for (const [name, text] of pages) {
+    assert.doesNotMatch(text, /\b(rule_json|borderline_min|BORDERLINE|DETERMINISTIC|claimed_by|depends_on)\b/, name);
   }
 });

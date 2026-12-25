@@ -1,6 +1,6 @@
 Create a task pinned to an approved spec revision
 
-Usage: deliver task create [OPTIONS] --spec <SPEC-XXX> --rev <N> --title <TITLE> --risk <LEVEL> --criteria <AC-KEYS>
+Usage: deliver task create [OPTIONS] --spec <SPEC-XXX> --rev <N> --title <TITLE> --criteria <AC-KEYS>
 
 Options:
       --db <PATH>              SQLite database file path [env: DELIVER_DB]
@@ -9,14 +9,12 @@ Options:
       --server <URL>           Route commands via daemon REST API [env: DELIVER_SERVER]
       --title <TITLE>          Task title
       --token <SECRET>         Bearer token for --server [env: DELIVER_TOKEN]
-      --project <SLUG>         Active project slug [env: DELIVER_PROJECT]
-      --risk <LEVEL>           low, medium or high [possible values: low, medium, high]
       --criteria <AC-KEYS>     Comma-separated AC keys
+      --project <SLUG>         Active project slug [env: DELIVER_PROJECT]
       --json                   Emit machine-readable JSON envelope on stdout [env: DELIVER_JSON]
-      --idempotency-key <KEY>  Idempotency key for mutating commands
       --target <URI>           Target URI
-      --actor <NAME>           Recorded actor name [env: DELIVER_ACTOR; default: $USER/local]
-      --depends-on <TASKS>     Comma-separated dependency task keys
       --description <TEXT>     Task description
+      --idempotency-key <KEY>  Idempotency key for mutating commands
+      --actor <NAME>           Recorded actor name [env: DELIVER_ACTOR; default: $USER/local]
   -q, --quiet                  Suppress non-essential human output
   -h, --help                   Print help

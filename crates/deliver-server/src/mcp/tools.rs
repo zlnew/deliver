@@ -29,7 +29,10 @@ impl Mapping {
     async fn invoke(&self, name: &str, mut args: Value) -> Result<Value, ApiError> {
         // AC-DLV-017: this precedes even project, audit and unknown-field
         // checks. Null means absent, as for REST ConfirmBody.
-        if matches!(name, "req_remove" | "spec_approve" | "attention_resolve") {
+        if matches!(
+            name,
+            "task_accept" | "req_remove" | "spec_approve" | "attention_resolve"
+        ) {
             match args.get("confirm") {
                 None | Some(Value::Null | Value::Bool(false)) => {
                     return Err(ApiCode::ConfirmRequired.into());
@@ -39,9 +42,6 @@ impl Mapping {
             }
         }
         let fields = args.as_object_mut().ok_or_else(validation)?;
-        if name == "step_done" && fields.get("flags").is_some_and(Value::is_null) {
-            return Err(deliver_store::StoreError::InvalidFlags.into());
-        }
         check_object(fields)?;
         let slug = if name == "project_list" {
             String::new()
@@ -150,7 +150,7 @@ fn take_string(fields: &mut Map<String, Value>, key: &str) -> Result<Option<Stri
 }
 
 // Serde treats null as omission and can accept positional arrays for
-// structs. Neither is part of the tool grammar. Do not descend into rule_json.
+// structs. Neither is part of the tool grammar.
 fn check_object(fields: &Map<String, Value>) -> Result<(), ApiError> {
     if fields.values().any(Value::is_null) {
         return Err(validation());
@@ -178,48 +178,6 @@ fn route(input: Input) -> Result<(Method, String, Value), ApiError> {
     use Input::*;
     Ok(match input {
         ProjectList { .. } => return Err(internal()),
-        FlowGet { version } => (Method::GET, "flow".into(), fields!(version)),
-        FlowSet { flow } => (Method::POST, "flow".into(), fields!(flow)),
-        StepNext { can } => (Method::POST, "next".into(), fields!(can)),
-        StepBeat {
-            task_key,
-            take,
-            says,
-        } => (
-            Method::POST,
-            format!("tasks/{task_key}/beat"),
-            fields!(take, says),
-        ),
-        StepDone {
-            task_key,
-            take,
-            answer,
-            flags,
-            note,
-            artifact_uri,
-            artifact_hash,
-            artifact_text,
-        } => {
-            let mut body = fields!(take, answer, note);
-            if let Some(flags) = flags {
-                body["flags"] = flags;
-            }
-            if artifact_uri.is_some() || artifact_hash.is_some() || artifact_text.is_some() {
-                body["artifact"] = fields!(artifact_uri, artifact_hash, artifact_text);
-            }
-            (Method::POST, format!("tasks/{task_key}/done"), body)
-        }
-        RefUpsert {
-            title,
-            version,
-            sha256,
-            uri,
-            text_excerpt,
-        } => (
-            Method::POST,
-            "refs".into(),
-            fields!(title, version, sha256, uri, text_excerpt),
-        ),
         SpecDraft {
             title,
             spec_key,
@@ -239,11 +197,10 @@ fn route(input: Input) -> Result<(Method, String, Value), ApiError> {
             title,
             body,
             req_key,
-            ref_keys,
         } => (
             Method::POST,
             format!("specs/{spec_key}/revisions/{rev}/reqs"),
-            fields!(title, body, req_key, ref_keys),
+            fields!(title, body, req_key),
         ),
         ReqRemove {
             spec_key,
@@ -282,51 +239,43 @@ fn route(input: Input) -> Result<(Method, String, Value), ApiError> {
         } => (Method::POST, "tasks".into(), fields!(spec_key, rev, tasks)),
         TaskList {
             state,
-            risk,
             spec_key,
             limit,
             cursor,
         } => (
             Method::GET,
             "tasks".into(),
-            fields!(state, risk, spec_key, limit, cursor),
+            fields!(state, spec_key, limit, cursor),
         ),
-        TaskGet { task_key } => (Method::GET, format!("tasks/{task_key}"), json!({})),
-        TaskDispatch { task_keys } => (Method::POST, "tasks/dispatch".into(), fields!(task_keys)),
-        TaskClaim {
+        TaskAccept {
             task_key,
-            agent_name,
+            comment,
+            confirm,
         } => (
             Method::POST,
-            format!("tasks/{task_key}/claim"),
-            fields!(agent_name),
+            format!("tasks/{task_key}/accept"),
+            fields!(comment, confirm),
         ),
+        TaskGet { task_key } => (Method::GET, format!("tasks/{task_key}"), json!({})),
         TaskSubmitArtifact {
             task_key,
             artifact_uri,
             artifact_text,
             artifact_hash,
-            ambiguity,
             summary,
         } => (Method::POST, format!("tasks/{task_key}/artifact"), {
             // Preserve the old body when the optional copy was omitted.
-            let mut body = fields!(artifact_uri, artifact_hash, ambiguity, summary);
+            let mut body = fields!(artifact_uri, artifact_hash, summary);
             if let Some(text) = artifact_text {
                 body["artifact_text"] = Value::String(text);
             }
             body
         }),
-        TaskFlagAmbiguity { task_key, reason } => (
-            Method::POST,
-            format!("tasks/{task_key}/ambiguity"),
-            fields!(reason),
-        ),
         AttestSubmit {
             task_key,
             ac_key,
             artifact_hash,
             status,
-            score,
             summary,
             evidence_uri,
             attestor,
@@ -337,16 +286,10 @@ fn route(input: Input) -> Result<(Method, String, Value), ApiError> {
                 ac_key,
                 artifact_hash,
                 status,
-                score,
                 summary,
                 evidence_uri,
                 attestor
             ),
-        ),
-        TaskEvaluate { task_key } => (
-            Method::POST,
-            format!("tasks/{task_key}/evaluate"),
-            json!({}),
         ),
         AttentionList {
             status,
@@ -361,21 +304,17 @@ fn route(input: Input) -> Result<(Method, String, Value), ApiError> {
             attention_key,
             decision,
             confirm,
-            override_flag,
             comment,
             to_rev,
             ac_keys,
         } => {
             // §4 conditional input schema applies before lookup, including
             // when the attention item does not exist. Eligibility stays in core.
-            use deliver_core::types::AttentionDecision::{Approve, RepinSpec};
+            use deliver_core::types::AttentionDecision::RepinSpec;
             let repin = decision == RepinSpec;
             if repin != to_rev.is_some()
                 || repin != ac_keys.is_some()
                 || to_rev.is_some_and(|rev| rev < 1)
-                || (override_flag.is_some() && decision != Approve)
-                || (override_flag == Some(true)
-                    && comment.as_deref().is_none_or(|s| s.trim().is_empty()))
             {
                 return Err(validation());
             }
@@ -383,7 +322,7 @@ fn route(input: Input) -> Result<(Method, String, Value), ApiError> {
                 Method::POST,
                 format!("attention/{attention_key}/resolve"),
                 json!({
-                    "decision":decision,"confirm":confirm,"override":override_flag,
+                    "decision":decision,"confirm":confirm,
                     "comment":comment,"to_rev":to_rev,"ac_keys":ac_keys
                 }),
             )

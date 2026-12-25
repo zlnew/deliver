@@ -1,8 +1,7 @@
 # Security policy
 
-**Supported versions: latest beta only.** v0.1.0-beta.1 is the first and only
-supported beta line. Earlier builds and development snapshots have no support
-commitment.
+**Supported versions: latest beta only.** Earlier betas and development
+snapshots have no support commitment.
 
 ## Private reports
 

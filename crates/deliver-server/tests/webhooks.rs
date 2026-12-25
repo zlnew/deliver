@@ -67,7 +67,7 @@ impl Fixture {
     fn deliver(&self) {
         let db = &self.db;
         db.create_spec(CLI, "one", "test", "intent").unwrap();
-        db.upsert_requirement(CLI, "one", "SPEC-001", 1, None, "R", "B", None)
+        db.upsert_requirement(CLI, "one", "SPEC-001", 1, None, "R", "B")
             .unwrap();
         db.set_criteria(
             CLI,
@@ -79,11 +79,8 @@ impl Fixture {
         .unwrap();
         db.approve_spec(CLI, "one", "SPEC-001", 1, true, None)
             .unwrap();
-        db.plan_tasks(CLI,"one","SPEC-001",1,&[json!({"title":"test","risk":"low","ac_keys":["AC-001"],"depends_on":[],"description":"test","target_uri":"urn:test"})]).unwrap();
+        db.plan_tasks(CLI,"one","SPEC-001",1,&[json!({"title":"test","ac_keys":["AC-001"],"description":"test","target_uri":"urn:test"})]).unwrap();
         let key = "TASK-001";
-        db.ready_task(CLI, "one", key).unwrap();
-        db.dispatch_tasks(CLI, "one", &[key]).unwrap();
-        db.claim_task(CLI, "one", key, None).unwrap();
         db.submit_artifact(
             CLI,
             "one",
@@ -91,7 +88,6 @@ impl Fixture {
             &json!({"artifact_uri":"urn:test","artifact_hash":"a".repeat(64)}),
         )
         .unwrap();
-        db.evaluate_task(CLI, "one", key).unwrap();
         db.resolve_attention(
             CLI,
             "one",
@@ -99,7 +95,6 @@ impl Fixture {
             ResolveRequest {
                 decision: AttentionDecision::Approve,
                 confirm: true,
-                override_flag: None,
                 comment: None,
                 to_rev: None,
                 ac_keys: None,

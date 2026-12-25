@@ -1,7 +1,8 @@
 //! REQ-DLV-001/009/010/014/020, AC-DLV-009 (TASK-008): SQLite bootstrap schema.
 //! Expected values below are hand-written literals from 05-data-schema.md.
 
-use deliver_core::types::ActorSource;
+use deliver_core::types::{ActorSource, AttentionDecision};
+use deliver_store::ResolveRequest;
 use deliver_store::db::{Connection, Store};
 use deliver_store::migrate;
 use deliver_store::{Audit, StoreError};
@@ -567,7 +568,7 @@ fn ac_dlv_009_schema() {
         let mut w = Store::open(&path).unwrap().into_connection().unwrap();
         let err = migrate::apply_migration(
             &mut w,
-            4,
+            5,
             "CREATE TABLE partial_probe(x); INSERT INTO no_such_table_xyz VALUES(1);",
         )
         .expect_err("failing migration step must error");
@@ -583,7 +584,7 @@ fn ac_dlv_009_schema() {
             0
         );
         assert_eq!(
-            scalar_int(&w, "SELECT count(*) FROM schema_migrations WHERE version=4"),
+            scalar_int(&w, "SELECT count(*) FROM schema_migrations WHERE version=5"),
             0
         );
     }
@@ -643,415 +644,12 @@ fn ac_dlv_009_schema() {
     );
 }
 
-// REQ-DLV-002 / AC-DLV-002 (TASK-010). SHA-256 literals below were computed
-// with an independent tool (sha256sum) over the named file-content strings:
-//   "alpha-file-content"  "alpha-second-file"  "boundary-file"
-//   "oversize-file"       "alpha-tail-file"    "beta-second-file"
-const SHA_ALPHA: &str = "80aa172dbcbf6f5a0cced728dae17196f9cbf9c3fc988d4ad12433df42534b5c";
-const SHA_ALPHA2: &str = "b39cac00f5bdc7fd5da4f7e2361f17c874131488a8c3fcec662508cbf3a2cf26";
-const SHA_BOUNDARY: &str = "9f35ff1d5d3e8bee627aa50be7433dcbe3e2d17d8c540dbe3d626fc8a009f1a3";
-const SHA_OVERSIZE: &str = "859f0f19cf85edd7e0f996e5e681297901b50eba3c47cd9167b65c507f93e2d6";
-const SHA_TAIL: &str = "5d3d656f4599f6e036fec9a2031b3c6083372850d6efb85c8eaef941c3b45f14";
-const SHA_BETA2: &str = "5d40afd2c6dc5e39044c608833e1684bea34ea8fa90c5ee0e7694ba7fe84e9b9";
 const REF_AUDIT: Audit<'static> = Audit {
     actor: "alice",
     source: ActorSource::Cli,
     key: None,
 };
 
-fn ref_keys(page: &Value) -> Vec<String> {
-    page["data"]["refs"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|r| r["ref_key"].as_str().unwrap().to_owned())
-        .collect()
-}
-fn hits(store: &Store, slug: &str, q: &str) -> Vec<String> {
-    let page = store
-        .list_refs(slug, Some(q), 200, None)
-        .unwrap_or_else(|e| panic!("search {q:?} in {slug} must not error: {e}"));
-    ref_keys(&page)
-}
-
-#[test]
-fn ac_dlv_002_fts_scope() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("refs.db");
-    let store = Store::open(&path).expect("open fresh db");
-    for slug in ["alpha", "beta"] {
-        store.create_project(REF_AUDIT, slug, slug, None).unwrap();
-    }
-    const A1_EXCERPT: &str = "alpha body about quixotic gardening foo plus bar ledger details";
-
-    // --- insert: counter key, literal digest, full metadata ---
-    let a1 = store
-        .add_ref(
-            REF_AUDIT,
-            "alpha",
-            "Sharedterm Alpha Handbook",
-            "v1",
-            Some("alpha-handbook.pdf"),
-            SHA_ALPHA,
-            Some(A1_EXCERPT),
-        )
-        .expect("alpha REF-001 insert");
-    let d = &a1.body["data"];
-    assert_eq!(d["ref_key"], json!("REF-001"));
-    assert_eq!(d["created"], json!(true));
-    assert_eq!(d["title"], json!("Sharedterm Alpha Handbook"));
-    assert_eq!(d["version"], json!("v1"));
-    assert_eq!(d["uri"], json!("alpha-handbook.pdf"));
-    assert_eq!(d["sha256"], json!(SHA_ALPHA));
-    assert_eq!(d["text_excerpt"], json!(A1_EXCERPT));
-    assert_eq!(d["created_by"], json!("alice"));
-    assert_eq!(d["project"], json!("alpha"));
-    let a1_id = d["id"].as_str().unwrap().to_owned();
-    assert_eq!(a1_id.len(), 26, "ref id is a ULID");
-
-    // --- same project + same digest: existing reference, nothing changes ---
-    let dup = store
-        .add_ref(
-            REF_AUDIT,
-            "alpha",
-            "Changed Title Must Not Stick",
-            "v9",
-            None,
-            SHA_ALPHA,
-            Some("completely different excerpt"),
-        )
-        .expect("dedup returns existing");
-    let d = &dup.body["data"];
-    assert_eq!(d["ref_key"], json!("REF-001"));
-    assert_eq!(d["id"], json!(a1_id));
-    assert_eq!(d["created"], json!(false));
-    assert_eq!(d["title"], json!("Sharedterm Alpha Handbook"));
-    assert_eq!(d["version"], json!("v1"));
-    assert_eq!(
-        store.show_ref("alpha", "REF-001").unwrap()["text_excerpt"],
-        json!(A1_EXCERPT),
-        "dedup attempt must not overwrite the stored excerpt"
-    );
-
-    // --- dedup burned no counter value: the next new key is REF-002 ---
-    let a2 = store
-        .add_ref(
-            REF_AUDIT,
-            "alpha",
-            "Plain Notes",
-            "v1",
-            None,
-            SHA_ALPHA2,
-            Some("salt and pepper tracking ledger list"),
-        )
-        .expect("alpha REF-002 insert");
-    assert_eq!(a2.body["data"]["ref_key"], json!("REF-002"));
-
-    // --- 256 KiB boundary in BYTES (multibyte) : exactly 262144 accepted ---
-    // "ledger " (7 bytes) + 131068 * 'é' (2 bytes each) + "x" (1 byte).
-    let boundary_excerpt = format!("ledger {}x", "\u{e9}".repeat(131_068));
-    assert_eq!(boundary_excerpt.len(), 262_144);
-    assert_eq!(boundary_excerpt.chars().count(), 131_076);
-    let a3 = store
-        .add_ref(
-            REF_AUDIT,
-            "alpha",
-            "Boundary Note",
-            "v1",
-            None,
-            SHA_BOUNDARY,
-            Some(&boundary_excerpt),
-        )
-        .expect("exactly 262144 bytes accepted");
-    assert_eq!(a3.body["data"]["ref_key"], json!("REF-003"));
-    let shown = store.show_ref("alpha", "REF-003").unwrap();
-    assert_eq!(shown["text_excerpt"].as_str().unwrap().len(), 262_144);
-
-    // --- 262145 bytes rejected with a typed Validation error ---
-    // 131072 * 'é' (262144 bytes) + "x" (1 byte) = 262145 bytes.
-    let oversize_excerpt = format!("{}x", "\u{e9}".repeat(131_072));
-    assert_eq!(oversize_excerpt.len(), 262_145);
-    let err = store
-        .add_ref(
-            REF_AUDIT,
-            "alpha",
-            "Oversize Note",
-            "v1",
-            None,
-            SHA_OVERSIZE,
-            Some(&oversize_excerpt),
-        )
-        .expect_err("262145 bytes must be rejected");
-    assert!(
-        matches!(err, StoreError::Validation),
-        "oversize excerpt must be typed Validation, got: {err}"
-    );
-
-    // --- the rejection burned no counter value: next alpha key is REF-004 ---
-    let a4 = store
-        .add_ref(
-            REF_AUDIT,
-            "alpha",
-            "After Limit",
-            "v1",
-            None,
-            SHA_TAIL,
-            Some("tail ledger marker"),
-        )
-        .expect("alpha REF-004 insert");
-    assert_eq!(a4.body["data"]["ref_key"], json!("REF-004"));
-
-    // --- same digest in a DIFFERENT project is a distinct reference ---
-    let b1 = store
-        .add_ref(
-            REF_AUDIT,
-            "beta",
-            "Sharedterm Beta Manual",
-            "v1",
-            None,
-            SHA_ALPHA,
-            Some("beta body about quixotic cooking foo notes"),
-        )
-        .expect("beta REF-001 insert with alpha's digest");
-    let d = &b1.body["data"];
-    assert_eq!(d["ref_key"], json!("REF-001"));
-    assert_eq!(d["created"], json!(true));
-    assert_eq!(d["sha256"], json!(SHA_ALPHA));
-    let b1_id = d["id"].as_str().unwrap().to_owned();
-    assert_ne!(b1_id, a1_id, "cross-project digest is a distinct row");
-    let b2 = store
-        .add_ref(
-            REF_AUDIT,
-            "beta",
-            "Beta Plain Page",
-            "v1",
-            None,
-            SHA_BETA2,
-            Some("beta separate page notes"),
-        )
-        .expect("beta REF-002 insert");
-    assert_eq!(b2.body["data"]["ref_key"], json!("REF-002"));
-
-    // --- project-scoped FTS: term in BOTH projects hits only the asked one ---
-    assert_eq!(hits(&store, "alpha", "sharedterm"), ["REF-001"]);
-    assert_eq!(hits(&store, "beta", "sharedterm"), ["REF-001"]);
-    // ... and the REF-001s are the two different documents (titles prove it).
-    assert_eq!(
-        store.show_ref("alpha", "REF-001").unwrap()["title"],
-        json!("Sharedterm Alpha Handbook")
-    );
-    assert_eq!(
-        store.show_ref("beta", "REF-001").unwrap()["title"],
-        json!("Sharedterm Beta Manual")
-    );
-    // Title-only term and excerpt-only term, each scoped.
-    assert_eq!(hits(&store, "alpha", "manual"), Vec::<String>::new());
-    assert_eq!(hits(&store, "beta", "manual"), ["REF-001"]);
-    assert_eq!(hits(&store, "alpha", "quixotic"), ["REF-001"]);
-    assert_eq!(hits(&store, "beta", "quixotic"), ["REF-001"]);
-    assert_eq!(hits(&store, "beta", "gardening"), Vec::<String>::new());
-    assert_eq!(hits(&store, "alpha", "boundary"), ["REF-003"]);
-    assert_eq!(hits(&store, "beta", "boundary"), Vec::<String>::new());
-
-    // --- hostile queries: no panic, no operator/SQL leakage ---
-    // Unbalanced quote: tokens are AND-ed as literal strings (foo AND bar).
-    assert_eq!(hits(&store, "alpha", "foo\"bar"), ["REF-001"]);
-    assert_eq!(hits(&store, "beta", "foo\"bar"), Vec::<String>::new());
-    // Bare operator word searches the literal term "and".
-    assert_eq!(hits(&store, "alpha", "AND"), ["REF-002"]);
-    assert_eq!(hits(&store, "beta", "AND"), Vec::<String>::new());
-    // Injection-shaped input is inert and the table survives.
-    assert_eq!(
-        hits(&store, "alpha", "x\"; DROP TABLE refs; --"),
-        Vec::<String>::new()
-    );
-    assert_eq!(hits(&store, "alpha", "sharedterm"), ["REF-001"]);
-    // A query with no searchable token is a typed Validation.
-    let err = store
-        .list_refs("alpha", Some("\""), 200, None)
-        .expect_err("tokenless query must be rejected");
-    assert!(matches!(err, StoreError::Validation), "got: {err}");
-
-    // --- listing: stable order, excerpts omitted, cursor paging ---
-    let all = store.list_refs("alpha", None, 200, None).unwrap();
-    assert_eq!(ref_keys(&all), ["REF-001", "REF-002", "REF-003", "REF-004"]);
-    assert!(
-        all["data"]["refs"][0].get("text_excerpt").is_none(),
-        "list rows omit excerpts (REST §2)"
-    );
-    assert_eq!(all["meta"]["next_cursor"], json!(null));
-    let page1 = store.list_refs("alpha", Some("ledger"), 2, None).unwrap();
-    assert_eq!(ref_keys(&page1), ["REF-001", "REF-002"]);
-    let cursor = page1["meta"]["next_cursor"].as_str().unwrap().to_owned();
-    let page2 = store
-        .list_refs("alpha", Some("ledger"), 2, Some(&cursor))
-        .unwrap();
-    assert_eq!(ref_keys(&page2), ["REF-003", "REF-004"]);
-    assert_eq!(page2["meta"]["next_cursor"], json!(null));
-    // The cursor is bound to its query: reuse under another q is rejected.
-    let err = store
-        .list_refs("alpha", Some("sharedterm"), 2, Some(&cursor))
-        .expect_err("cursor from another query must be rejected");
-    assert!(matches!(err, StoreError::Validation), "got: {err}");
-    // Beta never sees alpha's paged hits.
-    assert_eq!(hits(&store, "beta", "ledger"), Vec::<String>::new());
-
-    // --- error shapes ---
-    assert!(matches!(
-        store.list_refs("alpha", None, 0, None),
-        Err(StoreError::Validation)
-    ));
-    assert!(matches!(
-        store.list_refs("nosuchproject", None, 200, None),
-        Err(StoreError::NotFound)
-    ));
-    assert!(matches!(
-        store.show_ref("alpha", "REF-000"),
-        Err(StoreError::Validation)
-    ));
-    assert!(matches!(
-        store.show_ref("alpha", "REF-099"),
-        Err(StoreError::NotFound)
-    ));
-    assert!(matches!(
-        store.add_ref(REF_AUDIT, "alpha", "Badect", "v1", None, "XYZ", None),
-        Err(StoreError::Validation)
-    ));
-
-    // --- immutability: triggers reject UPDATE/DELETE; FTS stays consistent ---
-    let raw = Connection::open(&path).unwrap();
-    for sql in [
-        format!("UPDATE refs SET title='x' WHERE id='{a1_id}'"),
-        format!("DELETE FROM refs WHERE id='{a1_id}'"),
-    ] {
-        match raw.execute_batch(&sql) {
-            Ok(()) => panic!("reference mutation must be rejected: {sql}"),
-            Err(e) => assert!(
-                e.to_string().contains("immutable"),
-                "mutation error must say immutable, got: {e}"
-            ),
-        }
-    }
-    assert_eq!(hits(&store, "alpha", "sharedterm"), ["REF-001"]);
-    assert_eq!(
-        store.show_ref("alpha", "REF-001").unwrap()["title"],
-        json!("Sharedterm Alpha Handbook")
-    );
-
-    // --- zero binary storage: every stored column is TEXT, never BLOB ---
-    assert_eq!(
-        scalar_int(
-            &raw,
-            "SELECT count(*) FROM refs WHERE typeof(title)<>'text' \
-             OR typeof(version)<>'text' OR typeof(sha256)<>'text' \
-             OR typeof(created_by)<>'text' \
-             OR (text_excerpt IS NOT NULL AND typeof(text_excerpt)<>'text') \
-             OR (uri IS NOT NULL AND typeof(uri)<>'text')"
-        ),
-        0,
-        "refs store metadata + text excerpt only, never blobs"
-    );
-    assert_eq!(
-        scalar_int(
-            &raw,
-            "SELECT count(*) FROM refs_fts WHERE typeof(title)<>'text' \
-             OR (text_excerpt IS NOT NULL AND typeof(text_excerpt)<>'text')"
-        ),
-        0,
-        "the FTS index holds text only"
-    );
-    // Events: exactly one ref.added per created row (dedup/oversize added none).
-    assert_eq!(
-        scalar_int(
-            &raw,
-            "SELECT count(*) FROM events e JOIN projects p ON p.id=e.project_id \
-             WHERE e.type='ref.added' AND p.slug='alpha'"
-        ),
-        4
-    );
-    assert_eq!(
-        scalar_int(
-            &raw,
-            "SELECT count(*) FROM events e JOIN projects p ON p.id=e.project_id \
-             WHERE e.type='ref.added' AND p.slug='beta'"
-        ),
-        2
-    );
-    assert_eq!(scalar_text(&raw, "PRAGMA quick_check"), "ok");
-}
-
-#[test]
-fn ac_dlv_002_ref_ids_monotonic() {
-    use std::sync::{
-        Arc,
-        atomic::{AtomicI64, Ordering},
-    };
-    use time::OffsetDateTime;
-
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("refs-monotonic.db");
-    const FROZEN_MS: i64 = 1_700_000_000_000;
-    let clock_ms = Arc::new(AtomicI64::new(FROZEN_MS));
-    let frozen = Arc::clone(&clock_ms);
-    let store = Store::open(&path)
-        .expect("open fresh db")
-        .with_clock(move || {
-            OffsetDateTime::UNIX_EPOCH + time::Duration::milliseconds(frozen.load(Ordering::SeqCst))
-        });
-    store
-        .create_project(REF_AUDIT, "alpha", "alpha", None)
-        .unwrap();
-
-    let mut insertion_ids: Vec<String> = Vec::new();
-    let mut expected_keys: Vec<String> = Vec::new();
-    let mut add_one = |i: usize, store: &Store| {
-        let sha = format!("{i:064x}", i = i + 1);
-        let inserted = store
-            .add_ref(
-                REF_AUDIT,
-                "alpha",
-                &format!("Mono {i}"),
-                "v1",
-                None,
-                &sha,
-                Some("monotonic marker term"),
-            )
-            .unwrap_or_else(|e| panic!("ref {i} insert must succeed: {e}"));
-        let data = &inserted.body["data"];
-        assert_eq!(data["created"], json!(true));
-        insertion_ids.push(data["id"].as_str().unwrap().to_owned());
-        expected_keys.push(data["ref_key"].as_str().unwrap().to_owned());
-    };
-    // 30 inserts inside one frozen millisecond.
-    for i in 0..30 {
-        add_one(i, &store);
-    }
-    // One more insert with the clock moved backwards.
-    clock_ms.store(FROZEN_MS - 60_000, Ordering::SeqCst);
-    add_one(30, &store);
-
-    for pair in insertion_ids.windows(2) {
-        assert!(
-            pair[0] < pair[1],
-            "ref ids must be strictly increasing in insertion order, got {insertion_ids:?}"
-        );
-    }
-    let all = store.list_refs("alpha", None, 200, None).unwrap();
-    assert_eq!(
-        ref_keys(&all),
-        expected_keys,
-        "listed order must equal insertion (ref_key) order"
-    );
-    let listed_ids: Vec<String> = all["data"]["refs"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|r| r["id"].as_str().unwrap().to_owned())
-        .collect();
-    assert_eq!(listed_ids, insertion_ids);
-}
-
-// TASK-011: REQ-DLV-003/004.
 #[test]
 fn ac_dlv_004_remove() {
     let dir = tempfile::tempdir().unwrap();
@@ -1072,31 +670,19 @@ fn ac_dlv_004_remove() {
     let db = Connection::open(&path).unwrap();
     exec_ok(&db, "PRAGMA foreign_keys=ON");
     let show = |rev| store.show_spec("one", "SPEC-001", rev).unwrap();
-    let upsert =
-        |rev, key, refs| store.upsert_requirement(a, "one", "SPEC-001", rev, key, "R", "B", refs);
-    upsert(1, None, None).unwrap();
+    let upsert = |rev, key| store.upsert_requirement(a, "one", "SPEC-001", rev, key, "R", "B");
+    upsert(1, None).unwrap();
     // Python hashlib.sha256 of compact ASCII JSON ["R","B",[],[]].
     assert_eq!(
         show(None)["reqs"][0]["content_hash"],
         "d3cf6eb9e1817dee7409bba5454a28fe7ecaf28bd03728d493ceab0a73dd9740"
     );
     store.create_project(a, "two", "Two", None).unwrap();
-    store
-        .add_ref(a, "two", "Foreign", "1", None, H1, None)
-        .unwrap();
-    assert!(matches!(
-        upsert(1, Some("REQ-001"), Some(&["REF-001"])),
-        Err(StoreError::NotFound)
-    ));
-    store
-        .add_ref(a, "one", "Local", "1", None, H1, None)
-        .unwrap();
-    upsert(1, Some("REQ-001"), Some(&["REF-001"])).unwrap();
-    upsert(1, Some("REQ-001"), None).unwrap();
+    upsert(1, Some("REQ-001")).unwrap();
     let kinds = [
-        json!({"kind":"SPEC","description":"spec"}),
-        json!({"kind":"DETERMINISTIC","description":"test"}),
-        json!({"kind":"EVAL","description":"eval","threshold":0.8,"borderline_min":0.6,"rule_json":{"z":1,"a":true}}),
+        json!({"kind":"PROOF","description":"spec"}),
+        json!({"kind":"PROOF","description":"test"}),
+        json!({"kind":"PROOF","description":"eval"}),
         json!({"kind":"HUMAN","description":"review"}),
     ];
     let set = |key, mode, items: &[Value]| store.set_criteria(a, "one", key, mode, items);
@@ -1105,13 +691,7 @@ fn ac_dlv_004_remove() {
     let req = &first["reqs"][0];
     assert_eq!(req["id"], req["lineage_id"]);
     assert_eq!(req["req_key"], "REQ-001");
-    assert_eq!(req["refs"][0]["title"], "Local");
-    assert!(req["refs"][0].get("text_excerpt").is_none());
     assert_eq!(req["criteria"].as_array().unwrap().len(), 4);
-    assert!(matches!(
-        store.draft_spec(a, "one", "SPEC-001", "next"),
-        Err(StoreError::Conflict)
-    ));
     let events = || scalar_int(&db, "SELECT count(*) FROM events");
     for status in ["APPROVED", "SUPERSEDED"] {
         exec_ok(
@@ -1121,9 +701,8 @@ fn ac_dlv_004_remove() {
         let before = show(Some(1));
         let count = events();
         for result in [
-            upsert(1, None, None),
-            upsert(1, Some("REQ-001"), None),
-            upsert(1, Some("REQ-001"), Some(&["REF-001"])),
+            upsert(1, None),
+            upsert(1, Some("REQ-001")),
             set("REQ-001", "append", &kinds),
             set("REQ-001", "replace", &kinds),
             store.remove_requirement(a, "one", "SPEC-001", 1, "REQ-001", true),
@@ -1151,7 +730,7 @@ fn ac_dlv_004_remove() {
     let copy = &copied["reqs"][0];
     assert_eq!(copy["req_key"], "REQ-002");
     assert_ne!(copy["id"], req["id"]);
-    for field in ["lineage_id", "content_hash", "refs", "title", "body"] {
+    for field in ["lineage_id", "content_hash", "title", "body"] {
         assert_eq!(copy[field], req[field]);
     }
     assert_eq!(copy["criteria"].as_array().unwrap().len(), 4);
@@ -1177,7 +756,7 @@ fn ac_dlv_004_remove() {
         }
     }
     assert!(matches!(
-        upsert(2, Some("REQ-001"), None),
+        upsert(2, Some("REQ-001")),
         Err(StoreError::NotFound)
     ));
     let remove = |confirm| {
@@ -1238,7 +817,7 @@ fn ac_dlv_004_remove() {
         "READY"
     );
     assert_eq!(scalar_int(&db, "SELECT count(*) FROM criteria"), 4);
-    assert_eq!(scalar_int(&db, "SELECT count(*) FROM requirement_refs"), 1);
+    assert_eq!(scalar_int(&db, "SELECT count(*) FROM requirement_refs"), 0);
     assert_eq!(scalar_int(&db, "SELECT count(*) FROM attention_items"), 0);
     assert_eq!(
         scalar_int(
@@ -1271,10 +850,10 @@ fn draft_replace_preserves_lineage_and_hashes_parsed_rules() {
         SELECT '00000000000000000000000001',id,'REF-001','Local','1',
         'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','alice',created_at FROM projects");
     store
-        .upsert_requirement(a, "one", "SPEC-001", 1, None, "R", "B", Some(&["REF-001"]))
+        .upsert_requirement(a, "one", "SPEC-001", 1, None, "R", "B")
         .unwrap();
     let set = |mode, items: &[Value]| store.set_criteria(a, "one", "REQ-001", mode, items);
-    let item = json!({"kind":"SPEC","description":"first"});
+    let item = json!({"kind":"PROOF","description":"first"});
     set(
         "append",
         &[item, json!({"kind":"HUMAN","description":"other"})],
@@ -1284,12 +863,19 @@ fn draft_replace_preserves_lineage_and_hashes_parsed_rules() {
         &db,
         "UPDATE criteria SET lineage_id='00000000000000000000000002' WHERE ac_key='AC-001'",
     );
-    let edit = json!({"ac_key":"AC-001","kind":"EVAL","description":"eval","threshold":0.8,"borderline_min":0.6,"rule_json":{"z":1,"a":true}});
+    let edit = json!({"ac_key":"AC-001","kind":"PROOF","description":"eval"});
     assert!(matches!(
         set("append", std::slice::from_ref(&edit)),
         Err(StoreError::Validation)
     ));
     set("replace", &[edit]).unwrap();
+    exec_ok(
+        &db,
+        r#"INSERT INTO requirement_refs SELECT requirements.id,refs.id FROM requirements,refs; UPDATE criteria SET kind='EVAL',threshold=0.8,borderline_min=0.6,rule_json='{"z":1,"a":true}' WHERE ac_key='AC-001'"#,
+    );
+    store
+        .upsert_requirement(a, "one", "SPEC-001", 1, Some("REQ-001"), "R", "B")
+        .unwrap();
     let tree = store.show_spec("one", "SPEC-001", None).unwrap();
     let r = &tree["reqs"][0];
     assert_eq!(r["criteria"].as_array().unwrap().len(), 1);
@@ -1321,12 +907,9 @@ fn ac_dlv_005_skipped_revisions() {
         Err(StoreError::ConfirmRequired)
     ));
     assert!(matches!(approve(1, true), Err(StoreError::Validation)));
-    store
-        .add_ref(a, "one", "Local", "1", None, H1, None)
-        .unwrap();
     for key in ["REQ-001", "REQ-002", "REQ-003", "REQ-004"] {
         store
-            .upsert_requirement(a, "one", spec, 1, None, "R", "B", None)
+            .upsert_requirement(a, "one", spec, 1, None, "R", "B")
             .unwrap();
         store
             .set_criteria(
@@ -1334,7 +917,7 @@ fn ac_dlv_005_skipped_revisions() {
                 "one",
                 key,
                 "append",
-                &[json!({"kind":"DETERMINISTIC","description":"test"})],
+                &[json!({"kind":"PROOF","description":"test"})],
             )
             .unwrap();
     }
@@ -1421,18 +1004,21 @@ fn ac_dlv_005_skipped_revisions() {
     );
     draft("same");
     store
-        .upsert_requirement(
+        .upsert_requirement(a, "one", spec, 3, Some("REQ-009"), "R", "B")
+        .unwrap();
+    exec_ok(
+        &db,
+        "INSERT INTO refs(id,project_id,ref_key,title,version,sha256,created_by,created_at) SELECT '00000000000000000000000001',id,'REF-001','Local','1','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','alice',created_at FROM projects; INSERT INTO requirement_refs SELECT requirements.id,refs.id FROM requirements,refs WHERE req_key='REQ-009'",
+    );
+    store
+        .set_criteria(
             a,
             "one",
-            spec,
-            3,
-            Some("REQ-009"),
-            "R",
-            "B",
-            Some(&["REF-001"]),
+            "REQ-010",
+            "replace",
+            &[json!({"ac_key":"AC-010","kind":"PROOF","description":"changed"})],
         )
         .unwrap();
-    store.set_criteria(a,"one","REQ-010","replace",&[json!({"ac_key":"AC-010","kind":"DETERMINISTIC","description":"test","rule_json":{"strict":true}})]).unwrap();
     store
         .remove_requirement(a, "one", spec, 3, "REQ-011", true)
         .unwrap();
@@ -1455,7 +1041,7 @@ fn ac_dlv_005_skipped_revisions() {
             "one",
             "REQ-014",
             "replace",
-            &[json!({"ac_key":"AC-014","kind":"DETERMINISTIC","description":"test"})],
+            &[json!({"ac_key":"AC-014","kind":"PROOF","description":"test"})],
         )
         .unwrap();
     assert_eq!(
@@ -1535,7 +1121,7 @@ fn ac_dlv_005_skipped_revisions() {
     let expected = json!([{"code":"SPEC_DRIFT","detail":"SPEC-001 revision 5"},{"code":"AMBIGUITY_FLAGGED","detail":"unclear"}]);
     assert_eq!(reasons(), expected);
     let resolve = |d, yes, rev, keys: Option<&[&str]>| {
-        store.resolve_drift(a, "one", "ATN-100", d, yes, rev, keys, None, None)
+        store.resolve_drift(a, "one", "ATN-100", d, yes, rev, keys, None)
     };
     let keys = Some(&["AC-017", "AC-018"][..]);
     assert!(matches!(
@@ -1567,7 +1153,7 @@ fn ac_dlv_005_skipped_revisions() {
     assert_eq!(scalar_int(&db, "SELECT count(*) FROM artifact_copies"), 1);
     assert_eq!(
         resolve(RepinSpec, true, Some(5), keys).unwrap().body["data"]["task_state"],
-        "DRAFT"
+        "OPEN"
     );
     assert_eq!(scalar_int(&db, "SELECT count(*) FROM artifact_copies"), 0);
     assert!(matches!(
@@ -1596,53 +1182,9 @@ fn ac_dlv_005_skipped_revisions() {
         "REPIN_SPEC"
     );
     assert_eq!(reasons(), expected);
-    // Even fresh passing evidence on the replacement pin cannot clear ambiguity.
-    use deliver_core::policy::{CriterionInput, EvaluationInput, ProofInput, Triage, evaluate};
-    use deliver_core::types::{AttentionReason, AttestationStatus, RiskLevel};
-    let criteria: Vec<_> = ["AC-017", "AC-018"]
-        .into_iter()
-        .map(|key| CriterionInput {
-            ac_key: key.parse().unwrap(),
-            rule: serde_json::from_value(json!({"kind":"DETERMINISTIC"})).unwrap(),
-        })
-        .collect();
-    let proofs = criteria
-        .iter()
-        .map(|c| ProofInput {
-            ac_key: c.ac_key.clone(),
-            status: AttestationStatus::Pass,
-            score: None,
-            fresh: true,
-        })
-        .collect();
-    let input = EvaluationInput {
-        flow_flags: None,
-        risk: RiskLevel::Low,
-        criteria,
-        proofs,
-        drift_flag: false,
-        ambiguity_flag: scalar_int(
-            &db,
-            "SELECT ambiguity_flag FROM tasks WHERE task_key='TASK-007'",
-        ) == 1,
-    };
-    assert!(
-        matches!(evaluate(&input,true).unwrap(),Triage::NeedsAttention{reasons}
-        if reasons.len()==1 && reasons[0].reason==AttentionReason::AmbiguityFlagged)
-    );
     // The comment limit counts characters, and a refused comment changes nothing.
     let cancel = |comment: &str| {
-        store.resolve_drift(
-            a,
-            "one",
-            "ATN-001",
-            Cancel,
-            true,
-            None,
-            None,
-            Some(comment),
-            None,
-        )
+        store.resolve_drift(a, "one", "ATN-001", Cancel, true, None, None, Some(comment))
     };
     let events = scalar_int(&db, "SELECT count(*) FROM events");
     assert!(matches!(
@@ -1706,6 +1248,9 @@ fn ac_dlv_005_skipped_revisions() {
 }
 
 fn proof_fixture() -> (tempfile::TempDir, Store, Connection) {
+    fixture(false)
+}
+fn fixture(legacy: bool) -> (tempfile::TempDir, Store, Connection) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("proof.db");
     let store = Store::open(&path)
@@ -1715,7 +1260,7 @@ fn proof_fixture() -> (tempfile::TempDir, Store, Connection) {
     store.create_project(a, "one", "One", None).unwrap();
     store.create_spec(a, "one", "Proof", "Intent").unwrap();
     store
-        .upsert_requirement(a, "one", "SPEC-001", 1, None, "R", "B", None)
+        .upsert_requirement(a, "one", "SPEC-001", 1, None, "R", "B")
         .unwrap();
     store
         .set_criteria(
@@ -1724,14 +1269,24 @@ fn proof_fixture() -> (tempfile::TempDir, Store, Connection) {
             "REQ-001",
             "append",
             &[
-                json!({"kind":"EVAL","description":"quality","threshold":0.9,"borderline_min":0.8}),
-                json!({"kind":"SPEC","description":"spec"}),
-                json!({"kind":"DETERMINISTIC","description":"test"}),
+                json!({"kind":"PROOF","description":"quality"}),
+                json!({"kind":"PROOF","description":"spec"}),
+                json!({"kind":"PROOF","description":"test"}),
                 json!({"kind":"HUMAN","description":"inspect"}),
-                json!({"kind":"SPEC","description":"other"}),
+                json!({"kind":"PROOF","description":"other"}),
             ],
         )
         .unwrap();
+    if legacy {
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch(r#"UPDATE criteria SET kind='SPEC',rule_json='{"test":true}' WHERE ac_key='AC-002';
+        UPDATE criteria SET kind='EVAL',threshold=0.8,borderline_min=0.6 WHERE ac_key='AC-001';
+        INSERT INTO refs SELECT 'ref',id,'REF-001','Legacy guide','1',NULL,printf('%064d',0),NULL,'alice',created_at FROM projects;
+        INSERT INTO requirement_refs SELECT id,'ref' FROM requirements;"#).unwrap();
+        store
+            .upsert_requirement(a, "one", "SPEC-001", 1, Some("REQ-001"), "R", "B")
+            .unwrap();
+    }
     store
         .approve_spec(a, "one", "SPEC-001", 1, true, None)
         .unwrap();
@@ -1748,7 +1303,7 @@ fn proof_fixture() -> (tempfile::TempDir, Store, Connection) {
     (dir, store, db)
 }
 
-fn claimed(s: &Store, risk: &str, acs: &[&str]) -> String {
+fn plan(s: &Store, acs: &[&str]) -> String {
     let a = REF_AUDIT;
     let r = s
         .plan_tasks(
@@ -1756,13 +1311,10 @@ fn claimed(s: &Store, risk: &str, acs: &[&str]) -> String {
             "one",
             "SPEC-001",
             1,
-            &[json!({"title":"Proof","risk":risk,"ac_keys":acs})],
+            &[json!({"title":"Proof","ac_keys":acs})],
         )
         .unwrap();
     let k = r.body["data"]["task_keys"][0].as_str().unwrap();
-    s.ready_task(a, "one", k).unwrap();
-    s.dispatch_tasks(a, "one", &[k]).unwrap();
-    s.claim_task(a, "one", k, None).unwrap();
     k.to_owned()
 }
 
@@ -1794,219 +1346,10 @@ fn receipt(
 }
 
 #[test]
-fn ac_dlv_009_reject_late_h1() {
-    let (dir, s, c) = proof_fixture();
-    let a = REF_AUDIT;
-    let k = &claimed(&s, "low", &["AC-001", "AC-002", "AC-003", "AC-004"]);
-    assert_eq!(bind(&s, k, H1)["state"], "SUBMITTED");
-    let submit = |ac, h, status, score| receipt(&s, k, ac, h, status, score);
-    assert_eq!(
-        submit("AC-002", H1, "PASS", None).unwrap()["att_key"],
-        "ATT-001"
-    );
-    assert_eq!(
-        submit("AC-003", H1, "PASS", None).unwrap()["task_state"],
-        "EVALUATING"
-    );
-    assert_eq!(bind(&s, k, H1)["voided_attestations"], 0);
-    assert_eq!(
-        scalar_int(
-            &c,
-            "SELECT count(*) FROM attestations WHERE voided_at IS NULL"
-        ),
-        2
-    );
-    let changed = || {
-        scalar_int(
-            &c,
-            "SELECT count(*) FROM events WHERE type='task.artifact_changed'",
-        )
-    };
-    assert_eq!(changed(), 0);
-    assert_eq!(bind(&s, k, H2)["voided_attestations"], 2);
-    assert_eq!(changed(), 1);
-    assert_eq!(
-        scalar_int(
-            &c,
-            "SELECT count(*) FROM attestations WHERE voided_at IS NOT NULL AND void_reason='ARTIFACT_HASH_CHANGED'"
-        ),
-        2
-    );
-    assert_eq!(
-        scalar_int(
-            &c,
-            "SELECT count(*) FROM events WHERE type='attestation.voided'"
-        ),
-        2
-    );
-    let events = || scalar_int(&c, "SELECT count(*) FROM events");
-    let before = events();
-    assert_eq!(
-        submit("AC-002", H1, "PASS", None).unwrap_err().to_string(),
-        "ARTIFACT_HASH_MISMATCH"
-    );
-    for (ac, status, score) in [
-        ("AC-005", "PASS", None),
-        ("AC-004", "PASS", None),
-        ("AC-002", "PASS", Some(1.0)),
-        ("AC-003", "BORDERLINE", None),
-        ("AC-001", "PASS", Some(1.1)),
-        ("AC-001", "PASS", None),
-        ("AC-001", "PASS", Some(0.9)),
-        ("AC-001", "FAIL", Some(0.8)),
-        ("AC-001", "BORDERLINE", Some(0.91)),
-    ] {
-        assert!(matches!(
-            submit(ac, H2, status, score),
-            Err(StoreError::Validation)
-        ));
-    }
-    assert_eq!(events(), before);
-    assert_eq!(scalar_int(&c, "SELECT count(*) FROM attestations"), 2);
-    assert_eq!(
-        submit("AC-002", H2, "PASS", None).unwrap()["att_key"],
-        "ATT-003"
-    );
-    let partial = submit("AC-002", H2, "PASS", None).unwrap();
-    assert_eq!(partial["task_state"], "EVALUATING");
-    assert_eq!(partial["missing_gates"], json!(["AC-003", "AC-001"]));
-    assert_eq!(
-        scalar_text(
-            &c,
-            "SELECT void_reason FROM attestations WHERE att_key='ATT-003' AND voided_at IS NOT NULL"
-        ),
-        "SUPERSEDED"
-    );
-    assert_eq!(
-        names(
-            &c,
-            "SELECT att_key FROM attestations WHERE voided_at IS NULL"
-        ),
-        ["ATT-004"]
-    );
-    assert_eq!(scalar_int(&c, "SELECT count(*) FROM attention_items"), 0);
-    let forced = s.evaluate_task(a, "one", k).unwrap().body;
-    assert_eq!(forced["data"]["task_state"], "NEEDS_ATTENTION");
-    let reasons: Value = serde_json::from_str(&scalar_text(
-        &c,
-        "SELECT reasons_json FROM attention_items WHERE status='OPEN'",
-    ))
-    .unwrap();
-    assert_eq!(forced["data"]["reasons"], reasons);
-    assert_eq!(reasons.as_array().unwrap().len(), 3);
-    assert_eq!(reasons[0]["code"], "STALE_EVIDENCE");
-    assert_eq!(reasons[0]["ac_key"], "AC-003");
-    assert_eq!(reasons[1]["code"], "MISSING_EVIDENCE");
-    assert_eq!(reasons[1]["ac_key"], "AC-001");
-    assert_eq!(reasons[2]["code"], "HUMAN_CRITERION");
-    assert!(matches!(
-        submit("AC-003", H2, "PASS", None),
-        Err(StoreError::InvalidTransition)
-    ));
-
-    for (status, score, code) in [
-        ("FAIL", 0.79, "GATE_FAILED"),
-        ("BORDERLINE", 0.8, "EVAL_BORDERLINE"),
-        ("BORDERLINE", 0.9, "EVAL_BORDERLINE"),
-    ] {
-        let t = claimed(&s, "low", &["AC-001", "AC-002"]);
-        bind(&s, &t, H1);
-        let stop = receipt(&s, &t, "AC-001", H1, status, Some(score)).unwrap();
-        assert_eq!(stop["task_state"], "NEEDS_ATTENTION");
-        assert_eq!(stop["reasons"][0]["code"], "MISSING_EVIDENCE");
-        assert_eq!(stop["reasons"][1]["code"], code);
-    }
-    for (risk, human, drift, code) in [
-        ("high", false, false, "LOW_RISK_REQUIRED"),
-        ("medium", false, false, "LOW_RISK_REQUIRED"),
-        ("low", true, false, "HUMAN_CRITERION"),
-        ("low", false, true, "SPEC_DRIFT"),
-    ] {
-        let t = claimed(
-            &s,
-            risk,
-            if human {
-                &["AC-002", "AC-004"]
-            } else {
-                &["AC-002"]
-            },
-        );
-        bind(&s, &t, H1);
-        if drift {
-            c.execute("UPDATE tasks SET spec_drift_flag=1 WHERE task_key=?", [&t])
-                .unwrap();
-        }
-        let stop = receipt(&s, &t, "AC-002", H1, "PASS", None).unwrap();
-        assert_eq!(stop["task_state"], "NEEDS_ATTENTION");
-        assert_eq!(stop["reasons"][0]["code"], code);
-    }
-    let t = claimed(&s, "low", &["AC-001", "AC-002", "AC-003"]);
-    bind(&s, &t, H2);
-    for ac in ["AC-003", "AC-002"] {
-        receipt(&s, &t, ac, H2, "PASS", None).unwrap();
-    }
-    let delivered = receipt(&s, &t, "AC-001", H2, "PASS", Some(0.91)).unwrap();
-    assert_eq!(delivered["grant_key"], "GRT-001");
-    assert_eq!(delivered["task_state"], "DELIVERED");
-    assert_eq!(scalar_int(&c, "SELECT count(*) FROM delivery_grants"), 1);
-    assert_eq!(scalar_int(&c,"SELECT count(*) FROM delivery_grants g JOIN tasks t ON t.id=g.task_id
- WHERE t.state='DELIVERED' AND g.mode='AUTO' AND g.approved_by IS NULL AND g.override_reasons_json IS NULL
- AND g.prev_hash='GENESIS' AND g.artifact_hash=t.artifact_hash AND g.spec_rev_id=t.spec_rev_id AND g.artifact_uri='urn:build:one'
- AND g.issued_at='1970-01-01T00:00:00.000Z' AND length(g.grant_hash)=64
- AND g.attestation_ids=(SELECT json_group_array(id) FROM (SELECT id FROM attestations WHERE task_id=t.id AND voided_at IS NULL ORDER BY id))"),1);
-    // Hand-ordered RFC 8785 fields for these ASCII strings. Only random
-    // ULIDs come from the fixture; do not call the grant serializer.
-    let canonical = scalar_text(&c,"SELECT json_object(
-        'approved_by',NULL,'artifact_hash','bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
-        'artifact_uri','urn:build:one','attestation_ids',json(attestation_ids),
-        'grant_key','GRT-001','id',id,'issued_at','1970-01-01T00:00:00.000Z',
-        'mode','AUTO','override_reasons_json',NULL,'prev_hash','GENESIS',
-        'project_id',project_id,'spec_rev_id',spec_rev_id,'task_id',task_id)
-        FROM delivery_grants");
-    assert_eq!(
-        scalar_text(&c, "SELECT grant_hash FROM delivery_grants"),
-        deliver_core::canonical::sha256_hex(canonical.as_bytes()).to_string()
-    );
-    let payload = json!({"task_key":t,"grant_key":"GRT-001","mode":"AUTO","artifact_hash":H2,"override_reasons_json":null});
-    let rows = names(
-        &c,
-        "SELECT payload FROM events WHERE type IN ('grant.issued','task.delivered')",
-    );
-    assert_eq!(rows.len(), 2);
-    for row in rows {
-        assert_eq!(serde_json::from_str::<Value>(&row).unwrap(), payload);
-    }
-    assert_eq!(
-        names(
-            &c,
-            "SELECT type FROM events JOIN webhook_outbox o ON o.event_id=events.id WHERE o.status='PENDING' ORDER BY events.id"
-        ),
-        ["grant.issued", "task.delivered"]
-    );
-    assert_eq!(s.verify_grants("one", None).unwrap(), Ok(1));
-    drop(c);
-    drop(s);
-    let copy = dir.path().join("copy.db");
-    std::fs::copy(dir.path().join("proof.db"), &copy).unwrap();
-    let corrupt = Connection::open(&copy).unwrap();
-    exec_ok(
-        &corrupt,
-        "DROP TRIGGER delivery_grants_no_UPDATE; UPDATE delivery_grants SET artifact_uri='urn:changed'",
-    );
-    assert_eq!(
-        Store::open(copy)
-            .unwrap()
-            .verify_grants("one", None)
-            .unwrap(),
-        Err("GRT-001".into())
-    );
-}
-
-#[test]
 fn grant_counter_and_proof_binding() {
     let (_dir, s, c) = proof_fixture();
     for _ in 0..3 {
-        let t = claimed(&s, "low", &["AC-002"]);
+        let t = plan(&s, &["AC-002"]);
         bind(&s, &t, H1);
         receipt(&s, &t, "AC-002", H1, "PASS", None).unwrap();
     }
@@ -2027,110 +1370,9 @@ fn grant_counter_and_proof_binding() {
 }
 
 #[test]
-fn human_only_and_explicit_ambiguity() {
-    let (_dir, s, _c) = proof_fixture();
-    let a = REF_AUDIT;
-    let t = claimed(&s, "low", &["AC-002"]);
-    assert_eq!(
-        s.flag_ambiguity(a, "one", &t, "unclear").unwrap().body["data"]["state"],
-        "NEEDS_ATTENTION"
-    );
-    let other = claimed(&s, "low", &["AC-004"]);
-    bind(&s, &other, H2);
-    assert_eq!(
-        s.evaluate_task(a, "one", &other).unwrap().body["data"]["reasons"][0]["code"],
-        "HUMAN_CRITERION"
-    );
-    assert!(matches!(
-        s.flag_ambiguity(a, "one", &other, "why"),
-        Err(StoreError::InvalidTransition)
-    ));
-    s.cancel_task(a, "one", &other, "stop", true).unwrap();
-}
-
-#[test]
-fn ambiguity_and_atomic_delivery() {
-    let (_dir, s, c) = proof_fixture();
-    let a = REF_AUDIT;
-    let t = claimed(&s, "low", &["AC-002"]);
-    let submit = |uri, h, note| {
-        s.submit_artifact(
-            a,
-            "one",
-            &t,
-            &json!({"artifact_uri":uri,"artifact_hash":h,"ambiguity":true,"summary":note}),
-        )
-    };
-    for (uri, h, note) in [
-        (" ", H1, "why"),
-        ("urn:x", "bad", "why"),
-        ("urn:x", H1, "  "),
-    ] {
-        assert!(matches!(submit(uri, h, note), Err(StoreError::Validation)));
-    }
-    assert_eq!(
-        submit("urn:x", H1, "unclear").unwrap().body["data"]["state"],
-        "NEEDS_ATTENTION"
-    );
-    assert_eq!(
-        scalar_text(
-            &c,
-            "SELECT ambiguity_note FROM tasks WHERE ambiguity_flag=1"
-        ),
-        "unclear"
-    );
-    assert_eq!(
-        scalar_text(
-            &c,
-            "SELECT json_extract(payload,'$.summary') FROM events WHERE type='task.artifact_submitted'"
-        ),
-        "unclear"
-    );
-    assert_eq!(
-        scalar_text(
-            &c,
-            "SELECT json_extract(reasons_json,'$[0].code') FROM attention_items WHERE status='OPEN'"
-        ),
-        "AMBIGUITY_FLAGGED"
-    );
-    s.cancel_task(a, "one", &t, "stop", true).unwrap();
-    assert_eq!(
-        scalar_text(
-            &c,
-            "SELECT comment FROM attention_items WHERE decision='CANCEL'"
-        ),
-        "stop"
-    );
-    let t = claimed(&s, "low", &["AC-002"]);
-    bind(&s, &t, H1);
-    exec_ok(
-        &c,
-        "CREATE TRIGGER reject_delivery BEFORE INSERT ON webhook_outbox WHEN (SELECT type FROM events WHERE id=NEW.event_id)='task.delivered' BEGIN SELECT RAISE(ABORT,'offline'); END;",
-    );
-    assert!(matches!(
-        receipt(&s, &t, "AC-002", H1, "PASS", None),
-        Err(StoreError::Sqlite(_))
-    ));
-    for table in ["attestations", "delivery_grants", "webhook_outbox"] {
-        assert_eq!(scalar_int(&c, &format!("SELECT count(*) FROM {table}")), 0);
-    }
-    assert_eq!(
-        scalar_int(
-            &c,
-            "SELECT count(*) FROM events WHERE type IN ('grant.issued','task.delivered','attestation.submitted')"
-        ),
-        0
-    );
-    assert_eq!(
-        scalar_int(&c, "SELECT count(*) FROM tasks WHERE state='SUBMITTED'"),
-        1
-    );
-}
-
-#[test]
 fn grant_pin_and_canonical_proof_set() {
     let (dir, store, c) = proof_fixture();
-    let key = claimed(&store, "low", &["AC-002", "AC-003"]);
+    let key = plan(&store, &["AC-002", "AC-003"]);
     bind(&store, &key, H1);
     for ac in ["AC-002", "AC-003"] {
         receipt(&store, &key, ac, H1, "PASS", None).unwrap();
@@ -2187,8 +1429,13 @@ fn a3_first_starts() {
 
 #[test]
 fn a3_beta_upgrade() {
-    let (dir, s, source) = proof_fixture();
-    let k = claimed(&s, "low", &["AC-002"]);
+    for version in 1..=3 {
+        upgrade(version);
+    }
+}
+fn upgrade(version: usize) {
+    let (dir, s, source) = fixture(true);
+    let k = plan(&s, &["AC-002"]);
     bind(&s, &k, H1);
     receipt(&s, &k, "AC-002", H1, "PASS", None).unwrap();
     for state in [
@@ -2202,20 +1449,48 @@ fn a3_beta_upgrade() {
         "REJECTED",
         "CANCELED",
     ] {
-        let key = claimed(&s, "high", &["AC-002"]);
+        let key = plan(&s, &["AC-002", "AC-004"]);
         source
             .execute("UPDATE tasks SET state=? WHERE task_key=?", [state, &key])
             .unwrap();
     }
+    source.execute_batch(r#"INSERT INTO task_dependencies SELECT a.id,b.id FROM tasks a,tasks b WHERE a.task_key='TASK-002' AND b.task_key='TASK-001';
+ INSERT INTO attention_items(id,project_id,atn_key,task_id,reasons_json,status,created_at)
+ SELECT '01JTEST0000000000000000000',project_id,'ATN-001',id,'[{"code":"AMBIGUITY_FLAGGED","detail":"Old question"}]','OPEN',created_at FROM tasks WHERE task_key='TASK-008';
+ INSERT INTO project_counters VALUES((SELECT id FROM projects),'ATN',2) ON CONFLICT DO UPDATE SET next_val=2;"#).unwrap();
+    let scored = plan(&s, &["AC-001", "AC-002"]);
+    bind(&s, &scored, H1);
+    source.execute_batch("INSERT INTO attestations(id,project_id,att_key,task_id,criterion_id,artifact_hash,status,score,attestor,source,created_at)
+ SELECT '01JTEST0000000000000000000',t.project_id,'ATT-002',t.id,c.id,t.artifact_hash,'BORDERLINE',0.7,'old','cli',t.created_at FROM tasks t,criteria c WHERE t.task_key='TASK-011' AND c.ac_key='AC-001';
+ UPDATE project_counters SET next_val=3 WHERE prefix='ATT';").unwrap();
+    let passed = plan(&s, &["AC-003"]);
+    bind(&s, &passed, H1);
+    source.execute_batch("INSERT INTO attestations(id,project_id,att_key,task_id,criterion_id,artifact_hash,status,attestor,source,created_at)
+ SELECT '01JTEST0000000000000000001',t.project_id,'ATT-003',t.id,c.id,t.artifact_hash,'PASS','old','cli',t.created_at FROM tasks t,criteria c WHERE t.task_key='TASK-012' AND c.ac_key='AC-003';
+ UPDATE project_counters SET next_val=4 WHERE prefix='ATT';").unwrap();
+    if version == 3 {
+        source.execute_batch(r#"INSERT INTO flows SELECT 'flow',id,1,'{"steps":{}}','hash','alice',created_at FROM projects;
+ UPDATE tasks SET flow_id='flow',step='work',flags_json='["urgent"]' WHERE task_key='TASK-002';"#).unwrap();
+    }
+    let before = s.verify_grants("one", None).unwrap();
     let path = dir.path().join("beta.db");
     let mut c = Connection::open(&path).unwrap();
-    migrate::apply_migration(&mut c, 1, migrate::MIGRATION_0001_SQL).unwrap();
+    for m in &migrate::MIGRATIONS[..version] {
+        migrate::apply_migration(&mut c, m.version, m.sql).unwrap();
+    }
     c.execute("ATTACH ? AS fixture", [s.path().unwrap().to_str().unwrap()])
         .unwrap();
     let tables = names(
         &c,
         "SELECT name FROM main.sqlite_master WHERE type='table' AND name NOT LIKE 'refs_fts%' AND name NOT IN ('schema_migrations','sqlite_sequence') ORDER BY rowid",
     );
+    let mut tables = tables;
+    if version == 3 {
+        let i = tables.iter().position(|t| t == "flows").unwrap();
+        let flows = tables.remove(i);
+        let j = tables.iter().position(|t| t == "tasks").unwrap();
+        tables.insert(j, flows);
+    }
     for table in &tables {
         // The fixture is newer and has more columns.
         let columns = names(
@@ -2238,26 +1513,31 @@ fn a3_beta_upgrade() {
         &c,
         "UPDATE tasks SET state='DELIVERED' WHERE task_key='TASK-001'",
     );
-    exec_ok(&c, "CREATE INDEX events_submissions ON events(id)");
-    assert!(migrate::apply_migrations(&mut c).is_err());
-    assert_eq!(
-        scalar_int(&c, "SELECT max(version) FROM schema_migrations"),
-        1
-    );
-    assert_eq!(
-        scalar_int(
-            &c,
-            "SELECT count(*) FROM main.sqlite_master WHERE name='artifact_copies'"
-        ),
-        0
-    );
-    exec_ok(&c, "DROP INDEX events_submissions");
-    for _ in 0..2 {
-        let upgraded = Store::open(&path).unwrap();
-        assert_eq!(upgraded.verify_grants("one", None).unwrap(), Ok(1));
+    if version == 1 {
+        exec_ok(&c, "CREATE INDEX events_submissions ON events(id)");
+        assert!(migrate::apply_migrations(&mut c).is_err());
         assert_eq!(
             scalar_int(&c, "SELECT max(version) FROM schema_migrations"),
-            3
+            1
+        );
+        assert_eq!(
+            scalar_int(
+                &c,
+                "SELECT count(*) FROM main.sqlite_master WHERE name='artifact_copies'"
+            ),
+            0
+        );
+        exec_ok(&c, "DROP INDEX events_submissions");
+    }
+    let backup = dir.path().join("beta.db.before-schema-4");
+    std::fs::write(&backup, "reserved").unwrap();
+    for _ in 0..2 {
+        let upgraded = Store::open(&path).unwrap();
+        assert_eq!(upgraded.verify_grants("one", None).unwrap(), before);
+        assert_eq!(before, Ok(1));
+        assert_eq!(
+            scalar_int(&c, "SELECT max(version) FROM schema_migrations"),
+            4
         );
         assert_eq!(scalar_text(&c, "PRAGMA quick_check"), "ok");
         for t in &tables {
@@ -2275,12 +1555,88 @@ fn a3_beta_upgrade() {
             }
         }
     }
-}
 
+    let backup_file = dir.path().join("beta.db.before-schema-4.1");
+    assert_eq!(std::fs::read_to_string(backup).unwrap(), "reserved");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            backup_file.metadata().unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    let copy = Connection::open(&backup_file).unwrap();
+    assert_eq!(
+        scalar_int(&copy, "SELECT max(version) FROM schema_migrations"),
+        version as i64
+    );
+    assert_eq!(scalar_int(&copy, "SELECT count(*) FROM tasks"), 12);
+    assert!(!dir.path().join("beta.db.before-schema-4.2").exists());
+    let db = Store::open(&path).unwrap();
+    for n in 2..=7 {
+        assert_eq!(
+            db.show_task("one", &format!("TASK-{n:03}")).unwrap()["state"],
+            "OPEN"
+        );
+    }
+    let old = db.show_spec("one", "SPEC-001", None).unwrap();
+    assert_eq!(old["reqs"][0]["proof"], "FAILED");
+    assert_eq!(old["reqs"][0]["criteria"][0]["proof"], "FAILED");
+    let task = db.show_task("one", &scored).unwrap();
+    assert_eq!(task["checks"][0]["status"], "FAILED");
+    assert_eq!(task["attestations"][0]["score"], 0.7);
+    let export = db.export_markdown("one", None).unwrap();
+    assert!(export.contains("Legacy guide") && export.contains("score 0.7"));
+    let a = REF_AUDIT;
+    db.resolve_attention(
+        a,
+        "one",
+        "ATN-001",
+        ResolveRequest {
+            decision: AttentionDecision::RequestRevision,
+            confirm: true,
+            comment: Some("redo"),
+            to_rev: None,
+            ac_keys: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        db.show_task("one", "TASK-008").unwrap()["needs_new_work"],
+        true
+    );
+    bind(&db, "TASK-008", H1);
+    assert_eq!(
+        receipt(&db, "TASK-008", "AC-002", H1, "PASS", None).unwrap()["task_state"],
+        "NEEDS_ATTENTION"
+    );
+    assert_eq!(
+        receipt(&db, &passed, "AC-003", H1, "PASS", None).unwrap()["task_state"],
+        "DELIVERED"
+    );
+    assert_eq!(db.verify_grants("one", None).unwrap(), Ok(2));
+    db.draft_spec(a, "one", "SPEC-001", "Intent").unwrap();
+    assert_eq!(
+        scalar_int(
+            &c,
+            "SELECT count(DISTINCT content_hash) FROM main.requirements"
+        ),
+        1
+    );
+    assert_eq!(
+        scalar_int(&c, "SELECT count(*) FROM main.requirement_refs"),
+        2
+    );
+    assert_eq!(
+        db.spec_impact("one", "SPEC-001", 2).unwrap()["affected_tasks"],
+        json!([])
+    );
+}
 #[test]
 fn a3_copy_constraints() {
     let (_dir, s, c) = proof_fixture();
-    let key = claimed(&s, "low", &["AC-002"]);
+    let key = plan(&s, &["AC-002"]);
     bind(&s, &key, H1);
     let insert =
         "INSERT INTO artifact_copies SELECT id,project_id,artifact_hash,?,'now' FROM tasks";
@@ -2354,7 +1710,7 @@ fn a3_submit_and_guard() {
     let submit = |k: &str, hash: &str, text: &str| {
         s.submit_artifact(REF_AUDIT,"one",k,&json!({"artifact_uri":"out/a.md","artifact_hash":hash,"artifact_text":text,"summary":"new"}))
     };
-    let k = claimed(&s, "low", &["AC-002", "AC-003"]);
+    let k = plan(&s, &["AC-002", "AC-003"]);
     let before = snapshot(&c);
     for (text, code) in [
         ("x".to_owned(), "ARTIFACT_HASH_MISMATCH"),
@@ -2369,13 +1725,14 @@ fn a3_submit_and_guard() {
     receipt(&s, &k, "AC-002", h, "PASS", None).unwrap();
     assert_eq!(
         submit(&k, h, "é\n").unwrap().body["data"]["voided_attestations"],
-        0
+        1
     );
     exec_ok(
         &c,
         "DROP TRIGGER artifact_copies_no_UPDATE; UPDATE artifact_copies SET content='tampered'",
     );
     bind(&s, &k, h);
+    receipt(&s, &k, "AC-002", h, "PASS", None).unwrap();
     let before = snapshot(&c);
     assert_eq!(
         receipt(&s, &k, "AC-003", h, "PASS", None)
@@ -2405,12 +1762,12 @@ fn a3_submit_and_guard() {
     receipt(&s, &k, "AC-002", h, "PASS", None).unwrap();
     receipt(&s, &k, "AC-003", h, "PASS", None).unwrap();
     assert_eq!(s.verify_grants("one", None).unwrap(), Ok(1));
-    let k = claimed(&s, "high", &["AC-002"]);
+    let k = plan(&s, &["AC-002", "AC-004"]);
     submit(&k, h, "é\n").unwrap();
     receipt(&s, &k, "AC-002", h, "PASS", None).unwrap();
     exec_ok(&c, "UPDATE artifact_copies SET content='changed'");
     let before = snapshot(&c);
-    for flag in [None, Some(true)] {
+    {
         let err = s
             .resolve_attention(
                 REF_AUDIT,
@@ -2419,7 +1776,6 @@ fn a3_submit_and_guard() {
                 deliver_store::ResolveRequest {
                     decision: deliver_core::types::AttentionDecision::Approve,
                     confirm: true,
-                    override_flag: flag,
                     comment: Some("checked"),
                     to_rev: None,
                     ac_keys: None,
@@ -2443,9 +1799,530 @@ fn a3_simultaneous_open_new_file() {
                 scope.spawn(|| {
                     barrier.wait();
                     let store = Store::open(&path).unwrap();
-                    assert_eq!(store.doctor().unwrap()["schema_version"], 3);
+                    assert_eq!(store.doctor().unwrap()["schema_version"], 4);
                 });
             }
         });
     }
+}
+
+#[test]
+fn missing_and_failed_proof_are_sealed_together() {
+    let (_dir, s, db) = proof_fixture();
+    let key = plan(&s, &["AC-001", "AC-002", "AC-004"]);
+    let accept = |why: &str, confirm| {
+        s.accept_task(
+            Audit {
+                key: Some("accept"),
+                ..REF_AUDIT
+            },
+            "one",
+            &key,
+            why,
+            confirm,
+        )
+    };
+    assert!(matches!(
+        accept("why", true),
+        Err(StoreError::InvalidTransition)
+    ));
+    bind(&s, &key, H1);
+    assert!(matches!(
+        accept("why", false),
+        Err(StoreError::ConfirmRequired)
+    ));
+    assert!(matches!(accept("  ", true), Err(StoreError::Validation)));
+    assert!(receipt(&s, &key, "AC-001", H1, "BORDERLINE", None).is_err());
+    assert!(receipt(&s, &key, "AC-001", H1, "PASS", Some(1.0)).is_err());
+    assert!(receipt(&s, &key, "AC-004", H1, "PASS", None).is_err());
+    assert_eq!(
+        receipt(&s, &key, "AC-001", H1, "FAIL", None).unwrap()["task_state"],
+        "OPEN"
+    );
+    assert_eq!(scalar_int(&db, "SELECT count(*) FROM attention_items"), 0);
+    let task = s.show_task("one", &key).unwrap();
+    assert_eq!(task["submitted_by"], "alice");
+    assert_eq!(task["checks"][0]["result"]["by_worker"], true);
+    assert_eq!(
+        task["checks"],
+        s.list_tasks("one", Some("OPEN"), None, None, None).unwrap()["data"]["tasks"][0]["checks"]
+    );
+    exec_ok(
+        &db,
+        "CREATE TRIGGER refuse BEFORE INSERT ON delivery_grants BEGIN SELECT RAISE(ABORT,'no grant'); END",
+    );
+    let before = snapshot(&db);
+    assert!(accept("why", true).is_err());
+    assert_eq!(snapshot(&db), before);
+    exec_ok(&db, "DROP TRIGGER refuse");
+    let first = accept("why", true).unwrap();
+    assert_eq!(first.body["data"]["grant_mode"], "HUMAN_OVERRIDE");
+    assert!(accept("why", true).unwrap().replayed);
+    let grant = s.show_grant("one", "GRT-001").unwrap();
+    let reasons = &grant["override_reasons_json"];
+    assert_eq!(reasons[0]["code"], "GATE_FAILED");
+    assert_eq!(reasons[1]["code"], "MISSING_EVIDENCE");
+    assert_eq!(reasons[2]["code"], "HUMAN_CRITERION");
+    assert_eq!(
+        s.show_task("one", &key).unwrap()["checks"][2]["status"],
+        "MISSING"
+    );
+    assert_eq!(
+        scalar_int(
+            &db,
+            "SELECT count(*) FROM attention_items WHERE status='RESOLVED' AND comment='why'"
+        ),
+        1
+    );
+    assert_eq!(s.verify_grants("one", None).unwrap(), Ok(1));
+}
+
+#[test]
+fn revision_requires_fresh_work_even_with_the_same_hash() {
+    let (_dir, s, _db) = proof_fixture();
+    let key = plan(&s, &["AC-002", "AC-004"]);
+    let show = || s.show_task("one", &key).unwrap();
+    assert!(show()["submitted_by"].is_null());
+    bind(&s, &key, H1);
+    let pass = || receipt(&s, &key, "AC-002", H1, "PASS", None);
+    assert_eq!(pass().unwrap()["task_state"], "NEEDS_ATTENTION");
+    assert!(matches!(
+        s.accept_task(REF_AUDIT, "one", &key, "yes", true),
+        Err(StoreError::ApproveInstead)
+    ));
+    let decide = |item: &str, decision, comment| {
+        s.resolve_attention(
+            REF_AUDIT,
+            "one",
+            item,
+            ResolveRequest {
+                decision,
+                comment,
+                confirm: true,
+                to_rev: None,
+                ac_keys: None,
+            },
+        )
+    };
+    for why in [None, Some(" ")] {
+        assert!(matches!(
+            decide("ATN-001", AttentionDecision::RequestRevision, why),
+            Err(StoreError::Validation)
+        ));
+    }
+    decide("ATN-001", AttentionDecision::RequestRevision, Some("redo")).unwrap();
+    assert_eq!(show()["needs_new_work"], true);
+    assert!(pass().is_err());
+    assert!(s.accept_task(REF_AUDIT, "one", &key, "yes", true).is_err());
+    s.submit_artifact(
+        Audit {
+            actor: "bob",
+            ..REF_AUDIT
+        },
+        "one",
+        &key,
+        &json!({"artifact_uri":"urn:replacement","artifact_hash":H1}),
+    )
+    .unwrap();
+    let task = show();
+    assert_eq!(task["state"], "OPEN");
+    assert_eq!(task["needs_new_work"], false);
+    assert_eq!(task["submitted_by"], "bob");
+    assert_eq!(task["checks"][0]["status"], "MISSING");
+    assert!(task["checks"][0]["result"].is_null());
+    pass().unwrap();
+    assert_eq!(show()["checks"][0]["result"]["by_worker"], false);
+    decide("ATN-002", AttentionDecision::Approve, None).unwrap();
+    assert_eq!(show()["checks"][1]["status"], "PASSED");
+    assert_eq!(s.verify_grants("one", None).unwrap(), Ok(1));
+}
+
+#[test]
+fn backup_failure_leaves_the_old_database_untouched() {
+    let dir = tempfile::tempdir().unwrap();
+    // The original fits in one filename component. The backup suffix cannot.
+    let path = dir.path().join("a".repeat(246));
+    let mut c = Connection::open(&path).unwrap();
+    migrate::apply_migration(&mut c, 1, migrate::MIGRATION_0001_SQL).unwrap();
+    drop(c);
+    let before = std::fs::read(&path).unwrap();
+    assert!(Store::open(&path).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+}
+
+#[test]
+fn last_result_replaces_failure_and_grants_atomically() {
+    let (_dir, s, db) = proof_fixture();
+    let key = plan(&s, &["AC-002", "AC-001"]);
+    assert_eq!(bind(&s, &key, H1)["state"], "OPEN");
+    let result = |ac, status| receipt(&s, &key, ac, H1, status, None);
+    assert_eq!(result("AC-002", "PASS").unwrap()["task_state"], "OPEN");
+    assert_eq!(result("AC-001", "FAIL").unwrap()["task_state"], "OPEN");
+    assert_eq!(scalar_int(&db, "SELECT count(*) FROM attention_items"), 0);
+    exec_ok(
+        &db,
+        "CREATE TRIGGER refuse BEFORE INSERT ON delivery_grants BEGIN SELECT RAISE(ABORT,'no grant'); END",
+    );
+    let before = snapshot(&db);
+    assert!(result("AC-001", "PASS").is_err());
+    assert_eq!(snapshot(&db), before);
+    exec_ok(&db, "DROP TRIGGER refuse");
+    assert_eq!(result("AC-001", "PASS").unwrap()["task_state"], "DELIVERED");
+    let task = s.show_task("one", &key).unwrap();
+    assert_eq!(task["grant"]["mode"], "AUTO");
+    assert_eq!(task["checks"][0]["result"]["att_key"], "ATT-003");
+    assert_eq!(task["checks"][1]["result"]["att_key"], "ATT-001");
+    assert!(task["attestations"][0].get("score").is_none());
+}
+
+#[test]
+fn drift_blocks_acceptance_and_repin_clears_work() {
+    let (_dir, s, _db) = proof_fixture();
+    let key = plan(&s, &["AC-004"]);
+    let submitted = bind(&s, &key, H1);
+    assert_eq!(submitted["state"], "NEEDS_ATTENTION");
+    assert_eq!(submitted["reasons"].as_array().unwrap().len(), 1);
+    assert_eq!(submitted["reasons"][0]["code"], "HUMAN_CRITERION");
+    let a = REF_AUDIT;
+    s.draft_spec(a, "one", "SPEC-001", "Changed").unwrap();
+    s.approve_spec(a, "one", "SPEC-001", 2, true, None).unwrap();
+    let task = s.show_task("one", &key).unwrap();
+    let reasons = task["attention"]["reasons"].as_array().unwrap();
+    assert_eq!(reasons[0]["code"], "SPEC_DRIFT");
+    assert_eq!(reasons.len(), 1);
+    assert!(matches!(
+        s.accept_task(a, "one", &key, "why", true),
+        Err(StoreError::InvalidTransition)
+    ));
+    s.resolve_attention(
+        a,
+        "one",
+        "ATN-001",
+        ResolveRequest {
+            decision: AttentionDecision::RepinSpec,
+            confirm: true,
+            comment: None,
+            to_rev: Some(2),
+            ac_keys: Some(&["AC-009"]),
+        },
+    )
+    .unwrap();
+    let task = s.show_task("one", &key).unwrap();
+    assert_eq!(task["state"], "OPEN");
+    assert!(task["artifact_hash"].is_null() && task["submitted_by"].is_null());
+    assert_eq!(
+        s.show_spec("one", "SPEC-001", None).unwrap()["reqs"][0]["criteria"][3]["proof"],
+        "NO_PROOF"
+    );
+    assert_eq!(bind(&s, &key, H1)["state"], "NEEDS_ATTENTION");
+    s.resolve_attention(
+        a,
+        "one",
+        "ATN-002",
+        ResolveRequest {
+            decision: AttentionDecision::Approve,
+            confirm: true,
+            comment: None,
+            to_rev: None,
+            ac_keys: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        s.show_spec("one", "SPEC-001", None).unwrap()["reqs"][0]["criteria"][3]["proof"],
+        "PROVEN"
+    );
+    assert_eq!(
+        s.show_spec("one", "SPEC-001", Some(1)).unwrap()["reqs"][0]["criteria"][3]["proof"],
+        "NO_PROOF"
+    );
+}
+
+#[test]
+fn ac_dlv_009_reject_late_h1() {
+    let (dir, s, c) = proof_fixture();
+    let k = &plan(&s, &["AC-001", "AC-002", "AC-003", "AC-004"]);
+    assert_eq!(bind(&s, k, H1)["state"], "OPEN");
+    let submit = |ac, h, status, score| receipt(&s, k, ac, h, status, score);
+    assert_eq!(
+        submit("AC-002", H1, "PASS", None).unwrap()["att_key"],
+        "ATT-001"
+    );
+    assert_eq!(
+        submit("AC-003", H1, "PASS", None).unwrap()["task_state"],
+        "OPEN"
+    );
+    assert_eq!(
+        scalar_int(
+            &c,
+            "SELECT count(*) FROM attestations WHERE voided_at IS NULL"
+        ),
+        2
+    );
+    let changed = || {
+        scalar_int(
+            &c,
+            "SELECT count(*) FROM events WHERE type='task.artifact_changed'",
+        )
+    };
+    assert_eq!(changed(), 0);
+    assert_eq!(bind(&s, k, H2)["voided_attestations"], 2);
+    assert_eq!(changed(), 1);
+    assert_eq!(
+        scalar_int(
+            &c,
+            "SELECT count(*) FROM attestations WHERE voided_at IS NOT NULL AND void_reason='ARTIFACT_HASH_CHANGED'"
+        ),
+        2
+    );
+    assert_eq!(
+        scalar_int(
+            &c,
+            "SELECT count(*) FROM events WHERE type='attestation.voided'"
+        ),
+        2
+    );
+    let events = || scalar_int(&c, "SELECT count(*) FROM events");
+    let before = events();
+    assert_eq!(
+        submit("AC-002", H1, "PASS", None).unwrap_err().to_string(),
+        "ARTIFACT_HASH_MISMATCH"
+    );
+    for (ac, status, score) in [
+        ("AC-005", "PASS", None),
+        ("AC-004", "PASS", None),
+        ("AC-002", "PASS", Some(1.0)),
+        ("AC-003", "BORDERLINE", None),
+        ("AC-001", "PASS", Some(1.1)),
+        ("AC-001", "PASS", Some(0.9)),
+        ("AC-001", "FAIL", Some(0.8)),
+        ("AC-001", "BORDERLINE", Some(0.91)),
+    ] {
+        assert!(matches!(
+            submit(ac, H2, status, score),
+            Err(StoreError::Validation)
+        ));
+    }
+    assert_eq!(events(), before);
+    assert_eq!(scalar_int(&c, "SELECT count(*) FROM attestations"), 2);
+    assert_eq!(
+        submit("AC-002", H2, "PASS", None).unwrap()["att_key"],
+        "ATT-003"
+    );
+    let partial = submit("AC-002", H2, "PASS", None).unwrap();
+    assert_eq!(partial["task_state"], "OPEN");
+    let task = s.show_task("one", k).unwrap();
+    assert_eq!(task["checks"][0]["status"], "MISSING");
+    assert_eq!(task["checks"][2]["status"], "MISSING");
+    assert_eq!(
+        scalar_text(
+            &c,
+            "SELECT void_reason FROM attestations WHERE att_key='ATT-003' AND voided_at IS NOT NULL"
+        ),
+        "SUPERSEDED"
+    );
+    assert_eq!(
+        names(
+            &c,
+            "SELECT att_key FROM attestations WHERE voided_at IS NULL"
+        ),
+        ["ATT-004"]
+    );
+    assert_eq!(scalar_int(&c, "SELECT count(*) FROM attention_items"), 0);
+    let t = plan(&s, &["AC-001", "AC-002", "AC-003"]);
+    bind(&s, &t, H2);
+    for ac in ["AC-003", "AC-002"] {
+        receipt(&s, &t, ac, H2, "PASS", None).unwrap();
+    }
+    let delivered = receipt(&s, &t, "AC-001", H2, "PASS", None).unwrap();
+    assert_eq!(delivered["grant_key"], "GRT-001");
+    assert_eq!(delivered["task_state"], "DELIVERED");
+    assert_eq!(scalar_int(&c, "SELECT count(*) FROM delivery_grants"), 1);
+    assert_eq!(scalar_int(&c,"SELECT count(*) FROM delivery_grants g JOIN tasks t ON t.id=g.task_id
+ WHERE t.state='DELIVERED' AND g.mode='AUTO' AND g.approved_by IS NULL AND g.override_reasons_json IS NULL
+ AND g.prev_hash='GENESIS' AND g.artifact_hash=t.artifact_hash AND g.spec_rev_id=t.spec_rev_id AND g.artifact_uri='urn:build:one'
+ AND g.issued_at='1970-01-01T00:00:00.000Z' AND length(g.grant_hash)=64
+ AND g.attestation_ids=(SELECT json_group_array(id) FROM (SELECT id FROM attestations WHERE task_id=t.id AND voided_at IS NULL ORDER BY id))"),1);
+    // Hand-ordered RFC 8785 fields for these ASCII strings. Only random
+    // ULIDs come from the fixture; do not call the grant serializer.
+    let canonical = scalar_text(&c,"SELECT json_object(
+        'approved_by',NULL,'artifact_hash','bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+        'artifact_uri','urn:build:one','attestation_ids',json(attestation_ids),
+        'grant_key','GRT-001','id',id,'issued_at','1970-01-01T00:00:00.000Z',
+        'mode','AUTO','override_reasons_json',NULL,'prev_hash','GENESIS',
+        'project_id',project_id,'spec_rev_id',spec_rev_id,'task_id',task_id)
+        FROM delivery_grants");
+    assert_eq!(
+        scalar_text(&c, "SELECT grant_hash FROM delivery_grants"),
+        deliver_core::canonical::sha256_hex(canonical.as_bytes()).to_string()
+    );
+    let payload = json!({"task_key":t,"grant_key":"GRT-001","mode":"AUTO","artifact_hash":H2,"override_reasons_json":null});
+    let rows = names(
+        &c,
+        "SELECT payload FROM events WHERE type IN ('grant.issued','task.delivered')",
+    );
+    assert_eq!(rows.len(), 2);
+    for row in rows {
+        assert_eq!(serde_json::from_str::<Value>(&row).unwrap(), payload);
+    }
+    assert_eq!(
+        names(
+            &c,
+            "SELECT type FROM events JOIN webhook_outbox o ON o.event_id=events.id WHERE o.status='PENDING' ORDER BY events.id"
+        ),
+        ["grant.issued", "task.delivered"]
+    );
+    assert_eq!(s.verify_grants("one", None).unwrap(), Ok(1));
+    drop(c);
+    drop(s);
+    let copy = dir.path().join("copy.db");
+    std::fs::copy(dir.path().join("proof.db"), &copy).unwrap();
+    let corrupt = Connection::open(&copy).unwrap();
+    exec_ok(
+        &corrupt,
+        "DROP TRIGGER delivery_grants_no_UPDATE; UPDATE delivery_grants SET artifact_uri='urn:changed'",
+    );
+    assert_eq!(
+        Store::open(copy)
+            .unwrap()
+            .verify_grants("one", None)
+            .unwrap(),
+        Err("GRT-001".into())
+    );
+}
+
+#[test]
+fn proof_follows_current_version_then_sealed_passes_only() {
+    let (_dir, s, _) = fixture(true);
+    let proof = |i: usize| {
+        s.show_spec("one", "SPEC-001", None).unwrap()["reqs"][0]["criteria"][i]["proof"].clone()
+    };
+    let delivered = plan(&s, &["AC-001"]);
+    bind(&s, &delivered, H1);
+    receipt(&s, &delivered, "AC-001", H1, "PASS", None).unwrap();
+    assert_eq!(proof(0), "PROVEN"); // legacy EVAL
+    let open = plan(&s, &["AC-001", "AC-002", "AC-003"]);
+    assert_eq!(proof(0), "NO_PROOF");
+    bind(&s, &open, H1);
+    receipt(&s, &open, "AC-001", H1, "FAIL", None).unwrap();
+    let other = plan(&s, &["AC-001"]);
+    assert_eq!(proof(0), "FAILED");
+    bind(&s, &open, H2);
+    assert_eq!(proof(0), "NO_PROOF");
+    receipt(&s, &open, "AC-002", H2, "PASS", None).unwrap();
+    receipt(&s, &open, "AC-003", H2, "FAIL", None).unwrap();
+    s.accept_task(REF_AUDIT, "one", &open, "Exception", true)
+        .unwrap();
+    s.cancel_task(REF_AUDIT, "one", &other, "unused", true)
+        .unwrap();
+    assert_eq!(proof(0), "NO_PROOF");
+    assert_eq!(proof(1), "PROVEN");
+    assert_eq!(proof(2), "NO_PROOF");
+    let new = plan(&s, &["AC-001"]);
+    bind(&s, &new, H1);
+    receipt(&s, &new, "AC-001", H1, "PASS", None).unwrap();
+    assert_eq!(proof(0), "PROVEN");
+}
+
+#[test]
+fn proof_requires_matching_lineage_text_kind_and_legacy_thresholds() {
+    for (edit, want) in [
+        ("SELECT 1", "PROVEN"),
+        (
+            "UPDATE requirements SET title='Changed' WHERE req_key='REQ-002'",
+            "NO_PROOF",
+        ),
+        (
+            "UPDATE requirements SET body='Changed' WHERE req_key='REQ-002'",
+            "NO_PROOF",
+        ),
+        (
+            "UPDATE criteria SET description='Changed' WHERE ac_key='AC-006'",
+            "NO_PROOF",
+        ),
+        (
+            "UPDATE criteria SET lineage_id=id WHERE ac_key='AC-006'",
+            "NO_PROOF",
+        ),
+        (
+            "UPDATE criteria SET threshold=0.9 WHERE ac_key='AC-006'",
+            "NO_PROOF",
+        ),
+        (
+            "UPDATE criteria SET borderline_min=0.5 WHERE ac_key='AC-006'",
+            "NO_PROOF",
+        ),
+        (
+            "UPDATE criteria SET kind='SPEC',threshold=NULL,borderline_min=NULL WHERE ac_key='AC-006'",
+            "NO_PROOF",
+        ),
+    ] {
+        let (_dir, s, c) = fixture(true);
+        let t = plan(&s, &["AC-001"]);
+        bind(&s, &t, H1);
+        receipt(&s, &t, "AC-001", H1, "PASS", None).unwrap();
+        s.draft_spec(REF_AUDIT, "one", "SPEC-001", "Next").unwrap();
+        c.execute_batch(edit).unwrap();
+        s.approve_spec(REF_AUDIT, "one", "SPEC-001", 2, true, None)
+            .unwrap();
+        let proof = |rev| {
+            s.show_spec("one", "SPEC-001", Some(rev)).unwrap()["reqs"][0]["criteria"][0]["proof"]
+                .clone()
+        };
+        assert_eq!(proof(1), "PROVEN");
+        assert_eq!(proof(2), want, "{edit}");
+    }
+}
+
+#[test]
+fn human_proof_requires_a_request_for_that_check() {
+    let (_dir, s, c) = proof_fixture();
+    let t = plan(&s, &["AC-004"]);
+    bind(&s, &t, H1);
+    s.resolve_attention(
+        REF_AUDIT,
+        "one",
+        "ATN-001",
+        ResolveRequest {
+            decision: AttentionDecision::Approve,
+            confirm: true,
+            comment: None,
+            to_rev: None,
+            ac_keys: None,
+        },
+    )
+    .unwrap();
+    let proof =
+        || s.show_spec("one", "SPEC-001", None).unwrap()["reqs"][0]["criteria"][3]["proof"].clone();
+    assert_eq!(proof(), "PROVEN");
+    c.execute_batch(r#"UPDATE attention_items SET reasons_json='[{"code":"HUMAN_CRITERION","ac_key":"AC-005"}]'"#).unwrap();
+    assert_eq!(proof(), "NO_PROOF");
+    assert_eq!(
+        s.show_task("one", &t).unwrap()["checks"][0]["status"],
+        "MISSING"
+    );
+}
+
+#[test]
+fn proof_needs_a_sealed_pass_and_never_lights_a_draft() {
+    let (_dir, s, c) = proof_fixture();
+    let task = plan(&s, &["AC-001"]);
+    bind(&s, &task, H1);
+    receipt(&s, &task, "AC-001", H1, "PASS", None).unwrap();
+    let proof =
+        || s.show_spec("one", "SPEC-001", None).unwrap()["reqs"][0]["criteria"][0]["proof"].clone();
+    assert_eq!(proof(), "PROVEN");
+    exec_ok(&c, "UPDATE spec_revisions SET status='DRAFT'");
+    assert_eq!(proof(), "NO_PROOF");
+    exec_ok(
+        &c,
+        "UPDATE spec_revisions SET status='APPROVED';
+        DROP TRIGGER delivery_grants_no_UPDATE;
+        UPDATE delivery_grants SET attestation_ids='[]'",
+    );
+    assert_eq!(
+        s.show_task("one", &task).unwrap()["checks"][0]["status"],
+        "PASSED"
+    );
+    assert_eq!(proof(), "NO_PROOF");
 }

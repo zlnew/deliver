@@ -1,15 +1,13 @@
 use super::Mapping;
 use crate::routes::QueryParams;
 use axum::{body::Body, extract::FromRequestParts, http::Request};
-use deliver_core::types::{GrtKey, RefKey, SpecKey, TaskKey};
+use deliver_core::types::{GrtKey, SpecKey, TaskKey};
 
 const MISSING: i32 = -32002;
 const JSON: &str = "application/json";
 const MARKDOWN: &str = "text/markdown";
 pub const RESOURCES: &[(&str, &str)] = &[
     ("deliver://{project}/overview", JSON),
-    ("deliver://{project}/refs", JSON),
-    ("deliver://{project}/refs/{ref_key}", MARKDOWN),
     ("deliver://{project}/specs/{spec_key}", MARKDOWN),
     ("deliver://{project}/tasks/{task_key}", JSON),
     ("deliver://{project}/attention", JSON),
@@ -33,10 +31,7 @@ impl Mapping {
         let base = format!("/api/v1/projects/{slug}");
         let (mut path, markdown) = match parts.as_slice() {
             ["overview"] => (base, None),
-            ["refs"] | ["attention"] => (format!("{base}/{suffix}"), None),
-            ["refs", key] if key.parse::<RefKey>().is_ok() => {
-                (format!("{base}/{suffix}"), Some("text_excerpt"))
-            }
+            ["attention"] => (format!("{base}/{suffix}"), None),
             ["specs", key] if key.parse::<SpecKey>().is_ok() => {
                 (format!("{base}/{suffix}"), Some("content"))
             }
@@ -45,7 +40,7 @@ impl Mapping {
             _ => return Err(MISSING),
         };
         if let Some(raw) = query {
-            if !matches!(suffix, "refs" | "attention") {
+            if !matches!(suffix, "attention") {
                 return Err(MISSING);
             }
             path.push('?');

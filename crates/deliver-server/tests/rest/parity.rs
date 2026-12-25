@@ -248,14 +248,6 @@ async fn script(a: Store, b: &Store, c: Client) {
         a.add_webhook(audit, P, url, &["task.delivered"], secret)
     );
     step!(
-        RefUpsert,
-        scoped(
-            &[],
-            Some(json!({"title":"Guide","version":"1","sha256":HASH}))
-        ),
-        a.add_ref(audit, P, "Guide", "1", None, HASH, None)
-    );
-    step!(
         SpecCreate,
         scoped(
             &[],
@@ -266,13 +258,10 @@ async fn script(a: Store, b: &Store, c: Client) {
     let rev = [("spec_key", S), ("rev", "1")];
     step!(
         ReqUpsert,
-        scoped(
-            &rev,
-            Some(json!({"title":"Rule","body":"Check","ref_keys":["REF-001"]}))
-        ),
-        a.upsert_requirement(audit, P, S, 1, None, "Rule", "Check", Some(&["REF-001"]))
+        scoped(&rev, Some(json!({"title":"Rule","body":"Check"}))),
+        a.upsert_requirement(audit, P, S, 1, None, "Rule", "Check")
     );
-    let criteria = [json!({"kind":"SPEC","description":"Works"})];
+    let criteria = [json!({"kind":"PROOF","description":"Works"})];
     step!(
         CriteriaSet,
         scoped(
@@ -282,8 +271,8 @@ async fn script(a: Store, b: &Store, c: Client) {
         a.set_criteria(audit, P, "REQ-001", "append", &criteria)
     );
     let tasks = [
-        json!({"title":"First","risk":"low","ac_keys":["AC-001"]}),
-        json!({"title":"Next","risk":"low","ac_keys":["AC-001"],"depends_on":[T]}),
+        json!({"title":"First","ac_keys":["AC-001"]}),
+        json!({"title":"Next","ac_keys":["AC-001"]}),
     ];
     let plan = || scoped(&[], Some(json!({"spec_key":S,"rev":1,"tasks":tasks})));
     step!(
@@ -300,23 +289,6 @@ async fn script(a: Store, b: &Store, c: Client) {
     step!(TaskPlan, plan(), a.plan_tasks(audit, P, S, 1, &tasks));
     let task = |key: &str, body| scoped(&[("task_key", key)], Some(body));
     let second = "TASK-002";
-    step!(
-        TaskReady,
-        task(second, json!({})),
-        a.ready_task(audit, P, second),
-        "DEPENDENCY_UNMET"
-    );
-    step!(TaskReady, task(T, json!({})), a.ready_task(audit, P, T));
-    step!(
-        TaskDispatch,
-        scoped(&[], Some(json!({"task_keys":[T]}))),
-        a.dispatch_tasks(audit, P, &[T])
-    );
-    step!(
-        TaskClaim,
-        task(T, json!({})),
-        a.claim_task(audit, P, T, None)
-    );
     let artifact = json!({"artifact_uri":"git:abc","artifact_hash":HASH});
     step!(
         TaskSubmitArtifact,
@@ -331,61 +303,14 @@ async fn script(a: Store, b: &Store, c: Client) {
     );
     assert_eq!(result["grant_key"], "GRT-001");
     step!(
-        TaskReady,
-        task(second, json!({})),
-        a.ready_task(audit, P, second)
+        TaskSubmitArtifact,
+        task(second, artifact.clone()),
+        a.submit_artifact(audit, P, second, &artifact)
     );
     step!(
-        TaskDispatch,
-        scoped(&[], Some(json!({"task_keys":[second]}))),
-        a.dispatch_tasks(audit, P, &[second])
-    );
-    step!(
-        TaskClaim,
-        task(second, json!({})),
-        a.claim_task(audit, P, second, None)
-    );
-    // Tasks already claimed when the flow is saved keep the old workflow.
-    let steps = |next: &str| json!({"start":"write","steps":{"write":{"do":"Write it.","minutes":5,"makes":"artifact","next":{"ok":next}}}});
-    step!(
-        FlowGet,
-        scoped(&[], None),
-        a.show_flow(P, None).map(page),
-        "NOT_FOUND"
-    );
-    step!(
-        FlowSet,
-        scoped(&[], Some(json!({"flow":steps("nowhere")}))),
-        a.set_flow(audit, P, &steps("nowhere")),
-        "VALIDATION_ERROR"
-    );
-    let saved = step!(
-        FlowSet,
-        scoped(&[], Some(json!({"flow":steps("decide")}))),
-        a.set_flow(audit, P, &steps("decide"))
-    );
-    assert_eq!(saved["version"], 1);
-    let idle = step!(StepNext, scoped(&[], None), a.next(audit, P, &[]));
-    assert_eq!(idle, json!({"task_key":null,"waiting":[]}));
-    let token = "a".repeat(32);
-    step!(
-        StepBeat,
-        task(second, json!({"take":token})),
-        a.beat(audit, P, second, &token, None),
-        "TAKEN_BY_OTHER"
-    );
-    let done = json!({"take":token,"answer":"ok"});
-    step!(
-        StepDone,
-        task(second, done.clone()),
-        a.done(audit, P, second, &done),
-        "TAKEN_BY_OTHER"
-    );
-
-    step!(
-        TaskFlagAmbiguity,
-        task(second, json!({"reason":"unclear"})),
-        a.flag_ambiguity(audit, P, second, "unclear")
+        TaskAccept,
+        task(second, json!({"comment":"reviewed","confirm":true})),
+        a.accept_task(audit, P, second, "reviewed", true)
     );
     step!(
         WebhookFlush,
@@ -402,7 +327,7 @@ async fn script(a: Store, b: &Store, c: Client) {
             args.query.push(("cursor", cursor));
         }
         let mut d = a
-            .list_tasks(P, None, None, None, Some(1), left.as_deref())
+            .list_tasks(P, None, None, Some(1), left.as_deref())
             .unwrap();
         let mut p = c.call(TaskList, args).await.unwrap().envelope();
         normalize(&mut d);
@@ -435,7 +360,7 @@ async fn script(a: Store, b: &Store, c: Client) {
     snapshot!(
         TaskList,
         scoped(&[], None),
-        list_tasks(None, None, None, None, None)
+        list_tasks(None, None, None, None)
     );
     snapshot!(SpecList, scoped(&[], None), list_specs(None, None, None));
     snapshot!(GrantList, scoped(&[], None), list_grants(None, None, None));

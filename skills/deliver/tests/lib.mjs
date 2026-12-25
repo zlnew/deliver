@@ -92,7 +92,7 @@ export function json(script, cwd, env) {
   catch { throw Error(script + '\n' + result.stdout + result.stderr); }
 }
 
-/** Parsed `--help`: Map('task claim' -> {leaf, flags, required, min, max, values}). */
+/** Parsed `--help`: Map('task show' -> {leaf, flags, required, min, max, values}). */
 export const help = (() => {
   const all = new Map();
   const walk = path => {
@@ -194,32 +194,20 @@ const attest = 'deliver attest TASK-001 --criterion AC-001 --artifact-hash "$(ca
 const recipes = {
   blank: [null, ''],
   project: ['blank', 'deliver init; deliver project create example --name Example'],
-  available: ['dispatched', 'deliver flow set --file flow.json'],
-  flow: ['project', 'deliver flow set --file flow.json'],
-  draft: ['project', `deliver ref add --title Policy --version v1 --file policy.md
+  draft: ['project', `
     deliver spec create --title "Refund policy" --content-file spec.md
-    deliver req add SPEC-001 --rev 1 --title "Refund window" --body "Refunds close after 30 days." --refs REF-001
-    deliver ac add REQ-001 --kind DETERMINISTIC --description "Unit tests pass"
-    deliver ac add REQ-001 --kind EVAL --description "Answer quality" --threshold 0.8 --borderline-min 0.6
+    deliver req add SPEC-001 --rev 1 --title "Refund window" --body "Refunds close after 30 days."
+    deliver ac add REQ-001 --kind PROOF --description "Unit tests pass"
     deliver ac add REQ-001 --kind HUMAN --description "The text reads well"`],
   approved: ['draft', 'deliver spec approve SPEC-001 --rev 1 --confirm'],
-  planned: ['approved', 'deliver task create --spec SPEC-001 --rev 1 --title "Write the report" --risk low --criteria AC-001'],
-  ready: ['planned', 'deliver task ready TASK-001'],
-  dispatched: ['ready', 'deliver dispatch TASK-001'],
-  claimed: ['dispatched', 'deliver task claim TASK-001 --agent worker-1'],
-  submitted: ['claimed', submit],
+  planned: ['approved', 'deliver task create --spec SPEC-001 --rev 1 --title "Write the report" --criteria AC-001'],
+  submitted: ['planned', submit],
   delivered: ['submitted', attest + 'PASS'],
   failed: ['submitted', attest + 'FAIL'],
-  // Every check passed, but the risk is not low: a plain APPROVE is allowed.
-  review: ['approved', `deliver task create --spec SPEC-001 --rev 1 --title "Write the report" --risk high --criteria AC-001
-    deliver task ready TASK-001; deliver dispatch TASK-001; deliver task claim TASK-001 --agent worker-1
-    ${submit}; ${attest}PASS`],
-  revise: ['failed', 'deliver attention resolve ATN-001 --decision REQUEST_REVISION --comment "Add the totals" --confirm'],
-  human: ['approved', `deliver task create --spec SPEC-001 --rev 1 --title "Write the report" --risk low --criteria AC-003
-    deliver task ready TASK-001; deliver dispatch TASK-001; deliver task claim TASK-001 --agent worker-1; ${submit}`],
-  drift: ['claimed', 'deliver spec draft-rev SPEC-001 --content "Refunds close after 14 days."; deliver spec approve SPEC-001 --rev 2 --confirm'],
+  review: ['approved', `deliver task create --spec SPEC-001 --rev 1 --title Review --criteria AC-002; ${submit}`],
+  revise: ['review', 'deliver attention resolve ATN-001 --decision REQUEST_REVISION --comment "Add totals" --confirm'],
+  drift: ['planned', 'deliver spec draft-rev SPEC-001 --content "Refunds close after 14 days."; deliver spec approve SPEC-001 --rev 2 --confirm'],
   drafted: ['approved', 'deliver spec draft-rev SPEC-001 --content "Refunds close after 14 days."'],
-  chain: ['approved', `for i in 1 2; do deliver task create --spec SPEC-001 --rev 1 --title "Part $i" --risk low --criteria AC-001 $([ $i = 1 ] || echo --depends-on TASK-001); done`],
   hook: ['project', 'deliver webhook add --url https://hooks.example.com/deliver --events task.delivered --secret env:HOOK_SECRET'],
   archived: ['project', 'deliver project archive example --confirm'],
 };
@@ -238,7 +226,6 @@ function build(name) {
   else {
     writeFileSync(join(dir, 'policy.md'), 'Refunds close after 30 days.\n');
     writeFileSync(join(dir, 'spec.md'), '# Refund policy\n');
-    writeFileSync(join(dir, 'flow.json'), JSON.stringify({ start: 'write', steps: { write: { do: 'Write it.', minutes: 30, makes: 'artifact', next: { ok: 'decide' } } } }));
     writeFileSync(join(dir, 'report.md'), 'Report\n');
     writeFileSync(join(dir, 'report.sha256'), sha('Report\n'));
   }

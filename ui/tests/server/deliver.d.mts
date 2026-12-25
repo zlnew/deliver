@@ -8,7 +8,6 @@ export interface Deliver {
   stop(): Promise<void>;
   remove(): Promise<void>;
 }
-export function serverHas(part: string): boolean;
 export function sha256(text: string): string;
 export function startDeliver(port: number): Promise<Deliver>;
 export const serve: unknown;

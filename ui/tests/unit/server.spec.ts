@@ -39,11 +39,11 @@ const failure = async (work: Promise<unknown>): Promise<ApiError> => {
 
 test('a read sends the token and unpacks a page', async () => {
   const { api, seen, path } = setup([ok({ tasks: [{ task_key: 'TASK-001' }] }, 'next')]);
-  const page = await api.listTasks('billing', { cursor: 'c/1', limit: 200, state: 'READY' });
-  expect(path(0)).toBe('/projects/billing/tasks?state=READY&limit=200&cursor=c%2F1');
+  const page = await api.listTasks('billing', { cursor: 'c/1', limit: 200, state: 'OPEN', spec_key: 'SPEC-001' });
+  expect(path(0)).toBe('/projects/billing/tasks?state=OPEN&spec_key=SPEC-001&limit=200&cursor=c%2F1');
   expect(seen[0]?.headers.get('authorization')).toBe('Bearer secret');
   expect(seen[0]?.headers.has('idempotency-key')).toBe(false);
-  expect(page).toEqual({ items: [{ task_key: 'TASK-001', gates: null }], next_cursor: 'next' });
+  expect(page).toEqual({ items: [{ task_key: 'TASK-001' }], next_cursor: 'next' });
 });
 test('without a token there is no header', async () => {
   const { api, seen } = setup([ok({ projects: [] })], null);
@@ -68,7 +68,7 @@ test('a write sends its key, its body and who is acting', async () => {
 
 for (const [status, code] of [
   [400, 'VALIDATION_ERROR'], [401, 'UNAUTHORIZED'], [403, 'UNAUTHORIZED'], [403, 'CONFIRM_REQUIRED'], [404, 'NOT_FOUND'], [409, 'CONFLICT'], [409, 'INVALID_TRANSITION'],
-  [409, 'ARTIFACT_HASH_MISMATCH'], [409, 'IDEMPOTENCY_CONFLICT'], [422, 'SPEC_NOT_APPROVED'], [422, 'DEPENDENCY_UNMET'], [500, 'INTERNAL_ERROR'],
+  [409, 'ARTIFACT_HASH_MISMATCH'], [409, 'IDEMPOTENCY_CONFLICT'], [422, 'SPEC_NOT_APPROVED'], [500, 'INTERNAL_ERROR'],
 ] as const) {
   test(`${status} ${code} becomes an ApiError with a plain sentence`, async () => {
     const { api, ended } = setup([no(status, code, { grant_key: 'GRT-001' })]);
@@ -118,30 +118,29 @@ test('a request that the app gave up is not an error of the server', async () =>
 
 test('history options are only sent when they are set', async () => {
   const { api, path } = setup([ok({ events: [] }), ok({ events: [] }), ok({ events: [] })]);
-  await api.listEvents('billing', { order: 'desc', q: 'a b', type: 'task.ready', limit: 50 });
+  await api.listEvents('billing', { order: 'desc', q: 'a b', type: 'task.created', limit: 50 });
   await api.listEvents('billing', { event_id: '01A' });
   await api.listEvents('billing', { q: '', type: '' });
-  expect([0, 1, 2].map(path)).toEqual(['/projects/billing/events?order=desc&q=a+b&type=task.ready&limit=50', '/projects/billing/events?event_id=01A', '/projects/billing/events']);
+  expect([0, 1, 2].map(path)).toEqual(['/projects/billing/events?order=desc&q=a+b&type=task.created&limit=50', '/projects/billing/events?event_id=01A', '/projects/billing/events']);
 });
-test('check results always include the voided ones; the detail has them newest first', async () => {
-  const { api, path } = setup([ok({ attestations: [] }), ok({ attention_key: 'ATN-001', task_key: 'TASK-001', task: { title: 'T' }, attestations: [{ id: '1' }, { id: '2' }] }), ok({ task_key: 'TASK-001', title: 'T', attention: null })]);
+test('check results always include the voided ones', async () => {
+  const { api, path } = setup([ok({ attestations: [] })]);
   await api.listAttestations('billing', 'TASK-001');
   expect(path(0)).toBe('/projects/billing/tasks/TASK-001/attestations?include_voided=true');
-  const item = await api.getAttention('billing', 'ATN-001');
-  expect(path(2)).toBe('/projects/billing/tasks/TASK-001');
-  expect(item).toMatchObject({ task_title: 'T', gates: null, task: { task_key: 'TASK-001' }, attestations: [{ id: '2' }, { id: '1' }] });
 });
-test('a server without the additions: less is shown, nothing is invented', async () => {
-  const { api } = setup([
-    ok({ projects: [{ slug: 'p', stats: { by_state: {}, open_attention: 0, latest_grants: [] } }] }),
-    ok({ specs: [{ spec_key: 'SPEC-001', rev: 2, status: 'APPROVED', approved_at: 'then' }] }),
-    ok({ items: [{ attention_key: 'ATN-001', task_key: 'TASK-001' }] }),
-    ok({ outbox: [{ id: '1' }] }),
-  ]);
-  expect((await api.listProjects()).items[0]?.stats.draft_specs).toBeNull();
-  expect((await api.listSpecs('p')).items[0]?.revisions).toEqual([{ rev: 2, status: 'APPROVED', approved_at: 'then' }]);
-  expect((await api.listAttention('p', 'OPEN')).items[0]).toMatchObject({ task_title: 'TASK-001', gates: null });
-  expect((await api.listOutbox('p')).items[0]).toMatchObject({ event_type: null, task_key: null, task_title: null });
+test('what waits for the owner comes with the plans to read, in one request', async () => {
+  const plans = [{ spec_key: 'SPEC-001', title: 'T', rev: 2, created_by: 'agent', created_at: 'then' }];
+  const { api, path, seen } = setup([ok({ items: [{ attention_key: 'ATN-001' }], plans }, 'more')]);
+  expect(await api.listAttention('billing', 'OPEN', { limit: 200 })).toEqual({ items: [{ attention_key: 'ATN-001' }], plans, next_cursor: 'more' });
+  expect(path(0)).toBe('/projects/billing/attention?status=OPEN&limit=200');
+  expect(seen).toHaveLength(1);
+});
+test('landing without proof and a new webhook go to their own addresses', async () => {
+  const { api, path, seen } = setup([ok({ task_key: 'TASK-001' }), ok({ wh_key: 'WH-001' })]);
+  await api.acceptTask('billing', 'TASK-001', { comment: 'I saw it', confirm: true }, KEY);
+  await api.addWebhook('billing', { url: 'https://a.example/x', events: ['*'], secret_ref: 'env:S' }, KEY);
+  expect([path(0), path(1)]).toEqual(['/projects/billing/tasks/TASK-001/accept', '/projects/billing/webhooks']);
+  expect([await seen[0]!.json(), await seen[1]!.json()]).toEqual([{ comment: 'I saw it', confirm: true }, { url: 'https://a.example/x', events: ['*'], secret_ref: 'env:S' }]);
 });
 
 // ---- the submitted file (REST contract §6.3)
@@ -209,7 +208,7 @@ test('file: a server without this addition only knows the fingerprint', async ()
 
 // ---- the stream (REST contract §4 and §6.4)
 
-const event = (id: string): string => `id: ${id}\nevent: task.ready\ndata: ${JSON.stringify({ event_id: id, type: 'task.ready', entity_key: 'TASK-001', payload: {} })}\n\n`;
+const event = (id: string): string => `id: ${id}\nevent: task.created\ndata: ${JSON.stringify({ event_id: id, type: 'task.created', entity_key: 'TASK-001', payload: {} })}\n\n`;
 const sse = (...chunks: string[]): Response => new Response(new ReadableStream({
   async start(c) {
     for (const chunk of chunks) {

@@ -57,17 +57,9 @@ impl CliError {
     }
     pub fn from_store(err: &StoreError) -> Self {
         match err {
-            StoreError::InvalidFlags => Self {
-                details: Some(serde_json::json!({"field":"flags"})),
-                ..Self::validation("invalid flags")
-            },
             StoreError::InvalidCopy => Self {
                 details: Some(serde_json::json!({"field":"artifact_text","limit_bytes":262144})),
                 ..Self::validation("invalid artifact text file")
-            },
-            StoreError::InvalidFlow(error) => Self {
-                details: Some(deliver_server::wire::flow_details(error)),
-                ..Self::validation("invalid flow")
             },
             StoreError::Validation => Self::validation("validation failed"),
             StoreError::NotFound => Self {
@@ -82,21 +74,15 @@ impl CliError {
                 exit: 4,
                 details: None,
             },
-            StoreError::TakenByOther => Self {
-                code: "TAKEN_BY_OTHER",
-                message: "This take does not belong to you".to_string(),
+            StoreError::ReplacedDraft(rev) => Self {
+                code: "INVALID_TRANSITION",
+                message: err.to_string(),
                 exit: 6,
-                details: None,
+                details: Some(serde_json::json!({"replacement_rev":rev})),
             },
-            StoreError::TimeIsUp => Self {
-                code: "TIME_IS_UP",
-                message: "The time for this step ran out".to_string(),
-                exit: 6,
-                details: None,
-            },
-            StoreError::AnswerNotAllowed => Self {
-                code: "ANSWER_NOT_ALLOWED",
-                message: "The step does not allow this answer".to_string(),
+            StoreError::ApproveInstead => Self {
+                code: "INVALID_TRANSITION",
+                message: "Only approval is missing. Approve it instead.".to_owned(),
                 exit: 6,
                 details: None,
             },
@@ -109,12 +95,6 @@ impl CliError {
             StoreError::SpecNotApproved => Self {
                 code: "SPEC_NOT_APPROVED",
                 message: "spec not approved".to_string(),
-                exit: 6,
-                details: None,
-            },
-            StoreError::DependencyUnmet => Self {
-                code: "DEPENDENCY_UNMET",
-                message: "dependency unmet".to_string(),
                 exit: 6,
                 details: None,
             },
@@ -160,13 +140,9 @@ impl CliError {
             "UNAUTHORIZED" => "unauthorized",
             "CONFIRM_REQUIRED" => "confirmation required",
             "NOT_FOUND" => "not found",
-            "TAKEN_BY_OTHER" => "This take does not belong to you",
-            "TIME_IS_UP" => "The time for this step ran out",
-            "ANSWER_NOT_ALLOWED" => "The step does not allow this answer",
             "CONFLICT" => "conflict",
             "INVALID_TRANSITION" => "invalid state transition",
             "SPEC_NOT_APPROVED" => "spec not approved",
-            "DEPENDENCY_UNMET" => "dependency unmet",
             "ARTIFACT_HASH_MISMATCH" => "artifact hash mismatch",
             "IDEMPOTENCY_CONFLICT" => "idempotency conflict",
             "DAEMON_UNREACHABLE" => "daemon unreachable",
@@ -176,7 +152,9 @@ impl CliError {
             // `code` borrows from the reused static table in ClientError
             // for the known codes; unknown codes are not echoed.
             code: static_code(code),
-            message: message.to_string(),
+            message: err
+                .replacement_message()
+                .unwrap_or_else(|| message.to_string()),
             exit,
             details: err.safe_details(),
         }
@@ -189,13 +167,9 @@ fn static_code(code: &str) -> &'static str {
         "UNAUTHORIZED" => "UNAUTHORIZED",
         "CONFIRM_REQUIRED" => "CONFIRM_REQUIRED",
         "NOT_FOUND" => "NOT_FOUND",
-        "TAKEN_BY_OTHER" => "TAKEN_BY_OTHER",
-        "TIME_IS_UP" => "TIME_IS_UP",
-        "ANSWER_NOT_ALLOWED" => "ANSWER_NOT_ALLOWED",
         "CONFLICT" => "CONFLICT",
         "INVALID_TRANSITION" => "INVALID_TRANSITION",
         "SPEC_NOT_APPROVED" => "SPEC_NOT_APPROVED",
-        "DEPENDENCY_UNMET" => "DEPENDENCY_UNMET",
         "ARTIFACT_HASH_MISMATCH" => "ARTIFACT_HASH_MISMATCH",
         "IDEMPOTENCY_CONFLICT" => "IDEMPOTENCY_CONFLICT",
         "DAEMON_UNREACHABLE" => "DAEMON_UNREACHABLE",
@@ -404,70 +378,10 @@ pub fn build_cli() -> Command {
                 ),
         )
         .subcommand(crate::intent::project_command())
-        .subcommand(crate::intent::flow_command())
-        .subcommand(
-            Command::new("next")
-                .about("Take one available step under your explicit actor name")
-                .arg(
-                    opt_arg("can", "can", "NAME", "Script you can run")
-                        .action(clap::ArgAction::Append),
-                )
-                .arg(
-                    opt_arg(
-                        "wait",
-                        "wait",
-                        "MINUTES",
-                        "Wait up to 240 minutes (default 0)",
-                    )
-                    .value_parser(clap::value_parser!(u64).range(0..=240)),
-                ),
-        )
-        .subcommand(
-            Command::new("beat")
-                .about("Report progress on a step")
-                .arg(pos_arg("task_key", "TASK", "Task key"))
-                .arg(req_arg("take", "take", "T", "Private take token"))
-                .arg(opt_arg("says", "says", "TEXT", "Progress message")),
-        )
-        .subcommand(
-            Command::new("done")
-                .about("Answer a step")
-                .arg(pos_arg("task_key", "TASK", "Task key"))
-                .arg(pos_arg("answer", "ANSWER", "Allowed answer"))
-                .arg(req_arg("take", "take", "T", "Private take token"))
-                .arg(opt_arg("note", "note", "TEXT", "Note for the next agent"))
-                .arg(
-                    opt_arg("artifact-uri", "artifact-uri", "U", "Artifact location")
-                        .requires("artifact-hash"),
-                )
-                .arg(
-                    opt_arg("artifact-hash", "artifact-hash", "H", "Artifact SHA-256")
-                        .requires("artifact-uri"),
-                )
-                .arg(
-                    opt_arg("text-file", "text-file", "F", "Include UTF-8 artifact text")
-                        .requires("artifact-uri"),
-                )
-                .arg(
-                    opt_arg(
-                        "flag",
-                        "flag",
-                        "NAME=REASON",
-                        "Report a flag (repeat for more reasons)",
-                    )
-                    .action(ArgAction::Append),
-                )
-                .arg(
-                    flag_arg("no-flags", "no-flags", "Looked and found nothing")
-                        .conflicts_with("flag"),
-                ),
-        )
-        .subcommand(crate::intent::ref_command())
         .subcommand(crate::intent::spec_command())
         .subcommand(crate::intent::req_command())
         .subcommand(crate::intent::ac_command())
         .subcommand(crate::work::task_command())
-        .subcommand(crate::work::dispatch_command())
         .subcommand(crate::work::attest_command())
         .subcommand(crate::ledger::attention_command())
         .subcommand(crate::ledger::grant_command())
@@ -530,20 +444,6 @@ pub fn resolve(matches: &ArgMatches) -> Result<(Globals, CommandKind), CliError>
     let token = get("token").or_else(|| env_nonempty("DELIVER_TOKEN"));
     let project = get("project").or_else(|| env_nonempty("DELIVER_PROJECT"));
     let json = matches.get_flag("json") || matches!(parse_json_env()?, Some(true));
-    if name == "next" && sub.contains_id("wait") && get("idempotency-key").is_some() {
-        return Err(CliError::validation(
-            "--wait cannot be used with an idempotency key",
-        ));
-    }
-    if name == "next"
-        && get("actor")
-            .or_else(|| env_nonempty("DELIVER_ACTOR"))
-            .is_none_or(|s| s.trim().is_empty())
-    {
-        return Err(CliError::validation(
-            "next requires --actor or DELIVER_ACTOR",
-        ));
-    }
     let actor = match get("actor") {
         Some(a) => a,
         None => match env_nonempty("DELIVER_ACTOR") {
@@ -567,10 +467,8 @@ pub fn resolve(matches: &ArgMatches) -> Result<(Globals, CommandKind), CliError>
             no_ui: sub.get_flag("no-ui"),
             no_webhooks: sub.get_flag("no-webhooks"),
         },
-        "next" | "beat" | "done" | "project" | "flow" | "ref" | "spec" | "req" | "ac" => {
-            CommandKind::Intent(crate::intent::parse(name, sub)?)
-        }
-        "task" | "dispatch" | "attest" => CommandKind::Work(crate::work::parse(name, sub)?),
+        "project" | "spec" | "req" | "ac" => CommandKind::Intent(crate::intent::parse(name, sub)?),
+        "task" | "attest" => CommandKind::Work(crate::work::parse(name, sub)?),
         "attention" | "grant" | "webhook" | "events" | "export" => {
             CommandKind::Ledger(crate::ledger::parse(name, sub)?)
         }

@@ -3,7 +3,6 @@
 ## Contents
 
 - [First setup](#first-setup)
-- [A small flow](#a-small-flow)
 - [Settings](#settings)
 - [Check health](#check-health)
 - [Run a server](#run-a-server)
@@ -21,26 +20,6 @@ deliver doctor --json
 ```
 
 `init` creates the database or brings it to the schema of this binary. It is safe to repeat. `data.db` is the file it used.
-
-## A small flow
-
-With the owner's approval, save this JSON with `deliver flow set`. The worker makes the artifact, a caller runs the check, and a different reviewer checks the spec. Both can send work back. The reviewer reports flags. Either flag brings in a second reviewer. Only `database` asks the owner for approval.
-
-```json
-{
-  "start": "work",
-  "flags": {
-    "database": {"means":"The report changes stored data.","ask":true},
-    "estimate": {"means":"The report includes an estimate.","ask":false}
-  },
-  "steps": {
-    "work": {"do":"Write the report.","minutes":30,"makes":"artifact","next":{"ok":"check"}},
-    "check": {"run":"check","minutes":5,"proves":["DETERMINISTIC"],"good":"ok","next":{"ok":"review","bad":"work"}},
-    "review": {"do":"Compare with the spec and check for flags.","flags":true,"not":["work"],"minutes":15,"proves":["SPEC"],"good":"ok","next":{"ok":"second","bad":"work"}},
-    "second": {"do":"Check the flagged findings.","minutes":15,"not":["work","review"],"when":"flagged","else":"decide","next":{"ok":"decide","bad":"work"}}
-  }
-}
-```
 
 ## Settings
 
@@ -116,7 +95,7 @@ To restore, the person stops every Deliver process, moves the old file and its `
 
 ## Upgrade the schema
 
-The first command of a newer binary changes the schema of the file, `doctor` included. There is no way back: an older binary then fails with `INTERNAL_ERROR`. So the order is fixed:
+Before upgrading a database, Deliver makes a private copy beside it and logs its path. Keep your own backup too. To go back, stop the server and use the previous binary with the saved copy.
 
 1. Stop the server and every agent that uses the file.
 2. Back up with the old state still in place, as above.

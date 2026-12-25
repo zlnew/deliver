@@ -31,13 +31,25 @@ Review MCP discovery changes on both transports against the Rust discovery fixtu
 
 ## The frame
 
-Four pages, `src/views/`: Sky, Stars, Horizon and Beacons. Their addresses are `#/<project>/now`, `plans`, `records` and `beacons`. They have no data yet: each says what will be there and how to begin. The app reads only the list of projects and the event stream.
+Four pages, `src/views/`, and two that they lead to:
+
+| Page | Address `#/<project>/…` | Shows |
+|---|---|---|
+| Sky | `now` | What needs the owner, what is on its way and why it is not done, what is proven |
+| Stars | `plans` | Every plan with its light. Bright: all proven. Dim: some. Dead: none. Nebula: not approved |
+| Plan | `plan/SPEC-001`, `plan/SPEC-001/2` | Its text, requirements, checks, results and tasks, and what changed since the revision before |
+| Task | `task/TASK-001` | Checks, the work, launches. The owner decides here |
+| Horizon | `records`, `records/GRT-001` | Records, the check of all of them, the export |
+| Beacons | `beacons` | Webhooks and their messages |
 
 - **Look:** `src/styles/base.css`, dark only. The font is Archivo (`src/styles/archivo.woff2`, with its license beside it). It ships as a file of its own and is not part of the size below.
 - **Logo:** `src/lib/brand.ts` draws it for the header, `favicon.svg` and, through `scripts/icons.mjs`, every app icon. Small sizes have fewer lines.
 - **Motion** stops with `prefers-reduced-motion`. The stars behind the pages move only when the page changes.
 - **The connection** is mentioned only when it is not fine: a word in the header and a message that can be closed. The word opens the message again.
-- **Writes** go through `src/lib/submission.svelte.ts`, which keeps the key of a write until the server has answered. No page writes yet.
+- **Writes** go through `src/lib/submission.svelte.ts`, which keeps the key of a write until the server has answered. `useAct` in `src/lib/act.svelte.ts` is what pages use: one write at a time, the reason when it was refused, and "Send it again" when no answer came. A page that is left gives its write up.
+- **A decision is about what was read.** `Seen` keeps the exact version that is on the screen. When it changes, the buttons make way for "Look again". Approving a plan and landing without proof have no version of the content in their address, so the page reads it once more right before.
+- **Lists** (`src/components/Rows.svelte`) start short. A row that has the focus or is open stays, also when it moves or others come before it.
+- **Requests:** a page reads whole lists, never one thing for each row. Tags in `src/lib/connection.svelte.ts` say what an event makes stale.
 
 ## Two builds
 
@@ -82,7 +94,7 @@ Both entries call `src/start.ts`. Nothing outside `src/mock/` imports that folde
 
 ## Text that looks different from what a program reads
 
-`src/lib/marks.ts` finds it and `Marked.svelte` shows it. Use it for every text that somebody else wrote: a submitted file, its name and address, the words of an agent. Today the only such text on a page is the name of a project that is not there, because it comes from the address. Only marks are added. The characters stay in the page, so copying gives the exact text. Each mark has a visible word or box, a title, and the same words for screen readers (`role="img"` with a name), at its place in the line.
+`src/lib/marks.ts` finds it and `Marked.svelte` shows it. Use it for every text that somebody else wrote: a submitted file, its name and address, the words of an agent. Only marks are added. The characters stay in the page, so copying gives the exact text. Each mark has a visible word or box, a title, and the same words for screen readers (`role="img"` with a name), at its place in the line.
 
 **Hidden characters** (the mark says "hidden", or "direction"; several in a row share one mark with their number):
 
@@ -98,13 +110,13 @@ What this does not find: a whole word in another alphabet, look-alikes inside on
 
 The text is isolated: each line runs left to right on its own, and quoted texts cannot change places. So nothing in it can turn the words around it.
 
-**A long text has pages** (`src/lib/pages.ts`, ready for the page that shows a submitted file). A page has at most 500 lines and 20,000 characters. A line that is longer has pages of its own ("Line 1 of 1, part 2 of 14"). Together the pages are the text, character by character.
+**A long text has pages** (`src/lib/pages.ts`). A page has at most 500 lines and 20,000 characters. A line that is longer has pages of its own ("Line 1 of 1, part 2 of 14"). Together the pages are the text, character by character.
 
 ## Contract tests
 
 `npm run test:server` starts `../target/debug/deliver` (or `DELIVER_BIN`) with a database, token, home folder and port of its own, and removes them afterwards. The client runs against it directly, and the shipped app runs in a browser with it behind.
 
-The server has every part of section 6 (A1 to A8), so no test is expected to fail. For an older server, `DELIVER_HAS=A1,A2` names the parts that it has.
+`owner.spec.ts` does everything that the owner can do, in the browser.
 
 ## Size
 

@@ -1,0 +1,107 @@
+import { expect, test } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { button, hold, live, main, set, signedIn } from './helpers.ts';
+
+/** What comes too late, or in the middle of something. */
+const task = 'expenses/task/TASK-005';
+const update = (page: Page) => page.getByRole('region', { name: 'New version' });
+const found = (page: Page) => page.evaluate(() => { window.mock.updates.ready = true; });
+declare global {
+  interface Window { answer: (() => void)[]; free: boolean }
+}
+/** The next reads of a task are held. Each gets what was true when it was asked, when the test lets it go. */
+const holdReads = (page: Page) => page.evaluate(() => {
+  const { api } = window.mock;
+  const real = api.getTask;
+  window.answer = [];
+  api.getTask = async (...args) => {
+    const then = await real(...args);
+    if (!window.free) await new Promise<void>((done) => { window.answer.push(done); });
+    return then;
+  };
+});
+/** All that is held arrives, and nothing is held any more. */
+const release = (page: Page) => page.evaluate(() => { window.free = true; window.answer.forEach((f) => f()); });
+const held = (page: Page, n: number) => expect.poll(() => page.evaluate(() => window.answer.length)).toBeGreaterThanOrEqual(n);
+
+test('a late answer to an older request does not replace the answer to a newer one', async ({ page }) => {
+  await signedIn(page, 'expenses/plan/SPEC-004');
+  await live(page);
+  // The plan is one read, so nothing else decides which answer counts.
+  await page.evaluate(() => {
+    const { api } = window.mock;
+    const real = api.getSpec;
+    window.answer = [];
+    api.getSpec = async (...args) => {
+      const then = await real(...args);
+      if (args[2] === null) await new Promise<void>((done) => { window.answer.push(done); });
+      return then;
+    };
+    window.mock.queries.invalidateAll();
+  });
+  await held(page, 1);
+  await page.evaluate(() => { window.mock.store.approve('expenses', 'SPEC-004', 2); window.mock.queries.invalidateAll(); });
+  await held(page, 2);
+  // The newest is answered first, and then the old one, which still says that it is a draft. Whatever is asked
+  // after that stays without an answer, so nothing can put it right again.
+  await page.evaluate(() => { window.answer.at(-1)!(); });
+  await expect(main(page)).toContainText('A dead star');
+  await page.evaluate(() => { window.answer[0]!(); });
+  await page.waitForTimeout(300);
+  await expect(main(page)).toContainText('A dead star');
+  await expect(main(page)).not.toContainText('A nebula');
+});
+test('the line drops while a page loads: the page arrives when it is back, as it is then', async ({ page }) => {
+  await signedIn(page, 'expenses/plans');
+  await live(page);
+  await holdReads(page);
+  await page.evaluate((to) => { location.hash = `#/${to}`; }, task);
+  await held(page, 1);
+  await set(page, { offline: true });
+  await page.evaluate(() => { window.mock.store.cancel('expenses', 'TASK-005', 'Late.'); window.answer.forEach((f) => f()); });
+  await expect(page.locator('.app')).not.toHaveAttribute('data-connection', 'healthy');
+  await set(page, { offline: false });
+  await release(page);
+  await expect(main(page)).toContainText('Called off.', { timeout: 10_000 });
+  await live(page);
+});
+test('after a drop nothing can be sent before the page was read again', async ({ page }) => {
+  await signedIn(page, task);
+  await live(page);
+  await holdReads(page);
+  await set(page, { offline: true });
+  await expect(button(page, 'Call it off')).toBeDisabled();
+  await set(page, { offline: false });
+  // The line is back and the reads are on their way. What is on the screen is still from before.
+  await held(page, 1);
+  await page.waitForTimeout(300);
+  await expect(button(page, 'Call it off')).toBeDisabled();
+  await expect(button(page, 'Land without proof')).toBeDisabled();
+  await release(page);
+  await expect(button(page, 'Call it off')).toBeEnabled();
+});
+
+for (const [name, act] of [
+  ['with the answer still missing', async (page: Page) => {
+    await set(page, { writeFault: 'lost-reply' });
+    await hold(page, /approve revision 2/);
+    await expect(page.getByRole('alert')).toContainText('No answer came back.');
+    await found(page);
+    await page.waitForTimeout(300);
+    // On this page it can still be sent again, so nothing may load the page again.
+    await expect(update(page)).toHaveCount(0);
+  }],
+  ['while it is on its way', async (page: Page) => {
+    await set(page, { writeFault: 'lost-reply', latency: 1200 });
+    await hold(page, /approve revision 2/);
+    await expect(button(page, /approve revision 2/)).toBeDisabled();
+    await found(page);
+  }],
+] as const) test(`somebody leaves a page ${name}: a new version is offered after that`, async ({ page }) => {
+  await signedIn(page, 'expenses/plan/SPEC-004');
+  await live(page);
+  await act(page);
+  await set(page, { latency: 0 });
+  await page.evaluate(() => { location.hash = '#/expenses/plans'; });
+  await expect(update(page)).toBeVisible({ timeout: 10_000 });
+});

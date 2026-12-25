@@ -1,11 +1,7 @@
 //! One OPEN item per task. Keep the caller's event ordering on resolution.
-use crate::{
-    Audit, Request, Response, Store, StoreError as Error, Write, attest::reason_items,
-    revisions::rejection, write::IdTable,
-};
-use deliver_core::{
-    transition::{Action, Decision, Effect, ResolveInput, transition},
-    types::{AtnKey, AttentionDecision, AttentionReason, TaskState},
+use crate::{Audit, Request, Response, Store, StoreError as Error, Write, write::IdTable};
+use deliver_core::types::{
+    AtnKey, AttentionDecision, AttentionReason, CriterionKind, GrantMode, TaskState,
 };
 use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
@@ -30,7 +26,7 @@ impl Write<'_> {
             if project != self.project_id {
                 return Err(Error::InvalidData);
             }
-            merge_reasons(&mut reasons, stored_reasons(&raw)?, false);
+            merge_reasons(&mut reasons, stored_reasons(&raw)?);
             self.db.execute(
                 "UPDATE attention_items SET reasons_json=? WHERE project_id=? AND atn_key=? AND
              status='OPEN'",
@@ -95,7 +91,6 @@ impl Write<'_> {
 pub struct ResolveRequest<'a> {
     pub decision: AttentionDecision,
     pub confirm: bool,
-    pub override_flag: Option<bool>,
     pub comment: Option<&'a str>,
     pub to_rev: Option<i64>,
     pub ac_keys: Option<&'a [&'a str]>,
@@ -104,25 +99,39 @@ pub struct ResolveRequest<'a> {
 fn stored_reasons(raw: &str) -> Result<Vec<Value>, Error> {
     let reasons: Vec<Value> = serde_json::from_str(raw).map_err(|_| Error::InvalidData)?;
     for reason in &reasons {
-        reason["code"]
-            .as_str()
-            .ok_or(Error::InvalidData)?
-            .parse::<AttentionReason>()
-            .map_err(|_| Error::InvalidData)?;
+        let code = reason["code"].as_str().ok_or(Error::InvalidData)?;
+        // Older items and sealed exceptions can carry historical reason codes.
+        if !matches!(
+            code,
+            "LOW_RISK_REQUIRED"
+                | "FLAG_NOT_ALLOWED"
+                | "GATE_FAILED"
+                | "EVAL_BORDERLINE"
+                | "MISSING_EVIDENCE"
+                | "STALE_EVIDENCE"
+                | "AMBIGUITY_FLAGGED"
+                | "TRIES_USED"
+        ) {
+            code.parse::<AttentionReason>()
+                .map_err(|_| Error::InvalidData)?;
+        }
     }
     Ok(reasons)
 }
 
-// Keep gate order from the oracle. Include earlier stops without duplicating a gate.
-fn merge_reasons(current: &mut Vec<Value>, previous: Vec<Value>, preserve_detail: bool) {
+// Keep legacy reasons visible on an existing open item.
+fn merge_reasons(current: &mut Vec<Value>, previous: Vec<Value>) {
     for reason in previous {
+        // A changed plan must be pinned again before approval can be offered.
+        if reason["code"] == "HUMAN_CRITERION" && current.iter().any(|r| r["code"] == "SPEC_DRIFT")
+        {
+            continue;
+        }
         match current.iter_mut().find(|new| {
             new["code"] == reason["code"]
                 && new["ac_key"] == reason["ac_key"]
                 && new["flag"] == reason["flag"]
         }) {
-            // On sealing, retain the original ambiguity note instead of generic gate text.
-            Some(item) if preserve_detail => *item = reason,
             Some(_) => {}
             None => current.push(reason),
         }
@@ -130,18 +139,6 @@ fn merge_reasons(current: &mut Vec<Value>, previous: Vec<Value>, preserve_detail
 }
 
 impl ResolveRequest<'_> {
-    pub(crate) fn action(&self, latest: Option<i64>, valid: bool) -> Action {
-        Action::ResolveAttention(ResolveInput {
-            decision: self.decision,
-            override_flag: self.override_flag,
-            comment_nonblank: self.comment.is_some_and(|s| !s.trim().is_empty()),
-            confirmed: self.confirm,
-            repin_fields_present: self.to_rev.is_some() || self.ac_keys.is_some(),
-            repin_to_latest_approved: latest.is_some() && self.to_rev == latest,
-            repin_ac_keys_valid: valid,
-        })
-    }
-
     pub(crate) fn request<'a>(
         &self,
         audit: Audit<'a>,
@@ -162,7 +159,7 @@ impl ResolveRequest<'_> {
             route: "/api/v1/projects/{slug}/attention/{attention_key}/resolve",
             path: json!({"slug":slug,"attention_key":attention}),
             body: json!({"decision":self.decision,"confirm":self.confirm,"to_rev":self.to_rev,
-                    "ac_keys":self.ac_keys,"comment":self.comment,"override":self.override_flag}),
+                    "ac_keys":self.ac_keys,"comment":self.comment}),
         })
     }
 }
@@ -179,9 +176,6 @@ impl Store {
         if !req.confirm {
             return Err(Error::ConfirmRequired);
         }
-        if req.override_flag.is_some() && req.decision != AttentionDecision::Approve {
-            return Err(Error::Validation);
-        }
         if req.decision == AttentionDecision::RepinSpec {
             return self.resolve_drift(
                 audit,
@@ -192,7 +186,6 @@ impl Store {
                 req.to_rev,
                 req.ac_keys,
                 req.comment,
-                req.override_flag,
             );
         }
         self.write(req.request(audit, slug, attention)?, |w| {
@@ -222,54 +215,110 @@ impl Write<'_> {
         } else {
             self.proof_task(&key)?
         };
-        task.snapshot.drift_flag |= stored.iter().any(|r| r["code"] == "SPEC_DRIFT");
-        let (to, effects) = match transition(&task.snapshot, req.action(None, false)) {
-            Decision::Accepted { to, effects } => (to, effects),
-            Decision::Rejected { reasons } => return Err(rejection(reasons.first())),
-        };
+        task.snapshot.drift |= stored.iter().any(|r| r["code"] == "SPEC_DRIFT");
+
+        if req.to_rev.is_some()
+            || req.ac_keys.is_some()
+            || (req.decision == AttentionDecision::RequestRevision
+                && req.comment.is_none_or(|c| c.trim().is_empty()))
+        {
+            return Err(Error::Validation);
+        }
+        let to = task
+            .snapshot
+            .resolve(req.decision)
+            .ok_or(Error::InvalidTransition)?;
         self.resolve_open(&task.id, Some(attention), req.decision, req.comment)?
             .ok_or(Error::Conflict)?;
         self.set_task_state(&task.id, to)?;
         match to {
-            TaskState::InProgress => {
-                self.reset_steps(&task.id)?;
-                self.db.execute(
-                    "UPDATE tasks SET ambiguity_flag=0,ambiguity_note=NULL
-                     WHERE id=? AND project_id=?",
-                    params![task.id, self.project_id],
-                )?;
-            }
             TaskState::Rejected => {
                 self.event("task.rejected", &key, &json!({"task_key":key}))?;
             }
             TaskState::Canceled => self.canceled_event(&key, req.comment)?,
-            TaskState::Delivered => {}
-            _ => return Err(Error::InvalidTransition),
+            _ => {}
         }
         self.event(
             "attention.resolved",
             attention,
-            &json!({"task_key":key,"attention_key":attention,
-                "decision":req.decision,"override":req.override_flag==Some(true)}),
+            &json!({"task_key":key,"attention_key":attention,"decision":req.decision}),
         )?;
         let mut data = json!({"attention_key":attention,"task_key":key,"task_state":to});
-        let mut sealed = None;
-        for effect in effects {
-            match effect {
-                Effect::SealOverrideReasons { reasons } => {
-                    let mut items = reason_items(reasons);
-                    merge_reasons(&mut items, stored.clone(), true);
-                    sealed = Some(Value::Array(items));
-                }
-                Effect::IssueGrant { mode } => {
-                    data["grant_key"] =
-                        json!(self.issue_human(&task.id, &key, mode, sealed.take())?);
-                    data["grant_mode"] = json!(mode);
-                }
-                Effect::ClearAmbiguity | Effect::ResolveOpenAttention { .. } => {}
-                _ => return Err(Error::InvalidData),
-            }
+        if to == TaskState::Delivered {
+            let mode = GrantMode::HumanApproved;
+            data["grant_key"] = json!(self.issue_human(&task.id, &key, mode, None)?);
+            data["grant_mode"] = json!(mode);
         }
         Ok(data)
+    }
+}
+impl Store {
+    pub fn accept_task(
+        &self,
+        audit: Audit<'_>,
+        slug: &str,
+        key: &str,
+        comment: &str,
+        confirm: bool,
+    ) -> Result<Response, Error> {
+        if !confirm {
+            return Err(Error::ConfirmRequired);
+        }
+        if comment.trim().is_empty() || comment.chars().count() > 2000 {
+            return Err(Error::Validation);
+        }
+        let req = crate::submit::request(
+            audit,
+            slug,
+            key,
+            "/api/v1/projects/{slug}/tasks/{task_key}/accept",
+            &json!({"comment":comment,"confirm":confirm}),
+            &["comment", "confirm"],
+        )?;
+        self.write(req, |w| w.accept(key, comment))
+    }
+}
+
+impl Write<'_> {
+    fn accept(&self, key: &str, comment: &str) -> Result<Value, Error> {
+        let task = self.evidence(key)?;
+        if task.snapshot.active()
+            && !task.snapshot.drift
+            && task.snapshot.outcome() == TaskState::NeedsAttention
+        {
+            return Err(Error::ApproveInstead);
+        }
+        if !task.snapshot.can_accept() {
+            return Err(Error::InvalidTransition);
+        }
+        let mut reasons = Vec::new();
+        for (key, &(kind, status)) in task.keys.iter().zip(&task.snapshot.checks) {
+            let (code, detail) = match (kind, status) {
+                (CriterionKind::Human, _) => ("HUMAN_CRITERION", "No separate approval"),
+                (_, Some(true)) => continue,
+                (_, Some(false)) => ("GATE_FAILED", "Result did not pass"),
+                (_, None) => ("MISSING_EVIDENCE", "No result"),
+            };
+            reasons.push(json!({"ac_key":key,"code":code,"detail":detail}));
+        }
+        let atn = self.open_attention(&task.id, key, reasons.clone())?;
+        self.resolve_open(
+            &task.id,
+            Some(&atn),
+            AttentionDecision::Approve,
+            Some(comment),
+        )?
+        .ok_or(Error::Conflict)?;
+        self.set_task_state(&task.id, TaskState::Delivered)?;
+        self.event(
+            "attention.resolved",
+            &atn,
+            &json!({"task_key":key,"attention_key":atn,"decision":"APPROVE","override":true}),
+        )?;
+        let mode = GrantMode::HumanOverride;
+        let grant = self.issue_human(&task.id, key, mode, Some(json!(reasons)))?;
+        Ok(
+            json!({"task_key":key,"attention_key":atn,"task_state":"DELIVERED","grant_key":grant,"grant_mode":mode}),
+        )
     }
 }

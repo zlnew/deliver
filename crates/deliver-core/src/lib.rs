@@ -3,8 +3,7 @@
 
 pub mod canonical;
 pub mod cursor;
-pub mod flow;
 pub mod grant;
 pub mod policy;
-pub mod transition;
+pub mod proof;
 pub mod types;

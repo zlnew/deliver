@@ -24,8 +24,8 @@ test('the app signs in and shows its four pages, with every answer from the real
   await page.getByRole('button', { name: 'Sign in' }).click();
   await healthy(page);
   await expect(galaxy(page)).toHaveValue(slug);
-  for (const [name, title] of [['Stars', 'Stars'], ['Horizon', 'Event horizon'], ['Beacons', 'Beacons'], ['Sky', 'Before the first star']] as const) {
-    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name }).click();
+  for (const [name, title] of [['Stars', 'Stars'], ['Horizon', 'Event horizon'], ['Beacons', 'Beacons'], ['Sky', '0 of 1 planet is lit']] as const) {
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: new RegExp(`^${name}`) }).click();
     await expect(h1(page)).toHaveText(title);
   }
   expect(broken).toEqual([]);

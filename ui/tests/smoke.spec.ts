@@ -5,7 +5,7 @@ test('the first page is the sky, and each page has its title, its sentence and w
   await signedIn(page, '');
   await live(page);
   await expect(page).toHaveURL(/#\/billing\/now$/);
-  const words = [/It writes a plan, and here a nebula appears/, /A star is a plan.*No stars yet/s, /nobody can change it.*Nothing has crossed it yet/s, /A beacon is a webhook.*deliver webhook add --url/s];
+  const words = [/It writes a plan, and here a nebula appears/, /A star is a plan.*No stars yet/s, /nobody can change it.*Nothing has crossed it yet/s, /A beacon is a webhook.*Add the first beacon/s];
   for (const [i, [view, name, title]] of PAGES.entries()) {
     if (i > 0) await menu(page, name).click();
     await expect(page).toHaveURL(new RegExp(`#/billing/${view}$`));
@@ -22,7 +22,7 @@ test('the first page is the sky, and each page has its title, its sentence and w
 });
 
 test('an address that is no page says so and leads back', async ({ page }) => {
-  for (const hash of ['billing/attention', 'billing/plans/SPEC-001']) {
+  for (const hash of ['billing/attention', 'billing/plans/SPEC-001', 'billing/plan/nothing', 'billing/task']) {
     await signedIn(page, hash);
     await expect(heading(page)).toHaveText('Empty space');
     await page.getByRole('link', { name: 'Back to your sky' }).click();

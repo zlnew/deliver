@@ -15,7 +15,6 @@ deliver-core = { path = "crates/deliver-core" }
 deliver-store = { path = "crates/deliver-store" }
 deliver-server = { path = "crates/deliver-server" }
 
-anyhow = "1.0.105"
 axum = "0.8.9"
 base64 = "0.23.1"
 clap = { version = "4.6.10", features = ["derive"] }

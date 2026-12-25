@@ -40,12 +40,9 @@ async function smoke(dir) {
   const project = (...command) => cli('--project','smoke',...command);
   project('spec','create','--title','Smoke','--content','Synthetic content');
   project('req','add','SPEC-001','--rev','1','--title','Check','--body','Synthetic check');
-  project('ac','add','REQ-001','--kind','DETERMINISTIC','--description','Synthetic assertion');
+  project('ac','add','REQ-001','--kind','PROOF','--description','Synthetic assertion');
   project('spec','approve','SPEC-001','--rev','1','--confirm','--note','Synthetic fixture');
-  project('task','create','--spec','SPEC-001','--rev','1','--title','Synthetic','--risk','low','--criteria','AC-001');
-  project('task','ready','TASK-001');
-  project('task','dispatch','TASK-001');
-  project('task','claim','TASK-001','--agent','synthetic');
+  project('task','create','--spec','SPEC-001','--rev','1','--title','Synthetic','--criteria','AC-001');
   const hash = digest('synthetic');
   project('task','submit','TASK-001','--artifact-uri','file:///synthetic','--artifact-hash',hash);
   project('attest','TASK-001','--criterion','AC-001','--artifact-hash',hash,'--status','PASS','--summary','Synthetic');

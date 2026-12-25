@@ -8,16 +8,10 @@ Commands:
   serve      Serve the REST API and embedded UI over HTTP
   mcp        Serve the Model Context Protocol
   project    Manage projects
-  flow       Manage the steps of a project
-  next       Take one available step under your explicit actor name
-  beat       Report progress on a step
-  done       Answer a step
-  ref        Manage references
   spec       Manage specs
   req        Manage requirements
   ac         Manage acceptance criteria
   task       Manage tasks
-  dispatch   Dispatch READY tasks (batch, alias of task dispatch)
   attest     Submit or list task attestations
   attention  Manage the attention queue
   grant      Manage delivery grants

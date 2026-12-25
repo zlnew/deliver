@@ -114,18 +114,17 @@ impl Lab {
     fn setup(&self, criteria: &str, n: usize) {
         self.ok("spec create --title Billing --content refunds");
         self.ok("req add SPEC-001 --rev 1 --title Refund --body refund");
-        for kind in ["SPEC", "DETERMINISTIC"] {
+        for kind in ["PROOF", "PROOF"] {
             self.ok(&format!("ac add REQ-001 --kind {kind} --description check"));
         }
         self.ok("spec approve SPEC-001 --rev 1 --confirm");
         for i in 1..=n {
-            self.ok(&format!("task create --spec SPEC-001 --rev 1 --title Work{i} --risk low --criteria {criteria}"));
-            self.ok(&format!("task ready TASK-{i:03}"));
-            self.ok(&format!("dispatch TASK-{i:03}"));
+            self.ok(&format!(
+                "task create --spec SPEC-001 --rev 1 --title Work{i} --criteria {criteria}"
+            ));
         }
     }
     fn submit(&self, i: u8) {
-        self.ok(&format!("task claim TASK-{i:03}"));
         self.ok(&format!(
             "task submit TASK-{i:03} --artifact-uri urn:test --artifact-hash {H1}"
         ));
@@ -194,11 +193,7 @@ fn ac_dlv_009_rebind() {
         format!("attest TASK-001 --criterion {ac} --artifact-hash {hash} --status {status}")
     };
     lab.ok(&receipt("AC-001", H1, "PASS"));
-    assert_eq!(
-        lab.ok(&receipt("AC-002", H1, "FAIL"))["task_state"],
-        "NEEDS_ATTENTION"
-    );
-    lab.ok("attention resolve ATN-001 --decision REQUEST_REVISION --comment fix --confirm");
+    assert_eq!(lab.ok(&receipt("AC-002", H1, "FAIL"))["task_state"], "OPEN");
     lab.ok(&format!(
         "task submit TASK-001 --artifact-uri urn:fixed --artifact-hash {H2}"
     ));
@@ -213,10 +208,7 @@ fn ac_dlv_009_rebind() {
         lab.json(None, &receipt("AC-001", H1, "PASS"), 6)["error"]["code"],
         "ARTIFACT_HASH_MISMATCH"
     );
-    assert_eq!(
-        lab.ok(&receipt("AC-001", H2, "PASS"))["missing_gates"],
-        json!(["AC-002"])
-    );
+    assert_eq!(lab.ok(&receipt("AC-001", H2, "PASS"))["task_state"], "OPEN");
     assert_eq!(
         lab.ok(&receipt("AC-002", H2, "PASS"))["grant_key"],
         "GRT-001"
@@ -229,9 +221,7 @@ fn ac_dlv_005_006_drift() {
     let lab = Lab::new();
     lab.setup("AC-001", 1);
     lab.deliver(1);
-    lab.ok("task create --spec SPEC-001 --rev 1 --title Later --risk low --criteria AC-001,AC-002");
-    lab.ok("task ready TASK-002");
-    lab.ok("dispatch TASK-002");
+    lab.ok("task create --spec SPEC-001 --rev 1 --title Later --criteria AC-001,AC-002");
     lab.submit(2);
     lab.ok(&format!(
         "attest TASK-002 --criterion AC-001 --artifact-hash {H1} --status PASS"
@@ -250,11 +240,11 @@ fn ac_dlv_005_006_drift() {
     );
     lab.ok("attention resolve ATN-001 --decision REPIN_SPEC --to-rev 2 --criteria AC-003,AC-004 --confirm");
     let task = lab.ok("task show TASK-002");
-    assert_eq!(task["state"], "DRAFT");
+    assert_eq!(task["state"], "OPEN");
     assert_eq!(task["rev"], 2);
     assert_eq!(task["spec_drift_flag"], false);
     for field in [
-        "claimed_by",
+        "submitted_by",
         "artifact_hash",
         "artifact_uri",
         "spec_drift_rev",
@@ -266,54 +256,6 @@ fn ac_dlv_005_006_drift() {
         "REPIN_SPEC"
     );
     assert_eq!(lab.ok("grant verify --all")["verified"], 1);
-}
-
-#[test]
-fn ac_dlv_001_008_020_race_and_replay() {
-    let lab = Lab::new();
-    lab.setup("AC-001", 1);
-    lab.ok("project create other --name Other");
-    let (_server, url) = lab.serve();
-    for cmd in ["task show TASK-001", "task claim TASK-001"] {
-        assert_eq!(
-            lab.json(Some(&url), &format!("--project other {cmd}"), 5)["error"]["code"],
-            "NOT_FOUND"
-        );
-    }
-    let args =
-        |agent| format!("task claim TASK-001 --agent {agent} --idempotency-key race-{agent}");
-    let barrier = std::sync::Barrier::new(2);
-    let race = |agent| {
-        barrier.wait();
-        let mut p = Process(
-            lab.cmd(Some(&url))
-                .arg("--json")
-                .args(args(agent).split_whitespace())
-                .stdout(Stdio::piped())
-                .spawn()
-                .unwrap(),
-        );
-        wait(|| p.0.try_wait().unwrap().is_some());
-        let v: Value = serde_json::from_reader(p.0.stdout.take().unwrap()).unwrap();
-        (p.0.wait().unwrap().code().unwrap(), agent, v)
-    };
-    let mut results = thread::scope(|s| {
-        let a = s.spawn(|| race("alice"));
-        [race("bob"), a.join().unwrap()]
-    });
-    results.sort_by_key(|r| r.0);
-    let [(win, agent, reply), (loss, _, err)] = results;
-    assert_eq!((win, loss), (0, 6));
-    assert_eq!(err["error"]["code"], "CONFLICT");
-    assert_eq!(reply["data"]["state"], "IN_PROGRESS");
-    let n = lab.count("SELECT count(*) FROM events");
-    assert_eq!(lab.json(Some(&url), &args(agent), 0), reply);
-    assert_eq!(lab.count("SELECT count(*) FROM events"), n);
-    assert_eq!(
-        lab.count("SELECT count(*) FROM events WHERE type='task.claimed'"),
-        1
-    );
-    assert_eq!(lab.ok("task show TASK-001")["claimed_by"], agent);
 }
 
 #[test]
@@ -470,40 +412,28 @@ impl Mcp {
 #[test]
 fn ac_dlv_014_end_to_end() {
     let lab = Lab::new();
-    lab.ok(&format!(
-        "ref add --title Policy --version v1 --sha256 {H2} --text Refunds"
-    ));
     let mut m = Mcp::start(&lab);
-    let resource = m.rpc(
-        "resources/read",
-        json!({"uri":"deliver://billing/refs/REF-001"}),
-    );
-    let text = resource["contents"][0]["text"].as_str().unwrap();
-    assert!(text.starts_with("# Policy\n") && text.ends_with("\n\nRefunds"));
-    assert!(text.contains(H2));
     m.tool("spec_draft", json!({"title":"Billing","content":"Refund"}));
-    m.tool("req_upsert",json!({"spec_key":"SPEC-001","rev":1,"title":"Refund","body":"Refunds","ref_keys":["REF-001"]}));
+    m.tool(
+        "req_upsert",
+        json!({"spec_key":"SPEC-001","rev":1,"title":"Refund","body":"Refunds"}),
+    );
     m.tool(
         "criteria_set",
         json!({"req_key":"REQ-001","mode":"append","criteria":[
- {"kind":"SPEC","description":"Matches policy"},
- {"kind":"DETERMINISTIC","description":"Tests pass"},
- {"kind":"EVAL","description":"Quality","threshold":0.90,"borderline_min":0.85}]}),
+ {"kind":"PROOF","description":"Matches policy"},
+ {"kind":"PROOF","description":"Tests pass"},
+ {"kind":"PROOF","description":"Quality"}]}),
     );
     lab.ok("spec approve SPEC-001 --rev 1 --confirm");
     m.tool(
         "task_plan",
         json!({"spec_key":"SPEC-001","rev":1,"tasks":[
- {"title":"Refund","risk":"low","ac_keys":["AC-001","AC-002","AC-003"]},
- {"title":"Credit","risk":"low","ac_keys":["AC-001"]},
- {"title":"Notify","risk":"low","ac_keys":["AC-002"]}]}),
+ {"title":"Refund","ac_keys":["AC-001","AC-002","AC-003"]},
+ {"title":"Credit","ac_keys":["AC-001"]},
+ {"title":"Notify","ac_keys":["AC-002"]}]}),
     );
     let (daemon, url) = lab.serve();
-    for i in 1..=3 {
-        lab.json(Some(&url), &format!("task ready TASK-{i:03}"), 0);
-    }
-    lab.json(Some(&url), "task dispatch TASK-001 TASK-002 TASK-003", 0);
-    m.tool("task_claim", json!({"task_key":"TASK-001"}));
     m.tool(
         "task_submit_artifact",
         json!({"task_key":"TASK-001","artifact_uri":"urn:refund","artifact_hash":H1}),
@@ -514,7 +444,7 @@ fn ac_dlv_014_end_to_end() {
             &format!("attest TASK-001 --criterion {ac} --artifact-hash {H1} --status PASS"),
             0,
         );
-        assert_eq!(v["data"]["task_state"], "EVALUATING");
+        assert_eq!(v["data"]["task_state"], "OPEN");
     }
     drop(daemon);
     let port = std::net::TcpListener::bind("127.0.0.1:0")
@@ -523,7 +453,10 @@ fn ac_dlv_014_end_to_end() {
         .unwrap()
         .port();
     lab.hook(&format!("https://127.0.0.1:{port}/hook"));
-    let last=m.tool("attest_submit",json!({"task_key":"TASK-001","ac_key":"AC-003","artifact_hash":H1,"status":"PASS","score":0.94}));
+    let last = m.tool(
+        "attest_submit",
+        json!({"task_key":"TASK-001","ac_key":"AC-003","artifact_hash":H1,"status":"PASS"}),
+    );
     assert_eq!(last["grant_key"], "GRT-001");
     assert_eq!(last["task_state"], "DELIVERED");
     assert_eq!(
@@ -659,7 +592,6 @@ fn a3_text_file() {
         .join(" ");
     assert!(help.contains("The text is stored with the task and shown to reviewers. Once the task is finished it cannot be deleted. Never include secrets."));
     lab.setup("AC-001", 1);
-    lab.ok("task claim TASK-001");
     let (_server, url) = lab.serve();
     let path = lab.dir.path().join("copy.txt");
     for mode in [None, Some(url.as_str())] {
@@ -697,212 +629,112 @@ fn a3_text_file() {
     }
 }
 
-fn flow_lab(n: usize) -> Lab {
+#[test]
+fn accept_race_and_replay() {
     let lab = Lab::new();
-    lab.setup("AC-001,AC-002", n);
-    let flow = json!({"start":"work","steps":{
-    "work":{"do":"Build","minutes":2,"makes":"artifact","next":{"ok":"check"}},
-    "check":{"run":"test","minutes":2,"proves":["DETERMINISTIC"],"good":"ok","next":{"ok":"review","bad":"work"}},
-    "review":{"do":"Review","not":["work"],"minutes":2,"proves":["SPEC"],"good":"ok","next":{"ok":"decide","bad":"work"}}
-    }});
-    std::fs::write(lab.dir.path().join("flow.json"), flow.to_string()).unwrap();
-    lab.ok("flow set --file flow.json");
-    lab
-}
-fn rest_step(url: &str, actor: &str, path: &str, body: Value) -> Value {
-    use std::io::Read;
-    let addr = url.trim_start_matches("http://");
-    let mut stream = std::net::TcpStream::connect(addr).unwrap();
-    stream.set_read_timeout(Some(LIMIT)).unwrap();
-    let body = body.to_string();
-    write!(stream,"POST /api/v1/projects/billing/{path} HTTP/1.1\r\nHost: {addr}\r\nX-Deliver-Actor: {actor}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
-    let mut raw = String::new();
-    stream.read_to_string(&mut raw).unwrap();
-    let v: Value = serde_json::from_str(raw.split_once("\r\n\r\n").unwrap().1).unwrap();
-    assert_eq!(v["ok"], true, "{v}");
-    v["data"].clone()
-}
-#[test]
-fn mixed_step_race() {
-    for count in [4, 12] {
-        let lab = flow_lab(count);
-        let (_server, url) = lab.serve();
-        let barrier = std::sync::Barrier::new(10);
-        let results = thread::scope(|scope| {
-            let calls: Vec<_> = (0..10)
-                .map(|i| {
-                    let (lab, url, barrier) = (&lab, url.as_str(), &barrier);
-                    scope.spawn(move || {
-                        let actor = format!("agent{i}");
-                        let mut peer = (i % 4 == 3).then(|| Mcp::start(lab));
-                        barrier.wait();
-                        match i % 4 {
-                            0 | 1 => lab.json(
-                                (i % 4 == 1).then_some(url),
-                                &format!("next --actor {actor}"),
-                                0,
-                            )["data"]
-                                .clone(),
-                            2 => rest_step(url, &actor, "next", json!({})),
-                            _ => peer
-                                .as_mut()
-                                .unwrap()
-                                .tool("step_next", json!({"actor":actor})),
-                        }
-                    })
-                })
-                .collect();
-            calls
-                .into_iter()
-                .map(|c| c.join().unwrap())
-                .collect::<Vec<_>>()
-        });
-        let mut seen = std::collections::HashSet::new();
-        for v in results {
-            if let Some(key) = v["task_key"].as_str() {
-                assert_eq!(v["step"], "work");
-                assert!(seen.insert(key.to_owned()));
-            } else {
-                assert!(v["waiting"].is_array());
-            }
-        }
-        assert_eq!(seen.len(), count.min(10));
+    lab.setup("AC-001", 1);
+    lab.submit(1);
+    lab.ok("project create other --name Other");
+    let (_server, url) = lab.serve();
+    for cmd in [
+        "task show TASK-001",
+        "task accept TASK-001 --comment gap --confirm",
+    ] {
+        assert_eq!(
+            lab.json(Some(&url), &format!("--project other {cmd}"), 5)["error"]["code"],
+            "NOT_FOUND"
+        );
     }
-}
-#[test]
-fn step_journeys() {
-    for (door, flagged) in (0..4).flat_map(|door| [(door, false), (door, true)]) {
-        let lab = flow_lab(1);
-        if flagged {
-            let path = lab.dir.path().join("flow.json");
-            let mut f: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-            f["flags"] = json!({"db":{"means":"Adds a table","ask":true},"cost":{"means":"Costs money","ask":true}});
-            f["steps"]["check"]["flags"] = json!(true);
-            std::fs::write(path, f.to_string()).unwrap();
-            lab.ok("flow set --file flow.json");
-        }
-        let (_server, url) = lab.serve();
-        let mut peer = Mcp::start(&lab);
-        for (index, (step, answer)) in [
-            ("work", "ok"),
-            ("check", "bad"),
-            ("work", "ok"),
-            ("check", "ok"),
-            ("review", "ok"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let actor = if step == "review" {
-                "reviewer"
-            } else {
-                "builder"
-            };
-            let mut call = |name: &str, args: String, mut body: Value| {
-                let mut path = name.to_owned();
-                if name != "next" {
-                    path = format!("tasks/TASK-001/{name}");
-                }
-                match door {
-                    0 | 1 => lab.json(
-                        (door == 1).then_some(&url),
-                        &format!("--actor {actor} {name} {args}"),
-                        0,
-                    )["data"]
-                        .clone(),
-                    2 => rest_step(&url, actor, &path, body),
-                    _ => {
-                        body["actor"] = json!(actor);
-                        if name != "next" {
-                            body["task_key"] = json!("TASK-001");
-                        }
-                        if let Some(a) = body.as_object_mut().unwrap().remove("artifact") {
-                            body.as_object_mut()
-                                .unwrap()
-                                .extend(a.as_object().unwrap().clone());
-                        }
-                        peer.tool(&format!("step_{name}"), body)
-                    }
-                }
-            };
-            let t = call("next", "--can test".into(), json!({"can":["test"]}));
-            assert_eq!(t["step"], step, "{t}");
-            let take = t["take"].as_str().unwrap();
-            call(
-                "beat",
-                format!("TASK-001 --take {take} --says busy"),
-                json!({"take":take,"says":"busy"}),
-            );
-            let shown = lab.ok("task show TASK-001");
-            assert_eq!(shown["holder"]["progress"], "busy");
-            assert_eq!(shown["flow_version"], if flagged { 2 } else { 1 });
-            assert_eq!(shown["steps"].as_array().unwrap().len(), index);
-            assert!(!shown.to_string().contains(take));
-            let mut args = format!("TASK-001 {answer} --take {take} --note details");
-            let mut body = json!({"take":take,"answer":answer,"note":"details"});
-            if step == "work" {
-                let hash = if index == 0 { H1 } else { H2 };
-                args += &format!(" --artifact-uri urn:test --artifact-hash {hash}");
-                body["artifact"] = json!({"artifact_uri":"urn:test","artifact_hash":hash});
-            }
-            if flagged && step == "check" {
-                let err = lab.json(
-                    (door == 1).then_some(&url),
-                    &format!("--actor {actor} done {args}"),
-                    2,
-                );
-                assert_eq!(err["error"]["details"]["field"], "flags");
-                if answer == "bad" {
-                    args += " --no-flags";
-                    body["flags"] = json!([]);
-                } else {
-                    args += " --flag db=orders --flag cost=fees --flag db=users";
-                    body["flags"] = json!([{"name":"db","because":["orders","users"]},{"name":"cost","because":["fees"]}]);
-                }
-            }
-            let result = call("done", args, body);
-            assert!(result.get("task_state").is_none());
-            if flagged && step == "review" {
-                assert!(lab.run(None, "task show TASK-001", 0).contains("orders"));
-                assert_eq!(shown["flags"], t["flags"]);
-                assert_eq!(t["flags"][0]["because"], json!(["orders", "users"]));
-                assert_eq!(result["state"], "NEEDS_ATTENTION");
-                assert_eq!(result["reasons"][0]["flag"], "db");
-                assert_eq!(result["reasons"][1]["flag"], "cost");
-                lab.ok("attention resolve ATN-001 --decision APPROVE --confirm");
-                assert_eq!(lab.ok("grant show GRT-001")["mode"], "HUMAN_APPROVED");
-                assert_eq!(
-                    lab.ok("attention show ATN-001")["reasons"],
-                    result["reasons"]
-                );
-            } else if step == "review" {
-                assert_eq!(result["state"], "DELIVERED", "{result}");
-            }
-        }
-    }
+    let args = |agent| {
+        format!(
+            "task accept TASK-001 --comment gap --confirm --actor {agent} --idempotency-key race-{agent}"
+        )
+    };
+    let barrier = std::sync::Barrier::new(2);
+    let race = |agent| {
+        barrier.wait();
+        let mut p = Process(
+            lab.cmd(Some(&url))
+                .arg("--json")
+                .args(args(agent).split_whitespace())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+        wait(|| p.0.try_wait().unwrap().is_some());
+        let v: Value = serde_json::from_reader(p.0.stdout.take().unwrap()).unwrap();
+        (p.0.wait().unwrap().code().unwrap(), agent, v)
+    };
+    let mut results = thread::scope(|s| {
+        let a = s.spawn(|| race("alice"));
+        [race("bob"), a.join().unwrap()]
+    });
+    results.sort_by_key(|r| r.0);
+    let [(win, agent, reply), (loss, _, err)] = results;
+    assert_eq!((win, loss), (0, 6));
+    assert_eq!(err["error"]["code"], "INVALID_TRANSITION");
+    assert_eq!(reply["data"]["task_state"], "DELIVERED");
+    let n = lab.count("SELECT count(*) FROM events");
+    assert_eq!(lab.json(Some(&url), &args(agent), 0), reply);
+    assert_eq!(lab.count("SELECT count(*) FROM events"), n);
+    assert_eq!(
+        lab.count("SELECT count(*) FROM events WHERE type='grant.issued'"),
+        1
+    );
+    assert_eq!(lab.ok("task show TASK-001")["grant"]["approved_by"], agent);
 }
 
 #[test]
-fn next_requires_a_name_and_bounded_wait() {
+fn proof_in_cli_and_mcp() {
     let lab = Lab::new();
-    let out = lab
-        .cmd(None)
-        .env_remove("DELIVER_ACTOR")
-        .env("USER", "fallback")
-        .args(["next", "--json"])
-        .output()
-        .unwrap();
-    assert_eq!(out.status.code(), Some(2));
-    for args in [
-        "done TASK-001 ok --take t --flag db=x --no-flags",
-        "next --wait 241",
-        "next --wait 0 --idempotency-key once",
-        "--idempotency-key once next --wait 1",
-    ] {
-        assert_eq!(lab.json(None, args, 2)["error"]["code"], "VALIDATION_ERROR");
+    lab.setup("AC-001,AC-002", 1);
+    lab.submit(1);
+    for ac in ["AC-001", "AC-002"] {
+        lab.ok(&format!(
+            "attest TASK-001 --criterion {ac} --artifact-hash {H1} --status PASS"
+        ));
     }
-    assert_eq!(
-        lab.ok("next --wait 0 --can test --can check"),
-        json!({"task_key":null,"waiting":[]})
+    assert!(
+        lab.run(None, "task list", 0)
+            .contains("TASK-001 DELIVERED Work1")
     );
+    let show = lab.run(None, "task show TASK-001", 0);
+    assert!(
+        show.contains("AC-001 PASSED")
+            && show.contains("tester")
+            && show.contains("the same name did the work"),
+        "{show}"
+    );
+    assert!(lab.run(None, "spec list", 0).contains("1 of 1 proven"));
+    assert!(
+        lab.run(None, "spec show SPEC-001", 0)
+            .contains("AC-002 proven")
+    );
+    let mut m = Mcp::start(&lab);
+    assert_eq!(
+        m.tool("spec_get", json!({"spec_key":"SPEC-001"})),
+        lab.ok("spec show SPEC-001")
+    );
+    assert_eq!(
+        m.tool("task_get", json!({"task_key":"TASK-001"})),
+        lab.ok("task show TASK-001")
+    );
+    lab.ok("spec draft-rev SPEC-001 --content new");
+    assert_eq!(
+        m.tool(
+            "spec_draft",
+            json!({"spec_key":"SPEC-001","content":"newer"})
+        )["rev"],
+        3
+    );
+    let attention = lab.ok("attention list");
+    assert_eq!(attention["plans"][0]["rev"], 3);
+    assert_eq!(m.tool("attention_list", json!({})), attention);
+    let (_daemon, url) = lab.serve();
+    for server in [None, Some(url.as_str())] {
+        assert!(
+            lab.run(server, "spec approve SPEC-001 --rev 2 --confirm", 6)
+                .contains("revision 3")
+        );
+    }
 }

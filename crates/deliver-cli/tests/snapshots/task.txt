@@ -3,17 +3,13 @@ Manage tasks
 Usage: deliver task [OPTIONS] <COMMAND>
 
 Commands:
-  create          Create a task pinned to an approved spec revision
-  list            List tasks
-  show            Show a task
-  ready           Move a task DRAFT -> READY
-  dispatch        Dispatch READY tasks (batch)
-  claim           Claim a dispatched task
-  submit          Bind an artifact to a task
-  flag-ambiguity  Flag ambiguity on a claimed task
-  evaluate        Re-run the deterministic gate and triage policy
-  cancel          Cancel a task
-  help            Print this message or the help of the given subcommand(s)
+  create  Create a task pinned to an approved spec revision
+  list    List tasks
+  show    Show a task
+  submit  Bind an artifact to a task
+  accept  Accept work with missing or failed proof
+  cancel  Cancel a task
+  help    Print this message or the help of the given subcommand(s)
 
 Options:
       --db <PATH>              SQLite database file path [env: DELIVER_DB]

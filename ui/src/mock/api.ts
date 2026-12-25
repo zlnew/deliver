@@ -2,7 +2,8 @@ import { ApiError, BEGINNING } from '../lib/api.ts';
 import type { Api, ApiContext, EventStream, PageOptions, ReadOptions, WriteOptions } from '../lib/api.ts';
 import type { Page } from '../lib/types.ts';
 import type { Controls } from './controls.svelte.ts';
-import { missing } from './store.ts';
+import { linesOf } from '../lib/pages.ts';
+import { hashOf, missing } from './store.ts';
 import type { Store } from './store.ts';
 
 const offline = (): ApiError => new ApiError('NETWORK', 'The server cannot be reached.');
@@ -66,7 +67,7 @@ export function createMockApi(store: Store, controls: Controls, context: ApiCont
     const lost = new ApiError('UNKNOWN_OUTCOME', 'No answer came back from the server.');
     const fault = controls.takeWriteFault();
     if (fault === 'lost-request') throw lost;
-    if (fault === 'conflict') throw new ApiError('CONFLICT', 'Someone changed this first. Load it again and review.', 409);
+    if (fault === 'conflict') throw new ApiError('CONFLICT', 'Somebody changed this first. You see how it is now.', 409);
     readFault(token);
     const result = structuredClone(work());
     answered.set(idempotencyKey, result);
@@ -83,45 +84,59 @@ export function createMockApi(store: Store, controls: Controls, context: ApiCont
     return { items, next_cursor: last && start + limit < rows.length ? id(last) : null };
   };
 
-  /** A list with nothing in it yet, of a project that has to be there. */
-  const nothing = <T>(slug: string, o?: ReadOptions): Promise<Page<T>> => read(() => {
-    store.project(slug);
-    return { items: [], next_cursor: null };
-  }, o);
-  const notThere = (key: string, o?: ReadOptions): Promise<never> => read((): never => { throw missing(key); }, o);
-  const notDone = (key: string, o: WriteOptions): Promise<never> => write((): never => { throw missing(key); }, o);
-
   return {
-    doctor: (o) => read(() => ({ schema_version: 1, quick_check: 'ok', grant_chain_ok: true, outbox: { PENDING: 0, DELIVERING: 0, SENT: 0, DEAD: 0 } }), o),
+    doctor: (o) => read(() => ({ schema_version: 3, quick_check: 'ok', grant_chain_ok: true, outbox: { PENDING: 0, DELIVERING: 0, SENT: 0, DEAD: 0 } }), o),
     listProjects: (o) => read(() => page(store.projects.map((p) => store.view(p)), (p) => p.slug, o), o),
     getProject: (slug, o) => read(() => store.view(store.project(slug)), o),
 
-    listSpecs: nothing,
-    getSpec: (_slug, key, _rev, o) => notThere(key, o),
-    approveSpec: (_slug, key, _rev, _body, o) => notDone(key, o),
-    getSpecImpact: (_slug, key, _rev, o) => notThere(key, o),
+    listSpecs: (slug, o) => read(() => page(store.specs(slug), (s) => s.spec_key, o), o),
+    getSpec: (slug, key, rev, o) => read(() => store.spec(slug, key, rev), o),
+    approveSpec: (slug, key, rev, _body, o) => write(() => store.approve(slug, key, rev), o),
+    getSpecImpact: (slug, key, rev, o) => read(() => store.impact(slug, key, rev), o),
 
-    listTasks: nothing,
-    getTask: (_slug, key, o) => notThere(key, o),
-    listAttestations: (_slug, key, o) => notThere(key, o),
-    getFile: (_slug, key, o) => notThere(key, o),
-    getWholeFile: (_slug, key, _hash, o) => notThere(key, o),
-    cancelTask: (_slug, key, _body, o) => notDone(key, o),
+    listTasks: (slug, o) => read(() => page(store.tasks(slug, o?.state, o?.spec_key), (t) => t.task_key, o), o),
+    getTask: (slug, key, o) => read(() => store.task(slug, key), o),
+    listAttestations: (slug, key, o) => read(() => page(store.results(slug, key), (r) => r.att_key, o), o),
+    getFile: (slug, key, o) => read(() => {
+      const { artifact_hash, file } = store.find(slug, key);
+      if (!artifact_hash || !file) return null;
+      const lines = file.text === null ? null : linesOf(file.text);
+      return {
+        task_key: key, artifact_hash, media_type: 'text/markdown', size_bytes: file.text === null ? null : new TextEncoder().encode(file.text).length, submitted_at: file.at, summary: file.summary,
+        text: lines && (lines.length > 200 ? `${lines.slice(0, 200).join('\n')}\n` : file.text), lines: lines?.length ?? null, content_hash: file.text === null ? null : hashOf(file.text),
+      };
+    }, o),
+    getWholeFile: (slug, key, hash, o) => read(() => {
+      const { artifact_hash, file } = store.find(slug, key);
+      if (artifact_hash !== hash) throw new ApiError('ARTIFACT_HASH_MISMATCH', 'The file is no longer the one that you see here.', 409);
+      if (file?.text == null) throw missing(key);
+      return { text: file.text, content_hash: hashOf(file.text) };
+    }, o),
+    cancelTask: (slug, key, body, o) => write(() => store.cancel(slug, key, body.reason), o),
+    acceptTask: (slug, key, body, o) => write(() => store.accept(slug, key, body.comment), o),
 
-    listAttention: (slug, _status, o) => nothing(slug, o),
-    getAttention: (_slug, key, o) => notThere(key, o),
-    resolveAttention: (_slug, key, _body, o) => notDone(key, o),
+    listAttention: (slug, status, o) => read(() => ({ ...page(store.project(slug).attention.filter((a) => a.status === status), (a) => a.attention_key, o), plans: o?.cursor || status !== 'OPEN' ? [] : store.plans(slug) }), o),
+    getAttention: (slug, key, o) => read(() => {
+      const item = store.item(slug, key);
+      return { ...item, task: store.row(slug, store.find(slug, item.task_key)), attestations: store.results(slug, item.task_key) };
+    }, o),
+    resolveAttention: (slug, key, body, o) => write(() => store.decide(slug, key, body), o),
 
-    listGrants: nothing,
-    getGrant: (_slug, key, o) => notThere(key, o),
-    verifyGrants: (_slug, o) => write(() => ({ verified: 0 }), o),
+    listGrants: (slug, o) => read(() => page(store.project(slug).grants, (g) => g.grant_key, o), o),
+    getGrant: (slug, key, o) => read(() => {
+      const found = store.project(slug).grants.find((g) => g.grant_key === key);
+      if (!found) throw missing(key);
+      return found;
+    }, o),
+    verifyGrants: (slug, o) => write(() => ({ verified: store.verify(slug) }), o),
     listEvents: (slug, o) => read(() => page(store.events(slug, o), (e) => e.event_id, o), o),
     exportMarkdown: (slug, o) => read(() => `# ${store.project(slug).name}\n`, o),
 
-    listWebhooks: nothing,
-    listOutbox: nothing,
-    flushWebhooks: (_slug, _body, o) => write(() => ({ queued: 0 }), o),
-    disableWebhook: (_slug, key, _body, o) => notDone(key, o),
+    listWebhooks: (slug, o) => read(() => page(store.project(slug).hooks, (h) => h.wh_key, o), o),
+    listOutbox: (slug, o) => read(() => page(store.project(slug).outbox.filter((m) => !o?.status || m.status === o.status), (m) => m.id, o), o),
+    addWebhook: (slug, body, o) => write(() => store.hook(slug, body), o),
+    flushWebhooks: (slug, body, o) => write(() => store.flush(slug, body.retry_dead ?? false), o),
+    disableWebhook: (slug, key, _body, o) => write(() => store.silence(slug, key), o),
 
     openEvents(slug: string, since: string | null, stream: EventStream) {
       controls.starts.push(since);

@@ -1,15 +1,12 @@
 import type {
-  AttentionDetail, AttentionRow, AttentionStatus, Attestation, Decision, DeliverEvent, Doctor, Grant,
-  GrantMode, OutboxRow, Page, Project, SpecDetail, SpecImpact, SpecRow, SpecStatus, SubmittedFile, TaskBundle, TaskRow, TaskState, Webhook, WholeFile,
+  AttentionDetail, AttentionPage, AttentionStatus, Attestation, Decision, DeliverEvent, Doctor, Grant,
+  GrantMode, OutboxRow, OutboxStatus, Page, Project, SpecDetail, SpecImpact, SpecRow, SpecStatus, SubmittedFile, TaskBundle, TaskRow, TaskState, Webhook, WholeFile,
 } from './types.ts';
 
 export type ErrorCode =
   | 'VALIDATION_ERROR' | 'UNAUTHORIZED' | 'CONFIRM_REQUIRED' | 'NOT_FOUND' | 'CONFLICT'
-  | 'TAKEN_BY_OTHER'
-  | 'TIME_IS_UP'
-  | 'ANSWER_NOT_ALLOWED'
   | 'INVALID_TRANSITION' | 'ARTIFACT_HASH_MISMATCH' | 'IDEMPOTENCY_CONFLICT'
-  | 'SPEC_NOT_APPROVED' | 'DEPENDENCY_UNMET' | 'INTERNAL_ERROR'
+  | 'SPEC_NOT_APPROVED' | 'INTERNAL_ERROR'
   /** The server could not be reached. Nothing was sent. */
   | 'NETWORK'
   /** A write was sent and no answer came back. It may or may not have been saved. */
@@ -58,7 +55,6 @@ export interface WriteOptions {
 
 export interface ResolveBody {
   decision: Decision;
-  override?: boolean;
   comment?: string;
   to_rev?: number;
   ac_keys?: string[];
@@ -71,6 +67,12 @@ export interface ResolveResult {
   task_state: TaskState;
   grant_key?: string | null;
   grant_mode?: GrantMode | null;
+}
+/** The new webhook. The secret itself never goes over the line, only the name of the variable. */
+export interface NewWebhook {
+  url: string;
+  events: string[];
+  secret_ref: string;
 }
 export interface ApprovedSpec {
   spec_key: string;
@@ -107,7 +109,7 @@ export interface Api {
   /** What approving this draft would pause. Only a preview: `drifted_tasks` of the approval counts. */
   getSpecImpact(slug: string, key: string, rev: number, o?: ReadOptions): Promise<SpecImpact>;
 
-  listTasks(slug: string, o?: PageOptions & { state?: TaskState }): Promise<Page<TaskRow>>;
+  listTasks(slug: string, o?: PageOptions & { state?: TaskState; spec_key?: string }): Promise<Page<TaskRow>>;
   getTask(slug: string, key: string, o?: ReadOptions): Promise<TaskBundle>;
   listAttestations(slug: string, key: string, o?: PageOptions): Promise<Page<Attestation>>;
   /** The content is plain text, never rendered as HTML. Null while no file was handed in. Fails with
@@ -117,7 +119,10 @@ export interface Api {
   getWholeFile(slug: string, taskKey: string, artifactHash: string, o?: ReadOptions): Promise<WholeFile>;
   cancelTask(slug: string, key: string, body: { reason: string; confirm: true }, o: WriteOptions): Promise<{ task_key: string; state: TaskState }>;
 
-  listAttention(slug: string, status: AttentionStatus, o?: PageOptions): Promise<Page<AttentionRow>>;
+  /** Makes a task complete although something is missing or failed. */
+  acceptTask(slug: string, key: string, body: { comment: string; confirm: true }, o: WriteOptions): Promise<Omit<ResolveResult, 'attention_key'>>;
+
+  listAttention(slug: string, status: AttentionStatus, o?: PageOptions): Promise<AttentionPage>;
   getAttention(slug: string, key: string, o?: ReadOptions): Promise<AttentionDetail>;
   resolveAttention(slug: string, key: string, body: ResolveBody, o: WriteOptions): Promise<ResolveResult>;
 
@@ -128,7 +133,8 @@ export interface Api {
   exportMarkdown(slug: string, o?: ReadOptions): Promise<string>;
 
   listWebhooks(slug: string, o?: PageOptions): Promise<Page<Webhook>>;
-  listOutbox(slug: string, o?: PageOptions): Promise<Page<OutboxRow>>;
+  listOutbox(slug: string, o?: PageOptions & { status?: OutboxStatus }): Promise<Page<OutboxRow>>;
+  addWebhook(slug: string, body: NewWebhook, o: WriteOptions): Promise<Webhook>;
   flushWebhooks(slug: string, body: { retry_dead?: boolean }, o: WriteOptions): Promise<{ queued: number }>;
   disableWebhook(slug: string, key: string, body: { confirm: true }, o: WriteOptions): Promise<Webhook>;
 

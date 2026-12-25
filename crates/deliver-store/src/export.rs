@@ -163,51 +163,11 @@ fn render_requirements(out: &mut String, spec: &SpecRow) {
             "\n#### {}: {}\n\n{}\n",
             req.req_key, req.title, req.body
         ));
-        if !req.refs.is_empty() {
-            out.push_str("\n- Refs:\n");
-            for reference in &req.refs {
-                let uri = reference
-                    .uri
-                    .as_ref()
-                    .map_or_else(String::new, |u| format!(" {u}"));
-                out.push_str(&format!(
-                    "  - {} \"{}\" {}{} sha256:{}\n",
-                    reference.ref_key, reference.title, reference.version, uri, reference.sha256
-                ));
-            }
-        }
         if !req.criteria.is_empty() {
-            // No blank line after a Refs block; blank separates body-only reqs.
-            out.push_str(if req.refs.is_empty() {
-                "\n- Criteria:\n"
-            } else {
-                "- Criteria:\n"
-            });
-            for criterion in &req.criteria {
-                let mut extras: Vec<String> = Vec::new();
-                if let Some(threshold) = criterion.threshold {
-                    extras.push(format!("threshold: {}", number(threshold)));
-                }
-                if let Some(borderline) = criterion.borderline_min {
-                    extras.push(format!("borderline_min: {}", number(borderline)));
-                }
-                if !criterion.rule.as_object().is_some_and(|o| o.is_empty()) {
-                    extras.push(format!(
-                        "rule: {}",
-                        serde_json::to_string(&criterion.rule)
-                            .map_err(|_| Error::InvalidData)
-                            .unwrap_or_default()
-                    ));
-                }
-                let suffix = if extras.is_empty() {
-                    String::new()
-                } else {
-                    format!(" ({})", extras.join(", "))
-                };
-                out.push_str(&format!(
-                    "  - {} [{}] {}{}\n",
-                    criterion.ac_key, criterion.kind, criterion.description, suffix
-                ));
+            out.push_str("\n- Criteria:\n");
+            for c in &req.criteria {
+                let kind = if c.kind == "HUMAN" { "HUMAN" } else { "PROOF" };
+                out.push_str(&format!("  - {} [{}] {}\n", c.ac_key, kind, c.description));
             }
         }
     }
@@ -215,17 +175,13 @@ fn render_requirements(out: &mut String, spec: &SpecRow) {
 
 fn words(code: &str) -> &str {
     match code {
+        "OPEN" => "Open",
         "DRAFT" => "Draft",
         "APPROVED" => "Approved",
         "SPEC" => "Follows the rules",
         "DETERMINISTIC" => "Automatic test",
         "EVAL" => "Quality score",
         "HUMAN" => "Sign-off by a person",
-        "READY" => "Ready to start",
-        "DISPATCHED" => "Started",
-        "IN_PROGRESS" => "In progress",
-        "SUBMITTED" => "Handed in",
-        "EVALUATING" => "Being checked",
         "NEEDS_ATTENTION" => "Needs review",
         "DELIVERED" => "Completed",
         "REJECTED" => "Rejected",
@@ -324,7 +280,7 @@ fn report_tasks(
 ) -> Result<(), Error> {
     out.push_str("\n## Tasks and their check results\n\n");
     let mut tasks=db.prepare(
-        "SELECT t.id,t.title,t.state,t.task_key,s.title,v.rev,t.risk,t.artifact_uri,t.artifact_hash,
+        "SELECT t.id,t.title,t.public_state,t.task_key,s.title,v.rev,t.artifact_uri,t.artifact_hash,
             (SELECT group_concat(c.ac_key, ', ' ORDER BY CASE c.kind WHEN 'SPEC' THEN 0
                 WHEN 'DETERMINISTIC' THEN 1 WHEN 'EVAL' THEN 2 ELSE 3 END,c.ac_key)
              FROM task_criteria tc JOIN criteria c ON c.id=tc.criterion_id AND c.project_id=t.project_id
@@ -332,7 +288,7 @@ fn report_tasks(
             (SELECT group_concat(d.title || ' (task number ' || d.task_key || ')', ', ' ORDER BY d.id)
              FROM task_dependencies dep JOIN tasks d ON d.id=dep.depends_on_id AND d.project_id=t.project_id
              WHERE dep.task_id=t.id)
-         FROM tasks t JOIN specs s ON s.id=t.spec_id AND s.project_id=t.project_id
+         FROM current_tasks t JOIN specs s ON s.id=t.spec_id AND s.project_id=t.project_id
          JOIN spec_revisions v ON v.id=t.spec_rev_id AND v.project_id=t.project_id AND v.spec_id=s.id
          WHERE t.project_id=?1 AND (?2 IS NULL OR s.spec_key=?2) ORDER BY t.id")?;
     let mut results = db.prepare(
@@ -345,15 +301,22 @@ fn report_tasks(
     while let Some(row) = rows.next()? {
         empty = false;
         let text = |i: usize| row.get::<_, String>(i);
-        out.push_str(&format!("- {}: {} (task number {})\n  Follows “{}”, version {}.\n  Risk: {}\n  Checks it has to pass: {}\n",
-            text(1)?,words(&text(2)?),text(3)?,text(4)?,row.get::<_,i64>(5)?,words(&text(6)?),row.get::<_,Option<String>>(9)?.unwrap_or_default()));
-        if let Some(deps) = row.get::<_, Option<String>>(10)? {
+        out.push_str(&format!(
+            "- {}: {} (task number {})\n  Follows “{}”, version {}.\n  Checks it has to pass: {}\n",
+            text(1)?,
+            words(&text(2)?),
+            text(3)?,
+            text(4)?,
+            row.get::<_, i64>(5)?,
+            row.get::<_, Option<String>>(8)?.unwrap_or_default()
+        ));
+        if let Some(deps) = row.get::<_, Option<String>>(9)? {
             out.push_str(&format!("  Starts after: {deps}\n"));
         }
-        if let Some(uri) = row.get::<_, Option<String>>(7)? {
+        if let Some(uri) = row.get::<_, Option<String>>(6)? {
             out.push_str(&format!(
                 "  Address of the file: {uri}\n  Fingerprint of the file: {}\n",
-                text(8)?
+                text(7)?
             ));
         }
         let mut checks = results.query(params![project, text(0)?])?;

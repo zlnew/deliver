@@ -48,7 +48,6 @@ pub struct Write<'a> {
 pub(crate) enum IdTable {
     Events,
     Projects,
-    Refs,
     Specs,
     SpecRevisions,
     Requirements,
@@ -59,8 +58,6 @@ pub(crate) enum IdTable {
     AttentionItems,
     Attestations,
     Grants,
-    Flows,
-    Steps,
 }
 
 impl IdTable {
@@ -68,7 +65,6 @@ impl IdTable {
         match self {
             Self::Events => "SELECT max(id) FROM events",
             Self::Projects => "SELECT max(id) FROM projects",
-            Self::Refs => "SELECT max(id) FROM refs",
             Self::Specs => "SELECT max(id) FROM specs",
             Self::SpecRevisions => "SELECT max(id) FROM spec_revisions",
             Self::Requirements => "SELECT max(id) FROM requirements",
@@ -77,8 +73,6 @@ impl IdTable {
             Self::Outbox => "SELECT max(id) FROM webhook_outbox",
             Self::Tasks => "SELECT max(id) FROM tasks",
             Self::Attestations => "SELECT max(id) FROM attestations",
-            Self::Steps => "SELECT max(id) FROM task_steps",
-            Self::Flows => "SELECT max(id) FROM flows",
             Self::Grants => "SELECT max(id) FROM delivery_grants",
             Self::AttentionItems => "SELECT max(id) FROM attention_items",
         }
