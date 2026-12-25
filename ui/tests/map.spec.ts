@@ -15,16 +15,20 @@ const open = async (page: Page, hash = 'expenses/now', calm = true): Promise<voi
 };
 /** All light in the picture, and the picture itself. */
 const picture = (page: Page) => page.evaluate(async () => {
-  await new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(done)); });
-  const c = document.querySelector<HTMLCanvasElement>('.map canvas')!;
-  const { data } = c.getContext('2d')!.getImageData(0, 0, c.width, c.height);
-  let light = 0;
-  let hash = 0;
-  for (let i = 0; i < data.length; i += 4) {
-    light += ((data[i]! + data[i + 1]! + data[i + 2]!) * data[i + 3]!) / 255;
-    hash = (Math.imul(hash, 31) + data[i]! + data[i + 3]!) | 0;
+  // The canvas is there before the first picture is on it.
+  for (const end = performance.now() + 5000; performance.now() < end;) {
+    await new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(done)); });
+    const c = document.querySelector<HTMLCanvasElement>('.map canvas')!;
+    const { data } = c.getContext('2d')!.getImageData(0, 0, c.width, c.height);
+    let light = 0;
+    let hash = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      light += ((data[i]! + data[i + 1]! + data[i + 2]!) * data[i + 3]!) / 255;
+      hash = (Math.imul(hash, 31) + data[i]! + data[i + 3]!) | 0;
+    }
+    if (light > 0) return { light, hash };
   }
-  return { light, hash };
+  throw new Error('The map stays empty');
 });
 /** Where a star is: its words stand 20 pixels under it, or 18 over it. */
 async function find(page: Page, name: RegExp): Promise<{ x: number; y: number }> {
