@@ -87,8 +87,8 @@ cargo build --locked -p deliver-cli
 This compiles the `deliver` binary to `target/debug/deliver`.
 
 The current [CI definition](.github/workflows/ci.yml) runs Rust builds on
-Ubuntu. The workflows in `.github/workflows` have never run remotely, so CI
-is unverified there. This is not a release support matrix.
+Ubuntu. Check [workflow runs](https://github.com/zlnew/deliver/actions) for the
+result on a specific commit. CI coverage is separate from release support.
 
 ```sh
 cargo build --locked --workspace
@@ -256,9 +256,7 @@ refuses to run when `GH` points outside its scratch folder; run
 
 ## Known limits of this beta
 
-- The GitHub Actions workflows in `.github/workflows` have never run
-  remotely; CI there is unverified.
-- The release workflow is staged but unexercised; `release.sh` is the
+- The release workflow is staged; `release.sh` is the
   supported local path when Actions is unavailable, and no binaries are
   published for this beta. A local glibc build is labelled as such and is not
   one of the five official static or system-linked release targets.
