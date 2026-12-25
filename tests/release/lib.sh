@@ -42,28 +42,6 @@ assert_fixture_gh() {
   fi
 }
 
-write_fixture_settings() {
-  local file=$1
-  cat > "$file" <<'EOF'
-{
-  "visibility": "private",
-  "defaultBranch": "main",
-  "branchProtected": true,
-  "requiredReviews": 1,
-  "requiredChecks": ["release-readiness"],
-  "codeowners": [".github/workflows/**", "ci/**"],
-  "protectedTags": "v*",
-  "releaseProtected": true,
-  "releaseReviewers": 1,
-  "dependabot": true,
-  "secretScanning": true,
-  "pushProtection": true,
-  "actionsDefault": "read",
-  "prSecretsDisabled": true
-}
-EOF
-}
-
 make_fixture() {
   local name=$1 mode=${2:-plain}
   local base="$SCRATCH/$name"
@@ -75,7 +53,6 @@ make_fixture() {
     cd "$REPO_ROOT"
     git ls-files -z --cached --others --exclude-standard | tar --null -T - -cf -
   ) | (cd "$work" && tar -xf -)
-  write_fixture_settings "$base/settings.json"
   if [[ "$mode" == fast ]]; then
     rm -f "$work"/ci/*.test.mjs
     cat > "$work/ci/fixture.test.mjs" <<'EOF'
@@ -100,40 +77,6 @@ if [[ -n "${FIXTURE_SWAP_TARGET:-}" && -f "${FIXTURE_SWAP_TARGET}" ]]; then
 fi
 echo "stub ui-gate ok"
 EOF
-    cat > "$work/ci/trace.mjs" <<'EOF'
-if (process.env.FIXTURE_FAIL_TRACE === '1') {
-  console.error('stub trace failure');
-  process.exit(1);
-}
-console.log('stub trace ok');
-EOF
-    cat > "$work/ci/public-audit.mjs" <<'EOF'
-import { existsSync } from 'node:fs';
-const args = process.argv.slice(2);
-if (args.includes('--history') && args.includes('--json')) {
-  if (process.env.FIXTURE_BAD_SECRET_SCAN === '1') {
-    console.error('stub audit crashed before reporting');
-    process.exit(2);
-  }
-  if (process.env.FIXTURE_FAIL_SECRET_SCAN === '1') {
-    console.log(JSON.stringify({ ready: false, findings: [{ class: 'secret', location: 'history:stub:1', excerpt: '[redacted]' }] }));
-    process.exit(1);
-  }
-  console.log(JSON.stringify({ ready: true, findings: [] }));
-  process.exit(0);
-}
-const settingsIndex = args.indexOf('--settings');
-if (settingsIndex < 0 || !args[settingsIndex + 1] || !existsSync(args[settingsIndex + 1])) {
-  console.log('settings missing: pass --settings <file>');
-  process.exit(1);
-}
-if (process.env.FIXTURE_FAIL_PUBLIC_AUDIT === '1') {
-  console.log('HEAD NOT READY');
-  console.log('stub public audit failure');
-  process.exit(1);
-}
-console.log('READY');
-EOF
   fi
   git -C "$work" init -q -b main
   git -C "$work" config user.name test
@@ -148,14 +91,11 @@ EOF
   FIXTURE_BIN=$bin
   FIXTURE_ORIGIN=$base/origin.git
   FIXTURE_SCRATCH=$base/scratch
-  FIXTURE_SETTINGS=$base/settings.json
-  FIXTURE_SETTINGS_REL=../settings.json
   export GH="$FIXTURE_BIN/gh"
   while IFS= read -r name; do
     unset "$name" || true
   done < <(compgen -e | grep '^GH_' || true)
   unset GH_TOKEN GITHUB_TOKEN GH_REPO GH_HOST GITHUB_ENTERPRISE_TOKEN GH_ENTERPRISE_TOKEN 2>/dev/null || true
-  unset RELEASE_SETTINGS 2>/dev/null || true
   assert_fixture_gh
 }
 

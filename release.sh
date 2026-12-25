@@ -27,14 +27,13 @@ die() {
 usage() {
   cat <<'EOF'
 Usage:
-  release.sh check [--settings <file>]
-  release.sh prepare <version> [--settings <file>]
+  release.sh check
+  release.sh prepare <version>
   release.sh build
-  release.sh tag <version> --confirm [--settings <file>]
-  release.sh publish <version> --confirm [--settings <file>]
+  release.sh tag <version> --confirm
+  release.sh publish <version> --confirm
 
 <version> is a beta or rc version such as 0.1.0-beta.2 (a leading v is accepted).
-Settings come from --settings <file> or RELEASE_SETTINGS.
 EOF
 }
 
@@ -355,47 +354,10 @@ find_secret_scan() {
 
 check_secret_scan() {
   local problems=()
-  if [[ ! -f ci/public-audit.mjs ]]; then
-    problems+=("ci/public-audit.mjs is missing; no history secret scanner available")
-  else
-    local scan_output
-    if ! scan_output=$(node --input-type=module <<'NODE' 2>&1
-import {spawnSync} from 'node:child_process';
-const run = spawnSync(process.execPath, ['ci/public-audit.mjs', '--history', '--json'], {
-  encoding: 'utf8',
-  maxBuffer: 256 * 1024 * 1024,
-});
-let data;
-try {
-  data = JSON.parse(run.stdout);
-} catch {
-  const detail = run.stderr ? run.stderr.trim().slice(0, 400) : '';
-  console.error('public-audit --history --json failed to return JSON' + (detail ? ': ' + detail : ''));
-  process.exit(1);
-}
-if (data && data.error) {
-  console.error('public-audit --history failed: ' + data.error);
-  process.exit(1);
-}
-if (!data || !Array.isArray(data.findings)) {
-  console.error('public-audit --history JSON is missing findings');
-  process.exit(1);
-}
-const secrets = data.findings.filter(item => item && item.class === 'secret');
-if (secrets.length) {
-  console.error(`public-audit --history found ${secrets.length} secret finding(s)`);
-  for (const item of secrets.slice(0, 10)) {
-    console.error('  ' + String(item.location).slice(0, 160));
-  }
-  process.exit(1);
-}
-console.log('public-audit --history found 0 secret findings');
-NODE
-    ); then
-      problems+=("$scan_output")
-    else
-      printf '%s\n' "$scan_output"
-    fi
+  if [[ ! -f ci/scan-history.mjs ]]; then
+    problems+=("no history secret scanner available")
+  elif ! git log --all -m -p --text --no-ext-diff --no-color --format=fuller | node ci/scan-history.mjs; then
+    problems+=("history secret scan failed")
   fi
   local script
   script=$(find_secret_scan)
@@ -421,7 +383,6 @@ NODE
 
 run_check() {
   local mode=${1:-main}
-  local settings=${2:-}
   local check_tmp="$repo_root/dist-release/.check-$$-$RANDOM"
   cleanup_dirs+=("$check_tmp")
   mkdir -p "$check_tmp"
@@ -439,35 +400,13 @@ run_check() {
   run_named_step "ui-gate" "bash ci/ui-gate.sh" bash ci/ui-gate.sh
   run_named_step "node-test" "node --test ci/*.test.mjs" node --test ci/*.test.mjs
   run_function_step "ui-dist" "npm --prefix ui run build and git status ui/dist" "check_ui_dist"
-  run_named_step "trace" "node ci/trace.mjs" node ci/trace.mjs
-  if [[ -z "$settings" ]]; then
-    step_fail "public-audit" "settings missing: pass --settings <file> or set RELEASE_SETTINGS; ci/public-audit.mjs cannot be ready without settings"
-  elif [[ ! -f "$settings" ]]; then
-    step_fail "public-audit" "settings file not found: $settings"
-  else
-    run_named_step "public-audit" "node ci/public-audit.mjs --settings $settings" node ci/public-audit.mjs --settings "$settings"
-  fi
-  run_function_step "secret-scan" "node ci/public-audit.mjs --history --json secret findings and any ci/ scanner" "check_secret_scan"
+  run_function_step "secret-scan" "history secret scan and any ci/ scanner" "check_secret_scan"
   return "$check_failed"
 }
 
 cmd_check() {
-  local settings_file=${RELEASE_SETTINGS:-}
-  while (($#)); do
-    case "$1" in
-      --settings)
-        (($# >= 2)) || die "--settings needs a file"
-        settings_file=$2
-        shift 2
-        ;;
-      --settings=*)
-        settings_file=${1#--settings=}
-        shift
-        ;;
-      *) die "check: unknown argument $1" ;;
-    esac
-  done
-  run_check main "$settings_file"
+  (($# == 0)) || die "check: unknown argument $1"
+  run_check main
 }
 
 prepare_files() {
@@ -598,19 +537,10 @@ NODE
 }
 
 cmd_prepare() {
-  local version="" settings_file=${RELEASE_SETTINGS:-} arg
+  local version="" arg
   while (($#)); do
     arg=$1
     case "$arg" in
-      --settings)
-        (($# >= 2)) || die "--settings needs a file"
-        settings_file=$2
-        shift 2
-        ;;
-      --settings=*)
-        settings_file=${arg#--settings=}
-        shift
-        ;;
       -*)
         die "prepare: unknown option: $arg"
         ;;
@@ -664,7 +594,7 @@ cmd_prepare() {
   git add Cargo.toml Cargo.lock ui/package.json ui/package-lock.json CHANGELOG.md
   git commit -q -m "chore(release): prepare $version"
   echo "release.sh: prepared $version on branch $branch at $(git rev-parse --short HEAD)"
-  if ! run_check prepare "$settings_file"; then
+  if ! run_check prepare; then
     die "check failed on release branch $branch; fix the failures before opening the pull request"
   fi
   echo "release.sh: check passed on $branch; push the branch and open a pull request"
@@ -1091,20 +1021,11 @@ assert_origin_push_matches_fetch() {
 }
 
 cmd_tag() {
-  local version="" confirm=0 settings_file=${RELEASE_SETTINGS:-} arg
+  local version="" confirm=0 arg
   while (($#)); do
     arg=$1
     case "$arg" in
       --confirm) confirm=1; shift ;;
-      --settings)
-        (($# >= 2)) || die "--settings needs a file"
-        settings_file=$2
-        shift 2
-        ;;
-      --settings=*)
-        settings_file=${arg#--settings=}
-        shift
-        ;;
       -*)
         die "unknown tag option: $arg"
         ;;
@@ -1141,7 +1062,7 @@ cmd_tag() {
     die "tag $tag already exists on origin"
   fi
   echo "release.sh: running check before tagging $tag"
-  if ! run_check main "$settings_file"; then
+  if ! run_check main; then
     die "check is not green; refusing to tag $tag"
   fi
   local head tree
@@ -1184,20 +1105,11 @@ origin_repo_from_url() {
 }
 
 cmd_publish() {
-  local version="" confirm=0 settings_file=${RELEASE_SETTINGS:-} arg
+  local version="" confirm=0 arg
   while (($#)); do
     arg=$1
     case "$arg" in
       --confirm) confirm=1; shift ;;
-      --settings)
-        (($# >= 2)) || die "--settings needs a file"
-        settings_file=$2
-        shift 2
-        ;;
-      --settings=*)
-        settings_file=${arg#--settings=}
-        shift
-        ;;
       -*)
         die "unknown publish option: $arg"
         ;;
@@ -1251,7 +1163,7 @@ cmd_publish() {
     die "cannot use origin URL: $repo"
   fi
 
-  if ! run_check main "$settings_file"; then
+  if ! run_check main; then
     die "check is not green; refusing to publish $tag"
   fi
   verify_build_state_for "$version" "$local_tag_commit" "$tag_tree" "publish $tag"

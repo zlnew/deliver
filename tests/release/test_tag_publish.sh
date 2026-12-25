@@ -30,7 +30,7 @@ fi
 git config push.followTags true
 git tag -a private-note -m "private local tag"
 
-if PATH="$FIXTURE_BIN:$PATH" bash release.sh tag "$version" --settings "$FIXTURE_SETTINGS" >"$FIXTURE_BASE/tag-refused.out" 2>&1; then
+if PATH="$FIXTURE_BIN:$PATH" bash release.sh tag "$version" >"$FIXTURE_BASE/tag-refused.out" 2>&1; then
   fail "tag succeeded without --confirm"
 fi
 assert_contains "$FIXTURE_BASE/tag-refused.out" "--confirm"
@@ -41,15 +41,15 @@ if git -C "$FIXTURE_ORIGIN" rev-parse --verify --quiet "refs/tags/$tag" >/dev/nu
   fail "tag was pushed without --confirm"
 fi
 
-if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" FIXTURE_FAIL_PUBLIC_AUDIT=1 bash release.sh tag "$version" --confirm --settings "$FIXTURE_SETTINGS") >"$FIXTURE_BASE/tag-red.out" 2>&1; then
-  fail "tag succeeded with a red public audit"
+if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" FIXTURE_FAIL_NODE_TEST=1 bash release.sh tag "$version" --confirm) >"$FIXTURE_BASE/tag-red.out" 2>&1; then
+  fail "tag succeeded with a red check"
 fi
 assert_contains "$FIXTURE_BASE/tag-red.out" "not green"
 if git -C "$FIXTURE_ORIGIN" rev-parse --verify --quiet "refs/tags/$tag" >/dev/null; then
   fail "tag was pushed despite red check"
 fi
 
-if ! PATH="$FIXTURE_BIN:$PATH" FIXTURE_GIT_LOG="$git_log" bash release.sh tag "$version" --confirm --settings "$FIXTURE_SETTINGS" >"$FIXTURE_BASE/tag.out" 2>&1; then
+if ! PATH="$FIXTURE_BIN:$PATH" FIXTURE_GIT_LOG="$git_log" bash release.sh tag "$version" --confirm >"$FIXTURE_BASE/tag.out" 2>&1; then
   cat "$FIXTURE_BASE/tag.out" >&2
   fail "tag --confirm failed"
 fi
@@ -66,21 +66,21 @@ assert_not_contains "$git_log" "push --tags"
 assert_not_contains "$git_log" " --tags "
 echo "PASS tag --confirm pushes only the annotated release tag even with followTags"
 
-if PATH="$FIXTURE_BIN:$PATH" bash release.sh tag "$version" --confirm --settings "$FIXTURE_SETTINGS" >"$FIXTURE_BASE/tag-exists.out" 2>&1; then
+if PATH="$FIXTURE_BIN:$PATH" bash release.sh tag "$version" --confirm >"$FIXTURE_BASE/tag-exists.out" 2>&1; then
   fail "tag succeeded when the local tag already existed"
 fi
 assert_contains "$FIXTURE_BASE/tag-exists.out" "tag $tag already exists"
 echo "PASS tag refuses an existing local tag"
 
 : > "$gh_log"
-if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$gh_log" bash release.sh publish "$version" --settings "$FIXTURE_SETTINGS") >"$FIXTURE_BASE/publish-refused.out" 2>&1; then
+if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$gh_log" bash release.sh publish "$version") >"$FIXTURE_BASE/publish-refused.out" 2>&1; then
   fail "publish succeeded without --confirm"
 fi
 assert_contains "$FIXTURE_BASE/publish-refused.out" "refusing to publish"
 [[ ! -s "$gh_log" ]] || fail "gh was called without --confirm"
 echo "PASS publish refuses without --confirm after the tag exists"
 
-if ! (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$gh_log_notes" GH_REPO=evil/repo bash release.sh publish "$version" --confirm --settings "$FIXTURE_SETTINGS") >"$FIXTURE_BASE/publish.out" 2>&1; then
+if ! (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$gh_log_notes" GH_REPO=evil/repo bash release.sh publish "$version" --confirm) >"$FIXTURE_BASE/publish.out" 2>&1; then
   cat "$FIXTURE_BASE/publish.out" >&2
   fail "publish --confirm failed"
 fi
@@ -115,7 +115,7 @@ fi
 echo "PASS publish uses --repo, labelled notes, beta warning and checksum instructions"
 
 : > "$gh_log"
-if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$gh_log" FIXTURE_FAIL_PUBLIC_AUDIT=1 bash release.sh publish "$version" --confirm --settings "$FIXTURE_SETTINGS") >"$FIXTURE_BASE/publish-red.out" 2>&1; then
+if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$gh_log" FIXTURE_FAIL_NODE_TEST=1 bash release.sh publish "$version" --confirm) >"$FIXTURE_BASE/publish-red.out" 2>&1; then
   fail "publish succeeded with a red check"
 fi
 assert_contains "$FIXTURE_BASE/publish-red.out" "not green"
@@ -124,7 +124,7 @@ echo "PASS publish requires a green check"
 
 printf 'stray\n' > "dist-release/$version/notes-private.env"
 : > "$gh_log"
-if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$gh_log" bash release.sh publish "$version" --confirm --settings "$FIXTURE_SETTINGS") >"$FIXTURE_BASE/publish-extra.out" 2>&1; then
+if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$gh_log" bash release.sh publish "$version" --confirm) >"$FIXTURE_BASE/publish-extra.out" 2>&1; then
   fail "publish accepted a stray file"
 fi
 assert_contains "$FIXTURE_BASE/publish-extra.out" "unexpected"
@@ -137,7 +137,7 @@ cp "dist-release/$version/SHA256SUMS.txt" "$FIXTURE_BASE/sums.bak"
 printf 'tampered binary\n' > "$archive"
 (cd "dist-release/$version" && sha256sum "deliver-$tag-x86_64-unknown-linux-gnu" > SHA256SUMS.txt)
 : > "$gh_log"
-if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$gh_log" bash release.sh publish "$version" --confirm --settings "$FIXTURE_SETTINGS") >"$FIXTURE_BASE/publish-swapped.out" 2>&1; then
+if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$gh_log" bash release.sh publish "$version" --confirm) >"$FIXTURE_BASE/publish-swapped.out" 2>&1; then
   fail "publish accepted a swapped binary with regenerated sums"
 fi
 assert_contains "$FIXTURE_BASE/publish-swapped.out" "does not match .build.json"
@@ -146,7 +146,7 @@ cp "$FIXTURE_BASE/archive.bak" "$archive"
 cp "$FIXTURE_BASE/sums.bak" "dist-release/$version/SHA256SUMS.txt"
 printf '\n' >> "dist-release/$version/SHA256SUMS.txt"
 : > "$gh_log"
-if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$gh_log" bash release.sh publish "$version" --confirm --settings "$FIXTURE_SETTINGS") >"$FIXTURE_BASE/publish-sums.out" 2>&1; then
+if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$gh_log" bash release.sh publish "$version" --confirm) >"$FIXTURE_BASE/publish-sums.out" 2>&1; then
   fail "publish accepted a changed SHA256SUMS.txt"
 fi
 assert_contains "$FIXTURE_BASE/publish-sums.out" "does not match .build.json"
@@ -163,7 +163,7 @@ state.tree = "0000000000000000000000000000000000000000";
 fs.writeFileSync(path, JSON.stringify(state, null, 2) + "\n");
 ' "dist-release/$version/.build.json"
 : > "$gh_log"
-if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$gh_log" bash release.sh publish "$version" --confirm --settings "$FIXTURE_SETTINGS") >"$FIXTURE_BASE/publish-state.out" 2>&1; then
+if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$gh_log" bash release.sh publish "$version" --confirm) >"$FIXTURE_BASE/publish-state.out" 2>&1; then
   fail "publish accepted a changed build state"
 fi
 assert_contains "$FIXTURE_BASE/publish-state.out" "tree moved since build"
@@ -177,7 +177,7 @@ state.sha = "0000000000000000000000000000000000000000";
 fs.writeFileSync(path, JSON.stringify(state, null, 2) + "\n");
 ' "dist-release/$version/.build.json"
 : > "$gh_log"
-if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$gh_log" bash release.sh publish "$version" --confirm --settings "$FIXTURE_SETTINGS") >"$FIXTURE_BASE/publish-sha-state.out" 2>&1; then
+if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$gh_log" bash release.sh publish "$version" --confirm) >"$FIXTURE_BASE/publish-sha-state.out" 2>&1; then
   fail "publish accepted a changed build commit sha"
 fi
 assert_contains "$FIXTURE_BASE/publish-sha-state.out" "tree moved since build"
@@ -187,7 +187,7 @@ echo "PASS publish verifies build state before uploading"
 
 printf '\nWORKING TREE ONLY\n' >> CHANGELOG.md
 : > "$gh_log"
-if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$gh_log" bash release.sh publish "$version" --confirm --settings "$FIXTURE_SETTINGS") >"$FIXTURE_BASE/publish-uncommitted.out" 2>&1; then
+if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$gh_log" bash release.sh publish "$version" --confirm) >"$FIXTURE_BASE/publish-uncommitted.out" 2>&1; then
   fail "publish accepted an uncommitted changelog edit"
 fi
 [[ ! -s "$gh_log" ]] || fail "gh was called with an uncommitted changelog"
@@ -202,7 +202,7 @@ writeFileSync('CHANGELOG.md', text);
 NODE
 commit_push "$FIXTURE_WORK" "edit changelog after tag"
 : > "$gh_log"
-if ! (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$gh_log" bash release.sh publish "$version" --confirm --settings "$FIXTURE_SETTINGS") >"$FIXTURE_BASE/publish-tag-notes.out" 2>&1; then
+if ! (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$gh_log" bash release.sh publish "$version" --confirm) >"$FIXTURE_BASE/publish-tag-notes.out" 2>&1; then
   cat "$FIXTURE_BASE/publish-tag-notes.out" >&2
   fail "publish failed after main moved to a new commit"
 fi
@@ -221,7 +221,7 @@ if ! PATH="$FIXTURE_BIN:$PATH" bash release.sh build >"$FIXTURE_BASE/tag-env-bui
   cat "$FIXTURE_BASE/tag-env-build.out" >&2
   fail "evil fixture build failed"
 fi
-if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" DELIVER_RELEASE_PREPARE_CHECK=1 bash release.sh tag "$version" --confirm --settings "$FIXTURE_SETTINGS") >"$FIXTURE_BASE/tag-env.out" 2>&1; then
+if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" DELIVER_RELEASE_PREPARE_CHECK=1 bash release.sh tag "$version" --confirm) >"$FIXTURE_BASE/tag-env.out" 2>&1; then
   fail "prepare env variable let tag bypass the main check"
 fi
 assert_contains "$FIXTURE_BASE/tag-env.out" "not green"
@@ -244,7 +244,7 @@ printf '\nremote main moved\n' >> "$FIXTURE_BASE/other/README.md"
 git -C "$FIXTURE_BASE/other" add README.md
 git -C "$FIXTURE_BASE/other" commit -qm "move remote main"
 git -C "$FIXTURE_BASE/other" push -q origin main
-if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" bash release.sh tag "$version" --confirm --settings "$FIXTURE_SETTINGS") >"$FIXTURE_BASE/tag-stale.out" 2>&1; then
+if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" bash release.sh tag "$version" --confirm) >"$FIXTURE_BASE/tag-stale.out" 2>&1; then
   fail "tag succeeded with a stale origin/main"
 fi
 assert_contains "$FIXTURE_BASE/tag-stale.out" "origin main"
@@ -263,7 +263,7 @@ fi
 git tag -a "$tag" -m "existing remote tag" HEAD
 git push -q origin "refs/tags/$tag"
 git tag -d "$tag" >/dev/null
-if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" bash release.sh tag "$version" --confirm --settings "$FIXTURE_SETTINGS") >"$FIXTURE_BASE/tag-remote-exists.out" 2>&1; then
+if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" bash release.sh tag "$version" --confirm) >"$FIXTURE_BASE/tag-remote-exists.out" 2>&1; then
   fail "tag succeeded when origin already had the tag"
 fi
 assert_contains "$FIXTURE_BASE/tag-remote-exists.out" "tag $tag already exists on origin"
@@ -277,7 +277,7 @@ if ! PATH="$FIXTURE_BIN:$PATH" bash release.sh build >"$FIXTURE_BASE/tag-lookup-
   fail "lookup fail fixture build failed"
 fi
 git remote set-url origin "$FIXTURE_BASE/missing-origin.git"
-if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" bash release.sh tag "$version" --confirm --settings "$FIXTURE_SETTINGS") >"$FIXTURE_BASE/tag-lookup.out" 2>&1; then
+if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" bash release.sh tag "$version" --confirm) >"$FIXTURE_BASE/tag-lookup.out" 2>&1; then
   fail "tag succeeded when origin tag lookup failed"
 fi
 assert_contains "$FIXTURE_BASE/tag-lookup.out" "cannot read origin tags"
@@ -294,7 +294,7 @@ if ! PATH="$FIXTURE_BIN:$PATH" bash release.sh build >"$FIXTURE_BASE/tag-local-b
   fail "local exists fixture build failed"
 fi
 git tag -a "$tag" -m "local tag only" HEAD
-if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" bash release.sh tag "$version" --confirm --settings "$FIXTURE_SETTINGS") >"$FIXTURE_BASE/tag-local-exists.out" 2>&1; then
+if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" bash release.sh tag "$version" --confirm) >"$FIXTURE_BASE/tag-local-exists.out" 2>&1; then
   fail "tag succeeded when a local tag existed"
 fi
 assert_contains "$FIXTURE_BASE/tag-local-exists.out" "tag $tag already exists"
@@ -311,7 +311,7 @@ if ! PATH="$FIXTURE_BIN:$PATH" bash release.sh build >"$FIXTURE_BASE/mismatch-bu
   cat "$FIXTURE_BASE/mismatch-build.out" >&2
   fail "mismatch fixture build failed"
 fi
-if ! PATH="$FIXTURE_BIN:$PATH" bash release.sh tag "$version" --confirm --settings "$FIXTURE_SETTINGS" >"$FIXTURE_BASE/mismatch-tag.out" 2>&1; then
+if ! PATH="$FIXTURE_BIN:$PATH" bash release.sh tag "$version" --confirm >"$FIXTURE_BASE/mismatch-tag.out" 2>&1; then
   cat "$FIXTURE_BASE/mismatch-tag.out" >&2
   fail "mismatch fixture tag failed"
 fi
@@ -320,7 +320,7 @@ git push -q origin main
 other_commit=$(git rev-parse HEAD)
 git -C "$FIXTURE_ORIGIN" update-ref "refs/tags/$tag" "$other_commit"
 : > "$FIXTURE_BASE/mismatch-gh.log"
-if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$FIXTURE_BASE/mismatch-gh.log" bash release.sh publish "$version" --confirm --settings "$FIXTURE_SETTINGS") >"$FIXTURE_BASE/publish-mismatch.out" 2>&1; then
+if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$FIXTURE_BASE/mismatch-gh.log" bash release.sh publish "$version" --confirm) >"$FIXTURE_BASE/publish-mismatch.out" 2>&1; then
   fail "publish succeeded when local and origin tags differed"
 fi
 assert_contains "$FIXTURE_BASE/publish-mismatch.out" "point at different commits"
@@ -336,7 +336,7 @@ if ! PATH="$FIXTURE_BIN:$PATH" bash release.sh build >"$FIXTURE_BASE/tag-moved-b
 fi
 printf '\nnew commit after build\n' >> README.md
 commit_push "$FIXTURE_WORK" "move after build"
-if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" bash release.sh tag "$version" --confirm --settings "$FIXTURE_SETTINGS") >"$FIXTURE_BASE/tag-moved.out" 2>&1; then
+if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" bash release.sh tag "$version" --confirm) >"$FIXTURE_BASE/tag-moved.out" 2>&1; then
   fail "tag succeeded after the tree moved since build"
 fi
 assert_contains "$FIXTURE_BASE/tag-moved.out" "moved since build"

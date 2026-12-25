@@ -20,7 +20,7 @@ NODE
 commit_push "$FIXTURE_WORK" "empty unreleased section"
 before_head=$(git rev-parse HEAD)
 before_cargo=$(git rev-parse 'HEAD:Cargo.toml')
-if PATH="$FIXTURE_BIN:$PATH" RELEASE_SETTINGS="$FIXTURE_SETTINGS" bash release.sh prepare 0.1.0-beta.2 >"$FIXTURE_BASE/prepare-empty.log" 2>&1; then
+if PATH="$FIXTURE_BIN:$PATH" bash release.sh prepare 0.1.0-beta.2 >"$FIXTURE_BASE/prepare-empty.log" 2>&1; then
   fail "prepare accepted an empty Unreleased section"
 fi
 assert_contains "$FIXTURE_BASE/prepare-empty.log" "Unreleased"
@@ -40,14 +40,14 @@ cd "$FIXTURE_WORK"
 initial_main=$(git rev-parse main)
 log="$FIXTURE_BASE/prepare.log"
 
-if PATH="$FIXTURE_BIN:$PATH" RELEASE_SETTINGS="$FIXTURE_SETTINGS" bash release.sh prepare 0.1.0 >"$log" 2>&1; then
+if PATH="$FIXTURE_BIN:$PATH" bash release.sh prepare 0.1.0 >"$log" 2>&1; then
   cat "$log" >&2
   fail "prepare accepted a stable version"
 fi
 assert_eq "main" "$(git branch --show-current)" "stable version refusal left a new branch"
 assert_contains "$log" "beta or rc"
 
-if PATH="$FIXTURE_BIN:$PATH" RELEASE_SETTINGS="$FIXTURE_SETTINGS" bash release.sh prepare 0.0.1-beta.1 >"$FIXTURE_BASE/prepare-lower.log" 2>&1; then
+if PATH="$FIXTURE_BIN:$PATH" bash release.sh prepare 0.0.1-beta.1 >"$FIXTURE_BASE/prepare-lower.log" 2>&1; then
   cat "$FIXTURE_BASE/prepare-lower.log" >&2
   fail "prepare accepted a version lower than current"
 fi
@@ -58,7 +58,7 @@ if git show-ref --verify --quiet refs/heads/release/v0.0.1-beta.1; then
 fi
 
 git tag -a v0.1.0-beta.2 -m "existing tag"
-if PATH="$FIXTURE_BIN:$PATH" RELEASE_SETTINGS="$FIXTURE_SETTINGS" bash release.sh prepare 0.1.0-beta.2 >"$FIXTURE_BASE/prepare-existing-tag.log" 2>&1; then
+if PATH="$FIXTURE_BIN:$PATH" bash release.sh prepare 0.1.0-beta.2 >"$FIXTURE_BASE/prepare-existing-tag.log" 2>&1; then
   cat "$FIXTURE_BASE/prepare-existing-tag.log" >&2
   fail "prepare accepted an existing tag version"
 fi
@@ -66,7 +66,7 @@ assert_contains "$FIXTURE_BASE/prepare-existing-tag.log" "already exists"
 git tag -d v0.1.0-beta.2 >/dev/null
 assert_eq "main" "$(git branch --show-current)" "existing tag refusal left a new branch"
 
-if ! PATH="$FIXTURE_BIN:$PATH" RELEASE_SETTINGS="$FIXTURE_SETTINGS" bash release.sh prepare 0.1.0-beta.2 >"$log" 2>&1; then
+if ! PATH="$FIXTURE_BIN:$PATH" bash release.sh prepare 0.1.0-beta.2 >"$log" 2>&1; then
   cat "$log" >&2
   fail "prepare 0.1.0-beta.2 failed"
 fi
@@ -118,7 +118,7 @@ git show --name-only --format= HEAD | grep -qx 'ui/package-lock.json' || fail "p
 assert_eq "$initial_main" "$(git rev-parse main)" "prepare commit landed on main"
 assert_eq "$branch" "$(git rev-parse --abbrev-ref HEAD)" "unexpected current branch"
 
-if PATH="$FIXTURE_BIN:$PATH" RELEASE_SETTINGS="$FIXTURE_SETTINGS" bash release.sh prepare 0.1.0-beta.3 >"$FIXTURE_BASE/prepare-again.log" 2>&1; then
+if PATH="$FIXTURE_BIN:$PATH" bash release.sh prepare 0.1.0-beta.3 >"$FIXTURE_BASE/prepare-again.log" 2>&1; then
   fail "prepare ran again on the release branch"
 fi
 assert_contains "$FIXTURE_BASE/prepare-again.log" "main"

@@ -17,7 +17,7 @@ install_build_stubs "$FIXTURE_BIN"
 cd "$FIXTURE_WORK"
 printf '{"token":"ignored-secret"}\n' > ui/dist/token.json
 assert_eq "" "$(git status --porcelain --untracked-files=all)" "ignored ui/dist file should be ignored by git status"
-if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" env -u RELEASE_SETTINGS RELEASE_SETTINGS="$FIXTURE_SETTINGS" bash release.sh check) >"$FIXTURE_BASE/ignored-check.out" 2>&1; then
+if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" bash release.sh check) >"$FIXTURE_BASE/ignored-check.out" 2>&1; then
   fail "check accepted an ignored ui/dist file"
 fi
 assert_contains "$FIXTURE_BASE/ignored-check.out" "ui/dist/token.json"
@@ -31,7 +31,7 @@ if ! (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" bash release.sh build) >"$
   fail "clean build failed after removing the ignored file"
 fi
 printf '{"token":"ignored-secret"}\n' > ui/dist/token.json
-if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" bash release.sh tag "$version" --confirm --settings "$FIXTURE_SETTINGS") >"$FIXTURE_BASE/ignored-tag.out" 2>&1; then
+if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" bash release.sh tag "$version" --confirm) >"$FIXTURE_BASE/ignored-tag.out" 2>&1; then
   fail "tag accepted an ignored ui/dist file"
 fi
 assert_contains "$FIXTURE_BASE/ignored-tag.out" "ui/dist/token.json"
@@ -50,7 +50,7 @@ if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" bash release.sh build) >"$FI
 fi
 assert_contains "$FIXTURE_BASE/exclude-build.out" ".cargo/config.toml"
 assert_contains "$FIXTURE_BASE/exclude-build.out" "crates/deliver-cli/build.rs"
-if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" env -u RELEASE_SETTINGS RELEASE_SETTINGS="$FIXTURE_SETTINGS" bash release.sh check) >"$FIXTURE_BASE/exclude-check.out" 2>&1; then
+if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" bash release.sh check) >"$FIXTURE_BASE/exclude-check.out" 2>&1; then
   fail "check accepted files hidden with .git/info/exclude"
 fi
 assert_contains "$FIXTURE_BASE/exclude-check.out" ".cargo/config.toml"
@@ -60,7 +60,7 @@ echo "PASS check and build refuse files hidden by .git/info/exclude"
 make_fixture clean-extra fast
 install_build_stubs "$FIXTURE_BIN"
 cd "$FIXTURE_WORK"
-if ! (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" env -u RELEASE_SETTINGS RELEASE_SETTINGS="$FIXTURE_SETTINGS" bash release.sh check) >"$FIXTURE_BASE/clean-extra-check.out" 2>&1; then
+if ! (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" bash release.sh check) >"$FIXTURE_BASE/clean-extra-check.out" 2>&1; then
   cat "$FIXTURE_BASE/clean-extra-check.out" >&2
   fail "clean check failed with ignored output exclusions"
 fi
@@ -79,7 +79,7 @@ if ! PATH="$FIXTURE_BIN:$PATH" bash release.sh build >"$FIXTURE_BASE/twourl-buil
 fi
 git init -q --bare "$FIXTURE_BASE/origin2.git"
 git remote set-url --add origin "$FIXTURE_BASE/origin2.git"
-if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" bash release.sh tag "$version" --confirm --settings "$FIXTURE_SETTINGS") >"$FIXTURE_BASE/twourl-tag.out" 2>&1; then
+if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" bash release.sh tag "$version" --confirm) >"$FIXTURE_BASE/twourl-tag.out" 2>&1; then
   fail "tag accepted two remote.origin.url entries"
 fi
 assert_contains "$FIXTURE_BASE/twourl-tag.out" "exactly one remote.origin.url"
@@ -99,13 +99,13 @@ if ! PATH="$FIXTURE_BIN:$PATH" bash release.sh build >"$FIXTURE_BASE/pubtwourl-b
   cat "$FIXTURE_BASE/pubtwourl-build.out" >&2
   fail "publish two-url fixture build failed"
 fi
-if ! PATH="$FIXTURE_BIN:$PATH" bash release.sh tag "$version" --confirm --settings "$FIXTURE_SETTINGS" >"$FIXTURE_BASE/pubtwourl-tag.out" 2>&1; then
+if ! PATH="$FIXTURE_BIN:$PATH" bash release.sh tag "$version" --confirm >"$FIXTURE_BASE/pubtwourl-tag.out" 2>&1; then
   cat "$FIXTURE_BASE/pubtwourl-tag.out" >&2
   fail "publish two-url fixture tag failed"
 fi
 git config --add remote.origin.url "https://github.com/other/thing.git"
 : > "$FIXTURE_BASE/pubtwourl-gh.log"
-if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$FIXTURE_BASE/pubtwourl-gh.log" bash release.sh publish "$version" --confirm --settings "$FIXTURE_SETTINGS") >"$FIXTURE_BASE/pubtwourl-publish.out" 2>&1; then
+if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$FIXTURE_BASE/pubtwourl-gh.log" bash release.sh publish "$version" --confirm) >"$FIXTURE_BASE/pubtwourl-publish.out" 2>&1; then
   fail "publish accepted two remote.origin.url entries"
 fi
 assert_contains "$FIXTURE_BASE/pubtwourl-publish.out" "exactly one remote.origin.url"
@@ -121,7 +121,7 @@ git tag -d v0.1.0-beta.2 >/dev/null
 if git rev-parse --verify --quiet "refs/tags/v0.1.0-beta.2" >/dev/null; then
   fail "origin-only prepare fixture still has the local tag"
 fi
-if PATH="$FIXTURE_BIN:$PATH" RELEASE_SETTINGS="$FIXTURE_SETTINGS" bash release.sh prepare 0.1.0-beta.2 >"$FIXTURE_BASE/prepare-origin-tag.out" 2>&1; then
+if PATH="$FIXTURE_BIN:$PATH" bash release.sh prepare 0.1.0-beta.2 >"$FIXTURE_BASE/prepare-origin-tag.out" 2>&1; then
   fail "prepare accepted a version whose tag exists on origin only"
 fi
 assert_contains "$FIXTURE_BASE/prepare-origin-tag.out" "already exists on origin"
@@ -137,7 +137,7 @@ if ! PATH="$FIXTURE_BIN:$PATH" bash release.sh build >"$FIXTURE_BASE/built-build
   cat "$FIXTURE_BASE/built-build.out" >&2
   fail "built-only fixture build failed"
 fi
-if ! PATH="$FIXTURE_BIN:$PATH" bash release.sh tag "$version" --confirm --settings "$FIXTURE_SETTINGS" >"$FIXTURE_BASE/built-tag.out" 2>&1; then
+if ! PATH="$FIXTURE_BIN:$PATH" bash release.sh tag "$version" --confirm >"$FIXTURE_BASE/built-tag.out" 2>&1; then
   cat "$FIXTURE_BASE/built-tag.out" >&2
   fail "built-only fixture tag failed"
 fi
@@ -151,7 +151,7 @@ state.built = ["x86_64-unknown-linux-musl"];
 fs.writeFileSync(path, JSON.stringify(state, null, 2) + "\n");
 ' "$state"
 : > "$FIXTURE_BASE/built-gh.log"
-if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$FIXTURE_BASE/built-gh.log" bash release.sh publish "$version" --confirm --settings "$FIXTURE_SETTINGS") >"$FIXTURE_BASE/publish-built.out" 2>&1; then
+if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$FIXTURE_BASE/built-gh.log" bash release.sh publish "$version" --confirm) >"$FIXTURE_BASE/publish-built.out" 2>&1; then
   fail "publish accepted a .build.json built list edited alone"
 fi
 assert_contains "$FIXTURE_BASE/publish-built.out" "built targets do not match files"
@@ -168,7 +168,7 @@ cd "$FIXTURE_WORK"
 token_url="https://${token_user}:${token_pass}${token_at}${token_host}/zlnew/deliver.git"
 git remote set-url origin "$token_url"
 git config remote.origin.pushurl "$FIXTURE_ORIGIN"
-if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" bash release.sh tag "$version" --confirm --settings "$FIXTURE_SETTINGS") >"$FIXTURE_BASE/redact-pushurl.out" 2>&1; then
+if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" bash release.sh tag "$version" --confirm) >"$FIXTURE_BASE/redact-pushurl.out" 2>&1; then
   fail "tag accepted a different push URL with a token-bearing fetch URL"
 fi
 assert_contains "$FIXTURE_BASE/redact-pushurl.out" "https://github.com/zlnew/deliver.git"
@@ -186,12 +186,12 @@ if ! PATH="$FIXTURE_BIN:$PATH" bash release.sh build >"$FIXTURE_BASE/redact-buil
   cat "$FIXTURE_BASE/redact-build.out" >&2
   fail "redact origin fixture build failed"
 fi
-if ! PATH="$FIXTURE_BIN:$PATH" bash release.sh tag "$version" --confirm --settings "$FIXTURE_SETTINGS" >"$FIXTURE_BASE/redact-tag.out" 2>&1; then
+if ! PATH="$FIXTURE_BIN:$PATH" bash release.sh tag "$version" --confirm >"$FIXTURE_BASE/redact-tag.out" 2>&1; then
   cat "$FIXTURE_BASE/redact-tag.out" >&2
   fail "redact origin fixture tag failed"
 fi
 : > "$FIXTURE_BASE/redact-origin-gh.log"
-if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$FIXTURE_BASE/redact-origin-gh.log" bash release.sh publish "$version" --confirm --settings "$FIXTURE_SETTINGS") >"$FIXTURE_BASE/redact-origin.out" 2>&1; then
+if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$FIXTURE_BASE/redact-origin-gh.log" bash release.sh publish "$version" --confirm) >"$FIXTURE_BASE/redact-origin.out" 2>&1; then
   fail "publish accepted .. as repository name"
 fi
 assert_contains "$FIXTURE_BASE/redact-origin.out" "https://github.com/zlnew/.."

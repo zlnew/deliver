@@ -27,7 +27,7 @@ git tag -a "$tag" -m "unreviewed tag" HEAD
 git push -q origin "refs/tags/$tag"
 git checkout -q main
 : > "$FIXTURE_BASE/offmain-gh.log"
-if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$FIXTURE_BASE/offmain-gh.log" bash release.sh publish "$version" --confirm --settings "$FIXTURE_SETTINGS") >"$FIXTURE_BASE/publish-offmain.out" 2>&1; then
+if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$FIXTURE_BASE/offmain-gh.log" bash release.sh publish "$version" --confirm) >"$FIXTURE_BASE/publish-offmain.out" 2>&1; then
   fail "publish accepted a tag whose commit is not on main"
 fi
 assert_contains "$FIXTURE_BASE/publish-offmain.out" "not on main"
@@ -42,13 +42,13 @@ if ! PATH="$FIXTURE_BIN:$PATH" bash release.sh build >"$FIXTURE_BASE/swap-build.
   cat "$FIXTURE_BASE/swap-build.out" >&2
   fail "swap fixture build failed"
 fi
-if ! PATH="$FIXTURE_BIN:$PATH" bash release.sh tag "$version" --confirm --settings "$FIXTURE_SETTINGS" >"$FIXTURE_BASE/swap-tag.out" 2>&1; then
+if ! PATH="$FIXTURE_BIN:$PATH" bash release.sh tag "$version" --confirm >"$FIXTURE_BASE/swap-tag.out" 2>&1; then
   cat "$FIXTURE_BASE/swap-tag.out" >&2
   fail "swap fixture tag failed"
 fi
 archive="dist-release/$version/deliver-$tag-x86_64-unknown-linux-gnu"
 : > "$FIXTURE_BASE/swap-gh.log"
-if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$FIXTURE_BASE/swap-gh.log" FIXTURE_SWAP_TARGET="$PWD/$archive" bash release.sh publish "$version" --confirm --settings "$FIXTURE_SETTINGS") >"$FIXTURE_BASE/publish-swap.out" 2>&1; then
+if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$FIXTURE_BASE/swap-gh.log" FIXTURE_SWAP_TARGET="$PWD/$archive" bash release.sh publish "$version" --confirm) >"$FIXTURE_BASE/publish-swap.out" 2>&1; then
   fail "publish uploaded a binary swapped while check was running"
 fi
 assert_contains "$FIXTURE_BASE/publish-swap.out" "does not match .build.json"
@@ -63,7 +63,7 @@ if ! PATH="$FIXTURE_BIN:$PATH" bash release.sh build >"$FIXTURE_BASE/labels-buil
   cat "$FIXTURE_BASE/labels-build.out" >&2
   fail "labels fixture build failed"
 fi
-if ! PATH="$FIXTURE_BIN:$PATH" bash release.sh tag "$version" --confirm --settings "$FIXTURE_SETTINGS" >"$FIXTURE_BASE/labels-tag.out" 2>&1; then
+if ! PATH="$FIXTURE_BIN:$PATH" bash release.sh tag "$version" --confirm >"$FIXTURE_BASE/labels-tag.out" 2>&1; then
   cat "$FIXTURE_BASE/labels-tag.out" >&2
   fail "labels fixture tag failed"
 fi
@@ -77,7 +77,7 @@ state.files[0].glibc = "2.17";
 fs.writeFileSync(path, JSON.stringify(state, null, 2) + "\n");
 ' "$state"
 : > "$FIXTURE_BASE/labels-gh.log"
-if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$FIXTURE_BASE/labels-gh.log" bash release.sh publish "$version" --confirm --settings "$FIXTURE_SETTINGS") >"$FIXTURE_BASE/publish-glibc-label.out" 2>&1; then
+if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$FIXTURE_BASE/labels-gh.log" bash release.sh publish "$version" --confirm) >"$FIXTURE_BASE/publish-glibc-label.out" 2>&1; then
   fail "publish accepted a changed file glibc label"
 fi
 assert_contains "$FIXTURE_BASE/publish-glibc-label.out" "glibc"
@@ -91,7 +91,7 @@ state.glibc = "2.17";
 fs.writeFileSync(path, JSON.stringify(state, null, 2) + "\n");
 ' "$state"
 : > "$FIXTURE_BASE/labels-gh.log"
-if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$FIXTURE_BASE/labels-gh.log" bash release.sh publish "$version" --confirm --settings "$FIXTURE_SETTINGS") >"$FIXTURE_BASE/publish-overall-glibc-label.out" 2>&1; then
+if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$FIXTURE_BASE/labels-gh.log" bash release.sh publish "$version" --confirm) >"$FIXTURE_BASE/publish-overall-glibc-label.out" 2>&1; then
   fail "publish accepted a changed overall glibc label"
 fi
 assert_contains "$FIXTURE_BASE/publish-overall-glibc-label.out" "glibc"
@@ -106,7 +106,7 @@ state.built = ["x86_64-unknown-linux-musl"];
 fs.writeFileSync(path, JSON.stringify(state, null, 2) + "\n");
 ' "$state"
 : > "$FIXTURE_BASE/labels-gh.log"
-if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$FIXTURE_BASE/labels-gh.log" bash release.sh publish "$version" --confirm --settings "$FIXTURE_SETTINGS") >"$FIXTURE_BASE/publish-target-label.out" 2>&1; then
+if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$FIXTURE_BASE/labels-gh.log" bash release.sh publish "$version" --confirm) >"$FIXTURE_BASE/publish-target-label.out" 2>&1; then
   fail "publish accepted a changed target label in build state"
 fi
 assert_contains "$FIXTURE_BASE/publish-target-label.out" "target"
@@ -123,7 +123,7 @@ if ! PATH="$FIXTURE_BIN:$PATH" bash release.sh build >"$FIXTURE_BASE/pushurl-bui
 fi
 git init -q --bare "$FIXTURE_BASE/other-origin.git"
 git config remote.origin.pushurl "$FIXTURE_BASE/other-origin.git"
-if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" bash release.sh tag "$version" --confirm --settings "$FIXTURE_SETTINGS") >"$FIXTURE_BASE/tag-pushurl.out" 2>&1; then
+if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" bash release.sh tag "$version" --confirm) >"$FIXTURE_BASE/tag-pushurl.out" 2>&1; then
   fail "tag pushed to a different remote.origin.pushurl"
 fi
 assert_contains "$FIXTURE_BASE/tag-pushurl.out" "push URL"
@@ -148,12 +148,12 @@ if ! PATH="$FIXTURE_BIN:$PATH" bash release.sh build >"$FIXTURE_BASE/badorigin-b
   cat "$FIXTURE_BASE/badorigin-build.out" >&2
   fail "bad origin fixture build failed"
 fi
-if ! PATH="$FIXTURE_BIN:$PATH" bash release.sh tag "$version" --confirm --settings "$FIXTURE_SETTINGS" >"$FIXTURE_BASE/badorigin-tag.out" 2>&1; then
+if ! PATH="$FIXTURE_BIN:$PATH" bash release.sh tag "$version" --confirm >"$FIXTURE_BASE/badorigin-tag.out" 2>&1; then
   cat "$FIXTURE_BASE/badorigin-tag.out" >&2
   fail "bad origin fixture tag failed"
 fi
 : > "$FIXTURE_BASE/badorigin-gh.log"
-if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$FIXTURE_BASE/badorigin-gh.log" bash release.sh publish "$version" --confirm --settings "$FIXTURE_SETTINGS") >"$FIXTURE_BASE/publish-badorigin.out" 2>&1; then
+if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$FIXTURE_BASE/badorigin-gh.log" bash release.sh publish "$version" --confirm) >"$FIXTURE_BASE/publish-badorigin.out" 2>&1; then
   fail "publish accepted an unknown GitHub host"
 fi
 assert_contains "$FIXTURE_BASE/publish-badorigin.out" "github.com"
@@ -164,7 +164,7 @@ ssh_bad="ssh://${ssh_user}@ssh.github.com:443/zlnew/deliver.git"
 git remote set-url origin "$ssh_bad"
 git config url."$FIXTURE_ORIGIN".insteadOf "$ssh_bad"
 : > "$FIXTURE_BASE/badorigin-gh.log"
-if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$FIXTURE_BASE/badorigin-gh.log" bash release.sh publish "$version" --confirm --settings "$FIXTURE_SETTINGS") >"$FIXTURE_BASE/publish-badssh.out" 2>&1; then
+if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$FIXTURE_BASE/badorigin-gh.log" bash release.sh publish "$version" --confirm) >"$FIXTURE_BASE/publish-badssh.out" 2>&1; then
   fail "publish accepted ssh.github.com:443 as a repository host"
 fi
 assert_contains "$FIXTURE_BASE/publish-badssh.out" "github.com"
@@ -173,7 +173,7 @@ assert_contains "$FIXTURE_BASE/publish-badssh.out" "github.com"
 git remote set-url origin "$FIXTURE_ORIGIN"
 git config --unset url."$FIXTURE_ORIGIN".insteadOf || true
 : > "$FIXTURE_BASE/badorigin-gh.log"
-if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$FIXTURE_BASE/badorigin-gh.log" bash release.sh publish "$version" --confirm --settings "$FIXTURE_SETTINGS") >"$FIXTURE_BASE/publish-badlocal.out" 2>&1; then
+if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$FIXTURE_BASE/badorigin-gh.log" bash release.sh publish "$version" --confirm) >"$FIXTURE_BASE/publish-badlocal.out" 2>&1; then
   fail "publish accepted a local path as a repository"
 fi
 assert_contains "$FIXTURE_BASE/publish-badlocal.out" "github.com"
@@ -187,7 +187,7 @@ if ! PATH="$FIXTURE_BIN:$PATH" bash release.sh build >"$FIXTURE_BASE/warn-build.
   cat "$FIXTURE_BASE/warn-build.out" >&2
   fail "ls-remote warning fixture build failed"
 fi
-if ! (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" FIXTURE_GIT_WARN=1 FIXTURE_GIT_DECOY_REF=1 bash release.sh tag "$version" --confirm --settings "$FIXTURE_SETTINGS") >"$FIXTURE_BASE/tag-lsremote-warn.out" 2>&1; then
+if ! (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" FIXTURE_GIT_WARN=1 FIXTURE_GIT_DECOY_REF=1 bash release.sh tag "$version" --confirm) >"$FIXTURE_BASE/tag-lsremote-warn.out" 2>&1; then
   cat "$FIXTURE_BASE/tag-lsremote-warn.out" >&2
   fail "tag failed when ls-remote wrote stderr or decoy refs"
 fi
@@ -202,12 +202,12 @@ if ! PATH="$FIXTURE_BIN:$PATH" FIXTURE_HOST_TARGET=aarch64-unknown-linux-gnu FIX
   cat "$FIXTURE_BASE/aarch64-build.out" >&2
   fail "aarch64 glibc fixture build failed"
 fi
-if ! PATH="$FIXTURE_BIN:$PATH" FIXTURE_HOST_TARGET=aarch64-unknown-linux-gnu bash release.sh tag "$version" --confirm --settings "$FIXTURE_SETTINGS" >"$FIXTURE_BASE/aarch64-tag.out" 2>&1; then
+if ! PATH="$FIXTURE_BIN:$PATH" FIXTURE_HOST_TARGET=aarch64-unknown-linux-gnu bash release.sh tag "$version" --confirm >"$FIXTURE_BASE/aarch64-tag.out" 2>&1; then
   cat "$FIXTURE_BASE/aarch64-tag.out" >&2
   fail "aarch64 glibc fixture tag failed"
 fi
 : > "$FIXTURE_BASE/aarch64-gh.log"
-if ! (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$FIXTURE_BASE/aarch64-gh.log" FIXTURE_HOST_TARGET=aarch64-unknown-linux-gnu bash release.sh publish "$version" --confirm --settings "$FIXTURE_SETTINGS") >"$FIXTURE_BASE/aarch64-publish.out" 2>&1; then
+if ! (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$FIXTURE_BASE/aarch64-gh.log" FIXTURE_HOST_TARGET=aarch64-unknown-linux-gnu bash release.sh publish "$version" --confirm) >"$FIXTURE_BASE/aarch64-publish.out" 2>&1; then
   cat "$FIXTURE_BASE/aarch64-publish.out" >&2
   fail "aarch64 glibc fixture publish failed"
 fi
@@ -229,7 +229,7 @@ cat > .git/hooks/pre-push <<'EOF'
 exit 1
 EOF
 chmod +x .git/hooks/pre-push
-if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" bash release.sh tag "$version" --confirm --settings "$FIXTURE_SETTINGS") >"$FIXTURE_BASE/tag-push-fail.out" 2>&1; then
+if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" bash release.sh tag "$version" --confirm) >"$FIXTURE_BASE/tag-push-fail.out" 2>&1; then
   fail "tag succeeded although the push hook rejected it"
 fi
 assert_contains "$FIXTURE_BASE/tag-push-fail.out" "git push --no-follow-tags origin refs/tags/$tag"
