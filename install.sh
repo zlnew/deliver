@@ -18,7 +18,7 @@ Usage: ./install.sh [options]
 Where the binary comes from (default: download the release of this checkout)
   --archive <file>     use a release file from disk
   --checksums <file>   its SHA256SUMS.txt (default: the one next to the file)
-  --from-source        build it with cargo, in the target folder of this checkout
+  --from-source        build it with cargo. This writes to target/ in this checkout
 
 What to install
   --targets <list>     where to put the skill, separated by commas:
@@ -338,7 +338,7 @@ get_binary() {
   VERSION=$("$STAGE/deliver" --version 2>/dev/null) || die "the binary does not run on this machine" "Try --from-source"
 }
 
-BIN_READY=0 BIN_SAME=0
+BIN_READY=0 BIN_SAME=0 BIN_UNKNOWN=0
 install_binary() {
   [[ ! -d "$BIN" ]] || die "$BIN is a folder"
   local parent="$PREFIX/bin" how=install detail="$BIN" new=""
@@ -351,8 +351,13 @@ install_binary() {
     new=$ARCHIVE VERSION="not run yet"
   elif exists "$BIN"; then
     # The new file is not here yet, so a dry run cannot compare.
-    BIN_READY=1
-    line "check" "binary" "$BIN exists. If the new one is different, it needs --force. New one: $FROM"
+    if ((FORCE)); then
+      BIN_READY=1
+      line "check" "binary" "$BIN exists. If the new one is different, the old one is backed up and replaced. New one: $FROM"
+    else
+      BIN_UNKNOWN=1
+      line "check" "binary" "$BIN exists. If the new one is different, it is kept, unless you use --force. New one: $FROM"
+    fi
     return
   else
     VERSION="not run yet"
@@ -391,6 +396,8 @@ install_database() {
     if ((!BIN_SAME)); then note "A newer binary changes the database on its first use, and there is no way back. If this is an upgrade, stop the server and back it up first: $ROOT/skills/deliver/references/setup-and-operations.md"; fi
   elif ! inside_home "$(dirname -- "$DB")"; then
     left "database" "$DB is outside your home folder. Create it yourself: deliver init"
+  elif ((BIN_UNKNOWN)); then
+    line "check" "database" "$DB is created only if the binary above is the same as the new one"
   elif ((!BIN_READY)); then
     left "database" "not created, because the binary was skipped"
   elif ((DRY)); then
@@ -462,6 +469,8 @@ install_skill() { # <target>
 
 # ---- 4. Service -------------------------------------------------------------
 
+# EnvironmentFile takes the rest of the line as the path. It must not have
+# quotes: systemd would ignore it, and the server would run without its token.
 unit_text() {
   cat <<UNIT_TEXT
 [Unit]
