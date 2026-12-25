@@ -88,6 +88,7 @@ assert_contains "$gh_log_notes" "GH_ARG:release"
 assert_contains "$gh_log_notes" "GH_ARG:create"
 assert_contains "$gh_log_notes" "GH_ARG:$tag"
 assert_contains "$gh_log_notes" "GH_ARG:--prerelease"
+assert_not_contains "$gh_log_notes" "GH_ARG:--latest"
 assert_contains "$gh_log_notes" "GH_ARG:--verify-tag"
 assert_contains "$gh_log_notes" "GH_ARG:--repo"
 assert_contains "$gh_log_notes" "GH_ARG:github.com/zlnew/deliver"
@@ -344,3 +345,31 @@ if git -C "$FIXTURE_ORIGIN" rev-parse --verify --quiet "refs/tags/$tag" >/dev/nu
   fail "tag was pushed after the tree moved since build"
 fi
 echo "PASS tag refuses when the tree moved since build"
+
+make_fixture stable-publish fast
+install_build_stubs "$FIXTURE_BIN"
+cd "$FIXTURE_WORK"
+configure_github_origin "$FIXTURE_WORK" "$FIXTURE_ORIGIN"
+(
+  export PATH="$FIXTURE_BIN:$PATH" GH_LOG="$FIXTURE_BASE/stable.log"
+  git -C "$FIXTURE_ORIGIN" tag v0.1.0-rc.1 main
+  bash release.sh prepare 0.1.0
+  git switch -q main
+  git merge -q --ff-only release/v0.1.0
+  git push -q origin main
+  bash release.sh build
+  git -C "$FIXTURE_ORIGIN" tag -d v0.1.0-rc.1
+  git -C "$FIXTURE_ORIGIN" tag v0.1.1-beta.1 main
+  if bash release.sh tag 0.1.0 --confirm >"$FIXTURE_BASE/no-rc.log" 2>&1; then
+    fail "tag accepted stable without its own beta or rc on origin"
+  fi
+  assert_contains "$FIXTURE_BASE/no-rc.log" "beta or rc tag for 0.1.0 on origin"
+  git -C "$FIXTURE_ORIGIN" tag v0.1.0-rc.1 main
+  bash release.sh tag 0.1.0 --confirm
+  bash release.sh publish 0.1.0 --confirm
+  assert_contains "$GH_LOG" "GH_ARG:--latest"
+  assert_not_contains "$GH_LOG" "GH_ARG:--prerelease"
+  assert_not_contains "$GH_LOG" "Beta warning"
+  assert_contains "$GH_LOG" "Back up your database before you upgrade."
+)
+echo "PASS stable tag rechecks origin and publish marks it latest"

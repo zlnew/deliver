@@ -51,13 +51,12 @@ t_archive_name_must_have_the_release_shape() {
   local name cpu=x86_64-unknown-linux-musl
   for name in "deliver-v..-$cpu" "deliver-v-$cpu" "deliver-$cpu" "deliver-v0.1-$cpu" "deliver-v0.1.0.1-$cpu" "deliver-v0..0-$cpu" \
     "deliver-v01.1.0-$cpu" "deliver-v0.1.0-beta-$cpu" "deliver-v0.1.0-beta..1-$cpu" "deliver-v0.1.0-beta.1-extra-$cpu" "deliver-v0.1.0-alpha.1-$cpu" \
-    "deliver-v0.1.0-beta.1-$cpu-extra" "deliver-v0.1.0-beta.1-$cpu.gz" "x-deliver-v0.1.0-beta.1-$cpu" "deliver-v0.1.0-beta.1-x86_64-unknown-linux-uclibc" \
-    "deliver-v0.1.0-$cpu" "deliver-v1.0.0-$cpu"; do
+    "deliver-v0.1.0-beta.1-$cpu-extra" "deliver-v0.1.0-beta.1-$cpu.gz" "x-deliver-v0.1.0-beta.1-$cpu" "deliver-v0.1.0-beta.1-x86_64-unknown-linux-uclibc"; do
     release "$name" one
     install_sh --archive "$DIST/$name" --targets global
     code 1; has "is not a release file"; [[ -z "$(ls -A "$H")" ]] || fail "$name was accepted"
   done
-  for name in "deliver-v0.1.0-beta.1-$cpu" "deliver-v10.20.30-rc.40-$cpu"; do
+  for name in "deliver-v0.1.0-$cpu" "deliver-v1.0.0-$cpu" "deliver-v0.1.0-beta.1-$cpu" "deliver-v10.20.30-rc.40-$cpu"; do
     release "$name" one; install_sh --archive "$DIST/$name" --targets global; code 0
   done
 }
@@ -66,12 +65,12 @@ t_archive_versions_are_the_ones_of_the_release_code() {
   local version wanted accepted=0
   for version in 0.1.0 1.2.3 0.1.0-beta.1 0.1.0-beta.0 0.1.0-rc.12 0.1.0-beta 0.1.0-beta.01 0.1.0-BETA.1 0.1.0-alpha.1 0.1 01.1.0-beta.1 0.1.0-beta.1.2; do
     wanted=1
-    if (cd "$REPO" && node --input-type=module -e "import {validateTag} from './ci/package.mjs'; validateTag(process.argv[1])" "v$version" 2>/dev/null); then wanted=0 accepted=$((accepted + 1)); fi
+    if (cd "$REPO" && node --input-type=module -e "import {validateReleaseTag} from './ci/package.mjs'; validateReleaseTag(process.argv[1])" "v$version" 2>/dev/null); then wanted=0 accepted=$((accepted + 1)); fi
     release "deliver-v$version-x86_64-unknown-linux-musl" one
     install_sh --archive "$DIST/deliver-v$version-x86_64-unknown-linux-musl" --targets global --dry-run
     [[ "$RC" == "$wanted" ]] || fail "version $version: ci/package.mjs says $wanted, install.sh says $RC"
   done
-  [[ "$accepted" == 3 ]] || fail "expected 3 good versions, ci/package.mjs accepts $accepted"
+  [[ "$accepted" == 5 ]] || fail "expected 5 good versions, ci/package.mjs accepts $accepted"
 }
 t_archive_name_with_a_line_break_is_refused() {
   local name break=$'\n'

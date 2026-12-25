@@ -42,10 +42,11 @@ log="$FIXTURE_BASE/prepare.log"
 
 if PATH="$FIXTURE_BIN:$PATH" bash release.sh prepare 0.1.0 >"$log" 2>&1; then
   cat "$log" >&2
-  fail "prepare accepted a stable version"
+  fail "prepare accepted a stable version without a matching beta or rc on origin"
 fi
 assert_eq "main" "$(git branch --show-current)" "stable version refusal left a new branch"
 assert_contains "$log" "beta or rc"
+assert_contains "$log" "on origin"
 
 if PATH="$FIXTURE_BIN:$PATH" bash release.sh prepare 0.0.1-beta.1 >"$FIXTURE_BASE/prepare-lower.log" 2>&1; then
   cat "$FIXTURE_BASE/prepare-lower.log" >&2
@@ -124,3 +125,18 @@ fi
 assert_contains "$FIXTURE_BASE/prepare-again.log" "main"
 
 echo "PASS prepare branch and version bump across Cargo.toml, Cargo.lock, ui/package.json, ui/package-lock.json and CHANGELOG.md"
+
+make_fixture prepare-stable fast
+install_check_stubs "$FIXTURE_BIN"
+cd "$FIXTURE_WORK"
+git -C "$FIXTURE_ORIGIN" tag v0.1.0-beta.1 main
+PATH="$FIXTURE_BIN:$PATH" bash release.sh prepare 0.1.0
+assert_eq "release/v0.1.0" "$(git branch --show-current)" "stable release branch"
+git switch -q main
+git merge -q --ff-only release/v0.1.0
+git push -q origin main
+if PATH="$FIXTURE_BIN:$PATH" bash release.sh prepare 0.1.0-rc.2 >"$FIXTURE_BASE/downgrade.log" 2>&1; then
+  fail "prepare accepted a prerelease after stable"
+fi
+assert_contains "$FIXTURE_BASE/downgrade.log" "newer"
+echo "PASS stable follows a matching beta and outranks its rc"

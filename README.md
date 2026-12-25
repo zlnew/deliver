@@ -244,7 +244,10 @@ notes from the tag rather than the working copy, refuses when local and origin
 tags point at different commits or the tag is not on main, passes
 `--repo github.com/<owner>/<repo>` derived from the origin remote, uses `GH`
 (default `gh`), marks pre-release versions as pre-releases, and adds the beta
-warning and checksum verification steps to the notes. `tests/release/run.sh`
+warning and checksum verification steps to the notes. For a finished version
+such as `0.2.0`, both `prepare` and `tag` require a beta or rc tag for that
+version on origin. `publish` marks it as latest and replaces the beta warning
+with a database backup reminder. `tests/release/run.sh`
 refuses to run when `GH` points outside its scratch folder; run
 `env -u GH bash tests/release/run.sh` if you export `GH`.
 

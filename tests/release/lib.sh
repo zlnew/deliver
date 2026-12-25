@@ -53,6 +53,9 @@ make_fixture() {
     cd "$REPO_ROOT"
     git ls-files -z --cached --others --exclude-standard | tar --null -T - -cf -
   ) | (cd "$work" && tar -xf -)
+  # These fixtures exercise the transition from beta.1 to beta.2.
+  (cd "$work" && sed -i 's/0\.1\.0-beta\.2/0.1.0-beta.1/g' Cargo.toml Cargo.lock ui/package{,-lock}.json &&
+    sed -i '/^## \[0\.1\.0-beta\.2\]$/d' CHANGELOG.md)
   if [[ "$mode" == fast ]]; then
     rm -f "$work"/ci/*.test.mjs
     cat > "$work/ci/fixture.test.mjs" <<'EOF'
