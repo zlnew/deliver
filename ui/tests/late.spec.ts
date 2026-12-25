@@ -25,20 +25,31 @@ const release = (page: Page) => page.evaluate(() => { window.free = true; window
 const held = (page: Page, n: number) => expect.poll(() => page.evaluate(() => window.answer.length)).toBeGreaterThanOrEqual(n);
 
 test('a late answer to an older request does not replace the answer to a newer one', async ({ page }) => {
-  await signedIn(page, task);
+  await signedIn(page, 'expenses/plan/SPEC-004');
   await live(page);
-  await holdReads(page);
-  await page.evaluate(() => { window.mock.queries.invalidateAll(); });
+  // The plan is one read, so nothing else decides which answer counts.
+  await page.evaluate(() => {
+    const { api } = window.mock;
+    const real = api.getSpec;
+    window.answer = [];
+    api.getSpec = async (...args) => {
+      const then = await real(...args);
+      if (args[2] === null) await new Promise<void>((done) => { window.answer.push(done); });
+      return then;
+    };
+    window.mock.queries.invalidateAll();
+  });
   await held(page, 1);
-  await page.evaluate(() => { window.mock.store.cancel('expenses', 'TASK-005', 'Late.'); window.mock.queries.invalidateAll(); });
+  await page.evaluate(() => { window.mock.store.approve('expenses', 'SPEC-004', 2); window.mock.queries.invalidateAll(); });
   await held(page, 2);
-  // The newest is answered first, and then the old one, which still says that the task is open.
-  await page.evaluate(() => { window.free = true; window.answer.at(-1)!(); });
-  await expect(main(page)).toContainText('Called off.');
-  await release(page);
+  // The newest is answered first, and then the old one, which still says that it is a draft. Whatever is asked
+  // after that stays without an answer, so nothing can put it right again.
+  await page.evaluate(() => { window.answer.at(-1)!(); });
+  await expect(main(page)).toContainText('A dead star');
+  await page.evaluate(() => { window.answer[0]!(); });
   await page.waitForTimeout(300);
-  await expect(main(page)).toContainText('Called off.');
-  await expect(main(page)).not.toContainText('1 of 2 checks failed.');
+  await expect(main(page)).toContainText('A dead star');
+  await expect(main(page)).not.toContainText('A nebula');
 });
 test('the line drops while a page loads: the page arrives when it is back, as it is then', async ({ page }) => {
   await signedIn(page, 'expenses/plans');
