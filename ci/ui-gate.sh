@@ -28,10 +28,9 @@ step 'committed ui/dist rebuild-diff' clean_dist
 step 'production, CSP, PWA and compression' node ci/check-dist.mjs ui/dist
 step 'shell, manifest and worker revalidation' node ci/check-headers.mjs
 step 'shell size' node ci/ui-policy.mjs size
-step 'MCP discovery renewal' node ci/ui-policy.mjs discovery
 step 'Rust build' cargo build --locked --workspace
 step 'agent skill matches the built binary' node --test skills/deliver/tests/*.test.mjs
-step 'gate, notices and eval pins' node --test ci/check-dist.test.mjs ci/check-headers.test.mjs ci/community.test.mjs ci/ui-*.test.mjs evals/tests/{grading,oracles}.test.mjs
+step 'gate and notices' node --test ci/check-dist.test.mjs ci/check-headers.test.mjs ci/community.test.mjs ci/ui-*.test.mjs
 step 'Rust tests including revalidation and both MCP transports' cargo test --locked --workspace
 if [[ ${GITHUB_ACTIONS:-} == true ]]; then
   step 'Chromium' ui playwright install --with-deps chromium

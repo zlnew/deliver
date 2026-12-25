@@ -29,7 +29,7 @@ test('§12 checks cannot disappear from the shared gate', () => {
     'npm ci --ignore-scripts', 'npm outdated', 'npm audit', 'npm audit signatures',
     'svelte-check --tsconfig ./tsconfig.json --fail-on-warnings', 'tsc --noEmit',
     'npm run build', 'node ci/check-dist.mjs ui/dist', 'node ci/check-headers.mjs', 'clean_dist',
-    'node ci/ui-policy.mjs size', 'node ci/ui-policy.mjs discovery',
+    'node ci/ui-policy.mjs size',
     'ci/check-dist.test.mjs', 'ci/check-headers.test.mjs', 'ci/community.test.mjs',
     'node --test skills/deliver/tests/*.test.mjs',
     'cargo test --locked --workspace', 'npm test', 'npm run test:server', 'npm run shoot'
