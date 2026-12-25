@@ -1151,30 +1151,40 @@ fn proof_tracks_open_work_records_and_drafts() {
 
 #[test]
 fn proof_page_cost() {
-    let (_dir,s,_,_)=fixture();
-    let a=AUDIT;
-    s.create_project(a,"perf","Benchmark",None).unwrap();
+    let (_dir, s, _, _) = fixture();
+    let a = AUDIT;
+    s.create_project(a, "perf", "Benchmark", None).unwrap();
     for i in 1..=200 {
-        let spec=format!("SPEC-{i:03}");
-        s.create_spec(a,"perf","Checkout","Show total").unwrap();
-        s.upsert_requirement(a,"perf",&spec,1,None,"Total","Add prices").unwrap();
-        s.set_criteria(a,"perf",&format!("REQ-{i:03}"),"append",&[json!({"kind":"PROOF","description":"Sum"})]).unwrap();
-        s.approve_spec(a,"perf",&spec,1,true,None).unwrap();
-        let ac=format!("AC-{i:03}");
-        let tasks=vec![json!({"title":"Add","ac_keys":[ac]});5];
-        let keys=s.plan_tasks(a,"perf",&spec,1,&tasks).unwrap();
-        for key in keys.body["data"]["task_keys"].as_array().unwrap(){
-            let task=key.as_str().unwrap();
-            bind(&s,"perf",task,"urn:test",H1);
-            attest(&s,"perf",task,&ac,H1,None);
+        let spec = format!("SPEC-{i:03}");
+        s.create_spec(a, "perf", "Checkout", "Show total").unwrap();
+        s.upsert_requirement(a, "perf", &spec, 1, None, "Total", "Add prices")
+            .unwrap();
+        s.set_criteria(
+            a,
+            "perf",
+            &format!("REQ-{i:03}"),
+            "append",
+            &[json!({"kind":"PROOF","description":"Sum"})],
+        )
+        .unwrap();
+        s.approve_spec(a, "perf", &spec, 1, true, None).unwrap();
+        let ac = format!("AC-{i:03}");
+        let tasks = vec![json!({"title":"Add","ac_keys":[ac]}); 5];
+        let keys = s.plan_tasks(a, "perf", &spec, 1, &tasks).unwrap();
+        for key in keys.body["data"]["task_keys"].as_array().unwrap() {
+            let task = key.as_str().unwrap();
+            bind(&s, "perf", task, "urn:test", H1);
+            attest(&s, "perf", task, &ac, H1, None);
         }
     }
-    let start=std::time::Instant::now();
-    let page=s.list_specs("perf",None,Some(200),None).unwrap();
-    let elapsed=start.elapsed();
+    let start = std::time::Instant::now();
+    let page = s.list_specs("perf", None, Some(200), None).unwrap();
+    let elapsed = start.elapsed();
     eprintln!("200 specs, 1000 delivered tasks: {elapsed:?}");
-    let rows=page["data"]["specs"].as_array().unwrap();
-    assert_eq!(rows.len(),200);
-    assert!(rows.iter().all(|r|r["proven"]["done"]==1));
-    if !cfg!(debug_assertions){assert!(elapsed<Duration::from_millis(100));}
+    let rows = page["data"]["specs"].as_array().unwrap();
+    assert_eq!(rows.len(), 200);
+    assert!(rows.iter().all(|r| r["proven"]["done"] == 1));
+    if !cfg!(debug_assertions) {
+        assert!(elapsed < Duration::from_millis(100));
+    }
 }

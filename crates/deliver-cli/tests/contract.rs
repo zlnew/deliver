@@ -1240,21 +1240,6 @@ fn exercise(mode: &Mode, dir: &Path) -> Value {
     let out = jp(
         mode,
         &[
-            "spec",
-            "draft-rev",
-            "SPEC-001",
-            "--content",
-            "# Billing spec v2\n",
-        ],
-    );
-    let _ = errv(&out, 6, "CONFLICT");
-    s.insert(
-        "spec_draft_over_draft".into(),
-        serde_json::json!([6, "CONFLICT"]),
-    );
-    let out = jp(
-        mode,
-        &[
             "req",
             "add",
             "SPEC-001",
@@ -1836,7 +1821,6 @@ fn expected_exercise_summary() -> Value {
         "project_page2": {"slugs": ["billing"], "next_cursor": null},
         "project_show": {"slug": "billing", "name": "Billing Guardrails"},
         "spec_create": {"spec_key": "SPEC-001", "rev": 1, "status": "DRAFT"},
-        "spec_draft_over_draft": [6, "CONFLICT"],
         "req_add_ok": true,
         "req_list": ["REQ-001"],
         "ac_add_proof": {"ac_keys": ["AC-001"]},

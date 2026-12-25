@@ -683,3 +683,58 @@ fn accept_race_and_replay() {
     );
     assert_eq!(lab.ok("task show TASK-001")["grant"]["approved_by"], agent);
 }
+
+#[test]
+fn proof_in_cli_and_mcp() {
+    let lab = Lab::new();
+    lab.setup("AC-001,AC-002", 1);
+    lab.submit(1);
+    for ac in ["AC-001", "AC-002"] {
+        lab.ok(&format!(
+            "attest TASK-001 --criterion {ac} --artifact-hash {H1} --status PASS"
+        ));
+    }
+    assert!(
+        lab.run(None, "task list", 0)
+            .contains("TASK-001 DELIVERED Work1")
+    );
+    let show = lab.run(None, "task show TASK-001", 0);
+    assert!(
+        show.contains("AC-001 PASSED")
+            && show.contains("tester")
+            && show.contains("the same name did the work"),
+        "{show}"
+    );
+    assert!(lab.run(None, "spec list", 0).contains("1 of 1 proven"));
+    assert!(
+        lab.run(None, "spec show SPEC-001", 0)
+            .contains("AC-002 proven")
+    );
+    let mut m = Mcp::start(&lab);
+    assert_eq!(
+        m.tool("spec_get", json!({"spec_key":"SPEC-001"})),
+        lab.ok("spec show SPEC-001")
+    );
+    assert_eq!(
+        m.tool("task_get", json!({"task_key":"TASK-001"})),
+        lab.ok("task show TASK-001")
+    );
+    lab.ok("spec draft-rev SPEC-001 --content new");
+    assert_eq!(
+        m.tool(
+            "spec_draft",
+            json!({"spec_key":"SPEC-001","content":"newer"})
+        )["rev"],
+        3
+    );
+    let attention = lab.ok("attention list");
+    assert_eq!(attention["plans"][0]["rev"], 3);
+    assert_eq!(m.tool("attention_list", json!({})), attention);
+    let (_daemon, url) = lab.serve();
+    for server in [None, Some(url.as_str())] {
+        assert!(
+            lab.run(server, "spec approve SPEC-001 --rev 2 --confirm", 6)
+                .contains("revision 3")
+        );
+    }
+}

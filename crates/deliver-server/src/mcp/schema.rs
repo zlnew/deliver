@@ -165,7 +165,7 @@ pub(super) fn discovery() -> Vec<rmcp::model::Tool> {
         ),
         (
             "spec_draft",
-            "Start a spec by title or copy an existing spec into a new draft.",
+            "Start a spec by title or copy the newest revision by spec_key, replacing any waiting draft.",
             "project content",
             "title spec_key",
             true,
@@ -200,7 +200,7 @@ pub(super) fn discovery() -> Vec<rmcp::model::Tool> {
         ),
         (
             "spec_get",
-            "Read a spec with requirements and criteria.",
+            "Read requirement and check proof (PROVEN, FAILED or NO_PROOF) and proven counts. Drafts include the approved revision summary.",
             "project spec_key",
             "rev",
             false,
@@ -214,7 +214,7 @@ pub(super) fn discovery() -> Vec<rmcp::model::Tool> {
         ),
         (
             "task_list",
-            "List tasks by state or spec.",
+            "List tasks by state or spec with current checks, result senders and by_worker.",
             "project",
             "state spec_key limit cursor",
             false,
@@ -228,7 +228,7 @@ pub(super) fn discovery() -> Vec<rmcp::model::Tool> {
         ),
         (
             "task_get",
-            "Read a task with criteria, active evidence, attention and grant.",
+            "Read current checks, result senders, by_worker, attention and grant.",
             "project task_key",
             "",
             false,
@@ -249,7 +249,7 @@ pub(super) fn discovery() -> Vec<rmcp::model::Tool> {
         ),
         (
             "attention_list",
-            "List attention items and stop reasons.",
+            "List attention items. The first open or unfiltered page also includes plans with checks waiting for approval.",
             "project",
             "status limit cursor",
             false,
