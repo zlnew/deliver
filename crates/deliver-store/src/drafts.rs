@@ -344,10 +344,8 @@ impl Store {
                 }
             }
         }
-        let mut rows = [(v.spec_id, v.detail)];
-        crate::proof::annotate(&tx, &project, &mut rows)?;
-        let [(_, detail)] = rows;
-        Ok(detail)
+        crate::proof::annotate(&tx, &project, &mut [&mut v.detail])?;
+        Ok(v.detail)
     }
 
     pub fn create_spec(

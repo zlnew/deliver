@@ -45,23 +45,28 @@ impl Revision {
 pub(crate) fn annotate(
     db: &Connection,
     project: &str,
-    specs: &mut [(String, Value)],
+    specs: &mut [&mut Value],
 ) -> Result<(), Error> {
-    let ids: Vec<_> = specs.iter().map(|(_, v)| &v["id"]).collect();
+    if specs.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<_> = specs.iter().map(|v| &v["id"]).collect();
     let ids = json!(ids).to_string();
     let mut revisions = HashMap::<String, Revision>::new();
-    let mut checks = HashMap::<String, Vec<Evidence>>::new();
+    let mut checks = HashMap::<String, (bool, Vec<Evidence>)>::new();
     let mut stmt = db.prepare(
         "WITH targets AS (
-            SELECT v.id, a.id approved, a.rev approved_rev FROM spec_revisions v
+            SELECT v.id, a.id approved, a.rev approved_rev,
+                   v.status='DRAFT' OR (v.status='SUPERSEDED' AND v.approved_at IS NULL) draft
+            FROM spec_revisions v
             LEFT JOIN spec_revisions a ON v.status='DRAFT' AND a.spec_id=v.spec_id
               AND a.project_id=v.project_id AND a.status='APPROVED'
             WHERE v.project_id=?1 AND v.id IN (SELECT value FROM json_each(?2))
          ), selected AS (
             SELECT * FROM targets UNION ALL
-            SELECT approved,NULL,NULL FROM targets WHERE approved IS NOT NULL
+            SELECT approved,NULL,NULL,0 FROM targets WHERE approved IS NOT NULL
          )
-         SELECT v.id,v.approved,v.approved_rev,r.req_key,r.title,c.id
+         SELECT v.id,v.approved,v.approved_rev,r.req_key,r.title,c.id,v.draft
          FROM selected v LEFT JOIN requirements r ON r.spec_rev_id=v.id AND r.project_id=?1
          LEFT JOIN criteria c ON c.requirement_id=r.id AND c.project_id=?1
          ORDER BY v.id,r.id,c.id",
@@ -86,7 +91,7 @@ pub(crate) fn annotate(
                 .ok_or(Error::InvalidData)?
                 .checks
                 .push(id.clone());
-            checks.insert(id, vec![]);
+            checks.insert(id, (row.get(6)?, vec![]));
         }
     }
     let selected: Vec<_> = revisions.keys().collect();
@@ -100,7 +105,7 @@ pub(crate) fn annotate(
           FROM spec_revisions v JOIN requirements r ON r.spec_rev_id=v.id
           JOIN criteria c ON c.requirement_id=r.id
           WHERE v.id IN (SELECT value FROM json_each(?2)) AND v.project_id=?1
-            AND v.approved_at IS NOT NULL AND r.project_id=?1 AND c.project_id=?1
+            AND r.project_id=?1 AND c.project_id=?1
         )
         SELECT x.id,t.public_state,cast(substr(g.grant_key,5) AS INTEGER),
           CASE WHEN c.kind='HUMAN' THEN CASE WHEN t.public_state='DELIVERED' THEN {HUMAN_YES} END
@@ -133,17 +138,19 @@ pub(crate) fn annotate(
                 failed: passed == Some(false),
             }
         };
-        checks
+        let (_, work) = checks
             .get_mut(&row.get::<_, String>(0)?)
-            .ok_or(Error::InvalidData)?
-            .push(item);
+            .ok_or(Error::InvalidData)?;
+        work.push(item);
     }
     let proofs = checks
         .into_iter()
-        .map(|(id, items)| (id, proof::check(false, items)))
+        .map(|(id, (draft, items))| (id, proof::check(draft, items)))
         .collect();
-    for (_, spec) in specs {
-        let rev = &revisions[spec["id"].as_str().ok_or(Error::InvalidData)?];
+    for spec in specs {
+        let rev = revisions
+            .get(spec["id"].as_str().ok_or(Error::InvalidData)?)
+            .ok_or(Error::InvalidData)?;
         let (counts, summary) = rev.render(&proofs);
         spec["proven"] = counts;
         if spec["status"] == "DRAFT" {
@@ -156,7 +163,11 @@ pub(crate) fn annotate(
             for (i, req) in reqs.iter_mut().enumerate() {
                 req["proof"] = summary[i]["proof"].clone();
                 for ac in req["criteria"].as_array_mut().ok_or(Error::InvalidData)? {
-                    ac["proof"] = json!(proofs[ac["id"].as_str().ok_or(Error::InvalidData)?]);
+                    ac["proof"] = json!(
+                        proofs
+                            .get(ac["id"].as_str().ok_or(Error::InvalidData)?)
+                            .ok_or(Error::InvalidData)?
+                    );
                 }
             }
         } else {

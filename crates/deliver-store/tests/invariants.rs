@@ -2302,3 +2302,27 @@ fn human_proof_requires_a_request_for_that_check() {
         "MISSING"
     );
 }
+
+#[test]
+fn proof_needs_a_sealed_pass_and_never_lights_a_draft() {
+    let (_dir, s, c) = proof_fixture();
+    let task = plan(&s, &["AC-001"]);
+    bind(&s, &task, H1);
+    receipt(&s, &task, "AC-001", H1, "PASS", None).unwrap();
+    let proof =
+        || s.show_spec("one", "SPEC-001", None).unwrap()["reqs"][0]["criteria"][0]["proof"].clone();
+    assert_eq!(proof(), "PROVEN");
+    exec_ok(&c, "UPDATE spec_revisions SET status='DRAFT'");
+    assert_eq!(proof(), "NO_PROOF");
+    exec_ok(
+        &c,
+        "UPDATE spec_revisions SET status='APPROVED';
+        DROP TRIGGER delivery_grants_no_UPDATE;
+        UPDATE delivery_grants SET attestation_ids='[]'",
+    );
+    assert_eq!(
+        s.show_task("one", &task).unwrap()["checks"][0]["status"],
+        "PASSED"
+    );
+    assert_eq!(proof(), "NO_PROOF");
+}

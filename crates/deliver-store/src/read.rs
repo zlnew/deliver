@@ -269,7 +269,8 @@ impl Store {
             crate::drafts::REVISIONS
         );
         let mut rows = object_rows(&tx, sql, &[&project, &after, &status, &(limit as i64 + 1)])?;
-        crate::proof::annotate(&tx, &project, &mut rows)?;
+        let mut specs: Vec<_> = rows.iter_mut().take(limit).map(|(_, v)| v).collect();
+        crate::proof::annotate(&tx, &project, &mut specs)?;
         drop(tx);
         finish_page(rows, limit, binding, "specs", slug)
     }
