@@ -669,9 +669,9 @@
         { "req": "REQ-DLV-026", "ac": "AC-DLV-026" }
       ],
       "proofs": [
-        { "kind": "DETERMINISTIC", "name": "UI speed measurements (card deliver-ui-perf-metrics)", "status": "planned" },
+        { "kind": "DETERMINISTIC", "name": "UI speed measurements", "status": "planned" },
         { "kind": "DETERMINISTIC", "name": "ui/tests/access.spec.ts", "status": "available" },
-        { "kind": "HUMAN", "name": "AC-DLV-026 screen-reader walkthrough (card deliver-ui-ui-human-verification)", "status": "planned" }
+        { "kind": "HUMAN", "name": "AC-DLV-026 screen-reader walkthrough", "status": "planned" }
       ]
     },
     {

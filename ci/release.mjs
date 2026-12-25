@@ -1,4 +1,4 @@
-// TASK-038. Inputs are observations, not executable candidate code. Authority
+// Inputs are observations, not executable candidate code. Authority
 // is a separate owner-controlled record, never a file in the download.
 import {execFileSync} from 'node:child_process';
 import {readFileSync,readdirSync,writeFileSync,appendFileSync,mkdirSync,lstatSync} from 'node:fs';

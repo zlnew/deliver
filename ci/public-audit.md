@@ -1,8 +1,14 @@
-# Public visibility preflight (TASK-039)
+# Public visibility preflight
 
-Run from a complete, trusted local checkout, still private. No installation,
+Run from a complete, trusted local checkout. No installation,
 network, tag, push, history edit or visibility change. Compare the printed
 HEAD with the intended candidate independently.
+
+For local checks, create the ignored file `ci/public-audit.private.json` with a
+nonempty JSON array of case-insensitive JavaScript regular expression sources,
+for example `["private-marker"]`. Keep it local. Missing configuration triggers
+a warning on stderr and all other checks still run. Invalid configuration
+fails the audit.
 
 ```sh
 node --test ci/public-audit.test.mjs
@@ -68,7 +74,7 @@ prove that a human reviewed the list.
 | secret | Built-in pattern scanner (heuristic), not an external service. Private-key headers, cloud, GitHub, API and Slack token shapes, bearer credentials, JWT shapes, or key/secret/token/password assignments with at least 16 token characters and Shannon entropy ≥3.5 bits per character. Excludes product task identifiers in task keys, numeric spec query pairs and unquoted member expressions in exactly `machineAcKeys`, `relatedEntityKeys`, `specKey` and `acKey` from entropy scoring, not from credential-shape checks. |
 | host-path | Unix home and root directories, macOS user homes, Windows user and drive-letter runner roots, and recognizable temporary agent/scratch directories. |
 | email | Dotted-domain addresses except numeric ID plus login at GitHub's users no-reply domain, noreply@github.com and noreply@anthropic.com. Repeat `--allow-email ADDRESS` for individually reviewed case-insensitive exact exceptions only. ASCII-oriented; Unicode domains need human review. |
-| workspace | Private memory, delivery-card and worktree paths, workspace dev command, agent instruction filename, private owner alias and TASK-0NN explicitly qualified by workspace, task-card or private-card wording. Bare task IDs are product trace keys used in code, commits, docs and `ci/trace.json`; they alone do not identify a private workspace. |
+| workspace | Agent instruction filename, explicitly qualified task IDs and optional private markers. Bare task IDs are product trace keys. |
 | version | Versions must agree with `[workspace.package] version` in `Cargo.toml`, which must be `X.Y.Z`, `X.Y.Z-beta.N` or `X.Y.Z-rc.N` (no leading zeros); local crate versions, Deliver lock entries and the changelog's exact bracketed second-level heading must agree. The UI versions in `ui/package.json` and `ui/package-lock.json` must agree if present. Uses this project's single-line Cargo conventions; still run locked Cargo checks. |
 
 For the Unix root user's directory, a slash followed by `root` starts
@@ -124,25 +130,3 @@ secret scanning and push protection. Recheck protections after any approved
 visibility change, before tagging. History cleanup, credential rotation,
 new review and publication are separate owner decisions. Do not freeze or
 publish based on this document.
-
-## Local snapshot, not clearance
-
-Second rework scan before commit, base `2cad5c9`, 252 commits, 155 refs,
-no binary: **NOT READY**, all 14 settings UNKNOWN, zero waivers. Compared
-with the prior scanner at that base, distinct groups: email 370 → 370,
-host-path 4 → 6, workspace 6 → 6, secret pattern 4 → 5. Total: 1,813
-matches in 387 groups. Working files alone: 16 locations in 14 groups.
-These counts include local checkpoint refs and do not describe the hosted
-repository. Ref totals in Git refname order, 20 per line except the last;
-rerun for named totals.
-
-```text
-230 195 195 102 32 4 4 110 90 138 142 24 207 102 170 28 155 8 64 26
-86 6 106 6 84 223 68 56 6 6 60 86 16 196 184 94 12 60 247 46
-28 195 68 72 32 36 138 147 52 56 56 60 60 64 64 68 68 72 72 76
-76 80 84 84 88 88 96 96 102 102 108 108 120 120 129 129 138 138 147 147
-158 158 170 170 181 181 192 192 213 4 4 4 4 4 4 4 4 4 4 4
-4 4 12 12 16 16 20 20 24 24 28 28 32 36 36 40 40 44 44 48
-48 52 84 96 84 88 138 147 76 80 84 72 76 60 64 138 158 68 76 96
-102 102 108 24 28 102 108 68 72 102 108 28 32 60 64
-```

@@ -1,4 +1,4 @@
-# Security and pure-attestation audit (TASK-033)
+# Security and pure-attestation audit
 
 > **After the UI cut-over.** This audit read the old web UI, which is in the
 > tag `ui-vanilla-final`. UI files named below with "old" are paths in that
@@ -21,7 +21,7 @@
 Scope: Deliver's own production code only — the four workspace crates
 (`deliver-core`, `deliver-store`, `deliver-server`, `deliver-cli`), the
 embedded web shell (old `ui/src`, `ui/dist`), and `.github/workflows/ci.yml`
-as-read. Authority: `docs/design/deliver-v1/charter.md` §6 (out of scope:
+as-read. Authority: the project charter (out of scope:
 spawning agent subprocesses, executing shell/build/test commands, calling
 LLM APIs or LLM-as-judge, plugin/scripting sandbox, direct delivery side
 effects), REQ-DLV-017/018/022/024/027 in `08-tech-stack-and-rdd-tdd-edd.md`,
@@ -43,7 +43,7 @@ They are submitted through REST refs, MCP spec/req/criteria/task/artifact
 calls, `rule_json`, Markdown bodies, URIs and artifact summaries, and the
 CLI (`ref add`).
 
-This document is an audit record, not an approval. The card's HUMAN
+This document is an audit record, not an approval. The HUMAN acceptance
 criterion ("trust-boundary audit") is listed under "Still needs a human"
 below and is **not** claimed satisfied by this document.
 
@@ -169,7 +169,7 @@ holds only the public shell allowlist.
 | Logs/errors/events | Access log uses route templates only; error envelopes are fixed-shape; transport errors that could embed URLs are suppressed in the webhook path (status only); SSE and exports carry stored content as JSON/text values, never as HTML | `wire.rs`, `webhooks.rs`; `clean()` assertions in both isolation suites |
 | Caches/IndexedDB/snapshots | API responses `Cache-Control: no-store`; shell precache is an exact public allowlist; token mode is memory-only and saves no snapshot; 401 clears snapshots (§ bootstrap-401 finding); offline sessions never write | `assets.rs` `api_headers`; old `ui/src/snapshots.ts`, `ui/sw.js`; e2e hostile test storage/cache assertions |
 
-### Route auth decisions (every non-`/api` route, DEBT-164)
+### Route auth decisions (every non-`/api` route)
 
 The guard runs on **all** routes (Host/Origin always enforced); the
 bearer check then applies per path class:
@@ -212,8 +212,8 @@ test).
 |---|---|---|---|---|
 | F1 | **Fixed by this audit** (was: private-data retention) | old `ui/src/main.ts` `bootstrap()` | With a stored unauthenticated IndexedDB snapshot, a bootstrap probe returning 401 left private summaries in place, contrary to the original UI design ("401 clears private data"; clear "when authentication becomes required"). The probe's `unauthorized` branch returned without clearing | Fixed minimally: the branch now calls the existing `handleUnauthorized()` (stops sync, clears token and snapshots via `clearSnapshots(origin)`, shows the signed-out form), reusing the routine every other 401 path already used. Offline/read behaviour is untouched (the `offline` branch still shows cold-offline). Regression: e2e `boot 401 removes previously public summaries…` fails on pre-fix HEAD (snapshot record survives) and passes with the fix. Dist + `assets.rs` pins regenerated; budgets hold |
 | F2 | Low (defence in depth) | `crates/deliver-server/src/assets.rs` (shell responses) | The served shell sends **no `Content-Security-Policy`** (verified against the real binary: only content-type, cache-control, etag). Current code renders stored text as text nodes and has no HTML sinks, so this is not an exploitable hole today; CSP would be a safety net if a future change adds a sink | Adopt a strict policy for shell responses, e.g. `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; worker-src …; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`. The worker question below decides `worker-src`. Recommendation only — no production change in this task |
-| F3 | Medium-low (forward risk) | old `ui/src/main.ts` worker transport (DEBT-166) | The SSE/auth probe runs in a **Blob-URL worker** (`URL.createObjectURL(new Blob([WORKER_SOURCE]))`) to keep expected 401s/stream drops off the page console. A strict `worker-src 'self'` would **break** this worker (blob: workers are not `'self'`), so F2's policy needs `worker-src 'self' blob:` while the blob worker exists — workable (only same-origin app code can create blobs under a strict `script-src`), but weaker than a file worker | Prefer a **hashed worker file** served like the other assets (`worker-src 'self'`, worker bytes covered by the same budget/allowlist machinery), falling back to the existing page-fetch path if workers are unavailable. Dropping the worker entirely is the smaller change but reintroduces console noise the worker was added to avoid. Decision for the human/owner; not changed here |
-| F4 | Low (CI supply chain) | `.github/workflows/ci.yml` | Original mutable action refs (see historical "Fork CI" below) | Pinning closed by TASK-037: checkout and setup-node use full commit SHAs; checkout credentials are not persisted. Runner authorization and protected settings remain external. Fingerprint and gate run from the trusted base, but PRs supply the workflow YAML: required review of `.github/workflows/**` and `ci/**` depends on owner-configured CODEOWNERS and branch protection |
+| F3 | Medium-low (forward risk) | old `ui/src/main.ts` worker transport | The SSE/auth probe runs in a **Blob-URL worker** (`URL.createObjectURL(new Blob([WORKER_SOURCE]))`) to keep expected 401s/stream drops off the page console. A strict `worker-src 'self'` would **break** this worker (blob: workers are not `'self'`), so F2's policy needs `worker-src 'self' blob:` while the blob worker exists — workable (only same-origin app code can create blobs under a strict `script-src`), but weaker than a file worker | Prefer a **hashed worker file** served like the other assets (`worker-src 'self'`, worker bytes covered by the same budget/allowlist machinery), falling back to the existing page-fetch path if workers are unavailable. Dropping the worker entirely is the smaller change but reintroduces console noise the worker was added to avoid. Decision for the human/owner; not changed here |
+| F4 | Low (CI supply chain) | `.github/workflows/ci.yml` | Original mutable action refs (see historical "Fork CI" below) | Pinning complete: checkout and setup-node use full commit SHAs; checkout credentials are not persisted. Runner authorization and protected settings remain external. Fingerprint and gate run from the trusted base, but PRs supply the workflow YAML: required review of `.github/workflows/**` and `ci/**` depends on owner-configured CODEOWNERS and branch protection |
 | F5 | Info | MCP `confirm: null` | See Observation below. Not a defect | Design pack should state the rule |
 
 No other product bugs were found. No design contradiction was found other
@@ -234,7 +234,7 @@ not a defect: production code and `tests/mcp.rs` are unchanged.
 Recommendation: the design pack (or contract erratum) state "`null` is
 absent" explicitly so the parity is contractual, not incidental.
 
-### Fork CI: no privileged secrets (report only; TASK-037 owns CI)
+### Fork CI: no privileged secrets (report only)
 
 `.github/workflows/ci.yml` as read:
 
@@ -245,7 +245,7 @@ absent" explicitly so the parity is contractual, not incidental.
   every job; no job widens it. (Residual note: `actions/checkout`
   defaults to persisting its read-only credential in local git config;
   with read-only permissions and no secrets in env that is low risk, but
-  TASK-037 may set `persist-credentials: false` for tidiness.)
+  the workflow can set `persist-credentials: false` for tidiness.)
 - **Secrets**: no `secrets.*` reference anywhere in the workflow; the
   only `${{ }}` expressions are `github.ref` (concurrency key) and the
   matrix rust version. `cargo audit` runs `cargo install --locked
@@ -255,13 +255,13 @@ absent" explicitly so the parity is contractual, not incidental.
   read-only and never echoes matches.
 - **Pinning**: actions are referenced by mutable major tags
   (`actions/checkout@v4`, `actions/setup-node@v4`); the file's own header
-  already flags that TASK-037 must pin to full commit SHAs. Toolchannel
+  already flags that actions must be pinned to full commit SHAs. Toolchannel
   installs via `rustup` are version-pinned.
 - **Conclusion**: a fork PR gets a read-only token, no secrets, and no
   privileged trigger. The mutable-tag pinning is the one hardening item,
-  tracked by TASK-037. No workflow file was edited by this audit.
+  resolved as noted in F4. No workflow file was edited by this audit.
 
-## Release workflow (TASK-038, staged only)
+## Release workflow (staged only)
 
 No settings or approvals are implied. Before enabling, owners must protect
 main (including required CI), require CODEOWNERS review of
@@ -310,18 +310,18 @@ never replace an existing version.
 
 ## Still needs a human
 
-Nothing in this document is, or claims to be, human approval. The card's
-HUMAN criterion expects a human trust-boundary audit sign-off by the repository owner;
+Nothing in this document is, or claims to be, human approval. The
+HUMAN acceptance criterion expects a human trust-boundary audit sign-off by the repository owner;
 this audit is the evidence pack for that decision, not the decision.
 Items specifically reserved for a human/owner decision:
 
-1. **HUMAN trust-boundary audit sign-off** (card criterion) — review
+1. **HUMAN trust-boundary audit sign-off** (acceptance criterion) — review
    this file plus the two isolation suites and accept or reject.
 2. **F2/F3 CSP + worker decision** — closed at the UI cut-over: strict
    CSP on every asset response, and no Blob worker.
 3. **`confirm: null` charter note** — add the "null is absent" sentence
    to the design pack (Observation above).
-4. **TASK-037 CI pinning** — full-SHA action pins (F4); this audit only
+4. **CI pinning** — full-SHA action pins (F4); this audit only
    reports.
 
 ## Reproduction

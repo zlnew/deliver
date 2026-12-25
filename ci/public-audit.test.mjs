@@ -138,9 +138,30 @@ test(`${privacy} working paths and binary strings in both encodings`, t => {
 
 test(`${privacy} workspace markers versus product task references`, t => {
   const { put, audit } = fixture(t);
-  const markers = ['_mem' + 'ory/', 'work/' + 'DELIVER', '.work' + 'trees/', './' + 'dev ', 'AGENTS' + '.md', 'Ma' + 'ul', 'workspace card ' + 'TASK-012'];
+  const markers = ['private-marker/', 'example/team', '.example/', './sample ', 'AGENTS' + '.md', 'example-name', 'workspace card ' + 'TASK-012'];
+  put('ci/public-audit.private.json', JSON.stringify(['private-marker/', 'example/team', '[.]example/', '[.]/sample ', 'example-name']));
+  put('.gitignore', '/ci/public-audit.private.json');
   put('notes', markers.join('\n'));
   assert.equal(audit(1).findings.filter(f => f.class === 'workspace').length, markers.length);
+});
+
+test(`${privacy} missing private markers are reported while other findings still fail`, t => {
+  const { put, run } = fixture(t);
+  put('notes', email);
+  const result = run('--settings', '../settings.json');
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /private markers were not checked/i);
+  assert.ok(JSON.parse(result.stdout).findings.some(f => f.class === 'email'));
+});
+
+test(`${privacy} private marker configuration is ignored by Git`, () => {
+  execFileSync('git', ['check-ignore', '--no-index', 'ci/public-audit.private.json']);
+});
+
+test(`${privacy} invalid private markers fail closed`, t => {
+  const { put, run } = fixture(t);
+  put('ci/public-audit.private.json', '[null]');
+  assert.equal(run().status, 2);
 });
 
 test(`${proof} candidate version, lock, changelog and UI`, t => {
