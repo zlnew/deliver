@@ -16,8 +16,8 @@ Post only when all of this is true:
 
 - You have used Deliver on a real project for a while.
 - You agree with every sentence. Change or delete what is not true for you.
-- A release with everything in the README is out. The texts describe the
-  Deliver in this repository. The release `0.2.0-beta.1` is older than that.
+- A release with everything in the README is out. `0.2.0-beta.3` is the
+  first one with the star map and the pictures. Older ones are missing them.
 - You tried the install command from the README on a clean computer.
 - You have time that day to answer.
 

@@ -57,7 +57,7 @@ the release. This is the whole file; put in the version that is released:
     "url": "https://github.com/zlnew/deliver",
     "source": "github"
   },
-  "version": "0.2.0-beta.1",
+  "version": "0.2.0-beta.3",
   "websiteUrl": "https://github.com/zlnew/deliver#connect-an-agent"
 }
 ```
