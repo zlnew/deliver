@@ -150,7 +150,7 @@ test(`${proof} candidate version, lock, changelog and UI`, t => {
   put('Cargo.lock', '[[package]]\nname = "deliver-cli"\nversion = "0.1.0"');
   put('CHANGELOG.md', '## [Unreleased]');
   put('ui/package.json', '{"version":"1"}');
-  assert.deepEqual(audit(1).findings.map(f => f.location).sort(), ['CHANGELOG.md', 'Cargo.lock', 'Cargo.toml', 'ui/package.json']);
+  assert.deepEqual(audit(1).findings.map(f => f.location).sort(), ['CHANGELOG.md', 'ui/package.json']);
 });
 
 test(`${proof} independent settings; missing is UNKNOWN, false FAIL`, t => {
@@ -402,4 +402,86 @@ test(privacy + ' different decoded line hashes at one blob site remain distinct'
   assert.equal(report.totalMatches, 2);
   assert.equal(report.findings.length, 2);
   assert.equal(new Set(report.suggestions.map(s => s.lineSha256)).size, 2);
+});
+
+function releaseFixture(t, version = '0.1.0-beta.2') {
+  const fixtureParts = fixture(t);
+  const { put, cwd } = fixtureParts;
+  mkdirSync(join(cwd, 'crates', 'own'), { recursive: true });
+  mkdirSync(join(cwd, 'crates', 'shared'), { recursive: true });
+  mkdirSync(join(cwd, 'ui'), { recursive: true });
+  const crate = (name, versionLine) => `[package]\nname = "${name}"\n${versionLine}`;
+  const lock = own => `[[package]]\nname = "own"\nversion = "${own}"\n\n[[package]]\nname = "shared"\nversion = "${version}"`;
+  const putAll = v => {
+    put('Cargo.toml', `[workspace.package]\nversion = "${v}"`);
+    put('crates/own/Cargo.toml', crate('own', `version = "${v}"`));
+    put('crates/shared/Cargo.toml', crate('shared', 'version.workspace = true'));
+    put('Cargo.lock', lock(v));
+    put('CHANGELOG.md', `## [${v}]`);
+    put('ui/package.json', JSON.stringify({ name: 'deliver-ui', version: v }));
+    put('ui/package-lock.json', JSON.stringify({
+      name: 'deliver-ui', version: v, packages: { '': { name: 'deliver-ui', version: v } },
+    }));
+  };
+  putAll(version);
+  return { ...fixtureParts, put, cwd, version, putAll };
+}
+
+test(`${proof} bumped release version passes when every place agrees`, t => {
+  const { audit } = releaseFixture(t);
+  assert.deepEqual(audit(0).findings, []);
+});
+
+test(`${proof} workspace version disagrees with every dependent place`, t => {
+  const { put, audit } = releaseFixture(t);
+  put('Cargo.toml', '[workspace.package]\nversion = "0.1.0-rc.1"');
+  assert.deepEqual(audit(1).findings.map(f => f.location).sort(), [
+    'CHANGELOG.md', 'Cargo.lock', 'crates/own/Cargo.toml', 'ui/package-lock.json', 'ui/package.json',
+  ]);
+});
+
+test(`${proof} each disagreeing version place fails alone`, t => {
+  const { put, cwd, audit } = releaseFixture(t);
+  const old = '0.1.0-beta.1';
+  const locations = () => audit(1).findings.map(f => f.location);
+  put('crates/own/Cargo.toml', `[package]\nname = "own"\nversion = "${old}"`);
+  assert.deepEqual(locations(), ['crates/own/Cargo.toml']);
+  put('crates/own/Cargo.toml', '[package]\nname = "own"\nversion = "0.1.0-beta.2"');
+  put('Cargo.lock', `[[package]]\nname = "own"\nversion = "${old}"\n\n[[package]]\nname = "shared"\nversion = "0.1.0-beta.2"`);
+  assert.deepEqual(locations(), ['Cargo.lock']);
+  put('Cargo.lock', `[[package]]\nname = "own"\nversion = "0.1.0-beta.2"\n\n[[package]]\nname = "shared"\nversion = "0.1.0-beta.2"`);
+  mkdirSync(join(cwd, 'ui'), { recursive: true });
+  put('ui/package.json', JSON.stringify({ name: 'deliver-ui', version: old }));
+  assert.deepEqual(locations(), ['ui/package.json']);
+  put('ui/package.json', JSON.stringify({ name: 'deliver-ui', version: '0.1.0-beta.2' }));
+  put('ui/package-lock.json', JSON.stringify({ name: 'deliver-ui', version: old, packages: { '': { name: 'deliver-ui', version: '0.1.0-beta.2' } } }));
+  assert.deepEqual(locations(), ['ui/package-lock.json']);
+  put('ui/package-lock.json', JSON.stringify({ name: 'deliver-ui', version: '0.1.0-beta.2', packages: { '': { name: 'deliver-ui', version: old } } }));
+  assert.deepEqual(locations(), ['ui/package-lock.json']);
+});
+
+test(`${proof} invalid release versions fail closed`, t => {
+  const { putAll, audit } = releaseFixture(t);
+  for (const bad of ['', '1', '1.0', '01.0.0', '1.0.0-alpha.1', '1.0.0; x', 'v1.0.0']) {
+    putAll(bad);
+    const findings = audit(1).findings;
+    assert.deepEqual(findings.map(f => [f.class, f.location]), [['version', 'Cargo.toml']], bad);
+  }
+});
+
+test(`${proof} missing workspace Cargo.toml fails`, t => {
+  const { cwd, audit } = releaseFixture(t);
+  rmSync(join(cwd, 'Cargo.toml'));
+  const findings = audit(1).findings;
+  assert.deepEqual(findings.map(f => [f.class, f.location]), [['version', 'Cargo.toml']]);
+});
+
+test(`${proof} old fixed version has no special status`, t => {
+  const { put, cwd, audit } = fixture(t);
+  mkdirSync(join(cwd, 'ui'));
+  put('ui/package.json', JSON.stringify({ version: '0.1.0-beta.2' }));
+  assert.deepEqual(audit(1).findings.map(f => f.location), ['ui/package.json']);
+  put('ui/package.json', JSON.stringify({ version: beta }));
+  put('Cargo.toml', '[workspace.package]\nversion = "0.1.0-beta.2"');
+  assert.deepEqual(audit(1).findings.map(f => f.location).sort(), ['CHANGELOG.md', 'Cargo.lock', 'ui/package.json']);
 });

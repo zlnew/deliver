@@ -5,7 +5,7 @@ import { existsSync, lstatSync, readFileSync, readlinkSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 
-const beta = '0.1.0-beta.1';
+const release = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:beta|rc)\.(?:0|[1-9]\d*))?$/;
 const noreply = /^(?:\d+\+[a-z\d-]+@users\.noreply\.github\.com|noreply@(?:github|anthropic)\.com)$/i;
 const address = /[a-z\d._%+-][a-z\d._%+'-]{0,63}@[a-z\d-]+(?:\.[a-z\d-]+)+/gi;
 const privateKey = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/i;
@@ -55,7 +55,7 @@ function scanBlob(bytes, inspect) {
   return hits;
 }
 
-function hasReleaseHeading(markdown) {
+function hasReleaseHeading(markdown, version) {
   let fence;
   for (const line of markdown.split(/\r?\n/)) {
     if (fence) {
@@ -64,7 +64,7 @@ function hasReleaseHeading(markdown) {
     }
     const marker = line.match(/^ {0,3}(`{3,}|~{3,})/)?.[1];
     if (marker) fence = new RegExp('^ {0,3}' + marker[0] + '{' + marker.length + ',}\\s*$');
-    else if (line === `## [${beta}]`) return true;
+    else if (line === `## [${version}]`) return true;
   }
   return false;
 }
@@ -93,21 +93,28 @@ function field(section, key) {
 export function candidate(files) {
   const failures = [];
   const workspace = files.get('Cargo.toml')?.split(/^\[workspace\.package\]\s*$/m)[1]?.split(/^\[/m)[0];
-  if (field(workspace, 'version') !== beta) failures.push('Cargo.toml');
+  const version = field(workspace, 'version');
+  if (!version || !release.test(version)) return new Set(['Cargo.toml']);
   const packages = (files.get('Cargo.lock') ?? '').split(/^\[\[package\]\]\s*$/m).slice(1);
   const members = new Set();
   for (const [path, content] of files) {
     if (!/^crates\/[^/]+\/Cargo\.toml$/.test(path)) continue;
     members.add(field(content, 'name'));
-    if (!/^version\.workspace\s*=\s*true\s*$/m.test(content) && field(content, 'version') !== beta) failures.push(path);
+    if (!/^version\.workspace\s*=\s*true\s*$/m.test(content) && field(content, 'version') !== version) failures.push(path);
   }
   const local = packages.filter(p => members.size ? members.has(field(p, 'name')) : field(p, 'name')?.startsWith('deliver-'));
-  if (!local.length || local.some(p => field(p, 'version') !== beta) ||
+  if (!local.length || local.some(p => field(p, 'version') !== version) ||
       [...members].some(name => !name || !local.some(p => field(p, 'name') === name))) failures.push('Cargo.lock');
-  if (!hasReleaseHeading(files.get('CHANGELOG.md') ?? '')) failures.push('CHANGELOG.md');
+  if (!hasReleaseHeading(files.get('CHANGELOG.md') ?? '', version)) failures.push('CHANGELOG.md');
   if (files.has('ui/package.json')) {
     const ui = JSON.parse(files.get('ui/package.json'));
-    if ('version' in ui && ui.version !== beta) failures.push('ui/package.json');
+    if ('version' in ui && ui.version !== version) failures.push('ui/package.json');
+  }
+  if (files.has('ui/package-lock.json')) {
+    const lock = JSON.parse(files.get('ui/package-lock.json'));
+    const root = lock?.packages?.[''];
+    if (('version' in lock && lock.version !== version) ||
+        (root && typeof root === 'object' && 'version' in root && root.version !== version)) failures.push('ui/package-lock.json');
   }
   return new Set(failures);
 }
