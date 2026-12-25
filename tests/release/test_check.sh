@@ -231,6 +231,7 @@ git -C "$FIXTURE_WORK" config status.showUntrackedFiles no
 printf '<!doctype html>\n' > "$FIXTURE_WORK/ui/dist/evil.html"
 expect_failed_step branch "showUntrackedFiles=no does not hide untracked ui/dist"
 assert_contains "$FIXTURE_BASE/check.log" "ui/dist/evil.html"
+assert_contains "$FIXTURE_BASE/check.log" "working tree is not clean"
 
 make_fixture check-lsremote-stderr fast
 install_check_stubs "$FIXTURE_BIN"
