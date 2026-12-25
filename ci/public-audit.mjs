@@ -92,8 +92,12 @@ function field(section, key) {
 }
 export function candidate(files) {
   const failures = [];
-  const workspace = files.get('Cargo.toml')?.split(/^\[workspace\.package\]\s*$/m)[1]?.split(/^\[/m)[0];
-  const version = field(workspace, 'version');
+  const manifest = files.get('Cargo.toml') ?? '';
+  const headers = manifest.match(/^[ \t]*\[workspace\.package\]/gm) ?? [];
+  const workspace = manifest.split(/^\[workspace\.package\]\s*$/m)[1]?.split(/^[ \t]*\[/m)[0];
+  const versions = workspace?.match(/^[ \t]*version\b.*$/gm) ?? [];
+  const version = headers.length === 1 && versions.length === 1
+    ? versions[0].match(/^version[ \t]*=[ \t]*"([^"]+)"[ \t]*(?:#.*)?$/)?.[1] : undefined;
   if (!version || !release.test(version)) return new Set(['Cargo.toml']);
   const packages = (files.get('Cargo.lock') ?? '').split(/^\[\[package\]\]\s*$/m).slice(1);
   const members = new Set();

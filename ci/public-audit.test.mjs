@@ -147,10 +147,10 @@ test(`${proof} candidate version, lock, changelog and UI`, t => {
   const { put, cwd, audit } = fixture(t);
   mkdirSync(join(cwd, 'ui'));
   put('Cargo.toml', '[workspace.package]\nversion = "0.1.0"');
-  put('Cargo.lock', '[[package]]\nname = "deliver-cli"\nversion = "0.1.0"');
+  put('Cargo.lock', '[[package]]\nname = "deliver-cli"\nversion = "0.1.1"');
   put('CHANGELOG.md', '## [Unreleased]');
   put('ui/package.json', '{"version":"1"}');
-  assert.deepEqual(audit(1).findings.map(f => f.location).sort(), ['CHANGELOG.md', 'ui/package.json']);
+  assert.deepEqual(audit(1).findings.map(f => f.location).sort(), ['CHANGELOG.md', 'Cargo.lock', 'ui/package.json']);
 });
 
 test(`${proof} independent settings; missing is UNKNOWN, false FAIL`, t => {
@@ -411,7 +411,7 @@ function releaseFixture(t, version = '0.1.0-beta.2') {
   mkdirSync(join(cwd, 'crates', 'shared'), { recursive: true });
   mkdirSync(join(cwd, 'ui'), { recursive: true });
   const crate = (name, versionLine) => `[package]\nname = "${name}"\n${versionLine}`;
-  const lock = own => `[[package]]\nname = "own"\nversion = "${own}"\n\n[[package]]\nname = "shared"\nversion = "${version}"`;
+  const lock = v => `[[package]]\nname = "own"\nversion = "${v}"\n\n[[package]]\nname = "shared"\nversion = "${v}"`;
   const putAll = v => {
     put('Cargo.toml', `[workspace.package]\nversion = "${v}"`);
     put('crates/own/Cargo.toml', crate('own', `version = "${v}"`));
@@ -462,7 +462,8 @@ test(`${proof} each disagreeing version place fails alone`, t => {
 
 test(`${proof} invalid release versions fail closed`, t => {
   const { putAll, audit } = releaseFixture(t);
-  for (const bad of ['', '1', '1.0', '01.0.0', '1.0.0-alpha.1', '1.0.0; x', 'v1.0.0']) {
+  for (const bad of ['', '1', '1.0', '01.0.0', '1.0.0-alpha.1', '1.0.0-beta', '1.0.0-beta.01',
+    '1.0.0 ', '1.0.0; x', 'v1.0.0']) {
     putAll(bad);
     const findings = audit(1).findings;
     assert.deepEqual(findings.map(f => [f.class, f.location]), [['version', 'Cargo.toml']], bad);
@@ -484,4 +485,39 @@ test(`${proof} old fixed version has no special status`, t => {
   put('ui/package.json', JSON.stringify({ version: beta }));
   put('Cargo.toml', '[workspace.package]\nversion = "0.1.0-beta.2"');
   assert.deepEqual(audit(1).findings.map(f => f.location).sort(), ['CHANGELOG.md', 'Cargo.lock', 'ui/package.json']);
+});
+
+test(`${proof} valid release versions pass`, t => {
+  const { putAll, audit } = releaseFixture(t);
+  for (const good of ['0.1.0', '0.1.0-beta.2', '1.2.3-rc.1']) {
+    putAll(good);
+    assert.deepEqual(audit(0).findings, [], good);
+  }
+});
+
+test(`${proof} malformed workspace manifest fails closed`, t => {
+  const { put, putAll, audit } = releaseFixture(t);
+  const cases = [
+    ['duplicate sections', '[workspace.package]\nversion = "0.1.0-beta.2"\n\n[workspace.package]\nversion = "9.9.9"'],
+    ['duplicate keys', '[workspace.package]\nversion = "0.1.0-beta.2"\nversion = "9.9.9"'],
+    ['newline before value', '[workspace.package]\nversion =\n"0.1.0-beta.2"'],
+    ['newline before equals', '[workspace.package]\nversion\n= "0.1.0-beta.2"'],
+    ['mismatched quotes', '[workspace.package]\nversion = "0.1.0-beta.2\''],
+    ['indented header', '[workspace.package]\n  [other.table]\nversion = "0.1.0-beta.2"'],
+    ['single quotes', "[workspace.package]\nversion = '0.1.0-beta.2'"],
+  ];
+  for (const [label, manifest] of cases) {
+    putAll('0.1.0-beta.2');
+    put('Cargo.toml', manifest);
+    assert.deepEqual(audit(1).findings.map(f => [f.class, f.location]),
+      [['version', 'Cargo.toml']], label);
+  }
+});
+
+test(`${proof} version must come from the workspace package section`, t => {
+  const { put, audit } = releaseFixture(t);
+  put('Cargo.toml', '[package]\nversion = "9.9.9"\n\n[workspace.package]\nversion = "0.1.0-beta.2"');
+  assert.deepEqual(audit(0).findings, []);
+  put('Cargo.toml', '[workspace.package]\nedition = "2024"\n\n[dependencies]\nversion = "0.1.0-beta.2"');
+  assert.deepEqual(audit(1).findings.map(f => [f.class, f.location]), [['version', 'Cargo.toml']]);
 });
