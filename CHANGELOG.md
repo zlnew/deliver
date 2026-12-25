@@ -4,6 +4,14 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+This version does not change the form of the database again after 0.2.0-beta.2. If you come from an older version, read the warning there first: **back up your database before you upgrade.**
+
+- **The star map.** The first page shows all plans as stars around a black hole. The more of a plan is proven, the brighter it is and the closer it comes; a plan with everything proven falls in. The map only shows what the lists under it say, works with mouse, touch and keyboard, and stops when you ask it to or when your system asks for less motion. Beacons have the same map, with a pulse for each message.
+- **Records name who said yes.** They say "a yes from <name>" and "on the word of <name>" in place of always "your yes".
+- **Pictures** in the README, made from an example project by one script.
+- Drafts of texts to tell people about Deliver, in `docs/launch/`.
+- The logo has no hole any more where the star crosses the ring.
+
 ## [0.2.0-beta.2]
 
 **Back up your database before you upgrade.** This version changes its form to schema 4. It saves a private copy beside the database first and prints the path, which ends in `.before-schema-4`. The older version cannot open the new form: [upgrade and go back](docs/upgrade.md) says how.
@@ -16,6 +24,8 @@ This version does one thing: it shows what is proven. What did not help with tha
 - **Fewer states.** A task is open until it is delivered, rejected or canceled. Hand in work, send results, and the last one that was missing completes it, or asks for your yes when a check is only yours. You can accept work without proof, with a reason; it is recorded as your word, not as proof.
 - **One waiting draft.** A new draft starts from the newest revision and replaces the draft that waited. Plans that wait for approval are in the attention list.
 - **Removed:** steps and flags (they were new in beta 1), risk levels and scores, dependencies, references, and the commands ready, dispatch, claim and evaluate. Old records, results, events and hashes stay in the database, and old records still verify.
+- **If you have scripts, these are gone:** the commands `flow`, `next`, `beat`, `done`, `ref`, `task ready`, `task claim`, `task dispatch`, `task evaluate` and `task flag-ambiguity`; the flags `--risk` and `--depends-on` of `task create`, `--risk` of `task list`, `--ambiguity` of `task submit`, `--refs` of `req add`, `--score` of `attest`, `--override` of `attention resolve`, and `--threshold`, `--borderline-min` and `--rule-json` of `ac add`. A check now has one of two kinds: `PROOF` or `HUMAN`. New: `task accept`.
+- **Install with one line.** `get.sh` downloads the release, compares its checksum and installs it. The README has the line.
 - The README starts with the problem and a short example. Details moved to pages in `docs/`.
 - New logo.
 
