@@ -21,6 +21,9 @@ test('nothing in the app breaks the strict policy', async ({ page }) => {
     await expect(heading(page)).toHaveText(title);
     await live(page);
   }
+  await page.evaluate(() => { location.hash = '#/expenses/now'; });
+  await page.locator('.map li a').first().focus();
+  await expect(page.locator('.map .tip')).toBeVisible();
   await page.evaluate(() => { location.hash = '#/expenses/task/TASK-004'; });
   await button(page, 'Reject it').click();
   await expect(page.getByRole('dialog')).toBeVisible();

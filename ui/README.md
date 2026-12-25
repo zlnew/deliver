@@ -35,7 +35,7 @@ Four pages, `src/views/`, and two that they lead to:
 
 | Page | Address `#/<project>/…` | Shows |
 |---|---|---|
-| Sky | `now` | What needs the owner, what is on its way and why it is not done, what is proven |
+| Sky | `now` | The star map, what needs the owner, what is on its way and why it is not done, what is proven |
 | Stars | `plans` | Every plan with its light. Bright: all proven. Dim: some. Dead: none. Nebula: not approved |
 | Plan | `plan/SPEC-001`, `plan/SPEC-001/2` | Its text, requirements, checks, results and tasks, and what changed since the revision before |
 | Task | `task/TASK-001` | Checks, the work, launches. The owner decides here |
@@ -44,7 +44,8 @@ Four pages, `src/views/`, and two that they lead to:
 
 - **Look:** `src/styles/base.css`, dark only. The font is Archivo (`src/styles/archivo.woff2`, with its license beside it). It ships as a file of its own and is not part of the size below.
 - **Logo:** `src/lib/brand.ts` draws it for the header, `favicon.svg` and, through `scripts/icons.mjs`, every app icon. Small sizes have fewer lines.
-- **Motion** stops with `prefers-reduced-motion`. The stars behind the pages move only when the page changes.
+- **Motion** stops with `prefers-reduced-motion`. The stars behind the pages move only when the page changes. The star map moves, and has a button that stops it.
+- **The star map** (`src/components/StarMap.svelte`, drawn by `src/lib/map.ts`) is a picture of the lists under it, on the Sky and Beacons pages. A plan is a star: with each proof it shines more and goes nearer to the hole, and when all is proven it falls in. The code that draws is a file of its own that loads after the lists. Without it there is no map, and all the rest works. It shows the 36 most important stars (14 on a small screen) and the number of the others. It draws only while it can be seen, and when time is stopped, or with `prefers-reduced-motion`, only when something changed. For the keyboard it is one stop: the arrow keys go from star to star.
 - **The connection** is mentioned only when it is not fine: a word in the header and a message that can be closed. The word opens the message again.
 - **Writes** go through `src/lib/submission.svelte.ts`, which keeps the key of a write until the server has answered. `useAct` in `src/lib/act.svelte.ts` is what pages use: one write at a time, the reason when it was refused, and "Send it again" when no answer came. A page that is left gives its write up.
 - **A decision is about what was read.** `Seen` keeps the exact version that is on the screen. When it changes, the buttons make way for "Look again". Approving a plan and landing without proof have no version of the content in their address, so the page reads it once more right before.
@@ -120,4 +121,4 @@ The text is isolated: each line runs left to right on its own, and quoted texts 
 
 ## Size
 
-For the first visit, see `ci/ui-shell.json` for the gzip and Brotli sizes of the HTML, styles and JavaScript. The service worker and the font load separately.
+For the first visit, see `ci/ui-shell.json` for the gzip and Brotli sizes of the HTML, styles and JavaScript. The service worker and the font load separately. The code of the star map is counted too, although it comes after the page.

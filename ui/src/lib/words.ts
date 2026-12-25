@@ -35,7 +35,7 @@ export function sentence(t: TaskRow): string {
   const all = t.checks.length;
   if (t.state === 'CANCELED') return 'Called off';
   if (t.state === 'REJECTED') return 'Rejected';
-  if (t.state === 'DELIVERED') return passed(t) === all ? 'Landed' : 'Landed on your word';
+  if (t.state === 'DELIVERED') return passed(t) === all ? 'Landed' : 'Landed on somebody’s word';
   if (t.spec_drift_flag) return 'The plan changed';
   if (t.needs_new_work) return 'You asked for a new version';
   if (!t.artifact_hash) return 'Not launched yet';
@@ -49,7 +49,8 @@ export const missing = (t: TaskRow, c: Check): string =>
     : !t.artifact_hash ? 'Not launched yet, so there is nothing to look at'
       : c.kind === 'PROOF' ? 'No proof for this launch yet'
         : t.state === 'NEEDS_ATTENTION' ? 'Only your yes is missing' : 'Only your own eyes count here. You are asked when all the rest has passed';
-export const LANDED: Record<GrantMode, string> = { AUTO: 'Landed with proof', HUMAN_APPROVED: 'Landed with proof and your yes', HUMAN_OVERRIDE: 'Landed on your word, without proof' };
+/** For when nobody knows who it was. Landed.svelte says the name. */
+export const LANDED: Record<GrantMode, string> = { AUTO: 'Landed with proof', HUMAN_APPROVED: 'Landed with proof and a yes', HUMAN_OVERRIDE: 'Landed on somebody’s word, without proof' };
 
 /** What somebody searches for: every word has to be somewhere in the texts. */
 export function finds(find: string): (...texts: string[]) => boolean {

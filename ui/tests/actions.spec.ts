@@ -35,7 +35,7 @@ for (const [width, height] of [[390, 844], [1280, 800]] as const) {
       await hold(page, YES);
       await expect(says(page)).toHaveText('You saw it, and it landed.');
       expect(await task(page, 'TASK-004')).toMatchObject({ state: 'DELIVERED', mode: 'HUMAN_APPROVED' });
-      await expect(main(page)).toContainText(/You looked and said yes.*Landed with proof and your yes/s);
+      await expect(main(page)).toContainText(/A yes from you.*Landed with proof and a yes from you/s);
       await expect(heading(page)).toBeFocused();
     });
     test('ask for a new version: only with words, which the page then shows', async ({ page }) => {
@@ -291,8 +291,9 @@ test('a plan says that a proof failed', async ({ page }) => {
 });
 test('somebody else said yes first: the page shows it, and nothing is left to press', async ({ page }) => {
   await open(page, 'task/TASK-004');
-  await page.evaluate(() => { window.mock.store.decide('expenses', 'ATN-001', { decision: 'APPROVE', confirm: true }); });
-  await expect(main(page)).toContainText('Landed.');
+  await page.evaluate(() => { window.mock.store.decide('expenses', 'ATN-001', { decision: 'APPROVE', confirm: true }); window.mock.store.project('expenses').grants.at(-1)!.approved_by = 'le\u0430'; });
+  await expect(main(page)).toContainText(/Landed\..*A yes from le\u0430.*Landed with proof and a yes from le\u0430/s);
+  await expect(main(page).getByRole('img', { name: /another alphabet/ })).toHaveCount(2);
   await expect(aside(page).getByRole('button')).toHaveCount(0);
 });
 test('a copy that is not the work can not get a yes, but can be sent back', async ({ page }) => {
