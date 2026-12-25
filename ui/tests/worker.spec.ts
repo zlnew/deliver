@@ -89,6 +89,16 @@ async function oldUi(site: import('./site.mjs').Site, page: Page, dir: string): 
 }
 const isOld = (page: Page): Promise<boolean> => page.evaluate(() => document.querySelector('#project-switcher') !== null);
 
+/** The browser changes the workers a moment after the last tab closed. Resolves when none waits any more. */
+async function workersChanged(page: Page): Promise<() => Promise<void>> {
+  const status = new Map<string, string>();
+  const cdp = await page.context().newCDPSession(page);
+  cdp.on('ServiceWorker.workerVersionUpdated', ({ versions }) => { for (const v of versions) status.set(v.versionId, v.status); });
+  await cdp.send('ServiceWorker.enable');
+  await expect.poll(() => [...status.values()].toSorted()).toEqual(['activated', 'installed']);
+  return () => expect.poll(() => [...status.values()].filter((s) => s !== 'redundant')).toEqual(['activated']);
+}
+
 test('two open tabs of the old UI go on until they are closed, with what is typed in them; then the new UI comes', async ({ site, page, context }, info) => {
   const old = await oldUi(site, page, info.outputPath('old-ui'));
   await page.evaluate(() => caches.open('of-somebody-else'));
@@ -117,7 +127,9 @@ test('two open tabs of the old UI go on until they are closed, with what is type
   expect((await cacheNames(page)).toSorted()).toEqual([cache, old, 'of-somebody-else'].toSorted());
   // All closed, one opened.
   const blank = await context.newPage();
+  const changed = await workersChanged(blank);
   for (const tab of [page, second, third]) await tab.close();
+  await changed();
   const next = await context.newPage();
   await blank.close();
   await next.goto(`${site.url}${START}`);
@@ -162,7 +174,9 @@ test('tabs of the old UI go on too when the saved files were deleted under them'
   expect(await waitingWorker(third)).toBe(true);
   // All closed, one opened: the new worker is in use, and nothing waits.
   const blank = await context.newPage();
+  const changed = await workersChanged(blank);
   for (const tab of [page, second, third]) await tab.close();
+  await changed();
   const next = await context.newPage();
   await blank.close();
   await visit(next, `${site.url}${START}`);

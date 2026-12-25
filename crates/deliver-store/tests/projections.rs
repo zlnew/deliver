@@ -65,8 +65,7 @@ fn check_codes(s: &Store, slug: &str, md: &str, count: usize) -> String {
 fn claimed(s: &Store, slug: &str, spec: &str, rev: i64, task: Value) -> String {
     let a = AUDIT;
     let r = s.plan_tasks(a, slug, spec, rev, &[task]).unwrap();
-    let k = r.body["data"]["task_keys"][0].as_str().unwrap().to_owned();
-    k
+    r.body["data"]["task_keys"][0].as_str().unwrap().to_owned()
 }
 fn planned(s: &Store, slug: &str, spec: &str, rev: i64, task: Value) -> String {
     s.plan_tasks(AUDIT, slug, spec, rev, &[task]).unwrap().body["data"]["task_keys"][0]

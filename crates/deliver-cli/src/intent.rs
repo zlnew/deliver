@@ -674,7 +674,7 @@ pub async fn run(g: &Globals, cmd: &Cmd) -> Result<Outcome, CliError> {
                 }
                 Backend::Direct(_) => {
                     let resp = direct_call(g, |s| {
-                        s.set_criteria(audit(g), &slug, req, "append", &[item.clone()])
+                        s.set_criteria(audit(g), &slug, req, "append", std::slice::from_ref(&item))
                     })?;
                     Ok(outcome_from_response(&resp))
                 }

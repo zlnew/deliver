@@ -9,7 +9,7 @@ function highEntropy(line) {
   for (const [, name, quote, value] of line.matchAll(assignment)) {
     // Product IDs, query separators and unquoted property access aren't random key material.
     if (/^task_?key$/i.test(name) && /^TASK-[\w-]+$/.test(value)) continue;
-    if (/^spec_?key$/i.test(name) && /^SPEC-\d+&\w+=\d+$/.test(value)) continue;
+    if (/^spec_?key$/i.test(name) && /^SPEC-\d+(?:&(?:\w+=\d+|cursor=c%2F\d+))+$/.test(value)) continue;
     if (!quote && /^(?:machineAcKeys|relatedEntityKeys|specKey|acKey)$/.test(name) && /^[a-z_]\w*(?:\.[a-z_]\w*)+$/i.test(value)) continue;
     if (name === 'TOKEN_FILE' && value === '$HOME/.config/deliver/env') continue;
     if (!quote && /^(?:task_key|key|idempotencyKey)$/.test(name) &&
