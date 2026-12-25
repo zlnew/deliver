@@ -12,7 +12,6 @@ name = "deliver"
 path = "src/main.rs"
 
 [dependencies]
-anyhow.workspace = true
 axum.workspace = true
 clap.workspace = true
 deliver-core.workspace = true

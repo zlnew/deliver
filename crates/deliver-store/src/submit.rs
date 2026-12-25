@@ -1,10 +1,5 @@
-//! Artifact and ambiguity transitions. No artifact or evidence URI is dereferenced.
 use crate::{Audit, Request, Response, Store, StoreError as Error, Write};
-use deliver_core::{
-    canonical::Sha256Hex,
-    transition::{Action, Decision, RejectReason, TaskSnapshot, transition},
-    types::{TaskKey, TaskState},
-};
+use deliver_core::{canonical::Sha256Hex, types::TaskKey};
 use rusqlite::{OptionalExtension, params};
 
 pub(crate) fn stored_copy(db: &rusqlite::Connection, task: &str) -> Result<Option<Vec<u8>>, Error> {
@@ -77,30 +72,14 @@ pub(crate) fn hash(body: &Value) -> Result<&str, Error> {
 
 pub(crate) struct ProofTask {
     pub id: String,
+    pub keys: Vec<String>,
     pub hash: Option<String>,
-    pub flow: bool,
-    pub snapshot: TaskSnapshot,
-}
-impl ProofTask {
-    pub fn guard(&self, action: Action) -> Result<TaskState, Error> {
-        match transition(&self.snapshot, action) {
-            Decision::Accepted { to, .. } => Ok(to),
-            Decision::Rejected { reasons } => Err(match reasons.first() {
-                Some(RejectReason::TerminalState(_) | RejectReason::InvalidTransition { .. }) => {
-                    Error::InvalidTransition
-                }
-                Some(RejectReason::ReceiptUnbound) => Error::ArtifactHashMismatch,
-                _ => Error::Validation,
-            }),
-        }
-    }
+    pub snapshot: deliver_core::policy::Work,
 }
 impl Write<'_> {
     pub(crate) fn proof_task(&self, key: &str) -> Result<ProofTask, Error> {
         let mut stmt = self.db.prepare_cached(
-            "SELECT t.id,t.artifact_hash,t.state,t.risk,t.ambiguity_flag,t.claimed_by IS NOT
-             NULL,
-             t.spec_drift_flag OR v.status='DRAFT',t.flow_id IS NOT NULL FROM tasks t JOIN spec_revisions v ON
+ "SELECT t.id,t.artifact_hash,t.public_state,t.needs_new_work,t.spec_drift_flag OR v.status='DRAFT' FROM current_tasks t JOIN spec_revisions v ON
              v.id=t.spec_rev_id AND v.project_id=t.project_id
              JOIN specs s ON s.id=v.spec_id AND s.id=t.spec_id AND s.project_id=t.project_id
              WHERE t.project_id=? AND t.task_key=?",
@@ -110,25 +89,16 @@ impl Write<'_> {
         let hash: Option<String> = row.get(1)?;
         Ok(ProofTask {
             id: row.get(0)?,
-            flow: row.get(7)?,
-            snapshot: TaskSnapshot {
-                flow_flags: None,
+            keys: vec![],
+            snapshot: deliver_core::policy::Work {
                 state: row
                     .get::<_, String>(2)?
                     .parse()
                     .map_err(|_| Error::InvalidData)?,
-                risk: row
-                    .get::<_, String>(3)?
-                    .parse()
-                    .map_err(|_| Error::InvalidData)?,
-                ambiguity_flag: row.get(4)?,
-                claimed: row.get(5)?,
-                drift_flag: row.get(6)?,
-                artifact_bound: hash.is_some(),
-                // These actions never consult the DAG. Only receipt/evaluate load proof.
-                dependencies_delivered: false,
-                criteria: vec![],
-                proofs: vec![],
+                bound: hash.is_some(),
+                needs_new_work: row.get(3)?,
+                drift: row.get(4)?,
+                checks: vec![],
             },
             hash,
         })
@@ -165,24 +135,6 @@ impl Write<'_> {
         }
         Ok(keys.len())
     }
-
-    pub(crate) fn ambiguity(
-        &self,
-        task: &ProofTask,
-        key: &str,
-        note: &str,
-    ) -> Result<String, Error> {
-        self.db.execute(
-            "UPDATE tasks SET state='NEEDS_ATTENTION',ambiguity_flag=1,ambiguity_note=?,
-             updated_at=? WHERE id=? AND project_id=?",
-            params![note, self.now, task.id, self.project_id],
-        )?;
-        self.open_attention(
-            &task.id,
-            key,
-            vec![json!({"code":"AMBIGUITY_FLAGGED","detail":note})],
-        )
-    }
 }
 impl Store {
     pub fn submit_artifact(
@@ -198,48 +150,12 @@ impl Store {
             key,
             "/api/v1/projects/{slug}/tasks/{task_key}/artifact",
             body,
-            &[
-                "artifact_uri",
-                "artifact_hash",
-                "ambiguity",
-                "summary",
-                "artifact_text",
-            ],
+            &["artifact_uri", "artifact_hash", "summary", "artifact_text"],
         )?;
         let artifact = Artifact::parse(body)?;
         self.write(req, |w| {
             let task = w.proof_task(key)?;
-            if task.flow {
-                return Err(Error::InvalidTransition);
-            }
             w.submit(&task, key, artifact)
-        })
-    }
-
-    pub fn flag_ambiguity(
-        &self,
-        audit: Audit<'_>,
-        slug: &str,
-        key: &str,
-        reason: &str,
-    ) -> Result<Response, Error> {
-        if reason.trim().is_empty() || reason.chars().count() > 2000 {
-            return Err(Error::Validation);
-        }
-        let req = request(
-            audit,
-            slug,
-            key,
-            "/api/v1/projects/{slug}/tasks/{task_key}/ambiguity",
-            &json!({"reason":reason}),
-            &["reason"],
-        )?;
-        self.write(req, |w| {
-            let task = w.proof_task(key)?;
-            let state = task.guard(Action::FlagAmbiguity)?;
-            w.stop_step(&task.id)?;
-            let atn = w.ambiguity(&task, key, reason)?;
-            Ok(json!({"task_key":key,"state":state,"attention_key":atn}))
         })
     }
 }
@@ -249,7 +165,6 @@ pub(crate) struct Artifact<'a> {
     hash: &'a str,
     text: Option<&'a str>,
     summary: Option<&'a str>,
-    ambiguity: bool,
 }
 
 impl<'a> Artifact<'a> {
@@ -259,14 +174,6 @@ impl<'a> Artifact<'a> {
             .ok_or(Error::Validation)?;
         let hash = hash(body)?;
         let summary = string(body, "summary", 2000)?;
-        let ambiguity = body
-            .get("ambiguity")
-            .map(|v| v.as_bool().ok_or(Error::Validation))
-            .transpose()?
-            .unwrap_or(false);
-        if ambiguity && summary.is_none_or(|s| s.trim().is_empty()) {
-            return Err(Error::Validation);
-        }
         let text = body
             .get("artifact_text")
             .map(|v| v.as_str().ok_or(Error::Validation))
@@ -282,7 +189,6 @@ impl<'a> Artifact<'a> {
             hash,
             text,
             summary,
-            ambiguity,
         })
     }
 }
@@ -299,14 +205,11 @@ impl Write<'_> {
             hash,
             text,
             summary,
-            ambiguity,
         } = artifact;
         let hash_changed = task.hash.as_deref().is_some_and(|old| old != hash);
-        let state = task.guard(Action::SubmitArtifact {
-            hash_changed,
-            ambiguity,
-            summary_nonblank: summary.is_some_and(|s| !s.trim().is_empty()),
-        })?;
+        if !task.snapshot.can_submit() {
+            return Err(Error::InvalidTransition);
+        }
         let prior = if text.is_some() && task.hash.as_deref() == Some(hash) {
             stored_copy(self.db, &task.id)?
         } else {
@@ -315,19 +218,16 @@ impl Write<'_> {
         let repair = prior
             .as_ref()
             .is_some_and(|bytes| check_copy("stored_copy", hash, bytes).is_err());
-        let mut count = 0;
-        if hash_changed || repair || task.flow {
-            count = self.void_receipts(
-                task,
-                key,
-                None,
-                if task.flow && !hash_changed && !repair {
-                    "SUPERSEDED"
-                } else {
-                    "ARTIFACT_HASH_CHANGED"
-                },
-            )?;
-        }
+        let count = self.void_receipts(
+            task,
+            key,
+            None,
+            if hash_changed || repair {
+                "ARTIFACT_HASH_CHANGED"
+            } else {
+                "SUPERSEDED"
+            },
+        )?;
         if repair {
             // Unbind first: the migration trigger removes only an unbound copy.
             self.db
@@ -342,16 +242,9 @@ impl Write<'_> {
             self.event("task.artifact_changed", key, &change)?;
         }
         self.db.execute(
-            "UPDATE tasks SET state=?,artifact_uri=?,artifact_hash=?,flags_json=NULL,updated_at=?
+            "UPDATE tasks SET state=?,artifact_uri=?,artifact_hash=?,updated_at=?
                  WHERE id=? AND project_id=?",
-            params![
-                state.to_string(),
-                uri,
-                hash,
-                self.now,
-                task.id,
-                self.project_id
-            ],
+            params!["SUBMITTED", uri, hash, self.now, task.id, self.project_id],
         )?;
         if let Some(content) = text.filter(|_| prior.is_none() || repair) {
             self.db.execute("INSERT INTO artifact_copies(task_id,project_id,artifact_hash,content,created_at) VALUES(?,?,?,?,?)",params![task.id,self.project_id,hash,content,self.now])?;
@@ -361,14 +254,13 @@ impl Write<'_> {
             "artifact_hash":hash,
             "artifact_uri":uri,
             "summary":summary,
-            "ambiguity":ambiguity
         });
         self.event("task.artifact_submitted", key, &submitted)?;
-        let mut data = json!({"task_key":key,"state":state,"voided_attestations":count});
-        if ambiguity {
-            let note = summary.ok_or(Error::Validation)?;
-            data["attention_key"] = json!(self.ambiguity(task, key, note)?);
-        }
+        let mut data = self.decide(key)?;
+        data["task_key"] = json!(key);
+        data["state"] = data["task_state"].take();
+        data.as_object_mut().unwrap().remove("task_state");
+        data["voided_attestations"] = json!(count);
         Ok(data)
     }
 }

@@ -1,11 +1,11 @@
 ---
 name: deliver
-description: Runs Deliver, a local-first gate that decides whether agent work has enough evidence to count as done, through the deliver CLI or its MCP tools. Covers planning specs, requirements, acceptance criteria and tasks; claiming a task and submitting an artifact with its SHA-256; recording evidence; preparing approval or rejection for a person in the attention queue; and running the server, database, events and webhooks. Use when a request names Deliver, a key such as TASK-012, SPEC-003, AC-004, ATN-001 or GRT-001, a DELIVER_ environment variable or a Deliver error code, or asks to claim, submit, attest, approve or unblock work that a spec and a delivery gate control. Not for deploying, shipping or sending something in general, and not for other task trackers.
+description: Runs Deliver, a local-first gate that decides whether agent work has enough evidence to count as done, through the deliver CLI or its MCP tools. Covers planning specs, requirements, acceptance criteria and tasks; submitting an artifact with its SHA-256; recording evidence; preparing approval or rejection for a person in the attention queue; and running the server, database, events and webhooks. Use when a request names Deliver, a key such as TASK-012, SPEC-003, AC-004, ATN-001 or GRT-001, a DELIVER_ environment variable or a Deliver error code, or asks to submit, attest, approve or unblock work that a spec and a delivery gate control. Not for deploying, shipping or sending something in general, and not for other task trackers.
 ---
 
 # Deliver
 
-Deliver answers one question: does the evidence for this exact version of a file meet the approved criteria? It does not run tests or judge files. A worker submits a file with its SHA-256, an evaluator records check results for that SHA-256, and Deliver either finishes the task or asks a person.
+Deliver believes the result it gets, and anybody can write a name. It runs no tests. Check the bytes, evidence and author before you trust a result.
 
 ## Never
 
@@ -15,7 +15,7 @@ Deliver answers one question: does the evidence for this exact version of a file
 - Never pass `--confirm` (or `"confirm": true`) for a human decision without the owner's explicit and current instruction to run exactly that decision. First show the person the item. Pass it only after they chose that exact action on that exact key.
 - Never treat an old or general instruction as permission for a new decision.
 - For a human decision, record the owner's name in `--actor` only on the owner's explicit and current instruction to run exactly that decision, and quote that instruction in `--comment` or `--note`. If you do not know the owner's name, ask; never guess or use your own name.
-- For what you do yourself, such as claim, submit or attest, your own name in `--actor` is right.
+- For what you do yourself, such as submit or attest, your own name in `--actor` is right.
 - Never print, log or save a token, and never put one in a command. The person sets `DELIVER_TOKEN`; you only use it.
 - Never edit the database file directly, not even to repair it. Use commands only.
 - Never retry a write with a new idempotency key when you do not know whether the first try worked. Repeat the same command with the same key and the same `--actor`. If you used no key, read the state first.
@@ -25,35 +25,12 @@ If a rule blocks you, stop and tell the person what you need.
 
 ## Before the first command
 
-1. Use the CLI with `--json`, or the MCP tools. Both follow the same rules. Always pass `--json` to read keys: without it `task list` shows the spec key and `task show` prints no key. Lists such as criteria are missing too.
+1. Use the CLI with `--json`, or the MCP tools. Both follow the same rules. Always pass `--json` to read keys: without it `task list` shows the spec key and `task show` omits checks. Lists such as criteria are missing too.
 2. Read the answer, not only the exit code. Success is `{"ok":true,"data":…}`, failure is `{"ok":false,"error":{"code":…}}`. Look up a code in [troubleshooting](references/troubleshooting.md).
 3. Name the project with `--project` or `DELIVER_PROJECT`.
 4. Check which database you talk to. A command without a server creates a missing database file, so a wrong path looks like an empty Deliver. If `DELIVER_SERVER` is set, all work goes to that server.
 
 If `deliver` or its MCP tools are missing, or a tool must be connected, point the person to `install.sh` in the Deliver repository.
-
-## Words
-
-| Word | Key | Meaning |
-|---|---|---|
-| spec | `SPEC-001` | What must be true, in numbered revisions. An approved revision never changes. |
-| requirement, criterion | `REQ-001`, `AC-001` | A part of one spec revision, and a check on it. A new revision gives both new keys. |
-| task | `TASK-001` | One piece of work, pinned to one spec revision and a list of criteria. |
-| artifact | SHA-256 | The file the worker submits. Deliver knows it by its hash. |
-| receipt | `ATT-001` | One check result for one criterion and one hash. The command is `attest`. |
-| attention item | `ATN-001` | A question that a person must answer. |
-| grant | `GRT-001` | The permanent record that a task was delivered. |
-
-A task moves through these states:
-
-```text
-DRAFT > READY > DISPATCHED > IN_PROGRESS > SUBMITTED > EVALUATING > DELIVERED
-                                  ^            |            |
-                                  |            v            v
-                                  +------- NEEDS_ATTENTION -----> DELIVERED, REJECTED or CANCELED
-```
-
-`DELIVERED`, `REJECTED` and `CANCELED` are final. When a newer revision of its spec is approved, every task that is not final goes to `NEEDS_ATTENTION`.
 
 ## Choose your role
 
@@ -62,10 +39,7 @@ Take one role per task. Read its file before you act; the short steps here are o
 **Worker**, you were given a task to do. Read [worker flow](references/worker-flow.md).
 
 1. Read the task and its pinned spec revision.
-2. Claim the task.
-3. Do the work, compute the hash, submit.
-4. Unclear spec? Flag it and stop. Do not guess.
-5. Wait for the gate. Submitted is not delivered.
+2. Submit your work with its hash. Read the checks to see what is missing.
 
 **Evaluator**, you check work that somebody else submitted. Read [evaluator flow](references/evaluator-flow.md).
 
@@ -87,20 +61,12 @@ For the arguments of one command or tool, look it up in the [CLI reference](refe
 
 ## Plan the work
 
-Write criteria that somebody else can check without asking you.
-
-| Kind | Use it for | Closed by |
-|---|---|---|
-| `DETERMINISTIC` | A command that passes or fails | A receipt |
-| `SPEC` | The work follows the written rules | A receipt |
-| `EVAL` | A score from 0 to 1, with a threshold | A receipt with a score |
-| `HUMAN` | Taste, risk or law | A person. Receipts are refused. |
+Use PROOF for a check someone can run. It is the default. Use HUMAN for a decision only the owner can make.
 
 ```sh
-deliver ref add --title "Refund policy" --version v1 --file policy.md --json
 deliver spec create --title "Refund report" --content-file spec.md --json
-deliver req add SPEC-001 --rev 1 --title "Refund window" --body "Refunds close after 30 days." --refs REF-001 --json
-deliver ac add REQ-001 --kind DETERMINISTIC --description "npm test exits with 0" --json
+deliver req add SPEC-001 --rev 1 --title "Refund window" --body "Refunds close after 30 days." --json
+deliver ac add REQ-001 --kind PROOF --description "npm test exits with 0" --json
 deliver spec show SPEC-001 --rev 1 --json
 ```
 
@@ -109,12 +75,7 @@ Use the keys from each answer; the ones here are examples. Then stop: show the p
 ## Create tasks after approval
 
 ```sh
-deliver task create --spec SPEC-001 --rev 1 --title "Write the refund report" --risk low --criteria AC-001 --json
-deliver task ready TASK-001 --json
-deliver dispatch TASK-001 --json
+deliver task create --spec SPEC-001 --rev 1 --title "Write the refund report" --criteria AC-001 --json
 ```
 
-- Without a flow, only `--risk low` can finish without a person. In a flow, risk is a note. Report flags as the step requires. Checks that need a person still need sign-off.
-- `dispatch` exits with 0 even when it dispatched nothing. Read `data.blocked`.
-- A task with `--depends-on` becomes ready only after those tasks are delivered.
-- MCP has only the tools in the [MCP reference](references/mcp-reference.md). `task ready`, for example, needs the CLI.
+Tasks start OPEN. A missing or failed result keeps them open. Once all proof passes, Deliver issues a grant or asks for the required human approval.

@@ -7,8 +7,6 @@ Angle brackets mark a key you must give, square brackets something you may leave
 - [For every command](#for-every-command)
 - [Setup](#setup)
 - [Projects](#projects)
-- [Steps](#steps)
-- [References](#references)
 - [Specs, requirements and criteria](#specs-requirements-and-criteria)
 - [Tasks](#tasks)
 - [Evidence and decisions](#evidence-and-decisions)
@@ -134,121 +132,6 @@ Errors: `CONFIRM_REQUIRED`; `CONFLICT` it is archived already.
 deliver project archive example --actor owner-1 --confirm --json
 ```
 
-## Steps
-
-A project can have a flow: its steps, in versions that never change. Identify yourself by name for each step. Keep the take token private.
-
-### deliver next
-
-`deliver next [--can NAME]... [--wait MINUTES]`
-
-Read `flags` for the current report and `allowed_flags` for the names and meanings to check on a reporting step. Set `--actor` or `DELIVER_ACTOR`. List only scripts you can run. If nothing is free, `task_key` is null and `waiting` tells you why. Wait 0 to 240 minutes (default 0). Omit the idempotency key when using `--wait`.
-
-```sh
-deliver next --actor worker-1 --can check --json
-```
-
-### deliver beat
-
-`deliver beat <TASK> --take T [--says TEXT]`
-
-Use the private `take` from the last step as `$TAKE`. Send up to 200 characters.
-
-```sh
-deliver beat TASK-001 --actor worker-1 --take "$TAKE" --says "Writing"
-```
-
-### deliver done
-
-`deliver done <TASK> <ANSWER> --take T [--note TEXT] [--flag NAME=REASON]... [--no-flags] [--artifact-uri U --artifact-hash H [--text-file F]]`
-
-On a step that checks flags, report findings with repeated `--flag` options or say `--no-flags` if none. Never combine them. Omit both for a question, retry or step that does not check flags.
-
-Use an allowed answer and the same actor and token. Include the artifact when the step makes one. Optional text stays with the task. Never include secrets.
-
-```sh
-deliver done TASK-001 ok --actor worker-1 --take "$TAKE" --artifact-uri report.md --artifact-hash "$(cat report.sha256)"
-```
-
-### deliver flow set
-
-`deliver flow set --file PATH`
-
-For the owner to decide: the steps say who checks work and when the owner is asked. Checks the JSON file and saves it as a new version. The same steps as the newest version save nothing: `data.saved` is `false`.
-
-| Field of a step | Meaning |
-|---|---|
-| `do` or `run` | Text for an agent, or the name of a script. Never a command. |
-| `minutes`, `tries` | Time for one try (1 to 1440), and how many tries (1 to 20, default 3) |
-| `makes` | `artifact`: this step hands in the work |
-| `next` | For each answer the next step, `person` for a question, or `decide` for the decision |
-| `not` | Steps. Who took one of them cannot take this one. |
-| `proves`, `good` | `SPEC` or `DETERMINISTIC`, and the answer that means passed |
-| `flags` | `true`: this step looks for flags in the work |
-| `when`, `else` | `flagged`: only for work with a flag. Otherwise go on at `else`. |
-
-`flags` next to the steps lists the names, each with `means` (one sentence for the owner) and `ask` (does the owner want to be asked).
-
-A refused flow is a `VALIDATION_ERROR` with a reason in `error.details.reason` and the step or flag in `error.details.at`:
-
-| Reason | Meaning |
-|---|---|
-| `SHAPE` | An unknown field, or a value outside its limits |
-| `NAME` | Names use lowercase letters, digits and hyphens. `decide`, `person` and `end` are taken. |
-| `UNKNOWN` | It points to a step, answer or flag that is not there |
-| `UNREACHABLE` | No step leads to this one |
-| `DEAD_END` | This step never leads to the decision |
-| `NO_WORK` | Checking or deciding would come before there is work |
-| `NOBODY_LOOKED` | Flags are used before somebody looked for them in the newest work |
-
-```sh
-deliver flow set --file flow.json --json
-```
-
-### deliver flow show
-
-`deliver flow show [--version N]`
-
-The steps in `data.body`, and who saved which version in `data.versions`.
-
-```sh
-deliver flow show --json
-```
-
-## References
-
-### deliver ref add
-
-`deliver ref add --title TITLE --version V [--uri URI] [--file PATH] [--sha256 HEX] [--text TEXT] [--text-file PATH] [--truncate]`
-
-Records a source document. Give `--file` or `--sha256`; with both they must match. `--text` or `--text-file` stores up to 256 KiB for search; `--truncate` cuts longer text. The same bytes again return the first reference with `created: false`.
-
-Errors: `ARTIFACT_HASH_MISMATCH` file and hash differ.
-
-```sh
-deliver ref add --title "Refund policy" --version v1 --file policy.md --text-file policy.md --json
-```
-
-### deliver ref list
-
-`deliver ref list [--query TEXT] [--limit N] [--cursor C]`
-
-`--query` finds whole words in title and text.
-
-```sh
-deliver ref list --query policy --json
-```
-
-### deliver ref show
-
-`deliver ref show <REF>`
-
-One reference.
-
-```sh
-deliver ref show REF-001 --json
-```
-
 ## Specs, requirements and criteria
 
 ### deliver spec create
@@ -308,14 +191,14 @@ deliver spec approve SPEC-001 --rev 1 --actor owner-1 \
 
 ### deliver req add
 
-`deliver req add <SPEC> --rev N --title TITLE --body TEXT [--refs REF,REF]`
+`deliver req add <SPEC> --rev N --title TITLE --body TEXT`
 
 Adds a requirement to a draft.
 
 Errors: `INVALID_TRANSITION` the revision is approved, or was replaced by a newer one.
 
 ```sh
-deliver req add SPEC-001 --rev 1 --title "Currency" --body "Amounts are in EUR." --refs REF-001 --json
+deliver req add SPEC-001 --rev 1 --title "Currency" --body "Amounts are in EUR." --json
 ```
 
 ### deliver req remove
@@ -343,14 +226,14 @@ deliver req list SPEC-001 --rev 1 --json
 
 ### deliver ac add
 
-`deliver ac add <REQ> --kind KIND --description TEXT [--threshold X] [--borderline-min X] [--rule-json JSON]`
+`deliver ac add <REQ> [--kind KIND] --description TEXT`
 
-Adds a criterion to a draft. Kinds: `SPEC`, `DETERMINISTIC`, `EVAL`, `HUMAN`. `EVAL` needs `--threshold`; the others refuse it. `--rule-json` is stored, not run.
+The default is PROOF. Choose HUMAN for owner approval.
 
 Errors: `INVALID_TRANSITION` the revision is approved, or was replaced by a newer one.
 
 ```sh
-deliver ac add REQ-001 --kind EVAL --description "Answer quality" --threshold 0.8 --borderline-min 0.6 --json
+deliver ac add REQ-001 --description "Answer is complete" --json
 ```
 
 ### deliver ac list
@@ -367,114 +250,58 @@ deliver ac list --spec SPEC-001 --rev 1 --json
 
 ### deliver task create
 
-`deliver task create --spec SPEC --rev N --title TITLE --risk RISK --criteria AC,AC [--target URI] [--depends-on TASK,TASK] [--description TEXT]`
+`deliver task create --spec SPEC --rev N --title TITLE --criteria AC,AC [--target URI] [--description TEXT]`
 
-A task as `DRAFT`, pinned to the newest approved revision. Risk: `low`, `medium` or `high`.
+Creates an OPEN task on the approved revision.
 
 Errors: `SPEC_NOT_APPROVED` the revision is a draft or was replaced.
 
 ```sh
-deliver task create --spec SPEC-001 --rev 1 --title "Write the report" --risk low --criteria AC-001 --json
+deliver task create --spec SPEC-001 --rev 1 --title "Write the report" --criteria AC-001 --json
 ```
 
 ### deliver task list
 
-`deliver task list [--state STATE] [--risk RISK] [--spec SPEC] [--limit N] [--cursor C]`
+`deliver task list [--state STATE] [--spec SPEC] [--limit N] [--cursor C]`
 
-Tasks in the project.
+Filter by OPEN, NEEDS_ATTENTION, DELIVERED, CANCELED or REJECTED.
 
 ```sh
-deliver task list --state IN_PROGRESS --json
+deliver task list --state OPEN --json
 ```
 
 ### deliver task show
 
 `deliver task show <TASK>`
 
-The task shows `flags` as null before a report, an empty list for nothing found, or entries with `name`, `because`, `means` and `ask`. It also shows `flow_version`, `step`, `holder` and the last 50 ended `steps`. It also shows state, pinned criteria, receipts, open attention item and grant. `missing_gates` lists the open criteria. `gates` has one value per kind: `NONE`, `WAIT`, `PASS`, `BORDERLINE`, `FAIL`, `VOID`, `SIGN` (a person must sign) or `CLEAR` (signed).
+Read `submitted_by`, `needs_new_work` and `checks`. Each result says whether the worker sent it.
 
 ```sh
 deliver task show TASK-001 --json
 ```
 
-### deliver task ready
-
-`deliver task ready <TASK>`
-
-`DRAFT` to `READY`.
-
-Errors: `DEPENDENCY_UNMET` it waits for another task; `INVALID_TRANSITION` it is not a draft.
-
-```sh
-deliver task ready TASK-001 --json
-```
-
-### deliver task dispatch
-
-`deliver task dispatch <TASK>...`
-
-`READY` to `DISPATCHED`, for one or more tasks. Exits with 0 even if some were blocked: read `data.blocked`.
-
-```sh
-deliver task dispatch TASK-001 --json
-```
-
-### deliver dispatch
-
-`deliver dispatch <TASK>...`
-
-Short form of `task dispatch`.
-
-```sh
-deliver dispatch TASK-001 --json
-```
-
-### deliver task claim
-
-`deliver task claim <TASK> [--agent NAME]`
-
-`DISPATCHED` to `IN_PROGRESS`. The default name is the actor.
-
-Errors: `CONFLICT` it is claimed already; `INVALID_TRANSITION` it is not dispatched.
-
-```sh
-deliver task claim TASK-001 --agent worker-1 --json
-```
-
 ### deliver task submit
 
-`deliver task submit <TASK> --artifact-uri URI --artifact-hash HEX [--text-file PATH] [--ambiguity] [--note TEXT]`
+`deliver task submit <TASK> --artifact-uri URI --artifact-hash HEX [--text-file PATH] [--note TEXT]`
 
-Binds a file to the task. `--ambiguity` needs `--note` and sends the task to a person.
+A new submission clears the previous results.
 
-Errors: `INVALID_TRANSITION` not claimed, waiting for a person, or finished; `ARTIFACT_HASH_MISMATCH` the text file has another hash.
+Errors: `INVALID_TRANSITION` waiting for a person, or finished; `ARTIFACT_HASH_MISMATCH` the text file has another hash.
 
 ```sh
 deliver task submit TASK-001 --artifact-uri report.md --artifact-hash "$(sha256sum report.md | cut -d ' ' -f 1)" --json
 ```
 
-### deliver task flag-ambiguity
+### deliver task accept
 
-`deliver task flag-ambiguity <TASK> --reason TEXT`
+`deliver task accept <TASK> --comment TEXT --confirm`
 
-Stops the task and asks a person what the spec means.
+Accept work despite missing or failed proof. Only on explicit owner instruction.
 
-Errors: `INVALID_TRANSITION` the task is not claimed, or waits for a person already.
-
-```sh
-deliver task flag-ambiguity TASK-001 --reason "Which currency?" --json
-```
-
-### deliver task evaluate
-
-`deliver task evaluate <TASK>`
-
-Decides now with the receipts there are. Missing ones count against the task.
-
-Errors: `INVALID_TRANSITION` nothing is submitted, a person must decide, or the task is already finished.
+Errors: `CONFIRM_REQUIRED`, `INVALID_TRANSITION` without work, after drift or when only approval is missing.
 
 ```sh
-deliver task evaluate TASK-001 --json
+deliver task accept TASK-001 --actor owner-1 --comment 'Owner said: "Accept TASK-001 because this case is outside scope."' --confirm --json
 ```
 
 ### deliver task cancel
@@ -494,9 +321,9 @@ deliver task cancel TASK-001 --actor owner-1 \
 
 ### deliver attest
 
-`deliver attest <TASK> --criterion AC --artifact-hash HEX --status STATUS [--score X] [--summary TEXT] [--evidence-uri URI] [--attestor NAME]`
+`deliver attest <TASK> --criterion AC --artifact-hash HEX --status STATUS [--summary TEXT] [--evidence-uri URI] [--attestor NAME]`
 
-Records a check result: `PASS`, `FAIL` or `BORDERLINE`.
+Record PASS or FAIL.
 
 Errors: `ARTIFACT_HASH_MISMATCH` the task has another hash; `INVALID_TRANSITION` nothing is submitted, a person must decide, or the task is already finished.
 
@@ -536,9 +363,9 @@ deliver attention show ATN-001 --json
 
 ### deliver attention resolve
 
-`deliver attention resolve <ATN> --decision DECISION --confirm [--override] [--comment TEXT] [--to-rev N] [--criteria AC,AC]`
+`deliver attention resolve <ATN> --decision DECISION --confirm [--comment TEXT] [--to-rev N] [--criteria AC,AC]`
 
-For a person to decide: `APPROVE`, `REQUEST_REVISION`, `REJECT`, `REPIN_SPEC` or `CANCEL`. `--override` goes with `APPROVE` and needs `--comment`. `REPIN_SPEC` needs `--to-rev` and `--criteria`.
+Choose APPROVE, REQUEST_REVISION, REJECT, REPIN_SPEC or CANCEL. A revision request needs a comment.
 
 Errors: `CONFIRM_REQUIRED`; `CONFLICT` it is resolved already; `INVALID_TRANSITION` the reasons do not allow this decision.
 

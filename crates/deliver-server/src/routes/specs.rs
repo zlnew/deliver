@@ -1,12 +1,11 @@
 //! §3.4 specs, requirements, and acceptance criteria.
 use super::{
     AppState, AuditLabels, ConfirmBody, ConfirmJson, JsonPath, QueryParams, blocking, check_array,
-    check_key, check_opt_array, check_slug, check_unique, detail_response, list_response,
-    parse_rev, write_response,
+    check_key, check_slug, check_unique, detail_response, list_response, parse_rev, write_response,
 };
 use crate::wire::{ApiError, StrictJson};
 use axum::{extract::State, response::Response as HttpResponse};
-use deliver_core::types::{AcKey, RefKey, ReqKey, SpecKey};
+use deliver_core::types::{AcKey, ReqKey, SpecKey};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -36,7 +35,6 @@ pub(crate) struct UpsertRequirement {
     req_key: Option<String>,
     title: String,
     body: String,
-    ref_keys: Option<Vec<String>>,
 }
 
 #[derive(Deserialize, PartialEq)]
@@ -45,9 +43,6 @@ pub(crate) struct CriterionBody {
     ac_key: Option<String>,
     kind: String,
     description: String,
-    threshold: Option<f64>,
-    borderline_min: Option<f64>,
-    rule_json: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -64,15 +59,6 @@ fn criterion_value(input: &CriterionBody) -> Value {
     }
     object.insert("kind".to_owned(), json!(input.kind));
     object.insert("description".to_owned(), json!(input.description));
-    if let Some(threshold) = input.threshold {
-        object.insert("threshold".to_owned(), json!(threshold));
-    }
-    if let Some(minimum) = input.borderline_min {
-        object.insert("borderline_min".to_owned(), json!(minimum));
-    }
-    if let Some(rule) = &input.rule_json {
-        object.insert("rule_json".to_owned(), rule.clone());
-    }
     Value::Object(object)
 }
 
@@ -199,18 +185,8 @@ pub(crate) async fn upsert_requirement(
     if let Some(key) = &input.req_key {
         check_key::<ReqKey>(key)?;
     }
-    check_opt_array(&input.ref_keys)?;
-    if let Some(keys) = &input.ref_keys {
-        for key in keys {
-            check_key::<RefKey>(key)?;
-        }
-    }
     let store = state.store.clone();
     let response = blocking(move || {
-        let refs: Option<Vec<&str>> = input
-            .ref_keys
-            .as_ref()
-            .map(|keys| keys.iter().map(String::as_str).collect());
         store.upsert_requirement(
             labels.audit(),
             &slug,
@@ -219,7 +195,6 @@ pub(crate) async fn upsert_requirement(
             input.req_key.as_deref(),
             &input.title,
             &input.body,
-            refs.as_deref(),
         )
     })
     .await?;

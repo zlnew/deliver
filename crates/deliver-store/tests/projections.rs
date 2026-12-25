@@ -1,9 +1,9 @@
 //! AC-DLV-015 (TASK-016): read projections, Markdown export and doctor.
 //! Expected key sets and golden files are hand-written literals.
 
-use deliver_core::types::{ActorSource, AttentionDecision};
+use deliver_core::types::ActorSource;
 use deliver_store::db::{Connection, Store};
-use deliver_store::{Audit, ResolveRequest, StoreError};
+use deliver_store::{Audit, StoreError};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::sync::mpsc;
@@ -17,7 +17,6 @@ const AUDIT: Audit<'static> = Audit {
 const H1: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const H2: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const H3: &str = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
-const REF_SHA: &str = "1111111111111111111111111111111111111111111111111111111111111111";
 
 fn key_set(v: &Value) -> BTreeSet<String> {
     v.as_object().expect("object").keys().cloned().collect()
@@ -67,9 +66,6 @@ fn claimed(s: &Store, slug: &str, spec: &str, rev: i64, task: Value) -> String {
     let a = AUDIT;
     let r = s.plan_tasks(a, slug, spec, rev, &[task]).unwrap();
     let k = r.body["data"]["task_keys"][0].as_str().unwrap().to_owned();
-    s.ready_task(a, slug, &k).unwrap();
-    s.dispatch_tasks(a, slug, &[&k]).unwrap();
-    s.claim_task(a, slug, &k, None).unwrap();
     k
 }
 fn planned(s: &Store, slug: &str, spec: &str, rev: i64, task: Value) -> String {
@@ -93,23 +89,6 @@ fn attest(s: &Store, slug: &str, k: &str, ac: &str, h: &str, summary: Option<&st
         body["summary"] = json!(text);
     }
     s.attest(AUDIT, slug, k, &body).unwrap().body["data"].clone()
-}
-
-#[test]
-fn a1_task_and_attention_gates() {
-    let (_dir, s, _, _) = fixture();
-    let t = s.show_task("one", "TASK-002").unwrap();
-    let a = s.show_attention("one", "ATN-001").unwrap();
-    let gates = json!({"SPEC":"PASS","DETERMINISTIC":"PASS","EVAL":"NONE","HUMAN":"NONE"});
-    for row in [&t, &a, &t["attention"], &a["task"]] {
-        assert_eq!(row["gates"], gates);
-    }
-    assert_eq!(t["attention"]["task_title"], "Alpha review");
-    assert_eq!(a["task_title"], "Alpha review");
-    assert_eq!(
-        s.show_task("one", "TASK-003").unwrap()["gates"]["DETERMINISTIC"],
-        "WAIT"
-    );
 }
 
 #[test]
@@ -142,7 +121,7 @@ fn a4_search() {
     for q in ["%", "*", "x' OR 1=1 --"] {
         assert_eq!(search("one", q, None).unwrap()["data"]["events"], json!([]));
     }
-    db.execute("INSERT INTO events SELECT '00000000000000000000000001',id,'task.ready','TASK-001','a','cli','{}','x' FROM projects WHERE slug='two'",[]).unwrap();
+    db.execute("INSERT INTO events SELECT '00000000000000000000000001',id,'task.created','TASK-001','a','cli','{}','x' FROM projects WHERE slug='two'",[]).unwrap();
     assert_eq!(
         search("two", "Alpha", None).unwrap()["data"]["events"],
         json!([])
@@ -152,7 +131,7 @@ fn a4_search() {
             "one",
             EventFilter {
                 q: Some("build"),
-                kind: Some("task.ready"),
+                kind: Some("task.created"),
                 ..Default::default()
             },
             None,
@@ -222,7 +201,7 @@ fn a5_preview_matches_approval_without_writes() {
         data["affected_tasks"],
         json!([
             {"task_key":"TASK-002","state":"NEEDS_ATTENTION","title":"Alpha review","rev":1},
-            {"task_key":"TASK-003","state":"DRAFT","title":"Alpha followup","rev":1}
+            {"task_key":"TASK-003","state":"OPEN","title":"Alpha followup","rev":1}
         ])
     );
     let approved = s
@@ -251,7 +230,7 @@ fn a6_outbox_event_and_task() {
         "one",
         "SPEC-002",
         1,
-        json!({"title":"New task","risk":"low","ac_keys":["AC-004"]}),
+        json!({"title":"New task","ac_keys":["AC-004"]}),
     );
     bind(&s, "one", &task, "urn:build:test", H1);
     attest(&s, "one", &task, "AC-004", H1, None);
@@ -276,62 +255,34 @@ fn fixture() -> (tempfile::TempDir, Store, Connection, std::path::PathBuf) {
     let a = AUDIT;
     s.create_project(a, "one", "One", None).unwrap();
     s.create_project(a, "two", "Two", None).unwrap();
-    s.add_ref(
-        a,
-        "one",
-        "Alpha Reference",
-        "v1",
-        Some("urn:ref:alpha"),
-        REF_SHA,
-        Some("alpha excerpt"),
-    )
-    .unwrap();
     // SPEC-001
     s.create_spec(a, "one", "Alpha", "Alpha intent.").unwrap();
-    s.upsert_requirement(
-        a,
-        "one",
-        "SPEC-001",
-        1,
-        None,
-        "Alpha req",
-        "Alpha body.",
-        Some(&["REF-001"]),
-    )
-    .unwrap();
+    s.upsert_requirement(a, "one", "SPEC-001", 1, None, "Alpha req", "Alpha body.")
+        .unwrap();
     s.set_criteria(
         a,
         "one",
         "REQ-001",
         "append",
         &[
-            json!({"kind": "SPEC", "description": "alpha spec gate"}),
-            json!({"kind": "DETERMINISTIC", "description": "alpha test gate", "rule_json": {"strict": true}}),
-            json!({"kind": "EVAL", "description": "alpha quality", "threshold": 0.9, "borderline_min": 0.8}),
+            json!({"kind":"PROOF", "description": "alpha spec gate"}),
+            json!({"kind":"PROOF","description":"alpha test gate"}),
+            json!({"kind":"HUMAN","description":"alpha quality"}),
         ],
     )
     .unwrap();
     s.approve_spec(a, "one", "SPEC-001", 1, true, None).unwrap();
     // SPEC-002
     s.create_spec(a, "one", "Beta", "Beta intent.").unwrap();
-    s.upsert_requirement(
-        a,
-        "one",
-        "SPEC-002",
-        1,
-        None,
-        "Beta req",
-        "Beta body.",
-        None,
-    )
-    .unwrap();
+    s.upsert_requirement(a, "one", "SPEC-002", 1, None, "Beta req", "Beta body.")
+        .unwrap();
     // REQ-002 is the second requirement key allocated in the project.
     s.set_criteria(
         a,
         "one",
         "REQ-002",
         "append",
-        &[json!({"kind": "DETERMINISTIC", "description": "beta test gate"})],
+        &[json!({"kind":"PROOF", "description": "beta test gate"})],
     )
     .unwrap();
     s.approve_spec(a, "one", "SPEC-002", 1, true, None).unwrap();
@@ -342,7 +293,7 @@ fn fixture() -> (tempfile::TempDir, Store, Connection, std::path::PathBuf) {
         "one",
         "SPEC-001",
         1,
-        json!({"title": "Alpha build", "risk": "low", "ac_keys": ["AC-002", "AC-001"]}),
+        json!({"title": "Alpha build", "ac_keys": ["AC-002", "AC-001"]}),
     );
     assert_eq!(t1, "TASK-001");
     bind(&s, "one", &t1, "urn:build:alpha", H1);
@@ -359,7 +310,7 @@ fn fixture() -> (tempfile::TempDir, Store, Connection, std::path::PathBuf) {
         "one",
         "SPEC-001",
         1,
-        json!({"title": "Alpha review", "risk": "medium", "ac_keys": ["AC-001", "AC-002"]}),
+        json!({"title":"Alpha review","ac_keys":["AC-001","AC-002","AC-003"]}),
     );
     assert_eq!(t2, "TASK-002");
     bind(&s, "one", &t2, "urn:build:review", H2);
@@ -380,7 +331,7 @@ fn fixture() -> (tempfile::TempDir, Store, Connection, std::path::PathBuf) {
         "one",
         "SPEC-001",
         1,
-        json!({"title": "Alpha followup", "risk": "low", "ac_keys": ["AC-002"], "depends_on": ["TASK-001"]}),
+        json!({"title": "Alpha followup", "ac_keys": ["AC-002"]}),
     );
     assert_eq!(t3, "TASK-003");
 
@@ -390,7 +341,7 @@ fn fixture() -> (tempfile::TempDir, Store, Connection, std::path::PathBuf) {
         "one",
         "SPEC-002",
         1,
-        json!({"title": "Beta build", "risk": "low", "ac_keys": ["AC-004"]}),
+        json!({"title": "Beta build", "ac_keys": ["AC-004"]}),
     );
     assert_eq!(t4, "TASK-004");
     bind(&s, "one", &t4, "urn:build:gamma", H3);
@@ -405,7 +356,7 @@ fn fixture() -> (tempfile::TempDir, Store, Connection, std::path::PathBuf) {
         "one",
         "SPEC-002",
         1,
-        json!({"title": "Beta followup", "risk": "high", "ac_keys": ["AC-004"]}),
+        json!({"title": "Beta followup", "ac_keys": ["AC-004"]}),
     );
     assert_eq!(t5, "TASK-005");
 
@@ -448,18 +399,16 @@ const SPEC_LIST_KEYS: &[&str] = &[
     "title",
 ];
 const TASK_LIST_KEYS: &[&str] = &[
-    "gates",
-    "ambiguity_flag",
-    "ambiguity_note",
+    "checks",
+    "needs_new_work",
     "artifact_hash",
     "artifact_uri",
-    "claimed_by",
+    "submitted_by",
     "created_at",
     "description",
     "id",
     "project",
     "rev",
-    "risk",
     "spec_drift_flag",
     "spec_drift_rev",
     "spec_key",
@@ -487,7 +436,6 @@ const ATT_KEYS: &[&str] = &[
     "voided_at",
 ];
 const ATN_LIST_KEYS: &[&str] = &[
-    "gates",
     "task_title",
     "attention_key",
     "comment",
@@ -557,29 +505,11 @@ fn override_and_outbox_projections() {
         "one",
         "SPEC-001",
         1,
-        json!({"title": "Alpha override", "risk": "medium", "ac_keys": ["AC-001"]}),
+        json!({"title": "Alpha override", "ac_keys": ["AC-001"]}),
     );
     assert_eq!(t6, "TASK-006");
     bind(&s, "one", &t6, "urn:build:override", H1);
-    let stopped = attest(&s, "one", &t6, "AC-001", H1, Some("override pass"));
-    let atn = stopped["attention_key"].as_str().unwrap().to_owned();
-    assert_eq!(atn, "ATN-002");
-
-    let resolved = s
-        .resolve_attention(
-            AUDIT,
-            "one",
-            &atn,
-            ResolveRequest {
-                decision: AttentionDecision::Approve,
-                confirm: true,
-                override_flag: Some(true),
-                comment: Some("accepted risk"),
-                to_rev: None,
-                ac_keys: None,
-            },
-        )
-        .unwrap();
+    let resolved = s.accept_task(AUDIT, "one", &t6, "reviewed", true).unwrap();
     assert_eq!(resolved.body["data"]["grant_key"], "GRT-003");
     assert_eq!(resolved.body["data"]["grant_mode"], "HUMAN_OVERRIDE");
     assert_eq!(resolved.body["data"]["task_state"], "DELIVERED");
@@ -587,8 +517,8 @@ fn override_and_outbox_projections() {
     // Hand-written expected reasons; the raw stored column must decode to
     // exactly this array (not a JSON string).
     let expected_reasons = json!([
-        {"code": "LOW_RISK_REQUIRED", "detail": "Automatic delivery requires low risk"}
-    ]);
+    {"code":"MISSING_EVIDENCE","ac_key":"AC-001","detail":"No result"}
+        ]);
     let raw_reasons = scalar_text(
         &c,
         "SELECT override_reasons_json FROM delivery_grants WHERE grant_key='GRT-003'",
@@ -602,7 +532,7 @@ fn override_and_outbox_projections() {
         .iter()
         .map(|r| r["code"].as_str().unwrap())
         .collect();
-    assert_eq!(codes, ["LOW_RISK_REQUIRED"]);
+    assert_eq!(codes, ["MISSING_EVIDENCE"]);
 
     // Grant detail and list expose the decoded array and the mode.
     let grant = s.show_grant("one", "GRT-003").unwrap();
@@ -627,9 +557,7 @@ fn override_and_outbox_projections() {
         let md = s.export_markdown("one", scope).unwrap();
         check_codes(&s, "one", &md, count);
         assert!(md.contains("- Alpha override: Approved anyway (receipt number GRT-003)\n"));
-        assert!(
-            md.contains("  Point that was open: High risk. Automatic delivery requires low risk\n")
-        );
+        assert!(md.contains("No result"));
     }
 
     // Outbox: seed distinct per-status counts so swapping any two in
@@ -646,7 +574,7 @@ fn override_and_outbox_projections() {
         "one",
         "SPEC-001",
         1,
-        json!({"title": "Alpha outbox sent", "risk": "low", "ac_keys": ["AC-001"]}),
+        json!({"title": "Alpha outbox sent", "ac_keys": ["AC-001"]}),
     );
     assert_eq!(t7, "TASK-007");
     let sent = s.claim_delivery("one").unwrap().unwrap();
@@ -658,7 +586,7 @@ fn override_and_outbox_projections() {
         "one",
         "SPEC-001",
         1,
-        json!({"title": "Alpha outbox delivering", "risk": "low", "ac_keys": ["AC-001"]}),
+        json!({"title": "Alpha outbox delivering", "ac_keys": ["AC-001"]}),
     );
     assert_eq!(t8, "TASK-008");
     let t9 = claimed(
@@ -666,7 +594,7 @@ fn override_and_outbox_projections() {
         "one",
         "SPEC-001",
         1,
-        json!({"title": "Alpha outbox pending one", "risk": "low", "ac_keys": ["AC-001"]}),
+        json!({"title": "Alpha outbox pending one", "ac_keys": ["AC-001"]}),
     );
     assert_eq!(t9, "TASK-009");
     let t10 = claimed(
@@ -674,7 +602,7 @@ fn override_and_outbox_projections() {
         "one",
         "SPEC-001",
         1,
-        json!({"title": "Alpha outbox pending two", "risk": "low", "ac_keys": ["AC-001"]}),
+        json!({"title": "Alpha outbox pending two", "ac_keys": ["AC-001"]}),
     );
     assert_eq!(t10, "TASK-010");
     // Oldest PENDING is TASK-008's row; leave it DELIVERING (second one).
@@ -685,7 +613,7 @@ fn override_and_outbox_projections() {
         "one",
         "SPEC-001",
         1,
-        json!({"title": "Alpha outbox pending three", "risk": "low", "ac_keys": ["AC-001"]}),
+        json!({"title": "Alpha outbox pending three", "ac_keys": ["AC-001"]}),
     );
     assert_eq!(t11, "TASK-011");
     drop(delivering);
@@ -778,7 +706,6 @@ fn inner() {
     let mut detail_keys = keys(SPEC_LIST_KEYS);
     detail_keys.insert("reqs".to_owned());
     assert_eq!(key_set(&spec_detail), detail_keys, "spec detail keys");
-    assert_eq!(spec_detail["reqs"][0]["refs"][0]["ref_key"], "REF-001");
     assert_eq!(
         spec_detail["reqs"][0]["criteria"].as_array().unwrap().len(),
         3
@@ -791,7 +718,7 @@ fn inner() {
     }
 
     // Tasks.
-    let task_page = s.list_tasks("one", None, None, None, None, None).unwrap();
+    let task_page = s.list_tasks("one", None, None, None, None).unwrap();
     let task_items = task_page["data"]["tasks"].as_array().unwrap().clone();
     assert_eq!(task_items.len(), 5);
     for item in &task_items {
@@ -799,27 +726,11 @@ fn inner() {
     }
     let mut task_detail_keys = keys(TASK_LIST_KEYS);
     task_detail_keys.insert("file".to_owned());
-    for extra in [
-        "depends_on",
-        "criteria",
-        "attestations",
-        "attention",
-        "grant",
-        "missing_gates",
-        "flags",
-        "flow_version",
-        "step",
-        "holder",
-        "steps",
-    ] {
+    for extra in ["criteria", "attestations", "attention", "grant"] {
         task_detail_keys.insert(extra.to_owned());
     }
     let t1_detail = s.show_task("one", "TASK-001").unwrap();
     assert_eq!(key_set(&t1_detail), task_detail_keys, "task detail keys");
-    for field in ["flags", "flow_version", "step", "holder"] {
-        assert_eq!(t1_detail[field], Value::Null);
-    }
-    assert_eq!(t1_detail["steps"], json!([]));
     for field in TASK_LIST_KEYS {
         assert_eq!(
             task_items[0][*field], t1_detail[*field],
@@ -834,21 +745,17 @@ fn inner() {
         .map(|c| c["ac_key"].as_str().unwrap())
         .collect();
     assert_eq!(acs, ["AC-001", "AC-002"]);
-    assert_eq!(t1_detail["missing_gates"], json!([]));
     assert_eq!(t1_detail["attention"], Value::Null);
     assert_eq!(t1_detail["grant"]["grant_key"], "GRT-001");
     assert_eq!(t1_detail["attestations"].as_array().unwrap().len(), 2);
 
     let t3_detail = s.show_task("one", "TASK-003").unwrap();
-    assert_eq!(t3_detail["depends_on"], json!(["TASK-001"]));
-    assert_eq!(t3_detail["missing_gates"], json!(["AC-002"]));
     assert_eq!(t3_detail["grant"], Value::Null);
     assert_eq!(t3_detail["attention"], Value::Null);
 
     let t2_detail = s.show_task("one", "TASK-002").unwrap();
     assert_eq!(t2_detail["attention"]["attention_key"], "ATN-001");
     assert_eq!(t2_detail["grant"], Value::Null);
-    assert_eq!(t2_detail["missing_gates"], json!([]));
 
     // Attestations: list (incl. voided) vs bundle active entries agree.
     let atts = s
@@ -887,7 +794,7 @@ fn inner() {
         keys(ATN_LIST_KEYS),
         "attention list keys"
     );
-    assert_eq!(atn_items[0]["reasons"][0]["code"], "LOW_RISK_REQUIRED");
+    assert_eq!(atn_items[0]["reasons"][0]["code"], "HUMAN_CRITERION");
     let atn_detail = s.show_attention("one", "ATN-001").unwrap();
     let mut atn_detail_keys = keys(ATN_LIST_KEYS);
     atn_detail_keys.insert("task".to_owned());
@@ -924,7 +831,7 @@ fn inner() {
     let mut pages = 0;
     loop {
         let page = s
-            .list_tasks("one", None, None, None, Some(2), token.as_deref())
+            .list_tasks("one", None, None, Some(2), token.as_deref())
             .unwrap();
         pages += 1;
         assert!(pages <= 4, "paging must terminate");
@@ -950,13 +857,13 @@ fn inner() {
     assert_eq!(seen_ids.iter().map(|_| ()).count(), task_items.len());
 
     // Default limit (None = 50) returns all five with no cursor.
-    let default_page = s.list_tasks("one", None, None, None, None, None).unwrap();
+    let default_page = s.list_tasks("one", None, None, None, None).unwrap();
     assert_eq!(default_page["data"]["tasks"].as_array().unwrap().len(), 5);
     assert_eq!(default_page["meta"]["next_cursor"], Value::Null);
 
     // Filtered list agrees and binds its cursor.
     let delivered = s
-        .list_tasks("one", Some("DELIVERED"), None, None, Some(1), None)
+        .list_tasks("one", Some("DELIVERED"), None, Some(1), None)
         .unwrap();
     assert_eq!(delivered["data"]["tasks"][0]["task_key"], "TASK-001");
     let delivered_cursor = delivered["meta"]["next_cursor"]
@@ -968,7 +875,6 @@ fn inner() {
             "one",
             Some("DELIVERED"),
             None,
-            None,
             Some(1),
             Some(&delivered_cursor),
         )
@@ -977,14 +883,7 @@ fn inner() {
     assert_eq!(delivered2["meta"]["next_cursor"], Value::Null);
     // Cursor reused with a different filter / path / project -> Validation.
     assert!(matches!(
-        s.list_tasks(
-            "one",
-            Some("DRAFT"),
-            None,
-            None,
-            Some(1),
-            Some(&delivered_cursor)
-        ),
+        s.list_tasks("one", Some("OPEN"), None, Some(1), Some(&delivered_cursor)),
         Err(StoreError::Validation)
     ));
     assert!(matches!(
@@ -992,7 +891,7 @@ fn inner() {
         Err(StoreError::Validation)
     ));
     assert!(matches!(
-        s.list_tasks("two", None, None, None, Some(1), Some(&delivered_cursor)),
+        s.list_tasks("two", None, None, Some(1), Some(&delivered_cursor)),
         Err(StoreError::Validation)
     ));
     // Tampered cursor -> Validation.
@@ -1000,25 +899,18 @@ fn inner() {
     let last = tampered.pop().unwrap();
     tampered.push(if last == 'A' { 'B' } else { 'A' });
     assert!(matches!(
-        s.list_tasks(
-            "one",
-            Some("DELIVERED"),
-            None,
-            None,
-            Some(1),
-            Some(&tampered)
-        ),
+        s.list_tasks("one", Some("DELIVERED"), None, Some(1), Some(&tampered)),
         Err(StoreError::Validation)
     ));
     assert!(matches!(
-        s.list_tasks("one", None, None, None, Some(1), Some("not-a-cursor")),
+        s.list_tasks("one", None, None, Some(1), Some("not-a-cursor")),
         Err(StoreError::Validation)
     ));
     // Limit bounds.
     for bad in [Some(0), Some(201)] {
         assert!(
             matches!(
-                s.list_tasks("one", None, None, None, bad, None),
+                s.list_tasks("one", None, None, bad, None),
                 Err(StoreError::Validation)
             ),
             "limit {bad:?}"
@@ -1038,11 +930,7 @@ fn inner() {
     }
     // Invalid filter enums -> Validation.
     assert!(matches!(
-        s.list_tasks("one", Some("BOGUS"), None, None, None, None),
-        Err(StoreError::Validation)
-    ));
-    assert!(matches!(
-        s.list_tasks("one", None, Some("BOGUS"), None, None, None),
+        s.list_tasks("one", Some("BOGUS"), None, None, None),
         Err(StoreError::Validation)
     ));
     assert!(matches!(
@@ -1149,7 +1037,7 @@ fn inner() {
             "wal"
         ])
     );
-    assert_eq!(doctor["schema_version"], 3);
+    assert_eq!(doctor["schema_version"], 4);
     assert_eq!(doctor["quick_check"], "ok");
     assert_eq!(doctor["grant_chain_ok"], true);
     assert_eq!(

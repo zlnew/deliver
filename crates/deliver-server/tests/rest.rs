@@ -83,15 +83,11 @@ fn probes(store: Store, hits: Arc<AtomicUsize>) -> Router {
         ("invalid", StoreError::Validation.into()),
         ("confirm", StoreError::ConfirmRequired.into()),
         ("missing", StoreError::NotFound.into()),
-        ("TakenByOther", StoreError::TakenByOther.into()),
-        ("TimeIsUp", StoreError::TimeIsUp.into()),
-        ("AnswerNotAllowed", StoreError::AnswerNotAllowed.into()),
         ("conflict", StoreError::Conflict.into()),
         ("archived", StoreError::Archived.into()),
         ("transition", StoreError::InvalidTransition.into()),
         ("hash", StoreError::ArtifactHashMismatch.into()),
         ("spec", ApiError::from(ApiCode::SpecNotApproved)),
-        ("dependency", ApiCode::DependencyUnmet.into()),
         ("busy", StoreError::Busy.into()),
         (
             "sqlite",
@@ -310,15 +306,11 @@ async fn boundary() {
         ("invalid", 400, "VALIDATION_ERROR"),
         ("confirm", 403, "CONFIRM_REQUIRED"),
         ("missing", 404, "NOT_FOUND"),
-        ("TakenByOther", 409, "TAKEN_BY_OTHER"),
-        ("TimeIsUp", 409, "TIME_IS_UP"),
-        ("AnswerNotAllowed", 409, "ANSWER_NOT_ALLOWED"),
         ("conflict", 409, "CONFLICT"),
         ("archived", 409, "CONFLICT"),
         ("transition", 409, "INVALID_TRANSITION"),
         ("hash", 409, "ARTIFACT_HASH_MISMATCH"),
         ("spec", 422, "SPEC_NOT_APPROVED"),
-        ("dependency", 422, "DEPENDENCY_UNMET"),
         ("sqlite", 500, "INTERNAL_ERROR"),
         ("busy", 500, "INTERNAL_ERROR"),
     ] {
@@ -808,10 +800,6 @@ async fn corpus_phases() {
     );
     parity::run().await;
     const A64: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-    const B64: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-    const C64: &str = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
-    const D64: &str = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
-    const E64: &str = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
     let client = Client::builder()
         .no_proxy()
         .timeout(Duration::from_secs(5))
@@ -858,8 +846,10 @@ async fn corpus_phases() {
             row("POST", "/projects", 200)
                 .hdr("idempotency-key", "proj-create-1")
                 .body(json!({"slug":"demo","name":"Demo Project","description":"first"}))
-                .data(json!({"slug":"demo","name":"Demo Project","description":"first",
-                             "stats":{"open_attention":0}})),
+                .data(
+                    json!({"slug":"demo","name":"Demo Project","description":"first",
+                             "stats":{"open_attention":0}}),
+                ),
             row("POST", "/projects", 409)
                 .body(json!({"slug":"demo","name":"Again"}))
                 .code("CONFLICT"),
@@ -897,55 +887,7 @@ async fn corpus_phases() {
             row("POST", "/projects/proj-e/archive", 400)
                 .body(json!({"confirm":true,"extra":1}))
                 .code("VALIDATION_ERROR"),
-            row("GET", "/projects/demo/refs", 200).data(json!({"refs":[]})),
-            row("GET", "/projects/demo/refs/REF-001", 404).code("NOT_FOUND"),
-            row("GET", "/projects/demo/refs/REF-01", 400).code("VALIDATION_ERROR"),
-            row("GET", "/projects/demo/refs/ref-001", 400).code("VALIDATION_ERROR"),
-            row("GET", "/projects/Bad/refs", 400).code("VALIDATION_ERROR"),
-            row("GET", "/projects/unknown/refs", 404).code("NOT_FOUND"),
-            row("POST", "/projects/demo/refs", 400)
-                .body(json!({"title":"t","version":"v"}))
-                .code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/refs", 400)
-                .body(json!({"title":"t","version":"v","sha256":A64,"extra":1}))
-                .code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/refs", 400)
-                .body(json!({"title":"t","version":"v","sha256":"xyz"}))
-                .code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/refs", 400)
-                .hdr("x-deliver-source", "bogus")
-                .body(json!({"title":"t","version":"v","sha256":A64}))
-                .code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/refs", 200)
-                .body(json!({"title":"Alpha Ref","version":"1.0","sha256":A64,
-                             "uri":"https://example.invalid/a","text_excerpt":"alpha needle"}))
-                .data(json!({"ref_key":"REF-001","title":"Alpha Ref","version":"1.0",
-                             "sha256":A64,"created":true})),
-            row("POST", "/projects/demo/refs", 200)
-                .body(json!({"title":"Renamed","version":"9","sha256":A64}))
-                .data(json!({"ref_key":"REF-001","title":"Alpha Ref","created":false})),
-            row("POST", "/projects/demo/refs", 200)
-                .body(json!({"title":"Ref Two","version":"2","sha256":B64}))
-                .data(json!({"ref_key":"REF-002","title":"Ref Two","created":true})),
-            row("POST", "/projects/demo/refs", 200)
-                .body(json!({"title":"Ref Three","version":"3","sha256":C64}))
-                .data(json!({"ref_key":"REF-003","title":"Ref Three","created":true})),
-            row("POST", "/projects/demo/refs", 200)
-                .body(json!({"title":"Ref Four","version":"4","sha256":D64}))
-                .data(json!({"ref_key":"REF-004","title":"Ref Four","created":true})),
-            row("POST", "/projects/demo/refs", 200)
-                .body(json!({"title":"Ref Five","version":"5","sha256":E64}))
-                .data(json!({"ref_key":"REF-005","title":"Ref Five","created":true})),
-            row("POST", "/projects/demo/refs", 200)
-                .hdr("x-deliver-actor", "alice")
-                .hdr("x-deliver-source", "cli")
-                .body(json!({"title":"Ref Six","version":"6","sha256":"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"}))
-                .data(json!({"ref_key":"REF-006","title":"Ref Six","created":true})),
-            row("GET", "/projects/demo/refs/REF-002", 200)
-                .data(json!({"ref_key":"REF-002","title":"Ref Two","text_excerpt":null})),
-            row("GET", "/projects/demo/refs?q=alpha", 200)
-                .data(json!({"refs":[{"ref_key":"REF-001","title":"Alpha Ref"}]})),
-            row("GET", "/projects/demo/refs?q=nomatch", 200).data(json!({"refs":[]})),
+            row("GET", "/projects/demo/refs", 404).code("NOT_FOUND"),
         ],
     )
     .await;
@@ -992,9 +934,6 @@ async fn corpus_phases() {
             row("POST", "/projects/demo/specs/SPEC-001/revisions/99/reqs", 404)
                 .body(json!({"title":"Charge req","body":"Charge the card"}))
                 .code("NOT_FOUND"),
-            row("POST", "/projects/demo/specs/SPEC-001/revisions/1/reqs", 404)
-                .body(json!({"title":"Charge req","body":"Charge the card","ref_keys":["REF-999"]}))
-                .code("NOT_FOUND"),
             row("POST", "/projects/demo/specs/SPEC-001/revisions/1/reqs", 400)
                 .body(json!({"title":"Charge req","body":"Charge the card","ref_keys":["REF-01"]}))
                 .code("VALIDATION_ERROR"),
@@ -1005,19 +944,19 @@ async fn corpus_phases() {
                 .body(json!({"title":"Charge req","body":"Charge the card","ref_keys":["REF-001","REF-001"]}))
                 .code("VALIDATION_ERROR"),
             row("POST", "/projects/demo/specs/SPEC-001/revisions/1/reqs", 200)
-                .body(json!({"title":"Charge req","body":"Charge the card","ref_keys":["REF-001"]}))
+.body(json!({"title":"Charge req","body":"Charge the card"}))
                 .data(json!({"req_key":"REQ-001","spec_key":"SPEC-001","rev":1})),
             row("POST", "/projects/demo/specs/SPEC-001/revisions/1/reqs", 200)
                 .body(json!({"title":"Refund req","body":"Refund the card"}))
                 .data(json!({"req_key":"REQ-002","spec_key":"SPEC-001","rev":1})),
             row("PUT", "/projects/demo/reqs/REQ-001/criteria", 400)
-                .body(json!({"criteria":[{"kind":"SPEC","description":"Charge succeeds"}]}))
+                .body(json!({"criteria":[{"kind":"PROOF","description":"Charge succeeds"}]}))
                 .code("VALIDATION_ERROR"),
             row("PUT", "/projects/demo/reqs/REQ-001/criteria", 400)
-                .body(json!({"mode":"append","criteria":[{"kind":"SPEC","description":"x","bogus":1}]}))
+                .body(json!({"mode":"append","criteria":[{"kind":"PROOF","description":"x","bogus":1}]}))
                 .code("VALIDATION_ERROR"),
             row("PUT", "/projects/demo/reqs/REQ-01/criteria", 400)
-                .body(json!({"mode":"append","criteria":[{"kind":"SPEC","description":"x"}]}))
+                .body(json!({"mode":"append","criteria":[{"kind":"PROOF","description":"x"}]}))
                 .code("VALIDATION_ERROR"),
             // Route-layer array validation precedes store lookup: on a
             // nonexistent requirement these are 400, not 404.
@@ -1025,10 +964,10 @@ async fn corpus_phases() {
                 .body(json!({"mode":"append","criteria":[]}))
                 .code("VALIDATION_ERROR"),
             row("PUT", "/projects/demo/reqs/REQ-999/criteria", 400)
-                .body(json!({"mode":"append","criteria":[{"ac_key":"AC-001","kind":"SPEC","description":"x"},{"ac_key":"AC-001","kind":"SPEC","description":"y"}]}))
+                .body(json!({"mode":"append","criteria":[{"ac_key":"AC-001","kind":"PROOF","description":"x"},{"ac_key":"AC-001","kind":"PROOF","description":"y"}]}))
                 .code("VALIDATION_ERROR"),
             row("PUT", "/projects/demo/reqs/REQ-999/criteria", 404)
-                .body(json!({"mode":"append","criteria":[{"kind":"SPEC","description":"x"}]}))
+                .body(json!({"mode":"append","criteria":[{"kind":"PROOF","description":"x"}]}))
                 .code("NOT_FOUND"),
             row("PUT", "/projects/demo/reqs/REQ-001/criteria", 400)
                 .body(json!({"mode":"append","criteria":[]}))
@@ -1037,32 +976,31 @@ async fn corpus_phases() {
                 .body(json!({"mode":"replace","criteria":[]}))
                 .code("VALIDATION_ERROR"),
             row("PUT", "/projects/demo/reqs/REQ-001/criteria", 400)
-                .body(json!({"mode":"append","criteria":[{"ac_key":"AC-001","kind":"SPEC","description":"x"},{"ac_key":"AC-001","kind":"SPEC","description":"y"}]}))
+                .body(json!({"mode":"append","criteria":[{"ac_key":"AC-001","kind":"PROOF","description":"x"},{"ac_key":"AC-001","kind":"PROOF","description":"y"}]}))
                 .code("VALIDATION_ERROR"),
             row("PUT", "/projects/demo/reqs/REQ-001/criteria", 400)
-                .body(json!({"mode":"replace","criteria":[{"ac_key":"AC-001","kind":"SPEC","description":"x"},{"ac_key":"AC-001","kind":"SPEC","description":"y"}]}))
+                .body(json!({"mode":"replace","criteria":[{"ac_key":"AC-001","kind":"PROOF","description":"x"},{"ac_key":"AC-001","kind":"PROOF","description":"y"}]}))
                 .code("VALIDATION_ERROR"),
             row("PUT", "/projects/demo/reqs/REQ-001/criteria", 200)
                 .hdr("idempotency-key", "crit-1")
-                .body(json!({"mode":"append","criteria":[{"kind":"SPEC","description":"Charge succeeds"}]}))
+                .body(json!({"mode":"append","criteria":[{"kind":"PROOF","description":"Charge succeeds"}]}))
                 .data(json!({"ac_keys":["AC-001"]})),
             // Same key and body under a different path parameter of the same
             // route template must conflict: the digest binds path parameters.
             row("PUT", "/projects/demo/reqs/REQ-002/criteria", 409)
                 .hdr("idempotency-key", "crit-1")
-                .body(json!({"mode":"append","criteria":[{"kind":"SPEC","description":"Charge succeeds"}]}))
+                .body(json!({"mode":"append","criteria":[{"kind":"PROOF","description":"Charge succeeds"}]}))
                 .code("IDEMPOTENCY_CONFLICT"),
             row("PUT", "/projects/demo/reqs/REQ-002/criteria", 200)
-                .body(json!({"mode":"append","criteria":[{"kind":"DETERMINISTIC","description":"Refund runs"}]}))
+                .body(json!({"mode":"append","criteria":[{"kind":"PROOF","description":"Refund runs"}]}))
                 .data(json!({"ac_keys":["AC-002"]})),
             row("GET", "/projects/demo/specs/SPEC-001", 200).data(json!({
                 "spec_key":"SPEC-001","status":"DRAFT",
                 "reqs":[
                     {"req_key":"REQ-001","title":"Charge req",
-                     "refs":[{"ref_key":"REF-001"}],
-                     "criteria":[{"ac_key":"AC-001","kind":"SPEC","description":"Charge succeeds"}]},
+                     "criteria":[{"ac_key":"AC-001","kind":"PROOF","description":"Charge succeeds"}]},
                     {"req_key":"REQ-002","title":"Refund req",
-                     "criteria":[{"ac_key":"AC-002","kind":"DETERMINISTIC","description":"Refund runs"}]}
+                     "criteria":[{"ac_key":"AC-002","kind":"PROOF","description":"Refund runs"}]}
                 ]
             })),
             row("POST", "/projects/demo/specs/SPEC-001/revisions/1/approve", 403)
@@ -1202,44 +1140,6 @@ async fn corpus_phases() {
     sorted.sort();
     assert_eq!(seen, sorted, "ascending by id");
 
-    let (status, _, refs_page1) = corpus_call(
-        &client,
-        &base,
-        reqwest::Method::GET,
-        "/projects/demo/refs?limit=2",
-        None,
-    )
-    .await;
-    assert_eq!(status, 200);
-    let refs_cursor = refs_page1["meta"]["next_cursor"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    corpus_run(
-        &client,
-        &base,
-        vec![
-            // A refs cursor reused on the projects route: wrong binding.
-            row(
-                "GET",
-                &format!("/projects?limit=2&cursor={refs_cursor}"),
-                400,
-            )
-            .code("VALIDATION_ERROR"),
-            // A refs cursor reused under a different q filter: wrong binding.
-            row(
-                "GET",
-                &format!("/projects/demo/refs?q=alpha&limit=2&cursor={refs_cursor}"),
-                400,
-            )
-            .code("VALIDATION_ERROR"),
-            row("GET", "/projects/demo/refs?limit=0", 400).code("VALIDATION_ERROR"),
-            row("GET", "/projects/demo/refs?limit=201", 400).code("VALIDATION_ERROR"),
-            row("GET", "/projects/demo/refs?limit=abc", 400).code("VALIDATION_ERROR"),
-        ],
-    )
-    .await;
-
     // Specs paging (2 specs, page size 1) and a status-filter binding check.
     let (status, _, specs_page1) = corpus_call(
         &client,
@@ -1339,16 +1239,6 @@ async fn corpus_phases() {
     assert_eq!(http_project["data"], store.show_project("demo").unwrap());
     assert_eq!(http_project["meta"]["project"], "demo");
     assert_eq!(http_project["meta"]["next_cursor"], Value::Null);
-    let (status, _, http_ref) = corpus_call(
-        &client,
-        &base,
-        reqwest::Method::GET,
-        "/projects/demo/refs/REF-001",
-        None,
-    )
-    .await;
-    assert_eq!(status, 200);
-    assert_eq!(http_ref["data"], store.show_ref("demo", "REF-001").unwrap());
     let (status, _, http_spec) = corpus_call(
         &client,
         &base,
@@ -1387,18 +1277,6 @@ async fn corpus_phases() {
     assert_eq!(status, 200);
     assert_eq!(http_specs["data"], direct_specs["data"]);
     assert_eq!(http_specs["meta"], direct_specs["meta"]);
-    let direct_refs = store.list_refs("demo", Some("alpha"), 200, None).unwrap();
-    let (status, _, http_refs) = corpus_call(
-        &client,
-        &base,
-        reqwest::Method::GET,
-        "/projects/demo/refs?q=alpha&limit=200",
-        None,
-    )
-    .await;
-    assert_eq!(status, 200);
-    assert_eq!(http_refs["data"], direct_refs["data"]);
-    assert_eq!(http_refs["meta"], direct_refs["meta"]);
 
     // -- r1: percent-path rejections, query strictness, confirm bodies, HEAD -
     // Every row below is an error row: corpus_run asserts
@@ -1416,16 +1294,13 @@ async fn corpus_phases() {
             row("GET", "/projects/%00", 400).code("VALIDATION_ERROR"),
             row("GET", "/projects/%c0%af", 400).code("VALIDATION_ERROR"),
             row("GET", "/projects/%e0%80%af", 400).code("VALIDATION_ERROR"),
-            row("GET", "/projects/%ff/refs", 400).code("VALIDATION_ERROR"),
-            row("GET", "/projects/demo/refs/%ff", 400).code("VALIDATION_ERROR"),
-            row("GET", "/projects/demo/refs/%FF", 400).code("VALIDATION_ERROR"),
             row("GET", "/projects/demo/specs/%FF", 400).code("VALIDATION_ERROR"),
             row("GET", "/projects/demo/specs/%ff", 400).code("VALIDATION_ERROR"),
             row("PUT", "/projects/demo/reqs/%ff/criteria", 400)
-                .body(json!({"mode":"append","criteria":[{"kind":"SPEC","description":"x"}]}))
+                .body(json!({"mode":"append","criteria":[{"kind":"PROOF","description":"x"}]}))
                 .code("VALIDATION_ERROR"),
             row("PUT", "/projects/demo/reqs/%FF/criteria", 400)
-                .body(json!({"mode":"append","criteria":[{"kind":"SPEC","description":"x"}]}))
+                .body(json!({"mode":"append","criteria":[{"kind":"PROOF","description":"x"}]}))
                 .code("VALIDATION_ERROR"),
             row(
                 "DELETE",
@@ -1466,9 +1341,6 @@ async fn corpus_phases() {
             row("GET", "/doctor?bogus=1", 400).code("VALIDATION_ERROR"),
             row("GET", "/projects?bogus=1", 400).code("VALIDATION_ERROR"),
             row("GET", "/projects/demo?bogus=1", 400).code("VALIDATION_ERROR"),
-            row("GET", "/projects/demo/refs?bogus=1", 400).code("VALIDATION_ERROR"),
-            row("GET", "/projects/demo/refs/REF-001?bogus=1", 400)
-                .code("VALIDATION_ERROR"),
             row("GET", "/projects/demo/specs?bogus=1", 400).code("VALIDATION_ERROR"),
             row("GET", "/projects/demo/specs/SPEC-001?bogus=1", 400)
                 .code("VALIDATION_ERROR"),
@@ -1502,10 +1374,10 @@ async fn corpus_phases() {
             .body(json!({"confirm":true,"extra":1}))
             .code("VALIDATION_ERROR"),
             row("PUT", "/projects/demo/reqs/REQ-004/criteria", 400)
-                .body(json!({"mode":"append","criteria":[{"kind":"SPEC","description":"x"}],"extra":1}))
+                .body(json!({"mode":"append","criteria":[{"kind":"PROOF","description":"x"}],"extra":1}))
                 .code("VALIDATION_ERROR"),
             row("PUT", "/projects/demo/reqs/REQ-004/criteria", 400)
-                .body(json!({"mode":"append","criteria":[{"kind":"SPEC","description":"x","bogus":1}]}))
+                .body(json!({"mode":"append","criteria":[{"kind":"PROOF","description":"x","bogus":1}]}))
                 .code("VALIDATION_ERROR"),
             // Confirm bodies: absent/false/null -> 403, wrong types -> 400.
             row("POST", "/projects/proj-b/archive", 403).code("CONFIRM_REQUIRED"),
@@ -1632,9 +1504,6 @@ async fn corpus_phases() {
             row("POST", "/projects/proj-b/archive?bogus=1", 400)
                 .body(json!({"confirm":true}))
                 .code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/refs?bogus=1", 400)
-                .body(json!({"title":"Bogus Query Ref","version":"1","sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}))
-                .code("VALIDATION_ERROR"),
             row("POST", "/projects/demo/specs?bogus=1", 400)
                 .body(json!({"title":"Bogus Query Spec","content":"Bogus query content"}))
                 .code("VALIDATION_ERROR"),
@@ -1667,7 +1536,7 @@ async fn corpus_phases() {
             .body(json!({"confirm":true}))
             .code("VALIDATION_ERROR"),
             row("PUT", "/projects/demo/reqs/REQ-004/criteria?bogus=1", 400)
-                .body(json!({"mode":"append","criteria":[{"kind":"SPEC","description":"x"}]}))
+                .body(json!({"mode":"append","criteria":[{"kind":"PROOF","description":"x"}]}))
                 .code("VALIDATION_ERROR"),
             // Duplicate confirm keys (raw bodies, both orders) on archive,
             // requirement DELETE, and approve.
@@ -1814,7 +1683,7 @@ async fn corpus_phases() {
     .await;
     head_error(
         client
-            .head(format!("{base}/projects/demo/refs"))
+            .head(format!("{base}/projects/demo/specs"))
             .bearer_auth(TOKEN),
         404,
         "NOT_FOUND",
@@ -1850,8 +1719,8 @@ async fn corpus_phases() {
         &client,
         &base,
         vec![
-            row("POST", "/projects/proj-e/refs", 409)
-                .body(json!({"title":"Late","version":"1","sha256":B64}))
+            row("POST", "/projects/proj-e/specs", 409)
+                .body(json!({"title":"Late","content":"Late"}))
                 .code("CONFLICT"),
             row("GET", "/projects/proj-e", 200).data(json!({"slug":"proj-e"})),
         ],
@@ -1897,8 +1766,8 @@ async fn corpus_phases() {
                 .data(json!({"req_key":"REQ-005","spec_key":"SPEC-003","rev":1})),
             row("PUT", "/projects/demo/reqs/REQ-005/criteria", 200)
                 .body(json!({"mode":"append","criteria":[
-                    {"kind":"SPEC","description":"Spec gate"},
-                    {"kind":"DETERMINISTIC","description":"Deterministic gate"},
+                    {"kind":"PROOF","description":"Spec gate"},
+                    {"kind":"PROOF","description":"Deterministic gate"},
                     {"kind":"HUMAN","description":"Human gate"}]}))
                 .data(json!({"ac_keys":["AC-005","AC-006","AC-007"]})),
             row("POST", "/projects/demo/specs/SPEC-003/revisions/1/approve", 200)
@@ -1906,91 +1775,85 @@ async fn corpus_phases() {
                 .data(json!({"spec_key":"SPEC-003","rev":1,"status":"APPROVED","drifted_tasks":[]})),
             // -- batch-create error matrix (422 on DRAFT pin first) --------
             row("POST", "/projects/demo/tasks", 422)
-                .body(json!({"spec_key":"SPEC-001","rev":2,"tasks":[{"title":"Draft pin","risk":"low","ac_keys":["AC-003"]}]}))
+                .body(json!({"spec_key":"SPEC-001","rev":2,"tasks":[{"title":"Draft pin","ac_keys":["AC-003"]}]}))
                 .code("SPEC_NOT_APPROVED"),
             row("POST", "/projects/demo/tasks", 400)
-                .body(json!({"spec_key":"SPEC-003","rev":1,"tasks":[{"title":"x","risk":"low","ac_keys":["AC-005"],"bogus":1}]}))
+                .body(json!({"spec_key":"SPEC-003","rev":1,"tasks":[{"title":"x","ac_keys":["AC-005"],"bogus":1}]}))
                 .code("VALIDATION_ERROR"),
             row("POST", "/projects/demo/tasks", 400)
                 .body(json!({"spec_key":"SPEC-003","rev":1,"tasks":[{"risk":"low","ac_keys":["AC-005"]}]}))
                 .code("VALIDATION_ERROR"),
             row("POST", "/projects/demo/tasks", 400)
-                .body(json!({"spec_key":"SPEC-003","rev":1,"tasks":[{"title":"x","risk":"low","ac_keys":[]}]}))
+                .body(json!({"spec_key":"SPEC-003","rev":1,"tasks":[{"title":"x","ac_keys":[]}]}))
                 .code("VALIDATION_ERROR"),
             row("POST", "/projects/demo/tasks", 400)
                 .body(json!({"spec_key":"SPEC-003","rev":1,"tasks":[]}))
                 .code("VALIDATION_ERROR"),
             row("POST", "/projects/demo/tasks", 400)
-                .body(json!({"spec_key":"SPEC-003","rev":1,"tasks":[{"title":"x","risk":"low","ac_keys":["AC-005"]},{"title":"x","risk":"low","ac_keys":["AC-005"]}]}))
+                .body(json!({"spec_key":"SPEC-003","rev":1,"tasks":[{"title":"x","ac_keys":["AC-005"]},{"title":"x","ac_keys":["AC-005"]}]}))
                 .code("VALIDATION_ERROR"),
             row("POST", "/projects/demo/tasks", 400)
-                .body(json!({"spec_key":"SPEC-003","rev":1,"tasks":[{"title":"x","risk":"low","ac_keys":["AC-005","AC-005"]}]}))
+                .body(json!({"spec_key":"SPEC-003","rev":1,"tasks":[{"title":"x","ac_keys":["AC-005","AC-005"]}]}))
                 .code("VALIDATION_ERROR"),
             row("POST", "/projects/demo/tasks", 400)
-                .body(json!({"spec_key":"SPEC-003","rev":1,"tasks":[{"title":"x","risk":"low","ac_keys":["AC-005"],"depends_on":[]}]}))
-                .code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/tasks", 400)
-                .body(json!({"spec_key":"SPEC-003","rev":1,"tasks":[{"title":"x","risk":"low","ac_keys":["AC-005"],"depends_on":["TASK-001","TASK-001"]}]}))
-                .code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/tasks", 400)
-                .body(json!({"spec_key":"SPEC-003","rev":1,"tasks":[{"title":"x","risk":"low","ac_keys":["AC-999"]}]}))
+                .body(json!({"spec_key":"SPEC-003","rev":1,"tasks":[{"title":"x","ac_keys":["AC-999"]}]}))
                 .code("VALIDATION_ERROR"),
             row("POST", "/projects/demo/tasks", 400)
                 .body(json!({"spec_key":"SPEC-003","rev":1,"tasks":[{"title":"x","risk":"bogus","ac_keys":["AC-005"]}]}))
                 .code("VALIDATION_ERROR"),
             row("POST", "/projects/demo/tasks", 400)
-                .body(json!({"spec_key":"SPEC-01","rev":1,"tasks":[{"title":"x","risk":"low","ac_keys":["AC-005"]}]}))
+                .body(json!({"spec_key":"SPEC-01","rev":1,"tasks":[{"title":"x","ac_keys":["AC-005"]}]}))
                 .code("VALIDATION_ERROR"),
             row("POST", "/projects/demo/tasks", 400)
-                .body(json!({"spec_key":"SPEC-003","rev":0,"tasks":[{"title":"x","risk":"low","ac_keys":["AC-005"]}]}))
+                .body(json!({"spec_key":"SPEC-003","rev":0,"tasks":[{"title":"x","ac_keys":["AC-005"]}]}))
                 .code("VALIDATION_ERROR"),
             row("POST", "/projects/demo/tasks", 400)
-                .body(json!({"spec_key":"SPEC-003","rev":1,"tasks":[{"title":"x","risk":"low","ac_keys":["AC-005"]}],"extra":1}))
+                .body(json!({"spec_key":"SPEC-003","rev":1,"tasks":[{"title":"x","ac_keys":["AC-005"]}],"extra":1}))
                 .code("VALIDATION_ERROR"),
             row("POST", "/projects/demo/tasks", 404)
-                .body(json!({"spec_key":"SPEC-999","rev":1,"tasks":[{"title":"x","risk":"low","ac_keys":["AC-005"]}]}))
+                .body(json!({"spec_key":"SPEC-999","rev":1,"tasks":[{"title":"x","ac_keys":["AC-005"]}]}))
                 .code("NOT_FOUND"),
             row("POST", "/projects/unknown/tasks", 404)
-                .body(json!({"spec_key":"SPEC-003","rev":1,"tasks":[{"title":"x","risk":"low","ac_keys":["AC-005"]}]}))
+                .body(json!({"spec_key":"SPEC-003","rev":1,"tasks":[{"title":"x","ac_keys":["AC-005"]}]}))
                 .code("NOT_FOUND"),
             row("POST", "/projects/Bad/tasks", 400)
-                .body(json!({"spec_key":"SPEC-003","rev":1,"tasks":[{"title":"x","risk":"low","ac_keys":["AC-005"]}]}))
+                .body(json!({"spec_key":"SPEC-003","rev":1,"tasks":[{"title":"x","ac_keys":["AC-005"]}]}))
                 .code("VALIDATION_ERROR"),
             row("POST", "/projects/demo/tasks", 401).no_auth()
-                .body(json!({"spec_key":"SPEC-003","rev":1,"tasks":[{"title":"x","risk":"low","ac_keys":["AC-005"]}]}))
+                .body(json!({"spec_key":"SPEC-003","rev":1,"tasks":[{"title":"x","ac_keys":["AC-005"]}]}))
                 .code("UNAUTHORIZED"),
             row("POST", "/projects/demo/tasks", 400).ctype("text/plain")
-                .body(json!({"spec_key":"SPEC-003","rev":1,"tasks":[{"title":"x","risk":"low","ac_keys":["AC-005"]}]}))
+                .body(json!({"spec_key":"SPEC-003","rev":1,"tasks":[{"title":"x","ac_keys":["AC-005"]}]}))
                 .code("VALIDATION_ERROR"),
             row("POST", "/projects/demo/tasks?bogus=1", 400)
-                .body(json!({"spec_key":"SPEC-003","rev":1,"tasks":[{"title":"x","risk":"low","ac_keys":["AC-005"]}]}))
+                .body(json!({"spec_key":"SPEC-003","rev":1,"tasks":[{"title":"x","ac_keys":["AC-005"]}]}))
                 .code("VALIDATION_ERROR"),
             // -- batch-create success (idempotent) + replay ----------------
             row("POST", "/projects/demo/tasks", 200)
                 .hdr("idempotency-key", "plan-1")
                 .body(json!({"spec_key":"SPEC-003","rev":1,"tasks":[
-                    {"title":"Auto task","risk":"low","ac_keys":["AC-005","AC-006"]},
-                    {"title":"Dep task","risk":"low","ac_keys":["AC-005"],"depends_on":["TASK-001"]},
-                    {"title":"Human task","risk":"low","ac_keys":["AC-007"]},
-                    {"title":"Medium task","risk":"medium","ac_keys":["AC-005"]},
-                    {"title":"Ambiguity task","risk":"low","ac_keys":["AC-007"]},
-                    {"title":"Drift task","risk":"low","ac_keys":["AC-005"]}]}))
-                .data(json!({"task_keys":["TASK-001","TASK-002","TASK-003","TASK-004","TASK-005","TASK-006"],"state":"DRAFT"})),
+                    {"title":"Auto task","ac_keys":["AC-005","AC-006"]},
+                    {"title":"Dep task","ac_keys":["AC-005"]},
+                    {"title":"Human task","ac_keys":["AC-007"]},
+                    {"title":"Medium task","ac_keys":["AC-005"]},
+                    {"title":"Ambiguity task","ac_keys":["AC-007"]},
+                    {"title":"Drift task","ac_keys":["AC-005"]}]}))
+                .data(json!({"task_keys":["TASK-001","TASK-002","TASK-003","TASK-004","TASK-005","TASK-006"],"state":"OPEN"})),
             row("POST", "/projects/demo/tasks", 409)
                 .hdr("idempotency-key", "plan-1")
-                .body(json!({"spec_key":"SPEC-003","rev":1,"tasks":[{"title":"Changed","risk":"low","ac_keys":["AC-005"]}]}))
+                .body(json!({"spec_key":"SPEC-003","rev":1,"tasks":[{"title":"Changed","ac_keys":["AC-005"]}]}))
                 .code("IDEMPOTENCY_CONFLICT"),
         ],
     )
     .await;
     // Replay of the identical plan returns the identical body + header.
     let plan_body = json!({"spec_key":"SPEC-003","rev":1,"tasks":[
-        {"title":"Auto task","risk":"low","ac_keys":["AC-005","AC-006"]},
-        {"title":"Dep task","risk":"low","ac_keys":["AC-005"],"depends_on":["TASK-001"]},
-        {"title":"Human task","risk":"low","ac_keys":["AC-007"]},
-        {"title":"Medium task","risk":"medium","ac_keys":["AC-005"]},
-        {"title":"Ambiguity task","risk":"low","ac_keys":["AC-007"]},
-        {"title":"Drift task","risk":"low","ac_keys":["AC-005"]}]});
+        {"title":"Auto task","ac_keys":["AC-005","AC-006"]},
+        {"title":"Dep task","ac_keys":["AC-005"]},
+        {"title":"Human task","ac_keys":["AC-007"]},
+        {"title":"Medium task","ac_keys":["AC-005"]},
+        {"title":"Ambiguity task","ac_keys":["AC-007"]},
+        {"title":"Drift task","ac_keys":["AC-005"]}]});
     // Replay of the identical keyed plan: 200 + replay header + the
     // original TASK-001..006 body, and no new effects (counters pinned).
     let before_plan_replay = counters(&reader);
@@ -2008,7 +1871,7 @@ async fn corpus_phases() {
     let replayed_body: Value = replayed.json().await.unwrap();
     assert_eq!(
         replayed_body["data"],
-        json!({"task_keys":["TASK-001","TASK-002","TASK-003","TASK-004","TASK-005","TASK-006"],"state":"DRAFT"})
+        json!({"task_keys":["TASK-001","TASK-002","TASK-003","TASK-004","TASK-005","TASK-006"],"state":"OPEN"})
     );
     assert_eq!(
         counters(&reader),
@@ -2016,550 +1879,42 @@ async fn corpus_phases() {
         "plan replay has no new effects"
     );
 
-    // -- ready / dispatch / claim ------------------------------------------
-    corpus_run(
-        &client,
-        &base,
-        vec![
-            row("POST", "/projects/demo/tasks/TASK-002/ready", 422).code("DEPENDENCY_UNMET"),
-            row("POST", "/projects/demo/tasks/TASK-999/ready", 404).code("NOT_FOUND"),
-            row("POST", "/projects/demo/tasks/TASK-01/ready", 400).code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/tasks/%ff/ready", 400).code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/tasks/TASK-001/ready", 400)
-                .body(json!({"extra":1})).code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/tasks/TASK-001/ready?bogus=1", 400).code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/tasks/TASK-001/ready", 401).no_auth().code("UNAUTHORIZED"),
-            row("POST", "/projects/demo/tasks/TASK-001/ready", 400)
-                .ctype("text/plain")
-                .raw("")
-                .code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/tasks/TASK-001/ready", 200)
-                .data(json!({"task_key":"TASK-001","state":"READY"})),
-            row("POST", "/projects/demo/tasks/TASK-001/ready", 409).code("INVALID_TRANSITION"),
-            row("POST", "/projects/demo/tasks/TASK-003/ready", 200)
-                .data(json!({"task_key":"TASK-003","state":"READY"})),
-            row("POST", "/projects/demo/tasks/TASK-004/ready", 200)
-                .data(json!({"task_key":"TASK-004","state":"READY"})),
-            row("POST", "/projects/demo/tasks/TASK-005/ready", 200)
-                .data(json!({"task_key":"TASK-005","state":"READY"})),
-            row("POST", "/projects/demo/tasks/TASK-006/ready", 200)
-                .data(json!({"task_key":"TASK-006","state":"READY"})),
-            // dispatch: static segment wins over {task_key}
-            // Static POST dispatch wins the path; GET there is the
-            // router fallback 404 (no GET dispatch handler exists).
-            row("GET", "/projects/demo/tasks/dispatch", 404).code("NOT_FOUND"),
-            row("POST", "/projects/demo/tasks/dispatch", 200)
-                .body(json!({"task_keys":["TASK-002"]}))
-                .data(json!({"dispatched":[],"blocked":[{"task_key":"TASK-002","reason":"INVALID_TRANSITION"}]})),
-            row("POST", "/projects/demo/tasks/dispatch", 400)
-                .body(json!({"task_keys":["TASK-001","TASK-001"]}))
-                .code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/tasks/dispatch", 200)
-                .hdr("idempotency-key", "dispatch-1")
-                .body(json!({"task_keys":["TASK-001","TASK-999","TASK-002","TASK-01"]}))
-                .data(json!({"dispatched":["TASK-001"],"blocked":[
-                    {"task_key":"TASK-999","reason":"NOT_FOUND"},
-                    {"task_key":"TASK-002","reason":"INVALID_TRANSITION"},
-                    {"task_key":"TASK-01","reason":"VALIDATION_ERROR"}]})),
-            row("POST", "/projects/demo/tasks/dispatch", 409)
-                .hdr("idempotency-key", "dispatch-1")
-                .body(json!({"task_keys":["TASK-003"]}))
-                .code("IDEMPOTENCY_CONFLICT"),
-            row("POST", "/projects/demo/tasks/dispatch", 400)
-                .body(json!({"task_keys":[]})).code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/tasks/dispatch", 400)
-                .body(json!({})).code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/tasks/dispatch", 400)
-                .body(json!({"task_keys":["TASK-003"],"extra":1})).code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/tasks/dispatch", 401).no_auth()
-                .body(json!({"task_keys":["TASK-003"]})).code("UNAUTHORIZED"),
-            row("POST", "/projects/demo/tasks/dispatch", 400).ctype("text/plain")
-                .body(json!({"task_keys":["TASK-003"]})).code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/tasks/dispatch?bogus=1", 400)
-                .body(json!({"task_keys":["TASK-003"]})).code("VALIDATION_ERROR"),
-            // claim TASK-001 with an idempotency key, then replay/conflict
-            // Unknown query / empty-body content type: no state change.
-            row("POST", "/projects/demo/tasks/TASK-001/claim?bogus=1", 400)
-                .body(json!({"agent_name":"writer"})).code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/tasks/TASK-001/claim", 400)
-                .ctype("text/plain")
-                .raw("")
-                .code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/tasks/TASK-001/claim", 200)
-                .hdr("idempotency-key", "claim-1")
-                .body(json!({"agent_name":"writer"}))
-                .data(json!({"task_key":"TASK-001","state":"IN_PROGRESS","pinned_criteria":["AC-005","AC-006"]})),
-            row("POST", "/projects/demo/tasks/TASK-001/claim", 409)
-                .hdr("idempotency-key", "claim-1")
-                .body(json!({"agent_name":"other"})).code("IDEMPOTENCY_CONFLICT"),
-            row("POST", "/projects/demo/tasks/TASK-001/claim", 409)
-                .body(json!({"agent_name":"writer"})).code("CONFLICT"),
-            row("POST", "/projects/demo/tasks/TASK-003/claim", 409)
-                .body(json!({})).code("INVALID_TRANSITION"),
-            // Empty body with no Content-Type is accepted transport here
-            // (state guard still answers 409, not a body 400).
-            row("POST", "/projects/demo/tasks/TASK-003/claim", 409)
-                .code("INVALID_TRANSITION"),
-            row("POST", "/projects/demo/tasks/TASK-999/claim", 404)
-                .body(json!({})).code("NOT_FOUND"),
-            row("POST", "/projects/demo/tasks/TASK-01/claim", 400)
-                .body(json!({})).code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/tasks/%ff/claim", 400)
-                .body(json!({})).code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/tasks/TASK-003/claim", 400)
-                .body(json!({"agent_name":"x","extra":1})).code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/tasks/TASK-003/claim", 400)
-                .body(json!({"agent_name":"  "})).code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/tasks/TASK-003/claim", 401).no_auth()
-                .body(json!({})).code("UNAUTHORIZED"),
-            // task detail / list basics
-            row("GET", "/projects/demo/tasks/TASK-001?bogus=1", 400).code("VALIDATION_ERROR"),
-            row("GET", "/projects/demo/tasks/TASK-001", 200)
-                .data(json!({"task_key":"TASK-001","state":"IN_PROGRESS","claimed_by":"writer",
-                    "criteria":[{"ac_key":"AC-005"},{"ac_key":"AC-006"}],"depends_on":[]})),
-            row("GET", "/projects/demo/tasks/TASK-999", 404).code("NOT_FOUND"),
-            row("GET", "/projects/demo/tasks/TASK-01", 400).code("VALIDATION_ERROR"),
-            row("GET", "/projects/demo/tasks/%ff", 400).code("VALIDATION_ERROR"),
-            row("GET", "/projects/unknown/tasks/TASK-001", 404).code("NOT_FOUND"),
-            row("GET", "/projects/demo/tasks?state=BOGUS", 400).code("VALIDATION_ERROR"),
-            row("GET", "/projects/demo/tasks?risk=BOGUS", 400).code("VALIDATION_ERROR"),
-            row("GET", "/projects/demo/tasks?spec_key=SPEC-01", 400).code("VALIDATION_ERROR"),
-            row("GET", "/projects/demo/tasks?bogus=1", 400).code("VALIDATION_ERROR"),
-            row("GET", "/projects/demo/tasks?limit=0", 400).code("VALIDATION_ERROR"),
-            row("GET", "/projects/demo/tasks?limit=201", 400).code("VALIDATION_ERROR"),
-            row("GET", "/projects/demo/tasks?limit=abc", 400).code("VALIDATION_ERROR"),
-            row("GET", "/projects/demo/tasks?state=IN_PROGRESS", 200)
-                .data(json!({"tasks":[{"task_key":"TASK-001","state":"IN_PROGRESS"}]})),
-            row("GET", "/projects/demo/tasks?risk=medium", 200)
-                .data(json!({"tasks":[{"task_key":"TASK-004","risk":"medium"}]})),
-            row("GET", "/projects/demo/tasks?spec_key=SPEC-003&limit=200", 200),
-            row("DELETE", "/projects/demo/tasks/TASK-001", 404).code("NOT_FOUND"),
-        ],
-    )
-    .await;
-    // Keyed claim replay: identical body, replay header, no new effects.
-    let before_claim_replay = counters(&reader);
-    let req = corpus_req(
-        &client,
-        &base,
-        reqwest::Method::POST,
-        "/projects/demo/tasks/TASK-001/claim",
-        Some(&json!({"agent_name":"writer"})),
-    )
-    .header("idempotency-key", "claim-1");
-    let replayed = req.send().await.unwrap();
-    assert_eq!(replayed.status().as_u16(), 200);
-    assert_eq!(replayed.headers()["x-idempotent-replay"], "true");
-    let replayed_body: Value = replayed.json().await.unwrap();
-    assert_eq!(
-        replayed_body["data"],
-        json!({"task_key":"TASK-001","state":"IN_PROGRESS","pinned_criteria":["AC-005","AC-006"]})
-    );
-    assert_eq!(
-        counters(&reader),
-        before_claim_replay,
-        "claim replay has no new effects"
-    );
-
-    // -- artifact / attest / evaluate: TASK-001 auto-delivery --------------
-    corpus_run(
-        &client,
-        &base,
-        vec![
-            row("POST", "/projects/demo/tasks/TASK-001/artifact?bogus=1", 400)
-                .body(json!({"artifact_uri":"https://example.invalid/build/1","artifact_hash":A64}))
-                .code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/tasks/TASK-001/artifact", 200)
-                .body(json!({"artifact_uri":"https://example.invalid/build/1","artifact_hash":A64}))
-                .data(json!({"task_key":"TASK-001","state":"SUBMITTED","voided_attestations":0})),
-            row("POST", "/projects/demo/tasks/TASK-001/artifact", 400)
-                .body(json!({"artifact_uri":"https://example.invalid/build/1","artifact_hash":"xyz"}))
-                .code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/tasks/TASK-001/artifact", 400)
-                .body(json!({"artifact_hash":A64})).code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/tasks/TASK-001/artifact", 400)
-                .body(json!({"artifact_uri":"https://example.invalid/build/1","artifact_hash":A64,"extra":1}))
-                .code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/tasks/TASK-003/artifact", 400).ctype("text/plain")
-                .body(json!({"artifact_uri":"https://example.invalid/build/1","artifact_hash":A64}))
-                .code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/tasks/TASK-003/artifact", 401).no_auth()
-                .body(json!({"artifact_uri":"https://example.invalid/build/1","artifact_hash":A64}))
-                .code("UNAUTHORIZED"),
-            row("POST", "/projects/demo/tasks/TASK-003/artifact", 409)
-                .body(json!({"artifact_uri":"https://example.invalid/build/1","artifact_hash":A64}))
-                .code("INVALID_TRANSITION"),
-            row("POST", "/projects/demo/tasks/TASK-999/artifact", 404)
-                .body(json!({"artifact_uri":"https://example.invalid/build/1","artifact_hash":A64}))
-                .code("NOT_FOUND"),
-            row("POST", "/projects/demo/tasks/%ff/artifact", 400)
-                .body(json!({"artifact_uri":"https://example.invalid/build/1","artifact_hash":A64}))
-                .code("VALIDATION_ERROR"),
-            // attest error matrix (hash mismatch is a 409, state too)
-            row("POST", "/projects/demo/tasks/TASK-001/attestations", 409)
-                .body(json!({"ac_key":"AC-005","artifact_hash":B64,"status":"PASS"}))
-                .code("ARTIFACT_HASH_MISMATCH"),
-            row("POST", "/projects/demo/tasks/TASK-001/attestations", 400)
-                .body(json!({"ac_key":"AC-005","artifact_hash":A64,"status":"BOGUS"}))
-                .code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/tasks/TASK-001/attestations", 400)
-                .body(json!({"ac_key":"AC-01","artifact_hash":A64,"status":"PASS"}))
-                .code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/tasks/TASK-001/attestations", 400)
-                .body(json!({"ac_key":"AC-005","artifact_hash":A64}))
-                .code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/tasks/TASK-001/attestations", 400)
-                .body(json!({"ac_key":"AC-005","artifact_hash":A64,"status":"PASS","extra":1}))
-                .code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/tasks/TASK-003/attestations", 409)
-                .body(json!({"ac_key":"AC-007","artifact_hash":A64,"status":"PASS"}))
-                .code("INVALID_TRANSITION"),
-            row("POST", "/projects/demo/tasks/TASK-001/attestations", 401).no_auth()
-                .body(json!({"ac_key":"AC-005","artifact_hash":A64,"status":"PASS"}))
-                .code("UNAUTHORIZED"),
-            row("POST", "/projects/demo/tasks/TASK-001/attestations?bogus=1", 400)
-                .body(json!({"ac_key":"AC-005","artifact_hash":A64,"status":"PASS"}))
-                .code("VALIDATION_ERROR"),
-            // first real receipt, keyed for replay below
-            row("POST", "/projects/demo/tasks/TASK-001/attestations", 200)
-                .hdr("idempotency-key", "attest-1")
-                .body(json!({"ac_key":"AC-005","artifact_hash":A64,"status":"PASS","summary":"spec ok"}))
-                .data(json!({"att_key":"ATT-001","task_state":"EVALUATING","missing_gates":["AC-006"]})),
-            row("POST", "/projects/demo/tasks/TASK-001/attestations", 409)
-                .hdr("idempotency-key", "attest-1")
-                .body(json!({"ac_key":"AC-006","artifact_hash":A64,"status":"PASS"}))
-                .code("IDEMPOTENCY_CONFLICT"),
-            // changing the artifact hash voids the live receipt
-            row("POST", "/projects/demo/tasks/TASK-001/artifact", 200)
-                .body(json!({"artifact_uri":"https://example.invalid/build/2","artifact_hash":B64}))
-                .data(json!({"task_key":"TASK-001","state":"SUBMITTED","voided_attestations":1})),
-            row("GET", "/projects/demo/tasks/TASK-001/attestations", 200)
-                .data(json!({"attestations":[]})),
-            row("GET", "/projects/demo/tasks/TASK-001/attestations?include_voided=true", 200)
-                .data(json!({"attestations":[{"att_key":"ATT-001","void_reason":"ARTIFACT_HASH_CHANGED"}]})),
-            row("GET", "/projects/demo/tasks/TASK-001/attestations?include_voided=yes", 400)
-                .code("VALIDATION_ERROR"),
-            row("GET", "/projects/demo/tasks/TASK-001/attestations?include_voided=1", 400)
-                .code("VALIDATION_ERROR"),
-            row("GET", "/projects/demo/tasks/TASK-999/attestations", 404).code("NOT_FOUND"),
-            row("GET", "/projects/demo/tasks/%ff/attestations", 400).code("VALIDATION_ERROR"),
-            row("GET", "/projects/demo/tasks/TASK-001/attestations?bogus=1", 400).code("VALIDATION_ERROR"),
-            row("GET", "/projects/demo/tasks/TASK-001/attestations?limit=0", 400).code("VALIDATION_ERROR"),
-            row("GET", "/projects/demo/tasks/TASK-001/attestations?limit=201", 400).code("VALIDATION_ERROR"),
-            row("GET", "/projects/demo/tasks/TASK-001/attestations?limit=abc", 400).code("VALIDATION_ERROR"),
-        ],
-    )
-    .await;
-    // Attest replay is byte-identical to the first (shaped) body.
-    let before_attest_replay = counters(&reader);
-    let req = corpus_req(
-        &client,
-        &base,
-        reqwest::Method::POST,
-        "/projects/demo/tasks/TASK-001/attestations",
-        Some(&json!({"ac_key":"AC-005","artifact_hash":A64,"status":"PASS","summary":"spec ok"})),
-    )
-    .header("idempotency-key", "attest-1");
-    let replayed = req.send().await.unwrap();
-    assert_eq!(replayed.status().as_u16(), 200);
-    assert_eq!(replayed.headers()["x-idempotent-replay"], "true");
-    let replayed_body: Value = replayed.json().await.unwrap();
-    assert_eq!(
-        replayed_body["data"],
-        json!({"att_key":"ATT-001","task_state":"EVALUATING","missing_gates":["AC-006"]})
-    );
-    assert_eq!(
-        counters(&reader),
-        before_attest_replay,
-        "attest replay has no new effects"
-    );
-    // Exact shaped keys for a completing attest (no decision/reasons).
-    let (status, _, first_b) = corpus_call(
-        &client,
-        &base,
-        reqwest::Method::POST,
-        "/projects/demo/tasks/TASK-001/attestations",
-        Some(&json!({"ac_key":"AC-005","artifact_hash":B64,"status":"PASS"})),
-    )
-    .await;
-    assert_eq!(status, 200);
-    let keys: Vec<&str> = first_b["data"]
-        .as_object()
-        .unwrap()
-        .keys()
-        .map(String::as_str)
-        .collect();
-    assert_eq!(keys, vec!["att_key", "missing_gates", "task_state"]);
-    assert_eq!(first_b["data"]["att_key"], "ATT-002");
-    assert_eq!(first_b["data"]["missing_gates"], json!(["AC-006"]));
-    let (status, _, delivered) = corpus_call(
-        &client,
-        &base,
-        reqwest::Method::POST,
-        "/projects/demo/tasks/TASK-001/attestations",
-        Some(&json!({"ac_key":"AC-006","artifact_hash":B64,"status":"PASS","attestor":"ci"})),
-    )
-    .await;
-    assert_eq!(status, 200);
-    let keys: Vec<&str> = delivered["data"]
-        .as_object()
-        .unwrap()
-        .keys()
-        .map(String::as_str)
-        .collect();
-    assert_eq!(
-        keys,
-        vec!["att_key", "grant_key", "missing_gates", "task_state"]
-    );
-    assert_eq!(delivered["data"]["task_state"], "DELIVERED");
-    assert_eq!(delivered["data"]["grant_key"], "GRT-001");
-    assert_eq!(delivered["data"]["missing_gates"], json!([]));
-    corpus_run(
-        &client,
-        &base,
-        vec![
-            row("POST", "/projects/demo/tasks/TASK-001/evaluate", 409).code("INVALID_TRANSITION"),
-            row("POST", "/projects/demo/tasks/TASK-001/attestations", 409)
-                .body(json!({"ac_key":"AC-005","artifact_hash":B64,"status":"PASS"}))
-                .code("INVALID_TRANSITION"),
-            // dependency now delivered: ready, dispatch, claim, deliver TASK-002
-            row("POST", "/projects/demo/tasks/TASK-002/ready", 200)
-                .data(json!({"task_key":"TASK-002","state":"READY"})),
-            row("POST", "/projects/demo/tasks/dispatch", 200)
-                .body(json!({"task_keys":["TASK-002","TASK-003","TASK-004","TASK-005","TASK-006"]}))
-                .data(json!({"dispatched":["TASK-002","TASK-003","TASK-004","TASK-005","TASK-006"],"blocked":[]})),
-            row("POST", "/projects/demo/tasks/TASK-002/claim", 200)
-                .body(json!({"agent_name":"writer"}))
-                .data(json!({"task_key":"TASK-002","state":"IN_PROGRESS","pinned_criteria":["AC-005"]})),
-            row("POST", "/projects/demo/tasks/TASK-002/artifact", 200)
-                .body(json!({"artifact_uri":"https://example.invalid/build/3","artifact_hash":D64}))
-                .data(json!({"task_key":"TASK-002","state":"SUBMITTED","voided_attestations":0})),
-            row("POST", "/projects/demo/tasks/TASK-002/attestations", 200)
-                .body(json!({"ac_key":"AC-005","artifact_hash":D64,"status":"PASS"}))
-                .data(json!({"task_state":"DELIVERED","grant_key":"GRT-002","missing_gates":[]})),
-            row("GET", "/projects/demo/tasks/TASK-002", 200)
-                .data(json!({"task_key":"TASK-002","state":"DELIVERED","depends_on":["TASK-001"]})),
-        ],
-    )
-    .await;
-
-    // -- human-only task, ambiguity, attention -----------------------------
-    corpus_run(
-        &client,
-        &base,
-        vec![
-            row("POST", "/projects/demo/tasks/TASK-003/claim", 200)
-                .body(json!({"agent_name":"writer"}))
-                .data(json!({"task_key":"TASK-003","state":"IN_PROGRESS","pinned_criteria":["AC-007"]})),
-            row("POST", "/projects/demo/tasks/TASK-003/artifact", 200)
-                .body(json!({"artifact_uri":"https://example.invalid/human","artifact_hash":C64}))
-                .data(json!({"task_key":"TASK-003","state":"SUBMITTED"})),
-            row("POST", "/projects/demo/tasks/TASK-003/attestations", 400)
-                .body(json!({"ac_key":"AC-007","artifact_hash":C64,"status":"PASS"}))
-                .code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/tasks/TASK-003/evaluate", 400)
-                .ctype("text/plain")
-                .raw("")
-                .code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/tasks/TASK-003/evaluate?bogus=1", 400).code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/tasks/TASK-003/evaluate", 401).no_auth().code("UNAUTHORIZED"),
-            row("POST", "/projects/demo/tasks/TASK-003/evaluate", 400)
-                .body(json!({"extra":1})).code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/tasks/TASK-999/evaluate", 404).code("NOT_FOUND"),
-            row("POST", "/projects/demo/tasks/%ff/evaluate", 400).code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/tasks/TASK-005/claim", 200)
-                .body(json!({"agent_name":"writer"}))
-                .data(json!({"task_key":"TASK-005","state":"IN_PROGRESS"})),
-            row("POST", "/projects/demo/tasks/TASK-005/ambiguity", 400)
-                .body(json!({"reason":"  "})).code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/tasks/TASK-005/ambiguity", 400)
-                .body(json!({"reason":"unclear","extra":1})).code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/tasks/TASK-005/ambiguity?bogus=1", 400)
-                .body(json!({"reason":"unclear requirement"})).code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/tasks/TASK-005/ambiguity", 200)
-                .body(json!({"reason":"unclear requirement"}))
-                .data(json!({"task_key":"TASK-005","state":"NEEDS_ATTENTION","attention_key":"ATN-001"})),
-            row("POST", "/projects/demo/tasks/TASK-004/claim", 200)
-                .body(json!({"agent_name":"writer"}))
-                .data(json!({"task_key":"TASK-004","state":"IN_PROGRESS"})),
-            row("POST", "/projects/demo/tasks/TASK-004/artifact", 400)
-                .body(json!({"artifact_uri":"https://example.invalid/medium","artifact_hash":E64,"ambiguity":true}))
-                .code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/tasks/TASK-004/artifact", 200)
-                .body(json!({"artifact_uri":"https://example.invalid/medium","artifact_hash":E64,"ambiguity":true,"summary":"maybe unclear"}))
-                .data(json!({"task_key":"TASK-004","state":"NEEDS_ATTENTION","attention_key":"ATN-002","voided_attestations":0})),
-        ],
-    )
-    .await;
-    // Explicit evaluate on TASK-003 opens its attention item (ATN-003,
-    // after ATN-001/002 above) and the shaped body has exactly the
-    // MCP evaluate keys.
-    let (status, _, evaluated) = corpus_call(
-        &client,
-        &base,
-        reqwest::Method::POST,
-        "/projects/demo/tasks/TASK-003/evaluate",
-        Some(&json!({})),
-    )
-    .await;
-    assert_eq!(status, 200);
-    assert_eq!(
-        evaluated["meta"],
-        json!({"project":"demo","next_cursor":null})
-    );
-    let keys: Vec<&str> = evaluated["data"]
-        .as_object()
-        .unwrap()
-        .keys()
-        .map(String::as_str)
-        .collect();
-    assert_eq!(keys, vec!["decision", "reasons", "task_state"]);
-    assert_eq!(evaluated["data"]["task_state"], "NEEDS_ATTENTION");
-    assert_eq!(evaluated["data"]["decision"], "NEEDS_ATTENTION");
-    assert_eq!(evaluated["data"]["reasons"][0]["code"], "HUMAN_CRITERION");
-    corpus_run(
-        &client,
-        &base,
-        vec![
-            row("GET", "/projects/demo/attention?status=OPEN", 200)
-                .data(json!({"items":[
-                    {"attention_key":"ATN-001","task_key":"TASK-005","status":"OPEN"},
-                    {"attention_key":"ATN-002","task_key":"TASK-004","status":"OPEN"},
-                    {"attention_key":"ATN-003","task_key":"TASK-003","status":"OPEN"}]})),
-            row("GET", "/projects/demo/attention?status=RESOLVED", 200).data(json!({"items":[]})),
-            row("GET", "/projects/demo/attention?status=BOGUS", 400).code("VALIDATION_ERROR"),
-            row("GET", "/projects/demo/attention?bogus=1", 400).code("VALIDATION_ERROR"),
-            row("GET", "/projects/demo/attention?limit=0", 400).code("VALIDATION_ERROR"),
-            row("GET", "/projects/demo/attention?limit=201", 400).code("VALIDATION_ERROR"),
-            row("GET", "/projects/demo/attention?limit=abc", 400).code("VALIDATION_ERROR"),
-            row("GET", "/projects/demo/attention/ATN-003", 200).data(json!({
-                "attention_key":"ATN-003","task_key":"TASK-003","status":"OPEN",
-                "reasons":[{"code":"HUMAN_CRITERION"}],
-                "task_title":"Human task","gates":{"HUMAN":"SIGN"},
-                "task":{"task_key":"TASK-003","gates":{"HUMAN":"SIGN"}},"attestations":[]})),
-            row("GET", "/projects/demo/attention/ATN-999", 404).code("NOT_FOUND"),
-            row("GET", "/projects/demo/attention/ATN-01", 400).code("VALIDATION_ERROR"),
-            row("GET", "/projects/demo/attention/%ff", 400).code("VALIDATION_ERROR"),
-            row("GET", "/projects/unknown/attention/ATN-003", 404).code("NOT_FOUND"),
-            row("GET", "/projects/demo/attention/ATN-003?bogus=1", 400).code("VALIDATION_ERROR"),
-            // -- resolve error matrix on ATN-003 (no state change) ---------
-            row("POST", "/projects/demo/attention/ATN-003/resolve", 403)
-                .body(json!({"decision":"APPROVE"})).code("CONFIRM_REQUIRED"),
-            row("POST", "/projects/demo/attention/ATN-003/resolve", 403)
-                .body(json!({"decision":"APPROVE","confirm":false})).code("CONFIRM_REQUIRED"),
-            row("POST", "/projects/demo/attention/ATN-003/resolve", 403).code("CONFIRM_REQUIRED"),
-            row("POST", "/projects/demo/attention/ATN-003/resolve", 400)
-                .body(json!({"decision":"BOGUS","confirm":true})).code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/attention/ATN-003/resolve", 400)
-                .body(json!({"confirm":true})).code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/attention/ATN-003/resolve", 400)
-                .body(json!({"decision":"REJECT","override":true,"confirm":true})).code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/attention/ATN-003/resolve", 400)
-                .body(json!({"decision":"APPROVE","override":true,"confirm":true})).code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/attention/ATN-003/resolve", 400)
-                .body(json!({"decision":"APPROVE","confirm":true,"extra":1})).code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/attention/ATN-003/resolve", 400)
-                .body(json!({"decision":"APPROVE","confirm":"true"})).code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/attention/ATN-003/resolve", 401).no_auth()
-                .body(json!({"decision":"APPROVE","confirm":true})).code("UNAUTHORIZED"),
-            row("POST", "/projects/demo/attention/ATN-999/resolve", 404)
-                .body(json!({"decision":"APPROVE","confirm":true})).code("NOT_FOUND"),
-            row("POST", "/projects/demo/attention/ATN-01/resolve", 400)
-                .body(json!({"decision":"APPROVE","confirm":true})).code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/attention/%ff/resolve", 400)
-                .body(json!({"decision":"APPROVE","confirm":true})).code("VALIDATION_ERROR"),
-            row("GET", "/projects/demo/attention/ATN-003", 200)
-                .data(json!({"attention_key":"ATN-003","status":"OPEN","task_key":"TASK-003"})),
-            row("POST", "/projects/demo/attention/ATN-003/resolve?bogus=1", 400)
-                .body(json!({"decision":"APPROVE","confirm":true})).code("VALIDATION_ERROR"),
-            // -- resolve ATN-001 REQUEST_REVISION, ATN-002 REJECT ----------
-            row("POST", "/projects/demo/attention/ATN-001/resolve", 200)
-                .body(json!({"decision":"REQUEST_REVISION","confirm":true}))
-                .data(json!({"attention_key":"ATN-001","task_key":"TASK-005","task_state":"IN_PROGRESS"})),
-            row("POST", "/projects/demo/attention/ATN-002/resolve", 200)
-                .body(json!({"decision":"REJECT","confirm":true,"comment":"not deliverable"}))
-                .data(json!({"attention_key":"ATN-002","task_key":"TASK-004","task_state":"REJECTED"})),
-            row("POST", "/projects/demo/attention/ATN-002/resolve", 409)
-                .body(json!({"decision":"REJECT","confirm":true})).code("CONFLICT"),
-            // -- cancel TASK-005 (back IN_PROGRESS after revision request) -
-            row("POST", "/projects/demo/tasks/TASK-005/cancel", 403).code("CONFIRM_REQUIRED"),
-            row("POST", "/projects/demo/tasks/TASK-005/cancel", 403)
-                .body(json!({"reason":"stop"})).code("CONFIRM_REQUIRED"),
-            row("POST", "/projects/demo/tasks/TASK-005/cancel", 403)
-                .body(json!({"reason":"stop","confirm":false})).code("CONFIRM_REQUIRED"),
-            row("POST", "/projects/demo/tasks/TASK-005/cancel", 400)
-                .body(json!({"confirm":true})).code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/tasks/TASK-005/cancel", 400)
-                .body(json!({"reason":"  ","confirm":true})).code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/tasks/TASK-005/cancel", 400)
-                .body(json!({"reason":"stop","confirm":true,"extra":1})).code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/tasks/TASK-999/cancel", 404)
-                .body(json!({"reason":"stop","confirm":true})).code("NOT_FOUND"),
-            row("GET", "/projects/demo/tasks/TASK-005", 200)
-                .data(json!({"task_key":"TASK-005","state":"IN_PROGRESS"})),
-            row("POST", "/projects/demo/tasks/TASK-005/cancel", 400)
-                .ctype("text/plain")
-                .raw("")
-                .code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/tasks/TASK-005/cancel?bogus=1", 400)
-                .body(json!({"reason":"superseded","confirm":true})).code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/tasks/TASK-005/cancel", 200)
-                .hdr("idempotency-key", "cancel-1")
-                .body(json!({"reason":"superseded","confirm":true}))
-                .data(json!({"task_key":"TASK-005","state":"CANCELED"})),
-            row("POST", "/projects/demo/tasks/TASK-005/cancel", 409)
-                .body(json!({"reason":"again","confirm":true})).code("INVALID_TRANSITION"),
-        ],
-    )
-    .await;
-    // Override-approve ATN-003 with a keyed replay pin.
-    let (status, _, approved) = corpus_call(
-        &client,
-        &base,
-        reqwest::Method::POST,
-        "/projects/demo/attention/ATN-003/resolve",
-        Some(
-            &json!({"decision":"APPROVE","override":true,"comment":"human accepts","confirm":true}),
-        ),
-    )
-    .await;
-    assert_eq!(status, 200);
-    assert_eq!(approved["data"]["task_state"], "DELIVERED");
-    assert_eq!(approved["data"]["grant_key"], "GRT-003");
-    assert_eq!(approved["data"]["grant_mode"], "HUMAN_OVERRIDE");
-    let req = corpus_req(
-        &client,
-        &base,
-        reqwest::Method::POST,
-        "/projects/demo/tasks/TASK-005/cancel",
-        Some(&json!({"reason":"superseded","confirm":true})),
-    )
-    .header("idempotency-key", "cancel-1");
-    let replayed = req.send().await.unwrap();
-    assert_eq!(replayed.status().as_u16(), 200);
-    assert_eq!(replayed.headers()["x-idempotent-replay"], "true");
-    let replayed_body: Value = replayed.json().await.unwrap();
-    assert_eq!(
-        replayed_body["data"],
-        json!({"task_key":"TASK-005","state":"CANCELED"})
-    );
-    corpus_run(
-        &client,
-        &base,
-        vec![
-            row("POST", "/projects/demo/tasks/TASK-005/cancel", 409)
-                .hdr("idempotency-key", "cancel-1")
-                .body(json!({"reason":"changed","confirm":true})).code("IDEMPOTENCY_CONFLICT"),
-            row("POST", "/projects/demo/attention/ATN-003/resolve", 409)
-                .body(json!({"decision":"APPROVE","override":true,"comment":"human accepts","confirm":true})).code("CONFLICT"),
-            row("GET", "/projects/demo/attention?status=RESOLVED", 200)
-                .data(json!({"items":[
-                    {"attention_key":"ATN-001","status":"RESOLVED","decision":"REQUEST_REVISION"},
-                    {"attention_key":"ATN-002","status":"RESOLVED","decision":"REJECT"},
-                    {"attention_key":"ATN-003","status":"RESOLVED","decision":"APPROVE"}]})),
-        ],
-    )
-    .await;
+    for n in 1..=5 {
+        let task = format!("/projects/demo/tasks/TASK-{n:03}");
+        let submit = format!("{task}/artifact");
+        let attest = format!("{task}/attestations");
+        let accept = format!("{task}/accept");
+        let proof = |key: &str, status: &str| {
+            row("POST", &attest, 200)
+                .body(json!({"ac_key":key,"artifact_hash":A64,"status":status}))
+        };
+        let mut rows = vec![
+            row("POST", &submit, 200).body(json!({"artifact_uri":"urn:test","artifact_hash":A64})),
+        ];
+        match n {
+            1 => rows.extend([
+                proof("AC-005", "FAIL").data(json!({"task_state":"OPEN"})),
+                proof("AC-005", "PASS"),
+                proof("AC-006", "PASS").data(json!({"task_state":"DELIVERED"})),
+            ]),
+            2 => rows.push(proof("AC-005", "PASS")),
+            3 => rows.push(
+                row("POST", "/projects/demo/attention/ATN-001/resolve", 200)
+                    .body(json!({"decision":"APPROVE","confirm":true})),
+            ),
+            4 => rows.extend([
+                row("POST", &accept, 400)
+                    .body(json!({"comment":" ","confirm":true}))
+                    .code("VALIDATION_ERROR"),
+                row("POST", &accept, 200).body(json!({"comment":"accepted gap","confirm":true})),
+            ]),
+            _ => rows.push(
+                row("POST", "/projects/demo/attention/ATN-003/resolve", 200)
+                    .body(json!({"decision":"REJECT","comment":"no","confirm":true})),
+            ),
+        }
+        corpus_run(&client, &base, rows).await;
+    }
 
     // -- grants --------------------------------------------------------------
     corpus_run(
@@ -2569,7 +1924,7 @@ async fn corpus_phases() {
             row("GET", "/projects/demo/grants", 200).data(json!({"grants":[
                 {"grant_key":"GRT-001","task_key":"TASK-001","mode":"AUTO","spec_key":"SPEC-003","rev":1},
                 {"grant_key":"GRT-002","task_key":"TASK-002","mode":"AUTO"},
-                {"grant_key":"GRT-003","task_key":"TASK-003","mode":"HUMAN_OVERRIDE"}]})),
+{"grant_key":"GRT-003","task_key":"TASK-003","mode":"HUMAN_APPROVED"},{"grant_key":"GRT-004","task_key":"TASK-004","mode":"HUMAN_OVERRIDE"}]})),
             row("GET", "/projects/demo/grants?task_key=TASK-001", 200)
                 .data(json!({"grants":[{"grant_key":"GRT-001","task_key":"TASK-001"}]})),
             row("GET", "/projects/demo/grants?task_key=TASK-999", 200).data(json!({"grants":[]})),
@@ -2592,11 +1947,11 @@ async fn corpus_phases() {
                 .raw("")
                 .code("VALIDATION_ERROR"),
             row("POST", "/projects/demo/grants/verify", 200)
-                .body(json!({})).data(json!({"verified":3})),
+                .body(json!({})).data(json!({"verified":4})),
             row("POST", "/projects/demo/grants/verify", 200)
                 .body(json!({"grant_key":"GRT-001"})).data(json!({"verified":1})),
             row("POST", "/projects/demo/grants/verify", 200)
-                .data(json!({"verified":3})),
+                .data(json!({"verified":4})),
             row("POST", "/projects/demo/grants/verify", 400)
                 .body(json!({"grant_key":"GRT-01"})).code("VALIDATION_ERROR"),
             row("POST", "/projects/demo/grants/verify", 400)
@@ -2625,7 +1980,7 @@ async fn corpus_phases() {
     assert_eq!(status, 409);
     assert_eq!(broken["error"]["code"], "CONFLICT");
     assert!(broken["error"]["details"]["grant_key"].as_str().is_some());
-    assert_eq!(broken["error"]["details"]["grant_key"], "GRT-004");
+    assert_eq!(broken["error"]["details"]["grant_key"], "GRT-005");
 
     // -- events ----------------------------------------------------------------
     let (status, _, all_events) = corpus_call(
@@ -3157,13 +2512,6 @@ async fn corpus_phases() {
         &client,
         &base,
         vec![
-            // Drift approval moved TASK-006 to NEEDS_ATTENTION, so the
-            // claim state guard (core ordering: state before drift)
-            // answers 409; the reachable HTTP 422 SPEC_NOT_APPROVED is
-            // the plan-on-DRAFT-revision row above.
-            row("POST", "/projects/demo/tasks/TASK-006/claim", 409)
-                .body(json!({"agent_name":"writer"}))
-                .code("INVALID_TRANSITION"),
             row(
                 "POST",
                 &format!("/projects/demo/attention/{drift_atn}/resolve"),
@@ -3228,9 +2576,9 @@ async fn corpus_phases() {
                 200,
             )
             .body(json!({"decision":"REPIN_SPEC","confirm":true,"to_rev":2,"ac_keys":["AC-008"]}))
-            .data(json!({"attention_key":"ATN-004","task_key":"TASK-006","task_state":"DRAFT"})),
+            .data(json!({"attention_key":"ATN-004","task_key":"TASK-006","task_state":"OPEN"})),
             row("GET", "/projects/demo/tasks/TASK-006", 200).data(
-                json!({"task_key":"TASK-006","state":"DRAFT","rev":2,"spec_drift_flag":false}),
+                json!({"task_key":"TASK-006","state":"OPEN","rev":2,"spec_drift_flag":false}),
             ),
         ],
     )
@@ -3310,7 +2658,7 @@ async fn corpus_phases() {
         "grant_key",
     )
     .await;
-    assert_eq!(grant_keys, vec!["GRT-001", "GRT-002", "GRT-003"]);
+    assert_eq!(grant_keys, vec!["GRT-001", "GRT-002", "GRT-003", "GRT-004"]);
     let hook_keys = collect_pages(
         &client,
         &base,
@@ -3523,7 +2871,7 @@ async fn corpus_phases() {
         store.show_task("demo", "TASK-001").unwrap()
     );
     let direct_tasks = store
-        .list_tasks("demo", None, None, None, Some(200), None)
+        .list_tasks("demo", None, None, Some(200), None)
         .unwrap();
     let (status, _, http_tasks) = corpus_call(
         &client,
@@ -3650,17 +2998,6 @@ async fn corpus_phases() {
             "/projects/proj-b/archive?bogus=1".to_owned(),
             Some(json!({"confirm":false})),
         ),
-        ("GET", "/projects/demo/refs?bogus=1".to_owned(), None),
-        (
-            "POST",
-            "/projects/demo/refs?bogus=1".to_owned(),
-            Some(json!({"title":"Bogus Table Ref","version":"1","sha256":A64})),
-        ),
-        (
-            "GET",
-            "/projects/demo/refs/REF-001?bogus=1".to_owned(),
-            None,
-        ),
         ("GET", "/projects/demo/specs?bogus=1".to_owned(), None),
         (
             "POST",
@@ -3695,20 +3032,15 @@ async fn corpus_phases() {
         (
             "PUT",
             "/projects/demo/reqs/REQ-004/criteria?bogus=1".to_owned(),
-            Some(json!({"mode":"append","criteria":[{"kind":"SPEC","description":"x"}]})),
+            Some(json!({"mode":"append","criteria":[{"kind":"PROOF","description":"x"}]})),
         ),
         ("GET", "/projects/demo/tasks?bogus=1".to_owned(), None),
         (
             "POST",
             "/projects/demo/tasks?bogus=1".to_owned(),
             Some(
-                json!({"spec_key":"SPEC-003","rev":1,"tasks":[{"title":"Bogus table task","risk":"low","ac_keys":["AC-005"]}]}),
+                json!({"spec_key":"SPEC-003","rev":1,"tasks":[{"title":"Bogus table task","ac_keys":["AC-005"]}]}),
             ),
-        ),
-        (
-            "POST",
-            "/projects/demo/tasks/dispatch?bogus=1".to_owned(),
-            Some(json!({"task_keys":["TASK-006"]})),
         ),
         (
             "GET",
@@ -3717,28 +3049,8 @@ async fn corpus_phases() {
         ),
         (
             "POST",
-            "/projects/demo/tasks/TASK-001/ready?bogus=1".to_owned(),
-            None,
-        ),
-        (
-            "POST",
-            "/projects/demo/tasks/TASK-001/claim?bogus=1".to_owned(),
-            Some(json!({"agent_name":"writer"})),
-        ),
-        (
-            "POST",
             "/projects/demo/tasks/TASK-001/artifact?bogus=1".to_owned(),
             Some(json!({"artifact_uri":"https://example.invalid/build/9","artifact_hash":A64})),
-        ),
-        (
-            "POST",
-            "/projects/demo/tasks/TASK-005/ambiguity?bogus=1".to_owned(),
-            Some(json!({"reason":"unclear requirement"})),
-        ),
-        (
-            "POST",
-            "/projects/demo/tasks/TASK-001/evaluate?bogus=1".to_owned(),
-            None,
         ),
         (
             "POST",
@@ -3844,11 +3156,6 @@ async fn corpus_phases() {
             row("POST", "/projects/proj-b/archive", 403)
                 .body(json!({}))
                 .code("CONFIRM_REQUIRED"),
-            row("GET", "/projects/demo/refs?bogus=1", 400).code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/refs", 400)
-                .body(json!({}))
-                .code("VALIDATION_ERROR"),
-            row("GET", "/projects/demo/refs/REF-01", 400).code("VALIDATION_ERROR"),
             row("GET", "/projects/demo/specs?bogus=1", 400).code("VALIDATION_ERROR"),
             row("POST", "/projects/demo/specs", 400)
                 .body(json!({}))
@@ -3879,27 +3186,16 @@ async fn corpus_phases() {
             .body(json!({"confirm":true}))
             .code("VALIDATION_ERROR"),
             row("PUT", "/projects/demo/reqs/REQ-01/criteria", 400)
-                .body(json!({"mode":"append","criteria":[{"kind":"SPEC","description":"x"}]}))
+                .body(json!({"mode":"append","criteria":[{"kind":"PROOF","description":"x"}]}))
                 .code("VALIDATION_ERROR"),
             row("GET", "/projects/demo/tasks?bogus=1", 400).code("VALIDATION_ERROR"),
             row("POST", "/projects/demo/tasks", 400)
                 .body(json!({"tasks":[]}))
                 .code("VALIDATION_ERROR"),
             row("GET", "/projects/demo/tasks/TASK-01", 400).code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/tasks/TASK-01/ready", 400).code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/tasks/dispatch", 400)
-                .body(json!({}))
-                .code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/tasks/TASK-01/claim", 400)
-                .body(json!({}))
-                .code("VALIDATION_ERROR"),
             row("POST", "/projects/demo/tasks/TASK-01/artifact", 400)
                 .body(json!({}))
                 .code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/tasks/TASK-01/ambiguity", 400)
-                .body(json!({}))
-                .code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/tasks/TASK-01/evaluate", 400).code("VALIDATION_ERROR"),
             row("POST", "/projects/demo/tasks/TASK-01/cancel", 400)
                 .body(json!({}))
                 .code("VALIDATION_ERROR"),
@@ -4060,9 +3356,9 @@ async fn busy_contention_phases() {
             .body(json!({"title":"Busy req","body":"Do busy work"})),
             row("PUT", "/projects/busy-proj/reqs/REQ-001/criteria", 200)
                 .body(json!({"mode":"append","criteria":[
-                    {"kind":"SPEC","description":"spec gate"},
-                    {"kind":"DETERMINISTIC","description":"det gate"}]}))
-                .data(json!({"ac_keys":["AC-001","AC-002"]})),
+                    {"kind":"PROOF","description":"spec gate"},
+{"kind":"PROOF","description":"det gate"},{"kind":"HUMAN","description":"Review"}]}))
+                .data(json!({"ac_keys":["AC-001","AC-002","AC-003"]})),
             row(
                 "POST",
                 "/projects/busy-proj/specs/SPEC-001/revisions/1/approve",
@@ -4101,7 +3397,7 @@ async fn busy_contention_phases() {
     }
     // (b) 8 parallel identical batch creates, one Idempotency-Key: all
     // 200, exactly one original, seven replays, one created effect.
-    let plan_body = json!({"spec_key":"SPEC-001","rev":1,"tasks":[{"title":"Parallel batch","risk":"low","ac_keys":["AC-001","AC-002"]}]});
+    let plan_body = json!({"spec_key":"SPEC-001","rev":1,"tasks":[{"title":"Parallel batch","ac_keys":["AC-001","AC-002"]}]});
     let results = race(&client, &base, 8, |i, client, base, barrier| {
         let _ = i;
         let client = client.clone();
@@ -4144,7 +3440,7 @@ async fn busy_contention_phases() {
     for (_, _, body) in &results {
         assert_eq!(
             body["data"],
-            json!({"task_keys":["TASK-001"],"state":"DRAFT"})
+            json!({"task_keys":["TASK-001"],"state":"OPEN"})
         );
     }
     assert_eq!(busy_count(tasks_sql), 1, "exactly one task created");
@@ -4153,136 +3449,16 @@ async fn busy_contention_phases() {
         1,
         "exactly one task.created effect"
     );
-    // Ready + dispatch TASK-001 for the claim race.
-    corpus_run(
-        &client,
-        &base,
-        vec![
-            row("POST", "/projects/busy-proj/tasks/TASK-001/ready", 200),
-            row("POST", "/projects/busy-proj/tasks/dispatch", 200)
-                .body(json!({"task_keys":["TASK-001"]})),
-        ],
-    )
-    .await;
-    let claimed_sql = "SELECT count(*) FROM events e JOIN projects p ON p.id=e.project_id WHERE p.slug='busy-proj' AND e.type='task.claimed' AND e.entity_key='TASK-001'";
-    // (a) 8 parallel claims, separate Idempotency-Keys: one 200, seven
-    // 409 CONFLICT, zero 500, one claim event, task claimed once.
-    let results = race(&client, &base, 8, |i, client, base, barrier| {
-        let client = client.clone();
-        let base = base.to_owned();
-        tokio::spawn(async move {
-            barrier.wait().await;
-            let res = corpus_req(
-                &client,
-                &base,
-                reqwest::Method::POST,
-                "/projects/busy-proj/tasks/TASK-001/claim",
-                Some(&json!({"agent_name":"writer"})),
-            )
-            .header("idempotency-key", format!("busy-claim-{i}"))
-            .send()
-            .await
-            .unwrap();
-            let status = res.status().as_u16();
-            let replayed = res.headers().get("x-idempotent-replay").is_some();
-            let value: Value = res.json().await.unwrap();
-            (status, replayed, value)
-        })
-    })
-    .await;
-    let statuses: Vec<u16> = results.iter().map(|(s, _, _)| *s).collect();
-    assert_eq!(
-        statuses.iter().filter(|s| **s == 200).count(),
-        1,
-        "one claim wins: {statuses:?}"
-    );
-    assert_eq!(
-        statuses.iter().filter(|s| **s == 409).count(),
-        7,
-        "seven claims conflict: {statuses:?}"
-    );
-    assert_eq!(
-        statuses.iter().filter(|s| **s == 500).count(),
-        0,
-        "no claim may 500: {statuses:?}"
-    );
-    for (status, _, body) in &results {
-        if *status == 409 {
-            assert_eq!(body["error"]["code"], "CONFLICT");
-        }
-    }
-    assert_eq!(busy_count(claimed_sql), 1, "exactly one claim event");
-    let (status, _, shown) = corpus_call(
-        &client,
-        &base,
-        reqwest::Method::GET,
-        "/projects/busy-proj/tasks/TASK-001",
-        None,
-    )
-    .await;
-    assert_eq!(status, 200);
-    assert_eq!(shown["data"]["state"], "IN_PROGRESS");
-    // Second task for the unkeyed claim race.
     corpus_run(
         &client,
         &base,
         vec![
             row("POST", "/projects/busy-proj/tasks", 200)
-                .body(json!({"spec_key":"SPEC-001","rev":1,"tasks":[{"title":"Second claim","risk":"low","ac_keys":["AC-001","AC-002"]}]}))
+                .body(json!({"spec_key":"SPEC-001","rev":1,"tasks":[{"title":"Second claim","ac_keys":["AC-001","AC-002"]}]}))
                 .data(json!({"task_keys":["TASK-002"]})),
-            row("POST", "/projects/busy-proj/tasks/TASK-002/ready", 200),
-            row("POST", "/projects/busy-proj/tasks/dispatch", 200)
-                .body(json!({"task_keys":["TASK-002"]})),
         ],
     )
     .await;
-    let claimed2_sql = "SELECT count(*) FROM events e JOIN projects p ON p.id=e.project_id WHERE p.slug='busy-proj' AND e.type='task.claimed' AND e.entity_key='TASK-002'";
-    // (a) variant without Idempotency-Keys: same outcome.
-    let results = race(&client, &base, 8, |_i, client, base, barrier| {
-        let client = client.clone();
-        let base = base.to_owned();
-        tokio::spawn(async move {
-            barrier.wait().await;
-            let res = corpus_req(
-                &client,
-                &base,
-                reqwest::Method::POST,
-                "/projects/busy-proj/tasks/TASK-002/claim",
-                Some(&json!({"agent_name":"writer"})),
-            )
-            .send()
-            .await
-            .unwrap();
-            let status = res.status().as_u16();
-            let replayed = res.headers().get("x-idempotent-replay").is_some();
-            let value: Value = res.json().await.unwrap();
-            (status, replayed, value)
-        })
-    })
-    .await;
-    let statuses: Vec<u16> = results.iter().map(|(s, _, _)| *s).collect();
-    assert_eq!(
-        statuses.iter().filter(|s| **s == 200).count(),
-        1,
-        "one unkeyed claim wins: {statuses:?}"
-    );
-    assert_eq!(
-        statuses.iter().filter(|s| **s == 409).count(),
-        7,
-        "seven unkeyed claims conflict: {statuses:?}"
-    );
-    assert_eq!(
-        statuses.iter().filter(|s| **s == 500).count(),
-        0,
-        "no unkeyed claim may 500: {statuses:?}"
-    );
-    assert_eq!(
-        busy_count(claimed2_sql),
-        1,
-        "exactly one claim event for TASK-002"
-    );
-    // (c) parallel attest/evaluate on TASK-002: submit, attest AC-001,
-    // then race the completing attest against explicit evaluates.
     corpus_run(
         &client,
         &base,
@@ -4347,79 +3523,14 @@ async fn busy_contention_phases() {
     .await;
     assert_eq!(status, 200);
     assert_eq!(shown["data"]["state"], "DELIVERED");
-    // Race explicit evaluates on a submitted task with no receipts:
-    // the first triages it, the rest conflict, none may 500.
     corpus_run(
         &client,
         &base,
         vec![
             row("POST", "/projects/busy-proj/tasks", 200)
-                .body(json!({"spec_key":"SPEC-001","rev":1,"tasks":[{"title":"Evaluate race","risk":"low","ac_keys":["AC-001"]}]}))
+.body(json!({"spec_key":"SPEC-001","rev":1,"tasks":[{"title":"Attention race","ac_keys":["AC-003"]}]}))
                 .data(json!({"task_keys":["TASK-003"]})),
-            row("POST", "/projects/busy-proj/tasks/TASK-003/ready", 200),
-            row("POST", "/projects/busy-proj/tasks/dispatch", 200)
-                .body(json!({"task_keys":["TASK-003"]})),
-            row("POST", "/projects/busy-proj/tasks/TASK-003/claim", 200)
-                .body(json!({"agent_name":"writer"})),
-            row("POST", "/projects/busy-proj/tasks/TASK-003/artifact", 200)
-                .body(json!({"artifact_uri":"https://example.invalid/busy/2","artifact_hash":A64})),
-        ],
-    )
-    .await;
-    let evaluate_results = race(&client, &base, 4, |_i, client, base, barrier| {
-        let client = client.clone();
-        let base = base.to_owned();
-        tokio::spawn(async move {
-            barrier.wait().await;
-            let res = corpus_req(
-                &client,
-                &base,
-                reqwest::Method::POST,
-                "/projects/busy-proj/tasks/TASK-003/evaluate",
-                None,
-            )
-            .send()
-            .await
-            .unwrap();
-            let status = res.status().as_u16();
-            let replayed = res.headers().get("x-idempotent-replay").is_some();
-            let value: Value = res.json().await.unwrap();
-            (status, replayed, value)
-        })
-    })
-    .await;
-    let evaluate_statuses: Vec<u16> = evaluate_results.iter().map(|(s, _, _)| *s).collect();
-    assert_eq!(
-        evaluate_statuses.iter().filter(|s| **s == 500).count(),
-        0,
-        "no evaluate may 500: {evaluate_statuses:?}"
-    );
-    assert!(
-        evaluate_statuses.iter().all(|s| *s == 200 || *s == 409),
-        "evaluate race statuses: {evaluate_statuses:?}"
-    );
-    assert_eq!(
-        evaluate_statuses.iter().filter(|s| **s == 200).count(),
-        1,
-        "one evaluate wins: {evaluate_statuses:?}"
-    );
-    // (c) parallel attention resolve: flag ambiguity on a third task,
-    // then race eight resolves: one wins, seven 409, zero 500.
-    corpus_run(
-        &client,
-        &base,
-        vec![
-            row("POST", "/projects/busy-proj/tasks", 200)
-                .body(json!({"spec_key":"SPEC-001","rev":1,"tasks":[{"title":"Attention race","risk":"low","ac_keys":["AC-001"]}]}))
-                .data(json!({"task_keys":["TASK-004"]})),
-            row("POST", "/projects/busy-proj/tasks/TASK-004/ready", 200),
-            row("POST", "/projects/busy-proj/tasks/dispatch", 200)
-                .body(json!({"task_keys":["TASK-004"]})),
-            row("POST", "/projects/busy-proj/tasks/TASK-004/claim", 200)
-                .body(json!({"agent_name":"writer"})),
-            row("POST", "/projects/busy-proj/tasks/TASK-004/ambiguity", 200)
-                .body(json!({"reason":"busy ambiguity"}))
-                .data(json!({"task_key":"TASK-004","state":"NEEDS_ATTENTION","attention_key":"ATN-002"})),
+row("POST","/projects/busy-proj/tasks/TASK-003/artifact",200).body(json!({"artifact_uri":"urn:race","artifact_hash":A64})),
         ],
     )
     .await;
@@ -4432,8 +3543,8 @@ async fn busy_contention_phases() {
                 &client,
                 &base,
                 reqwest::Method::POST,
-                "/projects/busy-proj/attention/ATN-002/resolve",
-                Some(&json!({"decision":"REQUEST_REVISION","confirm":true})),
+                "/projects/busy-proj/attention/ATN-001/resolve",
+                Some(&json!({"decision":"REQUEST_REVISION","comment":"again","confirm":true})),
             )
             .send()
             .await
@@ -4465,7 +3576,7 @@ async fn busy_contention_phases() {
         &client,
         &base,
         reqwest::Method::GET,
-        "/projects/busy-proj/attention/ATN-002",
+        "/projects/busy-proj/attention/ATN-001",
         None,
     )
     .await;
@@ -4487,14 +3598,14 @@ async fn a3_file() {
     };
     s.create_project(audit, "one", "One", None).unwrap();
     s.create_spec(audit, "one", "Proof", "Intent").unwrap();
-    s.upsert_requirement(audit, "one", "SPEC-001", 1, None, "R", "B", None)
+    s.upsert_requirement(audit, "one", "SPEC-001", 1, None, "R", "B")
         .unwrap();
     s.set_criteria(
         audit,
         "one",
         "REQ-001",
         "append",
-        &[json!({"kind":"SPEC","description":"spec"})],
+        &[json!({"kind":"PROOF","description":"spec"})],
     )
     .unwrap();
     s.approve_spec(audit, "one", "SPEC-001", 1, true, None)
@@ -4504,12 +3615,9 @@ async fn a3_file() {
         "one",
         "SPEC-001",
         1,
-        &[json!({"title":"Copy","risk":"low","ac_keys":["AC-001"]})],
+        &[json!({"title":"Copy","ac_keys":["AC-001"]})],
     )
     .unwrap();
-    s.ready_task(audit, "one", "TASK-001").unwrap();
-    s.dispatch_tasks(audit, "one", &["TASK-001"]).unwrap();
-    s.claim_task(audit, "one", "TASK-001", None).unwrap();
     let (base, server) = corpus_spawn(s, Some(TOKEN)).await;
     let client = Client::builder().no_proxy().build().unwrap();
     let task = "/projects/one/tasks/TASK-001";

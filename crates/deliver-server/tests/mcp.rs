@@ -170,7 +170,7 @@ async fn ac_dlv_017_confirm_first() {
         )
         .await;
     }
-    f.ok("criteria_set",json!({"project":"demo","req_key":"REQ-001","mode":"append","criteria":[{"kind":"SPEC","description":"Check"}]})).await;
+    f.ok("criteria_set",json!({"project":"demo","req_key":"REQ-001","mode":"append","criteria":[{"kind":"HUMAN","description":"Check"}]})).await;
     f.confirmed("req_remove",json!({"project":"demo","spec_key":"SPEC-001","rev":1,"req_key":"REQ-002","confirm":true,"idempotency_key":"remove"}),"planner").await;
     f.confirmed("spec_approve",json!({"project":"demo","spec_key":"SPEC-001","rev":1,"confirm":true,"actor":"reviewer","idempotency_key":"approve"}),"reviewer").await;
     f.denied(
@@ -185,29 +185,8 @@ async fn ac_dlv_017_confirm_first() {
         "INVALID_TRANSITION",
     )
     .await;
-    f.ok("task_plan",json!({"project":"demo","spec_key":"SPEC-001","rev":1,"tasks":[{"title":"Work","risk":"low","ac_keys":["AC-001"]}]})).await;
-    f.db.ready_task(HUMAN, "demo", "TASK-001").unwrap();
-    f.ok(
-        "task_dispatch",
-        json!({"project":"demo","task_keys":["TASK-001"]}),
-    )
-    .await;
-    f.ok(
-        "task_claim",
-        json!({"project":"demo","task_key":"TASK-001"}),
-    )
-    .await;
-    f.ok(
-        "task_flag_ambiguity",
-        json!({"project":"demo","task_key":"TASK-001","reason":"unclear"}),
-    )
-    .await;
-    f.denied(
-        "task_evaluate",
-        json!({"project":"demo","task_key":"TASK-001"}),
-        "INVALID_TRANSITION",
-    )
-    .await;
+    f.ok("task_plan",json!({"project":"demo","spec_key":"SPEC-001","rev":1,"tasks":[{"title":"Work","ac_keys":["AC-001"]}]})).await;
+    f.ok("task_submit_artifact",json!({"project":"demo","task_key":"TASK-001","artifact_uri":"urn:test","artifact_hash":"a".repeat(64)})).await;
     let open = f
         .ok("attention_list", json!({"project":"demo","status":"OPEN"}))
         .await;
@@ -215,29 +194,12 @@ async fn ac_dlv_017_confirm_first() {
     assert_eq!(f.resource("attention?limit=1").await, open);
     f.confirmed("attention_resolve",json!({"project":"demo","attention_key":"ATN-001","decision":"CANCEL","confirm":true,"idempotency_key":"resolve"}),"planner").await;
     assert_eq!(f.resource("attention").await, json!({"items":[]}));
-    // Explicit evaluation is valid only after submission, not on an open stop.
-    f.ok("task_plan",json!({"project":"demo","spec_key":"SPEC-001","rev":1,"tasks":[{"title":"Second","risk":"low","ac_keys":["AC-001"]}]})).await;
-    f.db.ready_task(HUMAN, "demo", "TASK-002").unwrap();
-    f.ok(
-        "task_dispatch",
-        json!({"project":"demo","task_keys":["TASK-002"]}),
-    )
-    .await;
-    f.ok(
-        "task_claim",
-        json!({"project":"demo","task_key":"TASK-002"}),
-    )
-    .await;
-    f.ok(
-        "task_submit_artifact",
-        json!({"project":"demo","task_key":"TASK-002",
-        "artifact_uri":"https://example.invalid/result","artifact_hash":"c".repeat(64)}),
-    )
-    .await;
+    f.ok("task_plan",json!({"project":"demo","spec_key":"SPEC-001","rev":1,"tasks":[{"title":"Second","ac_keys":["AC-001"]}]})).await;
     let decision = f
         .ok(
-            "task_evaluate",
-            json!({"project":"demo","task_key":"TASK-002"}),
+            "task_submit_artifact",
+            json!({"project":"demo","task_key":"TASK-002",
+        "artifact_uri":"https://example.invalid/result","artifact_hash":"c".repeat(64)}),
         )
         .await;
     assert_eq!(decision["decision"], "NEEDS_ATTENTION");
@@ -254,21 +216,6 @@ async fn ac_dlv_016_closed_inputs() {
     let f = Fixture::new();
     let cases = [
         ("project_list", json!({})),
-        ("flow_get", json!({})),
-        ("flow_set", json!({"flow":{}})),
-        ("step_next", json!({})),
-        (
-            "step_beat",
-            json!({"task_key":"TASK-001","take":"a".repeat(32)}),
-        ),
-        (
-            "step_done",
-            json!({"task_key":"TASK-001","take":"a".repeat(32),"answer":"ok"}),
-        ),
-        (
-            "ref_upsert",
-            json!({"title":"Record","version":"1","sha256":"a".repeat(64)}),
-        ),
         ("spec_draft", json!({"title":"Title","content":"Body"})),
         (
             "req_upsert",
@@ -280,7 +227,7 @@ async fn ac_dlv_016_closed_inputs() {
         ),
         (
             "criteria_set",
-            json!({"req_key":"REQ-001","mode":"append","criteria":[{"kind":"SPEC","description":"Check"}]}),
+            json!({"req_key":"REQ-001","mode":"append","criteria":[{"kind":"PROOF","description":"Check"}]}),
         ),
         (
             "spec_approve",
@@ -289,25 +236,22 @@ async fn ac_dlv_016_closed_inputs() {
         ("spec_get", json!({"spec_key":"SPEC-001"})),
         (
             "task_plan",
-            json!({"spec_key":"SPEC-001","rev":1,"tasks":[{"title":"Work","risk":"low","ac_keys":["AC-001"]}]}),
+            json!({"spec_key":"SPEC-001","rev":1,"tasks":[{"title":"Work","ac_keys":["AC-001"]}]}),
         ),
         ("task_list", json!({})),
+        (
+            "task_accept",
+            json!({"task_key":"TASK-001","comment":"Yes","confirm":true}),
+        ),
         ("task_get", json!({"task_key":"TASK-001"})),
-        ("task_dispatch", json!({"task_keys":["TASK-001"]})),
-        ("task_claim", json!({"task_key":"TASK-001"})),
         (
             "task_submit_artifact",
             json!({"task_key":"TASK-001","artifact_uri":"file:artifact","artifact_hash":"a".repeat(64)}),
         ),
         (
-            "task_flag_ambiguity",
-            json!({"task_key":"TASK-001","reason":"unclear"}),
-        ),
-        (
             "attest_submit",
             json!({"task_key":"TASK-001","ac_key":"AC-001","artifact_hash":"a".repeat(64),"status":"PASS"}),
         ),
-        ("task_evaluate", json!({"task_key":"TASK-001"})),
         ("attention_list", json!({})),
         (
             "attention_resolve",
@@ -317,11 +261,6 @@ async fn ac_dlv_016_closed_inputs() {
     assert_eq!(TOOLS, cases.each_ref().map(|(name, _)| *name));
     for (name, mut args) in cases {
         if name != "project_list" {
-            args["project"] = json!("demo");
-        }
-        if name.starts_with("step_") {
-            args["project"] = json!("other");
-            f.denied(name, args.clone(), "VALIDATION_ERROR").await;
             args["project"] = json!("demo");
         }
         args["extra"] = json!(1);
@@ -366,8 +305,6 @@ async fn ac_dlv_016_resources() {
         RESOURCES,
         [
             ("deliver://{project}/overview", "application/json"),
-            ("deliver://{project}/refs", "application/json"),
-            ("deliver://{project}/refs/{ref_key}", "text/markdown"),
             ("deliver://{project}/specs/{spec_key}", "text/markdown"),
             ("deliver://{project}/tasks/{task_key}", "application/json"),
             ("deliver://{project}/attention", "application/json"),
@@ -383,9 +320,6 @@ async fn ac_dlv_016_resources() {
     ] {
         assert_eq!(bounded(f.api.read(uri)).await, Err(-32002));
     }
-    for hash in ["a", "b"] {
-        f.ok("ref_upsert",json!({"project":"demo","title":"Reference","version":"1","sha256":hash.repeat(64),"text_excerpt":"Sample text"})).await;
-    }
     f.ok(
         "spec_draft",
         json!({"project":"demo","title":"Spec","content":"First"}),
@@ -396,7 +330,7 @@ async fn ac_dlv_016_resources() {
         json!({"project":"demo","spec_key":"SPEC-001","rev":1,"title":"First","body":"Deliver"}),
     )
     .await;
-    f.ok("criteria_set",json!({"project":"demo","req_key":"REQ-001","mode":"append","criteria":[{"kind":"SPEC","description":"Check"}]})).await;
+    f.ok("criteria_set",json!({"project":"demo","req_key":"REQ-001","mode":"append","criteria":[{"kind":"PROOF","description":"Check"}]})).await;
     f.ok(
         "spec_approve",
         json!({"project":"demo","spec_key":"SPEC-001","rev":1,"confirm":true}),
@@ -412,24 +346,17 @@ async fn ac_dlv_016_resources() {
     f.ok(
         "task_plan",
         json!({"project":"demo","spec_key":"SPEC-001","rev":1,
-        "tasks":[{"title":"Proof","risk":"low","ac_keys":["AC-001"]}]}),
+        "tasks":[{"title":"Proof","ac_keys":["AC-001"]}]}),
     )
     .await;
     let list = f
         .ok(
             "task_list",
-            json!({"project":"demo","state":"DRAFT","limit":1}),
+            json!({"project":"demo","state":"OPEN","limit":1}),
         )
         .await;
     assert_eq!(list["tasks"][0]["task_key"], "TASK-001");
-    f.db.ready_task(HUMAN, "demo", "TASK-001").unwrap();
-    f.ok(
-        "task_dispatch",
-        json!({"project":"demo","task_keys":["TASK-001"]}),
-    )
-    .await;
     let task = json!({"project":"demo","task_key":"TASK-001"});
-    f.ok("task_claim", task.clone()).await;
     f.ok(
         "task_submit_artifact",
         json!({"project":"demo","task_key":"TASK-001",
@@ -445,7 +372,7 @@ async fn ac_dlv_016_resources() {
         .await;
     assert_eq!(receipt["grant_key"], "GRT-001");
     let bundle = f.ok("task_get", task).await;
-    assert_eq!(bundle["claimed_by"], "planner");
+    assert_eq!(bundle["submitted_by"], "planner");
     assert_eq!(bundle["attestations"][0]["attestor"], "planner");
     assert_eq!(f.resource("tasks/TASK-001").await, bundle);
     assert_eq!(
@@ -458,10 +385,7 @@ async fn ac_dlv_016_resources() {
     )
     .await;
     let before = f.events();
-    for (path, needle) in [
-        ("refs/REF-001", "Sample text"),
-        ("specs/SPEC-001", "Latest"),
-    ] {
+    for (path, needle) in [("specs/SPEC-001", "Latest")] {
         let result = bounded(f.api.read(&format!("deliver://demo/{path}")))
             .await
             .unwrap();
@@ -497,22 +421,18 @@ async fn ac_dlv_016_resources() {
       "criteria": [
         {{
           "ac_key": "AC-002",
-          "borderline_min": null,
           "created_at": {},
           "description": "Check",
           "id": {},
-          "kind": "SPEC",
+          "kind": "PROOF",
           "lineage_id": {},
           "project": "demo",
-          "req_key": "REQ-002",
-          "rule_json": {{}},
-          "threshold": null
+          "req_key": "REQ-002"
         }}
       ],
       "id": {},
       "lineage_id": {},
       "project": "demo",
-      "refs": [],
       "req_key": "REQ-002",
       "rev": 2,
       "spec_key": "SPEC-001",
@@ -543,14 +463,6 @@ Latest"#,
         .unwrap();
     assert_eq!(markdown, expected);
     assert!(!markdown.contains(r#""revisions":"#));
-    let (mime, body) = bounded(f.api.read("deliver://demo/refs?limit=%31"))
-        .await
-        .unwrap();
-    assert_eq!(mime, "application/json");
-    let page: Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(page["data"]["refs"].as_array().unwrap().len(), 1);
-    assert!(page["data"]["refs"][0].get("text_excerpt").is_none());
-    assert!(page["meta"]["next_cursor"].is_string());
     let (_, overview) = bounded(f.api.read("deliver://demo/overview"))
         .await
         .unwrap();

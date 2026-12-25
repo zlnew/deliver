@@ -166,10 +166,6 @@ fn ids(events: &[Value]) -> Vec<String> {
         .collect()
 }
 
-fn hash_n(n: u64) -> String {
-    format!("{n:064x}")
-}
-
 fn inc_ulid(base: &str, add: u128) -> String {
     const ALPHABET: &[u8] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
     let mut value: u128 = 0;
@@ -205,12 +201,6 @@ fn max_event_id(conn: &rusqlite::Connection, pid: &str) -> String {
     .unwrap()
 }
 
-async fn post_empty(client: &reqwest::Client, url: &str) -> (u16, Value) {
-    let res = client.post(url).bearer_auth(TOKEN).send().await.unwrap();
-    let status = res.status().as_u16();
-    (status, res.json().await.unwrap_or(Value::Null))
-}
-
 async fn deliver_fixtures(client: &reqwest::Client, base: &str) {
     let api = format!("{base}/api/v1/projects/demo");
     let (s, b) = post_json(
@@ -222,7 +212,7 @@ async fn deliver_fixtures(client: &reqwest::Client, base: &str) {
     assert_eq!(s, 200, "{b}");
     let (s, b) = post_json(
         client,
-        &format!("{api}/specs/SPEC-001/revisions/1/reqs"),
+        &format!("{api}/specs/SPEC-003/revisions/1/reqs"),
         json!({"title":"R","body":"do"}),
     )
     .await;
@@ -231,8 +221,8 @@ async fn deliver_fixtures(client: &reqwest::Client, base: &str) {
         client,
         &format!("{api}/reqs/REQ-001/criteria"),
         json!({"mode":"append","criteria":[
-            {"kind":"SPEC","description":"spec gate"},
-            {"kind":"DETERMINISTIC","description":"det gate"},
+            {"kind":"PROOF","description":"spec gate"},
+            {"kind":"PROOF","description":"det gate"},
             {"kind":"HUMAN","description":"human gate"}]}),
     )
     .await;
@@ -244,8 +234,8 @@ async fn deliver_fixtures(client: &reqwest::Client, base: &str) {
             .header("content-type", "application/json")
             .body(
                 json!({"mode":"append","criteria":[
-                {"kind":"SPEC","description":"spec gate"},
-                {"kind":"DETERMINISTIC","description":"det gate"},
+                {"kind":"PROOF","description":"spec gate"},
+                {"kind":"PROOF","description":"det gate"},
                 {"kind":"HUMAN","description":"human gate"}]})
                 .to_string(),
             )
@@ -256,7 +246,7 @@ async fn deliver_fixtures(client: &reqwest::Client, base: &str) {
     }
     let (s, b) = post_json(
         client,
-        &format!("{api}/specs/SPEC-001/revisions/1/approve"),
+        &format!("{api}/specs/SPEC-003/revisions/1/approve"),
         json!({"confirm":true}),
     )
     .await;
@@ -264,32 +254,12 @@ async fn deliver_fixtures(client: &reqwest::Client, base: &str) {
     let (s, b) = post_json(
         client,
         &format!("{api}/tasks"),
-        json!({"spec_key":"SPEC-001","rev":1,"tasks":[
-            {"title":"Auto","risk":"low","ac_keys":["AC-001","AC-002"]},
-            {"title":"Human","risk":"low","ac_keys":["AC-003"]}]}),
+        json!({"spec_key":"SPEC-003","rev":1,"tasks":[
+            {"title":"Auto","ac_keys":["AC-001","AC-002"]},
+            {"title":"Human","ac_keys":["AC-001","AC-003"]}]}),
     )
     .await;
     assert_eq!(s, 200, "{b}");
-    for task in ["TASK-001", "TASK-002"] {
-        let (s, b) = post_empty(client, &format!("{api}/tasks/{task}/ready")).await;
-        assert_eq!(s, 200, "{b}");
-    }
-    let (s, b) = post_json(
-        client,
-        &format!("{api}/tasks/dispatch"),
-        json!({"task_keys":["TASK-001","TASK-002"]}),
-    )
-    .await;
-    assert_eq!(s, 200, "{b}");
-    for task in ["TASK-001", "TASK-002"] {
-        let (s, b) = post_json(
-            client,
-            &format!("{api}/tasks/{task}/claim"),
-            json!({"agent_name":"writer"}),
-        )
-        .await;
-        assert_eq!(s, 200, "{b}");
-    }
     // AUTO delivery for TASK-001.
     let (s, b) = post_json(
         client,
@@ -321,29 +291,10 @@ async fn deliver_fixtures(client: &reqwest::Client, base: &str) {
     )
     .await;
     assert_eq!(s, 200, "{b}");
-    let (s, b) = post_json(client, &format!("{api}/tasks/TASK-002/evaluate"), json!({})).await;
-    assert_eq!(s, 200, "{b}");
-    let res = client
-        .get(format!("{api}/attention?status=OPEN"))
-        .bearer_auth(TOKEN)
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(res.status().as_u16(), 200);
-    let body: Value = res.json().await.unwrap();
-    let atn = body["data"]["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|i| i["task_key"] == "TASK-002")
-        .expect("attention for TASK-002")["attention_key"]
-        .as_str()
-        .unwrap()
-        .to_owned();
     let (s, b) = post_json(
         client,
-        &format!("{api}/attention/{atn}/resolve"),
-        json!({"decision":"APPROVE","override":true,"comment":"human accepts","confirm":true}),
+        &format!("{api}/tasks/TASK-002/accept"),
+        json!({"comment":"accept gap","confirm":true}),
     )
     .await;
     assert_eq!(s, 200, "{b}");
@@ -382,17 +333,7 @@ async fn scenario_main() {
     )
     .await;
     assert_eq!(s, 409);
-    writer
-        .add_ref(
-            audit(),
-            "demo",
-            "Ref one",
-            "v1",
-            None,
-            HASH_A,
-            Some("excerpt"),
-        )
-        .unwrap();
+    writer.create_spec(audit(), "demo", "First", "One").unwrap();
 
     let hist = historical(&client, &base, "demo").await;
     let hist_ids = ids(&hist);
@@ -439,18 +380,10 @@ async fn scenario_main() {
 
     // Tail: direct write via second Store appears without reconnect.
     writer
-        .add_ref(
-            audit(),
-            "demo",
-            "Ref two",
-            "v1",
-            None,
-            HASH_B,
-            Some("excerpt2"),
-        )
+        .create_spec(audit(), "demo", "Second", "Two")
         .unwrap();
     let tail = reader.take_events(1).await;
-    assert_eq!(tail[0].event.as_deref(), Some("ref.added"));
+    assert_eq!(tail[0].event.as_deref(), Some("spec.drafted"));
     let tail_id = tail[0].id.clone().unwrap();
     drop(reader);
 
@@ -634,7 +567,7 @@ async fn scenario_main() {
     conn.execute_batch("BEGIN IMMEDIATE").unwrap();
     conn.execute(
         "INSERT INTO events(id,project_id,type,entity_key,actor,source,payload,created_at) VALUES(?,?,?,?,?,?,?,?)",
-        rusqlite::params![ghost_id, pid, "ref.added", "REF-999", "local", "http", "{}", "2026-01-01T00:00:00.000Z"],
+        rusqlite::params![ghost_id, pid, "spec.drafted", "REF-999", "local", "http", "{}", "2026-01-01T00:00:00.000Z"],
     ).unwrap();
     sleep(Duration::from_millis(600)).await;
     // Observation window: heartbeat comments may arrive, event frames must not.
@@ -661,15 +594,7 @@ async fn scenario_main() {
     conn.execute_batch("ROLLBACK").unwrap();
     sleep(Duration::from_millis(300)).await;
     writer
-        .add_ref(
-            audit(),
-            "demo",
-            "Ref three",
-            "v1",
-            None,
-            &hash_n(3003),
-            Some("third"),
-        )
+        .create_spec(audit(), "demo", "Third", "Three")
         .unwrap();
     let mut seen_ids = Vec::new();
     for _ in 0..100 {
@@ -698,15 +623,7 @@ async fn scenario_main() {
     let mut gathered: Vec<String> = Vec::new();
     for round in 0..3 {
         writer
-            .add_ref(
-                audit(),
-                "demo",
-                &format!("Loop {round}"),
-                "v1",
-                None,
-                &hash_n(4000 + round as u64),
-                Some("loop"),
-            )
+            .create_spec(audit(), "demo", &format!("Loop {round}"), "Loop")
             .unwrap();
         let mut rr = connect(
             &stream_client,
@@ -873,7 +790,7 @@ async fn scenario_slow_client() {
                 stmt.execute(rusqlite::params![
                     inc_ulid(&base_id, i + 1),
                     pid,
-                    "ref.added",
+                    "spec.drafted",
                     "REF-001",
                     "local",
                     "http",
@@ -948,8 +865,8 @@ async fn scenario_slow_client() {
     drop(other);
     let (s, b) = post_json(
         &client,
-        &format!("{base}/api/v1/projects/demo/refs"),
-        json!({"title":"After","version":"v1","sha256":HASH_A}),
+        &format!("{base}/api/v1/projects/demo/specs"),
+        json!({"title":"After","content":"After"}),
     )
     .await;
     assert_eq!(s, 200, "{b}");

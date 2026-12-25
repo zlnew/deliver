@@ -12,10 +12,9 @@ Options:
       --server <URL>           Route commands via daemon REST API [env: DELIVER_SERVER]
       --text-file <PATH>       The text is stored with the task and shown to reviewers. Once the task is finished it cannot be deleted. Never include secrets.
       --token <SECRET>         Bearer token for --server [env: DELIVER_TOKEN]
-      --ambiguity              Flag ambiguity (requires --note)
+      --note <TEXT>            Submission summary
       --project <SLUG>         Active project slug [env: DELIVER_PROJECT]
       --json                   Emit machine-readable JSON envelope on stdout [env: DELIVER_JSON]
-      --note <TEXT>            Submission summary / ambiguity note
       --idempotency-key <KEY>  Idempotency key for mutating commands
       --actor <NAME>           Recorded actor name [env: DELIVER_ACTOR; default: $USER/local]
   -q, --quiet                  Suppress non-essential human output

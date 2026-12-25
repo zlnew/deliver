@@ -33,80 +33,6 @@ Optional: `limit`, `cursor`
 {}
 ```
 
-### flow_get
-
-Read only. The steps of a project: `data.body`, and the list of all versions. The newest one, unless you give `version`.
-
-Required: `project`
-
-Optional: `version`
-
-```json
-{"project": "example"}
-```
-
-### flow_set
-
-Save the steps of a project as a new version. The rules are in [flow set](cli-reference.md#deliver-flow-set). Only when the owner asked for these steps: they decide who checks work and when the owner is asked.
-
-Required: `project`, `flow`
-
-Optional: none
-
-```json
-{"project": "example", "flow": {"start": "write", "steps": {"write": {"do": "Write the report.", "minutes": 30, "makes": "artifact", "next": {"ok": "decide"}}}}}
-```
-
-### step_next
-
-Take one step. Keep its token private. If none is free, read `waiting`.
-
-Required: `project`
-
-Optional: `can`
-
-```json
-{"project":"example","actor":"worker-1","can":["check"]}
-```
-
-### step_beat
-
-Report progress with the same name and token.
-
-Required: `project`, `task_key`, `take`
-
-Optional: `says`
-
-```json
-{"project":"example","actor":"worker-1","task_key":"TASK-001","take":"<take from next>","says":"Writing"}
-```
-
-### step_done
-
-Give an allowed answer. Include the artifact if needed. Never include secrets in stored text.
-
-Required: `project`, `task_key`, `take`, `answer`
-
-Optional: `note`, `artifact_uri`, `artifact_hash`, `artifact_text`, `flags`
-
-When the step lists `allowed_flags` and the answer moves on, send `flags` with one entry per finding. Each has a unique listed `name` and `because` with 1 to 20 reasons of 1 to 300 characters each. Send `[]` when you found nothing. Otherwise omit the field.
-
-```json
-{"project":"example","actor":"worker-1","task_key":"TASK-001","take":"<take from next>","answer":"ok","artifact_uri":"report.md","artifact_hash":"<sha256 of the file>"}
-```
-
-### ref_upsert
-
-Record a source document. The same hash again returns the first reference.
-
-Required: `project`, `title`, `version`, `sha256`
-
-Optional: `uri`, `text_excerpt`
-
-```json
-{"project": "example", "title": "Refund policy", "version": "v1", "sha256": "<sha256 of the file>", "uri": "policy.md"}
-```
-
 ### spec_draft
 
 Create a spec with `title`, or a new draft revision of an existing one with `spec_key`. Give exactly one of the two.
@@ -127,12 +53,12 @@ Add a requirement to a draft, or change the one in `req_key`.
 
 Required: `project`, `spec_key`, `rev`, `title`, `body`
 
-Optional: `req_key`, `ref_keys`
+Optional: `req_key`
 
 Errors: `INVALID_TRANSITION` the revision is approved, or was replaced by a newer one.
 
 ```json
-{"project": "example", "spec_key": "SPEC-001", "rev": 1, "title": "Currency", "body": "Amounts are in EUR.", "ref_keys": ["REF-001"]}
+{"project": "example", "spec_key": "SPEC-001", "rev": 1, "title": "Currency", "body": "Amounts are in EUR."}
 ```
 
 ### req_remove
@@ -159,12 +85,12 @@ Required: `project`, `req_key`, `mode`, `criteria`
 
 Optional: none
 
-Each item of `criteria` has `kind` and `description`, and may have `ac_key` (to keep an existing one), `threshold`, `borderline_min` and `rule_json`.
+Each item needs `kind` and `description`. Keep an existing criterion with `ac_key`.
 
 Errors: `INVALID_TRANSITION` the revision is approved, or was replaced by a newer one.
 
 ```json
-{"project": "example", "req_key": "REQ-001", "mode": "append", "criteria": [{"kind": "DETERMINISTIC", "description": "npm test exits with 0"}]}
+{"project": "example", "req_key": "REQ-001", "mode": "append", "criteria": [{"kind": "PROOF", "description": "npm test exits with 0"}]}
 ```
 
 ### spec_approve
@@ -193,35 +119,23 @@ Optional: `rev`
 {"project": "example", "spec_key": "SPEC-001", "rev": 1}
 ```
 
+## Work
+
 ### task_plan
 
-Create tasks as `DRAFT`. To make them ready, use `deliver task ready`; there is no tool for it.
+Create OPEN tasks.
 
 Required: `project`, `spec_key`, `rev`, `tasks`
 
 Optional: none
 
-Each item of `tasks` has `title`, `risk` (`low`, `medium` or `high`) and `ac_keys`, and may have `target_uri`, `depends_on` and `description`.
+Each task needs `title` and `ac_keys`. Optional fields are `target_uri` and `description`.
 
 Errors: `SPEC_NOT_APPROVED` the revision is a draft or was replaced.
 
 ```json
-{"project": "example", "spec_key": "SPEC-001", "rev": 1, "tasks": [{"title": "Write the report", "risk": "low", "ac_keys": ["AC-001"]}]}
+{"project": "example", "spec_key": "SPEC-001", "rev": 1, "tasks": [{"title": "Write the report", "ac_keys": ["AC-001"]}]}
 ```
-
-### task_dispatch
-
-`READY` to `DISPATCHED`. Read `blocked` in the answer: it is no error.
-
-Required: `project`, `task_keys`
-
-Optional: none
-
-```json
-{"project": "example", "task_keys": ["TASK-001"]}
-```
-
-## Work
 
 ### task_list
 
@@ -229,15 +143,15 @@ Read only. Tasks in the project.
 
 Required: `project`
 
-Optional: `state`, `risk`, `spec_key`, `limit`, `cursor`
+Optional: `state`, `spec_key`, `limit`, `cursor`
 
 ```json
-{"project": "example", "state": "IN_PROGRESS"}
+{"project": "example", "state": "OPEN"}
 ```
 
 ### task_get
 
-Read only. One task with its flow version, step, holder, last 50 ended steps, criteria, receipts, open attention item and grant.
+Read only. One task with its checks, work, attention item and grant.
 
 Required: `project`, `task_key`
 
@@ -247,76 +161,48 @@ Optional: none
 {"project": "example", "task_key": "TASK-001"}
 ```
 
-### task_claim
+### task_accept
 
-Take a dispatched task.
+Accept work without proof on explicit owner instruction.
 
-Required: `project`, `task_key`
+Required: `project`, `task_key`, `comment`, `confirm`
 
-Optional: `agent_name`
+Optional: none
 
-Errors: `CONFLICT` it is claimed already; `INVALID_TRANSITION` it is not dispatched.
+Errors: `CONFIRM_REQUIRED`, `INVALID_TRANSITION`
 
 ```json
-{"project": "example", "task_key": "TASK-001", "agent_name": "worker-1"}
+{"project":"example","task_key":"TASK-001","actor":"owner-1","comment":"Owner said: \"Accept TASK-001 because this case is outside scope.\"","confirm":true}
 ```
 
 ### task_submit_artifact
 
-Bind a file to the task. `artifact_text` stores the content for reviewers: at most 256 KiB, the same bytes as the hash, never secrets. `ambiguity: true` needs `summary`.
+Bind a file to the task. `artifact_text` stores the content for reviewers: at most 256 KiB, the same bytes as the hash, never secrets.
 
 Required: `project`, `task_key`, `artifact_uri`, `artifact_hash`
 
-Optional: `ambiguity`, `summary`, `artifact_text`
+Optional: `summary`, `artifact_text`
 
-Errors: `INVALID_TRANSITION` not claimed, waiting for a person, or finished; `ARTIFACT_HASH_MISMATCH` the text has another hash.
+Errors: `INVALID_TRANSITION` waiting for a person, or finished; `ARTIFACT_HASH_MISMATCH` the text has another hash.
 
 ```json
 {"project": "example", "task_key": "TASK-001", "artifact_uri": "report.md", "artifact_hash": "<sha256 of the file>", "summary": "Report with totals"}
-```
-
-### task_flag_ambiguity
-
-Stop the task and ask a person what the spec means.
-
-Required: `project`, `task_key`, `reason`
-
-Optional: none
-
-Errors: `INVALID_TRANSITION` the task is not claimed, or waits for a person already.
-
-```json
-{"project": "example", "task_key": "TASK-001", "reason": "Which currency?"}
 ```
 
 ## Check and decide
 
 ### attest_submit
 
-Record a check result. `score` only for `EVAL`.
+Record PASS or FAIL.
 
 Required: `project`, `task_key`, `ac_key`, `artifact_hash`, `status`
 
-Optional: `score`, `summary`, `evidence_uri`, `attestor`
+Optional: `summary`, `evidence_uri`, `attestor`
 
 Errors: `ARTIFACT_HASH_MISMATCH` the task has another hash; `INVALID_TRANSITION` nothing is submitted, a person must decide, or the task is already finished.
 
 ```json
 {"project": "example", "task_key": "TASK-001", "ac_key": "AC-001", "artifact_hash": "<sha256 of the file>", "status": "PASS", "summary": "12 tests passed"}
-```
-
-### task_evaluate
-
-Decide now with the receipts there are.
-
-Required: `project`, `task_key`
-
-Optional: none
-
-Errors: `INVALID_TRANSITION` nothing is submitted, a person must decide, or the task is already finished.
-
-```json
-{"project": "example", "task_key": "TASK-001"}
 ```
 
 ### attention_list
@@ -333,11 +219,11 @@ Optional: `status`, `limit`, `cursor`
 
 ### attention_resolve
 
-For a person to decide: `APPROVE`, `REQUEST_REVISION`, `REJECT`, `REPIN_SPEC` or `CANCEL`. `override` goes with `APPROVE` and needs `comment`. `REPIN_SPEC` needs `to_rev` and `ac_keys`.
+Choose APPROVE, REQUEST_REVISION, REJECT, REPIN_SPEC or CANCEL.
 
 Required: `project`, `attention_key`, `decision`, `confirm`
 
-Optional: `override`, `comment`, `to_rev`, `ac_keys`
+Optional: `comment`, `to_rev`, `ac_keys`
 
 Errors: `CONFIRM_REQUIRED`; `CONFLICT` it is resolved already; `INVALID_TRANSITION` the reasons do not allow this decision.
 
@@ -352,8 +238,6 @@ Read only. Handy when the client can read resources. A Markdown answer has the t
 | Address | Format | Content |
 |---|---|---|
 | `deliver://{project}/overview` | JSON | Counts and last grants |
-| `deliver://{project}/refs` | JSON | Reference documents |
-| `deliver://{project}/refs/{ref_key}` | Markdown | One reference |
 | `deliver://{project}/specs/{spec_key}` | Markdown | The newest revision of a spec, even a draft |
 | `deliver://{project}/tasks/{task_key}` | JSON | One task |
 | `deliver://{project}/attention` | JSON | Open attention items |
@@ -361,4 +245,4 @@ Read only. Handy when the client can read resources. A Markdown answer has the t
 
 ## Only in the CLI
 
-Only the 24 tools on this page exist over MCP. Every other command is in the CLI only: see the [CLI reference](cli-reference.md). If you have no shell, ask the person to run the command.
+Only the 15 tools on this page exist over MCP. Every other command is in the CLI only: see the [CLI reference](cli-reference.md). If you have no shell, ask the person to run the command.

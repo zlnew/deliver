@@ -1,6 +1,5 @@
 //! Injected identity, time and inert values (05-data-schema §§2–4).
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
 use std::{cmp::Ordering, collections::BTreeSet, fmt, str::FromStr};
 use thiserror::Error;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
@@ -18,14 +17,6 @@ pub enum TypeError {
     InvalidTimestamp,
     #[error("unknown {0} value")]
     InvalidVariant(&'static str),
-    #[error("expected a finite threshold in [0, 1]")]
-    InvalidThreshold,
-    #[error("borderline_min exceeds threshold")]
-    ReversedBand,
-    #[error("EVAL requires a threshold")]
-    MissingThreshold,
-    #[error("only EVAL allows threshold or borderline_min")]
-    UnexpectedThreshold,
     #[error("at least one AC required")]
     EmptySet,
     #[error("duplicate AC key")]
@@ -103,7 +94,6 @@ macro_rules! id {
 }
 
 id!(ProjectId);
-id!(RefId);
 id!(SpecId);
 id!(SpecRevisionId);
 id!(RequirementId);
@@ -175,7 +165,6 @@ macro_rules! key {
     };
 }
 
-key!(RefKey, "REF");
 key!(SpecKey, "SPEC");
 key!(ReqKey, "REQ");
 key!(AcKey, "AC");
@@ -218,25 +207,12 @@ vocabulary!(SpecStatus {
 });
 
 vocabulary!(CriterionKind {
-    Spec => "SPEC",
-    Deterministic => "DETERMINISTIC",
-    Eval => "EVAL",
+    Proof => "PROOF",
     Human => "HUMAN",
 });
 
-vocabulary!(RiskLevel {
-    Low => "low",
-    Medium => "medium",
-    High => "high",
-});
-
 vocabulary!(TaskState {
-    Draft => "DRAFT",
-    Ready => "READY",
-    Dispatched => "DISPATCHED",
-    InProgress => "IN_PROGRESS",
-    Submitted => "SUBMITTED",
-    Evaluating => "EVALUATING",
+    Open => "OPEN",
     NeedsAttention => "NEEDS_ATTENTION",
     Delivered => "DELIVERED",
     Rejected => "REJECTED",
@@ -246,7 +222,6 @@ vocabulary!(TaskState {
 vocabulary!(AttestationStatus {
     Pass => "PASS",
     Fail => "FAIL",
-    Borderline => "BORDERLINE",
 });
 
 vocabulary!(AttentionReason {
@@ -296,128 +271,6 @@ vocabulary!(WebhookStatus {
     Dead => "DEAD",
 });
 
-/// Finite unit interval (schema §4, criteria).
-#[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Serialize, Deserialize)]
-#[serde(try_from = "f64")]
-pub struct Threshold(f64);
-impl Threshold {
-    /// Validate a threshold or lower bound.
-    pub fn new(value: f64) -> Result<Self, TypeError> {
-        if !(0.0..=1.0).contains(&value) {
-            return Err(TypeError::InvalidThreshold);
-        }
-        Ok(Self(if value == 0.0 { 0.0 } else { value }))
-    }
-    /// Validated numeric value.
-    pub fn value(self) -> f64 {
-        self.0
-    }
-}
-impl TryFrom<f64> for Threshold {
-    type Error = TypeError;
-    fn try_from(value: f64) -> Result<Self, Self::Error> {
-        Self::new(value)
-    }
-}
-
-/// EVAL threshold and optional inclusive lower bound (schema §4, criteria).
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(try_from = "BandFields")]
-pub struct Band {
-    threshold: Threshold,
-    borderline_min: Option<Threshold>,
-}
-impl Band {
-    /// Validate the ordering of the bounds.
-    pub fn new(threshold: Threshold, borderline_min: Option<Threshold>) -> Result<Self, TypeError> {
-        if borderline_min.is_some_and(|min| min > threshold) {
-            return Err(TypeError::ReversedBand);
-        }
-        Ok(Self {
-            threshold,
-            borderline_min,
-        })
-    }
-    /// Required upper bound.
-    pub fn threshold(self) -> Threshold {
-        self.threshold
-    }
-    /// Optional lower bound.
-    pub fn borderline_min(self) -> Option<Threshold> {
-        self.borderline_min
-    }
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct BandFields {
-    threshold: Threshold,
-    borderline_min: Option<Threshold>,
-}
-impl TryFrom<BandFields> for Band {
-    type Error = TypeError;
-    fn try_from(v: BandFields) -> Result<Self, Self::Error> {
-        Self::new(v.threshold, v.borderline_min)
-    }
-}
-
-/// Inert criterion data, never an executable rule (schema §4, criteria).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(try_from = "RuleFields")]
-pub struct CriterionRule {
-    kind: CriterionKind,
-    #[serde(flatten)]
-    band: Option<Band>,
-    rule_json: Map<String, Value>,
-}
-impl CriterionRule {
-    /// Require a threshold only for EVAL and forbid both bounds otherwise.
-    pub fn new(
-        kind: CriterionKind,
-        threshold: Option<Threshold>,
-        borderline_min: Option<Threshold>,
-        rule_json: Map<String, Value>,
-    ) -> Result<Self, TypeError> {
-        let band = match (kind, threshold, borderline_min) {
-            (CriterionKind::Eval, Some(t), min) => Some(Band::new(t, min)?),
-            (CriterionKind::Eval, None, _) => return Err(TypeError::MissingThreshold),
-            (_, None, None) => None,
-            _ => return Err(TypeError::UnexpectedThreshold),
-        };
-        Ok(Self {
-            kind,
-            band,
-            rule_json,
-        })
-    }
-    /// Criterion category.
-    pub fn kind(&self) -> CriterionKind {
-        self.kind
-    }
-    /// Present precisely for EVAL.
-    pub fn band(&self) -> Option<Band> {
-        self.band
-    }
-    /// Uninterpreted object.
-    pub fn rule_json(&self) -> &Map<String, Value> {
-        &self.rule_json
-    }
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RuleFields {
-    kind: CriterionKind,
-    threshold: Option<Threshold>,
-    borderline_min: Option<Threshold>,
-    #[serde(default)]
-    rule_json: Map<String, Value>,
-}
-impl TryFrom<RuleFields> for CriterionRule {
-    type Error = TypeError;
-    fn try_from(v: RuleFields) -> Result<Self, Self::Error> {
-        Self::new(v.kind, v.threshold, v.borderline_min, v.rule_json)
-    }
-}
-
 /// Nonempty AC selection in key order (schema §4, task planning).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "Vec<AcKey>")]
@@ -466,7 +319,4 @@ macro_rules! json_text {
     };
 }
 
-json_text!(Threshold);
-json_text!(Band);
-json_text!(CriterionRule);
 json_text!(AcSet);

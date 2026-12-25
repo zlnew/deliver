@@ -17,7 +17,7 @@ export DELIVER_DB="$(mktemp -d)/shop.db" DELIVER_PROJECT=shop
 deliver project create shop --name Shop
 deliver spec create --title Checkout --content "Show the total"
 deliver req add SPEC-001 --rev 1 --title Total --body "Add both prices"
-deliver ac add REQ-001 --kind DETERMINISTIC --description "2 + 3 shows 5"
+deliver ac add REQ-001 --description "2 + 3 shows 5"
 deliver spec approve SPEC-001 --rev 1 --confirm
 ```
 
@@ -27,33 +27,36 @@ status: APPROVED
 
 ## Hand in work without proof
 
-Create a task for that check. Send it out and take it yourself.
+Create a task for that check.
 The string of 64 letters stands in for a fingerprint of the work.
 In a real project you would use the file's SHA-256 hash.
 
 ```bash
-deliver task create --spec SPEC-001 --rev 1 --title Total --risk low --criteria AC-001
-deliver task ready TASK-001
-deliver dispatch TASK-001
-deliver task claim TASK-001
+deliver task create --spec SPEC-001 --rev 1 --title Total --criteria AC-001
 first=$(printf 'a%.0s' {1..64})
 deliver task submit TASK-001 --artifact-uri urn:shop --artifact-hash "$first"
-deliver task evaluate TASK-001
 ```
 
 ```text
-decision: NEEDS_ATTENTION
+state: OPEN
+```
+
+Look up the task before sending proof.
+
+```bash
+deliver task show TASK-001
+```
+
+```text
+state: OPEN
 ```
 
 ## Add the missing proof
 
-The check has no result yet. Ask for another try. This time, report that
-the check passed for that exact version. Deliver checks the report.
+Report that the check passed for that exact version. Deliver checks the report.
 It cannot tell whether you really ran the test.
 
 ```bash
-deliver attention resolve ATN-001 --decision REQUEST_REVISION --comment "Add proof" --confirm
-deliver task submit TASK-001 --artifact-uri urn:shop --artifact-hash "$first"
 deliver attest TASK-001 --criterion AC-001 --artifact-hash "$first" --status PASS
 ```
 

@@ -3,7 +3,7 @@
 use crate::{Audit, Request, Response, Store, StoreError as Error, Write, write::IdTable};
 use deliver_core::{
     canonical::canonical_digest,
-    types::{AcKey, CriterionRule, RefKey, ReqKey, SpecKey},
+    types::{AcKey, CriterionKind, ReqKey, SpecKey},
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
@@ -341,6 +341,21 @@ impl Store {
             .ok_or(Error::NotFound)?;
         let mut v = revision(&tx, &project, spec, rev)?;
         v.detail["reqs"] = Value::Array(requirements(&tx, &project, &v.id)?);
+        for req in v.detail["reqs"].as_array_mut().ok_or(Error::InvalidData)? {
+            req.as_object_mut()
+                .ok_or(Error::InvalidData)?
+                .remove("refs");
+            for ac in req["criteria"].as_array_mut().ok_or(Error::InvalidData)? {
+                ac["kind"] = json!(if ac["kind"] == "HUMAN" {
+                    "HUMAN"
+                } else {
+                    "PROOF"
+                });
+                for k in ["threshold", "borderline_min", "rule_json"] {
+                    ac.as_object_mut().ok_or(Error::InvalidData)?.remove(k);
+                }
+            }
+        }
         Ok(v.detail)
     }
 
@@ -419,7 +434,6 @@ impl Store {
         key: Option<&str>,
         title: &str,
         body: &str,
-        ref_keys: Option<&[&str]>,
     ) -> Result<Response, Error> {
         validate(slug, Some(spec), Some(rev))?;
         if title.trim().is_empty()
@@ -428,16 +442,6 @@ impl Store {
         {
             return Err(Error::Validation);
         }
-        if let Some(keys) = ref_keys {
-            let mut seen = HashSet::new();
-            if keys.is_empty()
-                || keys
-                    .iter()
-                    .any(|k| k.parse::<RefKey>().is_err() || !seen.insert(k))
-            {
-                return Err(Error::Validation);
-            }
-        }
         self.write(
             Request {
                 audit,
@@ -445,7 +449,7 @@ impl Store {
                 method: "POST",
                 route: "/api/v1/projects/{slug}/specs/{spec_key}/revisions/{rev}/reqs",
                 path: json!({"slug":slug,"spec_key":spec,"rev":rev}),
-                body: json!({"req_key":key,"title":title,"body":body,"ref_keys":ref_keys}),
+                body: json!({"req_key":key,"title":title,"body":body}),
             },
             |w| {
                 let v = w.draft(spec, rev)?;
@@ -459,19 +463,6 @@ impl Store {
                 } else {
                     w.insert_req(&v.id, None, title, body)?
                 };
-                if let Some(keys) = ref_keys {
-                    w.db.execute("DELETE FROM requirement_refs WHERE requirement_id=?", [&id])?;
-                    for k in keys {
-                        if w.db.execute(
-                            "INSERT INTO requirement_refs(requirement_id,ref_id)
-                        SELECT ?,id FROM refs WHERE project_id=? AND ref_key=?",
-                            params![id, w.project_id, k],
-                        )? != 1
-                        {
-                            return Err(Error::NotFound);
-                        }
-                    }
-                }
                 w.hash_requirement(&id)?;
                 w.finish_spec(
                     &v.id,
@@ -599,8 +590,6 @@ impl Store {
     }
 }
 
-// Core owns the kind/threshold/band rules. Strip only the two additional
-// transport fields before decoding its closed CriterionRule object.
 fn validate_criteria(mode: &str, items: &[Value]) -> Result<Vec<Value>, Error> {
     if !matches!(mode, "append" | "replace") || items.is_empty() {
         return Err(Error::Validation);
@@ -624,9 +613,17 @@ fn validate_criteria(mode: &str, items: &[Value]) -> Result<Vec<Value>, Error> {
                 return Err(Error::Validation);
             }
         }
-        let parsed: CriterionRule =
-            serde_json::from_value(Value::Object(rule)).map_err(|_| Error::Validation)?;
-        item["rule_json"] = json!(parsed.rule_json());
+        let kind: CriterionKind =
+            serde_json::from_value(rule.remove("kind").ok_or(Error::Validation)?)
+                .map_err(|_| Error::Validation)?;
+        if !rule.is_empty() {
+            return Err(Error::Validation);
+        }
+        item["kind"] = json!(match kind {
+            CriterionKind::Proof => "DETERMINISTIC",
+            CriterionKind::Human => "HUMAN",
+        });
+        item["rule_json"] = json!({});
         if !seen.insert(item.to_string()) {
             return Err(Error::Validation);
         }

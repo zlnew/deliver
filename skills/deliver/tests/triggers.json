@@ -1,5 +1,5 @@
 [
-  { "query": "Claim TASK-012 in Deliver and start on it", "should_trigger": true, "why": "Names the product and a task key" },
+  { "query": "Read TASK-012 in Deliver and start on it", "should_trigger": true, "why": "Names the product and a task key" },
   { "query": "I finished the report for TASK-004. Submit it so the gate can look at it", "should_trigger": true, "why": "Submitting an artifact, product not named" },
   { "query": "Run the unit tests and record the result as evidence for AC-003 on the submitted file", "should_trigger": true, "why": "Attesting a criterion, product not named" },
   { "query": "What is waiting for my decision in the attention queue?", "should_trigger": true, "why": "Listing attention items" },

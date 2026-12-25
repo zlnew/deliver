@@ -32,6 +32,8 @@ pub enum StoreError {
     NotFound,
     #[error("INVALID_TRANSITION")]
     InvalidTransition,
+    #[error("Only approval is missing. Approve it instead.")]
+    ApproveInstead,
     #[error("ARTIFACT_HASH_MISMATCH")]
     ArtifactHashMismatch,
     #[error("ARTIFACT_HASH_MISMATCH")]
@@ -42,16 +44,6 @@ pub enum StoreError {
     },
     #[error("VALIDATION_ERROR")]
     InvalidCopy,
-    #[error("VALIDATION_ERROR")]
-    InvalidFlags,
-    #[error("VALIDATION_ERROR")]
-    InvalidFlow(deliver_core::flow::FlowError),
-    #[error("TAKEN_BY_OTHER")]
-    TakenByOther,
-    #[error("TIME_IS_UP")]
-    TimeIsUp,
-    #[error("ANSWER_NOT_ALLOWED")]
-    AnswerNotAllowed,
     #[error("CONFLICT")]
     Conflict,
     #[error("project archived")]
@@ -60,8 +52,6 @@ pub enum StoreError {
     IdempotencyConflict,
     #[error("SPEC_NOT_APPROVED")]
     SpecNotApproved,
-    #[error("DEPENDENCY_UNMET")]
-    DependencyUnmet,
     #[error("invalid stored value")]
     InvalidData,
     #[error("writer lock poisoned")]
@@ -215,6 +205,7 @@ impl Store {
             Err(e) => return Err(e.into()),
         }
         let mut conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        migrate::backup_pending(&conn)?;
         configure_writer(&conn)?;
         check_capabilities(&conn)?;
         migrate::apply_migrations(&mut conn)?;
@@ -228,6 +219,7 @@ impl Store {
     /// In-memory store (tests only); journal mode stays `memory`.
     pub fn open_in_memory() -> Result<Self, StoreError> {
         let mut conn = Connection::open_in_memory()?;
+        migrate::backup_pending(&conn)?;
         configure_writer(&conn)?;
         check_capabilities(&conn)?;
         migrate::apply_migrations(&mut conn)?;

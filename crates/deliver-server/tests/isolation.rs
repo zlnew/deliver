@@ -283,7 +283,6 @@ async fn ac_dlv_027_body() {
         let uri = format!("http://{}/x", canary.local_addr().unwrap());
         // One marker per stored field, so a failure names the sink.
         let marker = |n: &str| root.join(n);
-        let text_ref = hostile(&root, "marker-ref", &uri);
         let text_md = hostile(&root, "marker-markdown", &uri);
         let text_req = hostile(&root, "marker-req", &uri);
         let text_reqtitle = hostile(&root, "marker-reqtitle", &uri);
@@ -291,39 +290,21 @@ async fn ac_dlv_027_body() {
         let text_summary = hostile(&root, "marker-summary", &uri);
         let text_art = hostile(&root, "marker-artifact", &uri);
         let target_uri = format!("$(touch${{IFS}}{})", marker("marker-target").display());
-        let command = format!("touch {}", marker("marker-rule").display());
         let app = launch(db.clone()).await;
         let client = http_client();
         db.create_project(audit(), "one", "One", None).unwrap();
         let base = format!("{}/api/v1/projects/one", app.base);
-        let res = client
-            .post(format!("{base}/refs"))
-            .bearer_auth(TOKEN)
-            .header("content-type", "application/json")
-            .body(
-                json!({"title":"Hostile","version":"1","sha256":"b".repeat(64),"uri":uri,"text_excerpt":text_ref})
-                    .to_string(),
-            )
-            .send()
-            .await
-            .unwrap();
-        clean_headers(res.headers());
-        assert_eq!(res.status(), 200, "ref create");
-        let body = res.text().await.unwrap();
-        clean(&body);
-        assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["ok"], true);
         let api = Mapping::new(db.clone(), Some("one"), "audit");
         let markdown = format!("{text_md}# Audit\n{}", "x".repeat(32768));
-        let rule = json!({"command":command,"pattern":"(a+)+$","prompt":text_rule,"url":uri});
         for (name, args) in [
             ("spec_draft", json!({"project":"one","title":"Audit","content":markdown})),
             (
                 "req_upsert",
-                json!({"project":"one","spec_key":"SPEC-001","rev":1,"title":text_reqtitle,"body":text_req,"ref_keys":["REF-001"]}),
+                json!({"project":"one","spec_key":"SPEC-001","rev":1,"title":text_reqtitle,"body":text_req}),
             ),
             (
                 "criteria_set",
-                json!({"project":"one","req_key":"REQ-001","mode":"append","criteria":[{"kind":"DETERMINISTIC","description":"audit","rule_json":rule}]}),
+                json!({"project":"one","req_key":"REQ-001","mode":"append","criteria":[{"kind":"PROOF","description":text_rule}]}),
             ),
         ] {
             call(&api, name, args).await;
@@ -333,26 +314,24 @@ async fn ac_dlv_027_body() {
         assert_eq!(spec["status"], "DRAFT");
         assert_eq!(spec["reqs"][0]["title"], text_reqtitle);
         assert_eq!(spec["reqs"][0]["body"], text_req);
-        assert_eq!(spec["reqs"][0]["criteria"][0]["rule_json"], rule);
+        assert_eq!(spec["reqs"][0]["criteria"][0]["description"], text_rule);
         db.approve_spec(audit(), "one", "SPEC-001", 1, true, None).unwrap();
         call(
             &api,
             "task_plan",
-            json!({"project":"one","spec_key":"SPEC-001","rev":1,"tasks":[{"title":"Test","risk":"low","ac_keys":["AC-001"],"target_uri":target_uri}]}),
+            json!({"project":"one","spec_key":"SPEC-001","rev":1,"tasks":[{"title":"Test","ac_keys":["AC-001"],"target_uri":target_uri}]}),
         )
         .await;
-        db.ready_task(audit(), "one", "TASK-001").unwrap();
-        // Authenticated error (claim before dispatch) with canary bearer:
         // body AND headers must stay clean.
         let denied = client
-            .post(format!("{base}/tasks/TASK-001/claim"))
+.post(format!("{base}/tasks/TASK-001/accept"))
             .bearer_auth(TOKEN)
             .header("content-type", "application/json")
-            .body("{}")
+.body(r#"{"confirm":true,"comment":"before work"}"#)
             .send()
             .await
             .unwrap();
-        assert_eq!(denied.status(), 409, "claim-before-dispatch");
+        assert_eq!(denied.status(), 409, "accept before submit");
         clean_headers(denied.headers());
         let denied_body = denied.text().await.unwrap();
         clean(&denied_body);
@@ -373,16 +352,14 @@ async fn ac_dlv_027_body() {
             "env:ISO_HOOK_SECRET",
         )
         .unwrap();
-        db.dispatch_tasks(audit(), "one", &["TASK-001"]).unwrap();
-        db.claim_task(audit(), "one", "TASK-001", None).unwrap();
         call(
             &api,
             "task_submit_artifact",
             json!({"project":"one","task_key":"TASK-001","artifact_uri":text_art,"artifact_hash":"c".repeat(64),"summary":text_summary}),
         )
         .await;
-        let result = call(&api, "task_evaluate", json!({"project":"one","task_key":"TASK-001"})).await;
-        assert_ne!(result["task_state"], "DELIVERED");
+let result=call(&api,"task_get",json!({"project":"one","task_key":"TASK-001"})).await;
+assert_eq!(result["state"],"OPEN");
         set_env("ISO_HOOK_SECRET", SECRET);
         let wcfg = WebhookConfig {
             extra_root_certs_der: vec![receiver.root.clone()],
@@ -409,7 +386,7 @@ async fn ac_dlv_027_body() {
                 "env-resolved secret signed the delivery"
             );
         }
-        for path in ["refs/REF-001", "tasks/TASK-001", "events", "export/markdown"] {
+        for path in ["tasks/TASK-001", "events", "export/markdown"] {
             let res = client
                 .get(format!("{base}/{path}"))
                 .bearer_auth(TOKEN)
@@ -422,9 +399,6 @@ async fn ac_dlv_027_body() {
             clean(&body);
             let parsed: Value =
                 serde_json::from_str(&body).unwrap_or(Value::Null);
-            if path.starts_with("refs") {
-                assert_eq!(parsed["data"]["text_excerpt"], text_ref);
-            }
             if path.starts_with("tasks") {
                 assert_eq!(parsed["data"]["artifact_uri"], text_art);
                 assert_eq!(parsed["data"]["target_uri"], target_uri);
@@ -495,7 +469,7 @@ async fn ac_dlv_017_consent_before_schema() {
         let (_dir, _, db) = temp_db();
         db.create_project(audit(), "one", "One", None).unwrap();
         db.create_spec(audit(), "one", "Draft", "body").unwrap();
-        db.upsert_requirement(audit(), "one", "SPEC-001", 1, None, "R", "B", None)
+        db.upsert_requirement(audit(), "one", "SPEC-001", 1, None, "R", "B")
             .unwrap();
         let api = Mapping::new(db.clone(), Some("one"), "reviewer");
         let state = || {
@@ -767,7 +741,7 @@ async fn ac_dlv_018_public_shell_private_transports() {
         for req in [
             page("bad"),
             client
-                .get(format!("{url}/one/refs?cursor={cursor}"))
+                .get(format!("{url}/one/specs?cursor={cursor}"))
                 .bearer_auth(TOKEN),
         ] {
             let response = req.send().await.unwrap();
@@ -818,7 +792,7 @@ async fn ac_dlv_018_public_shell_private_transports() {
             (
                 "not-found",
                 client
-                    .get(format!("{url}/ghost/refs"))
+                    .get(format!("{url}/ghost/specs"))
                     .bearer_auth(TOKEN)
                     .send()
                     .await

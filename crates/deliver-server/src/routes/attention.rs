@@ -10,13 +10,10 @@ use deliver_store::ResolveRequest;
 use serde::Deserialize;
 use std::str::FromStr;
 
-// Kept separate for the wire name `override`.
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ResolveWire {
     decision: Option<String>,
-    #[serde(rename = "override")]
-    override_value: Option<bool>,
     comment: Option<String>,
     to_rev: Option<i64>,
     ac_keys: Option<Vec<String>>,
@@ -90,7 +87,6 @@ pub(crate) async fn resolve_attention(
         let req = ResolveRequest {
             decision,
             confirm,
-            override_flag: input.override_value,
             comment: comment.as_deref(),
             to_rev: input.to_rev,
             ac_keys: ac_refs.as_deref(),

@@ -121,13 +121,8 @@ impl ClientError {
             };
             let valid = match (key, value) {
                 ("field", Value::String(s)) => {
-                    matches!(
-                        s.as_str(),
-                        "artifact_text" | "stored_copy" | "flow" | "flags"
-                    )
+                    matches!(s.as_str(), "artifact_text" | "stored_copy")
                 }
-                ("reason", Value::String(s)) => deliver_core::flow::Reason::is_code(s),
-                ("at", Value::String(s)) => deliver_core::flow::is_name(s),
                 ("expected" | "received", Value::String(s)) => {
                     s.len() == 64 && s.parse::<deliver_core::canonical::Sha256Hex>().is_ok()
                 }
@@ -161,11 +156,7 @@ impl ClientError {
             "CONFLICT"
             | "INVALID_TRANSITION"
             | "SPEC_NOT_APPROVED"
-            | "DEPENDENCY_UNMET"
             | "ARTIFACT_HASH_MISMATCH"
-            | "TAKEN_BY_OTHER"
-            | "TIME_IS_UP"
-            | "ANSWER_NOT_ALLOWED"
             | "IDEMPOTENCY_CONFLICT" => 6,
             "DAEMON_UNREACHABLE" => 7,
             _ => 1,
@@ -218,14 +209,6 @@ operations! {
     ProjectCreate POST "projects" [], required CreateProject;
     ProjectGet GET "projects/{slug}" [];
     ProjectArchive POST "projects/{slug}/archive" [], optional ConfirmBody;
-    FlowGet GET "projects/{slug}/flow" ["version"];
-    FlowSet POST "projects/{slug}/flow" [], required SetFlow;
-    StepDone POST "projects/{slug}/tasks/{task_key}/done" [], required DoneBody;
-    StepBeat POST "projects/{slug}/tasks/{task_key}/beat" [], required BeatBody;
-    StepNext POST "projects/{slug}/next" [], optional NextBody;
-    RefList GET "projects/{slug}/refs" ["q", "limit", "cursor"];
-    RefUpsert POST "projects/{slug}/refs" [], required CreateRef;
-    RefGet GET "projects/{slug}/refs/{ref_key}" [];
     SpecList GET "projects/{slug}/specs" ["status", "limit", "cursor"];
     SpecCreate POST "projects/{slug}/specs" [], required CreateSpec;
     SpecGet GET "projects/{slug}/specs/{spec_key}" ["rev"];
@@ -234,16 +217,12 @@ operations! {
     ReqUpsert POST "projects/{slug}/specs/{spec_key}/revisions/{rev}/reqs" [], required UpsertRequirement;
     ReqRemove DELETE "projects/{slug}/specs/{spec_key}/revisions/{rev}/reqs/{req_key}" [], optional ConfirmBody;
     CriteriaSet PUT "projects/{slug}/reqs/{req_key}/criteria" [], required SetCriteria;
-    TaskList GET "projects/{slug}/tasks" ["state", "risk", "spec_key", "limit", "cursor"];
+    TaskList GET "projects/{slug}/tasks" ["state", "spec_key", "limit", "cursor"];
     TaskPlan POST "projects/{slug}/tasks" [], required PlanTasks;
     TaskGet GET "projects/{slug}/tasks/{task_key}" [];
-    TaskReady POST "projects/{slug}/tasks/{task_key}/ready" [], optional EmptyBody;
-    TaskDispatch POST "projects/{slug}/tasks/dispatch" [], required DispatchBody;
-    TaskClaim POST "projects/{slug}/tasks/{task_key}/claim" [], optional ClaimBody;
     TaskSubmitArtifact POST "projects/{slug}/tasks/{task_key}/artifact" [], required ArtifactBody;
-    TaskFlagAmbiguity POST "projects/{slug}/tasks/{task_key}/ambiguity" [], required AmbiguityBody;
-    TaskEvaluate POST "projects/{slug}/tasks/{task_key}/evaluate" [], optional EmptyBody;
-    TaskCancel POST "projects/{slug}/tasks/{task_key}/cancel" [], optional CancelBody;
+    TaskAccept POST "projects/{slug}/tasks/{task_key}/accept" [], required AcceptBody;
+ TaskCancel POST "projects/{slug}/tasks/{task_key}/cancel" [], optional CancelBody;
     AttestList GET "projects/{slug}/tasks/{task_key}/attestations" ["include_voided", "limit", "cursor"];
     AttestSubmit POST "projects/{slug}/tasks/{task_key}/attestations" [], required AttestBody;
     AttentionList GET "projects/{slug}/attention" ["status", "limit", "cursor"];

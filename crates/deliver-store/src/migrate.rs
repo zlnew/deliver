@@ -31,6 +31,10 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 3,
         sql: include_str!("../migrations/0003_flows.sql"),
     },
+    Migration {
+        version: 4,
+        sql: include_str!("../migrations/0004_open.sql"),
+    },
 ];
 
 /// Lowercase SHA-256 hex of the migration SQL bytes (via deliver-core).
@@ -122,5 +126,38 @@ fn install(tx: &rusqlite::Transaction<'_>, version: i64, sql: &str) -> Result<()
          VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ','now'), ?2)",
         params![version, digest],
     )?;
+    Ok(())
+}
+
+pub(crate) fn backup_pending(conn: &Connection) -> Result<(), StoreError> {
+    let recorded = validated_versions(conn)?;
+    let version = MIGRATIONS.last().expect("embedded migrations").version;
+    if recorded.is_empty() || recorded.contains(&version) {
+        return Ok(());
+    }
+    let Some(path) = conn.path().filter(|p| !p.is_empty()) else {
+        return Ok(());
+    };
+    let base = format!("{path}.before-schema-{version}");
+    let mut name = base.clone();
+    let mut file = std::fs::OpenOptions::new();
+    file.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        file.mode(0o600);
+    }
+    for n in 1.. {
+        match file.open(&name) {
+            Ok(_) => break,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => name = format!("{base}.{n}"),
+            Err(e) => return Err(e.into()),
+        }
+    }
+    if let Err(e) = conn.execute("VACUUM INTO ?1", [&name]) {
+        let _ = std::fs::remove_file(&name);
+        return Err(e.into());
+    }
+    eprintln!("Deliver database backup: {name}");
     Ok(())
 }

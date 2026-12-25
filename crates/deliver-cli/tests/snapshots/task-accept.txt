@@ -1,13 +1,15 @@
-List or search references
+Accept work with missing or failed proof
 
-Usage: deliver ref list [OPTIONS]
+Usage: deliver task accept [OPTIONS] --comment <TEXT> <TASK-XXX>
+
+Arguments:
+  <TASK-XXX>  Task key
 
 Options:
+      --comment <TEXT>         Why you accept the work
       --db <PATH>              SQLite database file path [env: DELIVER_DB]
-      --query <FTS>            Full-text search query
-      --limit <N>              Page size (1-200)
+      --confirm                Confirm the action
       --server <URL>           Route commands via daemon REST API [env: DELIVER_SERVER]
-      --cursor <CURSOR>        Opaque paging cursor
       --token <SECRET>         Bearer token for --server [env: DELIVER_TOKEN]
       --project <SLUG>         Active project slug [env: DELIVER_PROJECT]
       --json                   Emit machine-readable JSON envelope on stdout [env: DELIVER_JSON]

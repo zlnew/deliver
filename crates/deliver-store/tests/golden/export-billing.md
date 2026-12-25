@@ -17,7 +17,6 @@ Invoices can be exported as a file.
 
 - Export invoices as a file: Completed (task number TASK-001)
   Follows “Invoice export”, version 1.
-  Risk: Low
   Checks it has to pass: AC-001, AC-002
   Address of the file: billing://artifacts/invoice-export.txt
   Fingerprint of the file: c21d48ab226a5992eec1e78ce0be68f5c3e20d622fe79c70d9aa116a6f693a88

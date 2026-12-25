@@ -14,15 +14,14 @@ Options:
       --db <PATH>              SQLite database file path [env: DELIVER_DB]
       --artifact-hash <HEX>    Artifact SHA-256 hex digest
       --server <URL>           Route commands via daemon REST API [env: DELIVER_SERVER]
-      --status <STATUS>        PASS, FAIL or BORDERLINE [possible values: PASS, FAIL, BORDERLINE]
+      --status <STATUS>        PASS or FAIL [possible values: PASS, FAIL]
       --token <SECRET>         Bearer token for --server [env: DELIVER_TOKEN]
       --project <SLUG>         Active project slug [env: DELIVER_PROJECT]
-      --score <0..1>           Attestation score
-      --json                   Emit machine-readable JSON envelope on stdout [env: DELIVER_JSON]
       --summary <TEXT>         Attestation summary
       --evidence-uri <URI>     Evidence URI
+      --json                   Emit machine-readable JSON envelope on stdout [env: DELIVER_JSON]
+      --attestor <NAME>        Attestor name
       --idempotency-key <KEY>  Idempotency key for mutating commands
       --actor <NAME>           Recorded actor name [env: DELIVER_ACTOR; default: $USER/local]
-      --attestor <NAME>        Attestor name
   -q, --quiet                  Suppress non-essential human output
   -h, --help                   Print help

@@ -1,24 +1,18 @@
-//! Intent verbs (the CLI contract sections 4.2-4.4): project, ref,
+//! Intent verbs (the CLI contract sections 4.2-4.4): project,
 //! spec, req and ac. Every verb runs through the shared proxy client
 //! or the direct store command with identical envelopes; files are
 //! hashed locally in both modes and never uploaded.
 use crate::args::{
-    CliError, Globals, confirm_arg, cursor_arg, flag_arg, get_req_str, get_str, limit_arg, opt_arg,
-    pos_arg, query_limit, query_push, req_arg,
+    CliError, Globals, confirm_arg, cursor_arg, get_req_str, get_str, limit_arg, opt_arg, pos_arg,
+    query_limit, query_push, req_arg,
 };
 use crate::backend::{
-    Backend, Outcome, audit, client_args, direct_call, encode_segment, outcome_from_detail,
-    outcome_from_list, outcome_from_response, proxy_outcome, require_project, select_backend,
-    split_csv,
+    Backend, Outcome, audit, client_args, direct_call, outcome_from_detail, outcome_from_list,
+    outcome_from_response, proxy_outcome, require_project, select_backend,
 };
 use clap::{Arg, ArgGroup, ArgMatches, Command};
-use deliver_core::canonical::{Sha256Hex, sha256_hex};
 use deliver_server::client::Operation;
 use serde_json::{Value, json};
-use std::path::Path;
-use std::str::FromStr;
-
-pub const MAX_TEXT_BYTES: usize = 262_144;
 
 #[derive(Debug, Clone)]
 pub enum Cmd {
@@ -37,43 +31,6 @@ pub enum Cmd {
     ProjectArchive {
         slug: String,
         confirm: bool,
-    },
-    Next {
-        can: Vec<String>,
-        wait: u64,
-    },
-    Beat {
-        key: String,
-        take: String,
-        says: Option<String>,
-    },
-    Done {
-        key: String,
-        body: Value,
-    },
-    FlowSet {
-        file: String,
-    },
-    FlowShow {
-        version: Option<i64>,
-    },
-    RefAdd {
-        title: String,
-        version: String,
-        uri: Option<String>,
-        file: Option<String>,
-        sha256: Option<String>,
-        text: Option<String>,
-        text_file: Option<String>,
-        truncate: bool,
-    },
-    RefList {
-        query: Option<String>,
-        limit: Option<u16>,
-        cursor: Option<String>,
-    },
-    RefShow {
-        ref_key: String,
     },
     SpecCreate {
         title: String,
@@ -105,7 +62,6 @@ pub enum Cmd {
         rev: i64,
         title: String,
         body: String,
-        refs: Option<String>,
     },
     ReqRemove {
         spec: String,
@@ -121,9 +77,6 @@ pub enum Cmd {
         req: String,
         kind: String,
         description: String,
-        threshold: Option<f64>,
-        borderline_min: Option<f64>,
-        rule_json: Option<String>,
     },
     AcList {
         spec: String,
@@ -178,79 +131,6 @@ pub fn project_command() -> Command {
                 .arg(pos_arg("slug", "SLUG", "Project slug"))
                 .arg(confirm_arg()),
         )
-}
-
-pub fn flow_command() -> Command {
-    Command::new("flow")
-        .about("Manage the steps of a project")
-        .subcommand_required(true)
-        .subcommand(
-            Command::new("set")
-                .about("Check the steps in a JSON file and save them as a new version")
-                .arg(req_arg("file", "file", "PATH", "JSON file with the steps")),
-        )
-        .subcommand(
-            Command::new("show")
-                .about("Show the newest version of the steps")
-                .arg(
-                    opt_arg("version", "version", "N", "An older version")
-                        .value_parser(clap::value_parser!(i64)),
-                ),
-        )
-}
-
-pub fn ref_command() -> Command {
-    Command::new("ref")
-        .about("Manage references")
-        .subcommand_required(true)
-        .subcommand(
-            Command::new("add")
-                .about("Register a reference (hashes --file locally)")
-                .arg(req_arg("title", "title", "TITLE", "Reference title"))
-                .arg(req_arg(
-                    "version",
-                    "version",
-                    "VERSION",
-                    "Reference version",
-                ))
-                .arg(opt_arg(
-                    "uri",
-                    "uri",
-                    "URI",
-                    "Reference URI (defaults to encoded file basename)",
-                ))
-                .arg(opt_arg("file", "file", "PATH", "Local file to hash"))
-                .arg(opt_arg(
-                    "sha256",
-                    "sha256",
-                    "HEX",
-                    "Expected SHA-256 hex digest",
-                ))
-                .arg(opt_arg("text", "text", "STR", "Extracted text excerpt"))
-                .arg(opt_arg(
-                    "text-file",
-                    "text-file",
-                    "PATH",
-                    "File holding the text excerpt",
-                ))
-                .arg(flag_arg(
-                    "truncate",
-                    "truncate",
-                    "Truncate text excerpt to 256 KiB",
-                )),
-        )
-        .subcommand(
-            Command::new("list")
-                .about("List or search references")
-                .arg(opt_arg("query", "query", "FTS", "Full-text search query"))
-                .arg(limit_arg())
-                .arg(cursor_arg()),
-        )
-        .subcommand(Command::new("show").about("Show a reference").arg(pos_arg(
-            "ref_key",
-            "REF-XXX",
-            "Reference key",
-        )))
 }
 
 fn content_args() -> Vec<Arg> {
@@ -333,13 +213,7 @@ pub fn req_command() -> Command {
                         .value_parser(clap::value_parser!(i64)),
                 )
                 .arg(req_arg("title", "title", "TITLE", "Requirement title"))
-                .arg(req_arg("body", "body", "TEXT", "Requirement body"))
-                .arg(opt_arg(
-                    "refs",
-                    "refs",
-                    "REFS",
-                    "Comma-separated reference keys",
-                )),
+                .arg(req_arg("body", "body", "TEXT", "Requirement body")),
         )
         .subcommand(
             Command::new("remove")
@@ -372,33 +246,15 @@ pub fn ac_command() -> Command {
                 .about("Append a criterion to a requirement")
                 .arg(pos_arg("req_key", "REQ-XXX", "Requirement key"))
                 .arg(
-                    req_arg("kind", "kind", "KIND", "SPEC, DETERMINISTIC, EVAL or HUMAN")
-                        .value_parser(["SPEC", "DETERMINISTIC", "EVAL", "HUMAN"]),
+                    opt_arg("kind", "kind", "KIND", "PROOF or HUMAN")
+                        .default_value("PROOF")
+                        .value_parser(["PROOF", "HUMAN"]),
                 )
                 .arg(req_arg(
                     "description",
                     "description",
                     "TEXT",
                     "Criterion description",
-                ))
-                .arg(
-                    opt_arg("threshold", "threshold", "0..1", "EVAL pass threshold")
-                        .value_parser(clap::value_parser!(f64)),
-                )
-                .arg(
-                    opt_arg(
-                        "borderline-min",
-                        "borderline-min",
-                        "0..1",
-                        "EVAL borderline minimum",
-                    )
-                    .value_parser(clap::value_parser!(f64)),
-                )
-                .arg(opt_arg(
-                    "rule-json",
-                    "rule-json",
-                    "JSON",
-                    "Criterion rule JSON",
                 )),
         )
         .subcommand(
@@ -431,80 +287,6 @@ pub fn parse(name: &str, m: &ArgMatches) -> Result<Cmd, CliError> {
             slug: get_req_str(s, "slug")?,
             confirm: s.get_flag("confirm"),
         },
-        ("next", None) => Cmd::Next {
-            can: m
-                .get_many::<String>("can")
-                .into_iter()
-                .flatten()
-                .cloned()
-                .collect(),
-            wait: m.get_one::<u64>("wait").copied().unwrap_or(0),
-        },
-        ("beat", None) => Cmd::Beat {
-            key: get_req_str(m, "task_key")?,
-            take: get_req_str(m, "take")?,
-            says: get_str(m, "says"),
-        },
-        ("done", None) => {
-            let mut body = json!({"take":get_req_str(m,"take")?,"answer":get_req_str(m,"answer")?});
-            if let Some(note) = get_str(m, "note") {
-                body["note"] = json!(note);
-            }
-            if m.get_flag("no-flags") {
-                body["flags"] = json!([]);
-            } else if let Some(values) = m.get_many::<String>("flag") {
-                let mut flags: Vec<Value> = vec![];
-                for value in values {
-                    let (name, because) = value.split_once('=').ok_or_else(|| {
-                        CliError::from_store(&deliver_store::StoreError::InvalidFlags)
-                    })?;
-                    if let Some(entry) = flags.iter_mut().find(|f| f["name"] == name) {
-                        entry["because"]
-                            .as_array_mut()
-                            .expect("created as array")
-                            .push(json!(because));
-                    } else {
-                        flags.push(json!({"name":name,"because":[because]}));
-                    }
-                }
-                body["flags"] = json!(flags);
-            }
-            if let Some(uri) = get_str(m, "artifact-uri") {
-                body["artifact"] =
-                    json!({"artifact_uri":uri,"artifact_hash":get_req_str(m,"artifact-hash")?});
-                if let Some(file) = get_str(m, "text-file") {
-                    body["artifact"]["artifact_text"] = json!(read_file_text(&file)?);
-                }
-            }
-            Cmd::Done {
-                key: get_req_str(m, "task_key")?,
-                body,
-            }
-        }
-        ("flow", Some(("set", s))) => Cmd::FlowSet {
-            file: get_req_str(s, "file")?,
-        },
-        ("flow", Some(("show", s))) => Cmd::FlowShow {
-            version: s.get_one::<i64>("version").copied(),
-        },
-        ("ref", Some(("add", s))) => Cmd::RefAdd {
-            title: get_req_str(s, "title")?,
-            version: get_req_str(s, "version")?,
-            uri: get_str(s, "uri"),
-            file: get_str(s, "file"),
-            sha256: get_str(s, "sha256"),
-            text: get_str(s, "text"),
-            text_file: get_str(s, "text-file"),
-            truncate: s.get_flag("truncate"),
-        },
-        ("ref", Some(("list", s))) => Cmd::RefList {
-            query: get_str(s, "query"),
-            limit: limit_of(s),
-            cursor: cursor_of(s),
-        },
-        ("ref", Some(("show", s))) => Cmd::RefShow {
-            ref_key: get_req_str(s, "ref_key")?,
-        },
         ("spec", Some(("create", s))) => Cmd::SpecCreate {
             title: get_req_str(s, "title")?,
             content: get_str(s, "content"),
@@ -535,7 +317,6 @@ pub fn parse(name: &str, m: &ArgMatches) -> Result<Cmd, CliError> {
             rev: req_rev(s)?,
             title: get_req_str(s, "title")?,
             body: get_req_str(s, "body")?,
-            refs: get_str(s, "refs"),
         },
         ("req", Some(("remove", s))) => Cmd::ReqRemove {
             spec: get_req_str(s, "spec_key")?,
@@ -551,9 +332,6 @@ pub fn parse(name: &str, m: &ArgMatches) -> Result<Cmd, CliError> {
             req: get_req_str(s, "req_key")?,
             kind: get_req_str(s, "kind")?,
             description: get_req_str(s, "description")?,
-            threshold: s.get_one::<f64>("threshold").copied(),
-            borderline_min: s.get_one::<f64>("borderline-min").copied(),
-            rule_json: get_str(s, "rule-json"),
         },
         ("ac", Some(("list", s))) => Cmd::AcList {
             spec: get_req_str(s, "spec")?,
@@ -585,20 +363,6 @@ fn spec_content(
     }
 }
 
-fn truncate_text(text: String, truncate: bool) -> Result<String, CliError> {
-    if text.len() <= MAX_TEXT_BYTES {
-        return Ok(text);
-    }
-    if !truncate {
-        return Err(CliError::validation("text exceeds 256 KiB limit"));
-    }
-    let mut end = MAX_TEXT_BYTES;
-    while end > 0 && !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    Ok(text[..end].to_string())
-}
-
 /// Full spec detail in either mode (proxy SpecGet / direct show_spec);
 /// the `req list`/`ac list` verbs are local projections of it.
 async fn spec_detail(
@@ -624,95 +388,6 @@ async fn spec_detail(
             Ok(out.data)
         }
         Backend::Direct(_) => direct_call(g, |s| s.show_spec(slug, spec, rev)),
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn run_ref_add(
-    g: &Globals,
-    slug: &str,
-    title: &str,
-    version: &str,
-    uri: &Option<String>,
-    file: &Option<String>,
-    sha256: &Option<String>,
-    text: &Option<String>,
-    text_file: &Option<String>,
-    truncate: bool,
-) -> Result<Outcome, CliError> {
-    // Local hashing in both modes; file bytes never leave the client.
-    let mut computed: Option<String> = None;
-    let mut file_uri: Option<String> = None;
-    if let Some(path) = file {
-        let bytes = read_file_bytes(path)?;
-        let digest = sha256_hex(&bytes).to_string();
-        if let Some(given) = sha256
-            && given != &digest
-        {
-            return Err(CliError::artifact_hash_mismatch());
-        }
-        let base = Path::new(path)
-            .file_name()
-            .and_then(|n| n.to_str())
-            .ok_or_else(|| CliError::validation("invalid file path"))?;
-        file_uri = Some(encode_segment(base));
-        computed = Some(digest);
-    }
-    let sha = match (computed, sha256) {
-        (Some(d), _) => d,
-        (None, Some(given)) => {
-            Sha256Hex::from_str(given).map_err(|_| CliError::validation("invalid sha256"))?;
-            given.clone()
-        }
-        (None, None) => {
-            return Err(CliError::validation("ref add requires --file or --sha256"));
-        }
-    };
-    let raw_text = match (text, text_file) {
-        (Some(t), None) => Some(t.clone()),
-        (None, Some(p)) => Some(read_file_text(p)?),
-        (Some(_), Some(_)) => {
-            return Err(CliError::validation("invalid arguments"));
-        }
-        (None, None) => None,
-    };
-    let excerpt = match raw_text {
-        Some(t) => Some(truncate_text(t, truncate)?),
-        None => None,
-    };
-    let final_uri = uri.clone().or(file_uri);
-    match select_backend(g)? {
-        Backend::Proxy(client) => {
-            let mut body = json!({"title": title, "version": version, "sha256": sha});
-            if let Some(u) = &final_uri {
-                body["uri"] = json!(u);
-            }
-            if let Some(t) = &excerpt {
-                body["text_excerpt"] = json!(t);
-            }
-            let args = client_args(
-                g,
-                true,
-                &[("slug", slug.to_string())],
-                Vec::new(),
-                Some(body),
-            );
-            proxy_outcome(&client, Operation::RefUpsert, args).await
-        }
-        Backend::Direct(_) => {
-            let resp = direct_call(g, |s| {
-                s.add_ref(
-                    audit(g),
-                    slug,
-                    title,
-                    version,
-                    final_uri.as_deref(),
-                    &sha,
-                    excerpt.as_deref(),
-                )
-            })?;
-            Ok(outcome_from_response(&resp))
-        }
     }
 }
 
@@ -779,187 +454,6 @@ pub async fn run(g: &Globals, cmd: &Cmd) -> Result<Outcome, CliError> {
                 Ok(outcome_from_response(&resp))
             }
         },
-        Cmd::Next { can, wait } => {
-            use std::time::{Duration, Instant};
-            let slug = require_project(g)?;
-            let backend = select_backend(g)?;
-            let deadline = Instant::now() + Duration::from_secs(wait * 60);
-            let names: Vec<_> = can.iter().map(String::as_str).collect();
-            loop {
-                let out = match &backend {
-                    Backend::Proxy(client) => {
-                        proxy_outcome(
-                            client,
-                            Operation::StepNext,
-                            client_args(
-                                g,
-                                true,
-                                &[("slug", slug.clone())],
-                                vec![],
-                                Some(json!({"can":can})),
-                            ),
-                        )
-                        .await?
-                    }
-                    Backend::Direct(_) => {
-                        outcome_from_response(&direct_call(g, |s| s.next(audit(g), &slug, &names))?)
-                    }
-                };
-                if !out.data["task_key"].is_null() || Instant::now() >= deadline {
-                    return Ok(out);
-                }
-                tokio::time::sleep(
-                    Duration::from_secs(2).min(deadline.saturating_duration_since(Instant::now())),
-                )
-                .await;
-                if Instant::now() >= deadline {
-                    return Ok(out);
-                }
-            }
-        }
-        Cmd::Beat { key, take, says } => {
-            let slug = require_project(g)?;
-            match select_backend(g)? {
-                Backend::Proxy(client) => {
-                    proxy_outcome(
-                        &client,
-                        Operation::StepBeat,
-                        client_args(
-                            g,
-                            true,
-                            &[("slug", slug), ("task_key", key.clone())],
-                            vec![],
-                            Some(json!({"take":take,"says":says})),
-                        ),
-                    )
-                    .await
-                }
-                Backend::Direct(_) => Ok(outcome_from_response(&direct_call(g, |s| {
-                    s.beat(audit(g), &slug, key, take, says.as_deref())
-                })?)),
-            }
-        }
-        Cmd::Done { key, body } => {
-            let slug = require_project(g)?;
-            match select_backend(g)? {
-                Backend::Proxy(client) => {
-                    proxy_outcome(
-                        &client,
-                        Operation::StepDone,
-                        client_args(
-                            g,
-                            true,
-                            &[("slug", slug), ("task_key", key.clone())],
-                            vec![],
-                            Some(body.clone()),
-                        ),
-                    )
-                    .await
-                }
-                Backend::Direct(_) => Ok(outcome_from_response(&direct_call(g, |s| {
-                    s.done(audit(g), &slug, key, body)
-                })?)),
-            }
-        }
-        Cmd::FlowSet { file } => {
-            let slug = &require_project(g)?;
-            // Two equal keys in the file are a mistake, not "the last one wins".
-            let flow = deliver_core::canonical::parse_strict(&read_file_bytes(file)?)
-                .map_err(|_| CliError::validation("the file is not valid JSON"))?;
-            match select_backend(g)? {
-                Backend::Proxy(client) => {
-                    let args = client_args(
-                        g,
-                        true,
-                        &[("slug", slug.clone())],
-                        Vec::new(),
-                        Some(json!({ "flow": flow })),
-                    );
-                    proxy_outcome(&client, Operation::FlowSet, args).await
-                }
-                Backend::Direct(_) => {
-                    let resp = direct_call(g, |s| s.set_flow(audit(g), slug, &flow))?;
-                    Ok(outcome_from_response(&resp))
-                }
-            }
-        }
-        Cmd::FlowShow { version } => {
-            let slug = &require_project(g)?;
-            match select_backend(g)? {
-                Backend::Proxy(client) => {
-                    let query = version.iter().map(|v| ("version", v.to_string())).collect();
-                    let args = client_args(g, false, &[("slug", slug.clone())], query, None);
-                    proxy_outcome(&client, Operation::FlowGet, args).await
-                }
-                Backend::Direct(_) => {
-                    let data = direct_call(g, |s| s.show_flow(slug, *version))?;
-                    Ok(outcome_from_detail(data, Some(slug.clone())))
-                }
-            }
-        }
-        Cmd::RefAdd {
-            title,
-            version,
-            uri,
-            file,
-            sha256,
-            text,
-            text_file,
-            truncate,
-        } => {
-            let slug = require_project(g)?;
-            run_ref_add(
-                g, &slug, title, version, uri, file, sha256, text, text_file, *truncate,
-            )
-            .await
-        }
-        Cmd::RefList {
-            query,
-            limit,
-            cursor,
-        } => {
-            let slug = require_project(g)?;
-            match select_backend(g)? {
-                Backend::Proxy(client) => {
-                    let mut q = Vec::new();
-                    query_push(&mut q, "q", query);
-                    query_limit(&mut q, limit);
-                    query_push(&mut q, "cursor", cursor);
-                    let args = client_args(g, false, &[("slug", slug)], q, None);
-                    proxy_outcome(&client, Operation::RefList, args).await
-                }
-                Backend::Direct(_) => {
-                    let env = direct_call(g, |s| {
-                        s.list_refs(
-                            &slug,
-                            query.as_deref(),
-                            limit.unwrap_or(50),
-                            cursor.as_deref(),
-                        )
-                    })?;
-                    outcome_from_list(env)
-                }
-            }
-        }
-        Cmd::RefShow { ref_key } => {
-            let slug = require_project(g)?;
-            match select_backend(g)? {
-                Backend::Proxy(client) => {
-                    let args = client_args(
-                        g,
-                        false,
-                        &[("slug", slug.clone()), ("ref_key", ref_key.clone())],
-                        Vec::new(),
-                        None,
-                    );
-                    proxy_outcome(&client, Operation::RefGet, args).await
-                }
-                Backend::Direct(_) => {
-                    let data = direct_call(g, |s| s.show_ref(&slug, ref_key))?;
-                    Ok(outcome_from_detail(data, Some(slug)))
-                }
-            }
-        }
         Cmd::SpecCreate {
             title,
             content,
@@ -1093,16 +587,11 @@ pub async fn run(g: &Globals, cmd: &Cmd) -> Result<Outcome, CliError> {
             rev,
             title,
             body,
-            refs,
         } => {
             let slug = require_project(g)?;
-            let ref_keys: Option<Vec<String>> = refs.as_ref().map(|r| split_csv(r));
             match select_backend(g)? {
                 Backend::Proxy(client) => {
-                    let mut b = json!({"title": title, "body": body});
-                    if let Some(keys) = &ref_keys {
-                        b["ref_keys"] = json!(keys);
-                    }
+                    let b = json!({"title": title, "body": body});
                     let args = client_args(
                         g,
                         true,
@@ -1118,19 +607,7 @@ pub async fn run(g: &Globals, cmd: &Cmd) -> Result<Outcome, CliError> {
                 }
                 Backend::Direct(_) => {
                     let resp = direct_call(g, |s| {
-                        let refs_ref: Option<Vec<&str>> = ref_keys
-                            .as_ref()
-                            .map(|keys| keys.iter().map(String::as_str).collect());
-                        s.upsert_requirement(
-                            audit(g),
-                            &slug,
-                            spec,
-                            *rev,
-                            None,
-                            title,
-                            body,
-                            refs_ref.as_deref(),
-                        )
+                        s.upsert_requirement(audit(g), &slug, spec, *rev, None, title, body)
                     })?;
                     Ok(outcome_from_response(&resp))
                 }
@@ -1181,23 +658,9 @@ pub async fn run(g: &Globals, cmd: &Cmd) -> Result<Outcome, CliError> {
             req,
             kind,
             description,
-            threshold,
-            borderline_min,
-            rule_json,
         } => {
             let slug = require_project(g)?;
-            let mut item = json!({"kind": kind, "description": description});
-            if let Some(t) = threshold {
-                item["threshold"] = json!(t);
-            }
-            if let Some(t) = borderline_min {
-                item["borderline_min"] = json!(t);
-            }
-            if let Some(r) = rule_json {
-                let parsed: Value = serde_json::from_str(r)
-                    .map_err(|_| CliError::validation("invalid rule JSON"))?;
-                item["rule_json"] = parsed;
-            }
+            let item = json!({"kind": kind, "description": description});
             match select_backend(g)? {
                 Backend::Proxy(client) => {
                     let args = client_args(

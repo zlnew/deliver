@@ -1159,47 +1159,16 @@ fn errv(out: &Out, code: i32, ecode: &str) -> Value {
     v
 }
 
-fn pick(v: &Value, keys: &[&str]) -> Value {
-    let mut m = serde_json::Map::new();
-    for k in keys {
-        m.insert((*k).to_string(), v.get(*k).cloned().unwrap_or(Value::Null));
-    }
-    Value::Object(m)
-}
-
-fn keylist(data: &Value, arr: &str, field: &str) -> Vec<String> {
-    data[arr]
-        .as_array()
-        .map(|rows| {
-            rows.iter()
-                .filter_map(|r| r[field].as_str().map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-const REF_BYTES_SHA256: &str = "2318b28a75477da0ad174812a5d752d0c596696346a9b0155635e0b32b63914e";
 const HASH_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-const HASH_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-const HASH_C: &str = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
-const HASH_ZERO: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 
+const HASH_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 fn exercise(mode: &Mode, dir: &Path) -> Value {
     let mut s = serde_json::Map::new();
     // Fixture files (client-side hashing inputs).
     std::fs::create_dir_all(dir).expect("fixture dir");
-    let ref_file = dir.join("refund policy (v1).pdf");
-    std::fs::write(&ref_file, b"refund-policy-bytes\n").expect("ref fixture");
-    let ref_text = dir.join("refund-policy.txt");
-    std::fs::write(&ref_text, b"Refund procedures for billing guards.").expect("text fixture");
     let spec_file = dir.join("billing-spec.md");
     std::fs::write(&spec_file, b"# Billing spec\n\nRefund rules.\n").expect("spec fixture");
-    let big_text = dir.join("big.txt");
-    std::fs::write(&big_text, "x".repeat(300_000)).expect("big fixture");
-    let ref_s = ref_file.to_str().unwrap();
-    let ref_t = ref_text.to_str().unwrap();
     let spec_s = spec_file.to_str().unwrap();
-    let big_s = big_text.to_str().unwrap();
     let proj_out = dir.join("exports");
     std::fs::create_dir_all(&proj_out).expect("export dir");
 
@@ -1252,118 +1221,6 @@ fn exercise(mode: &Mode, dir: &Path) -> Value {
     s.insert("project_show".into(), pick(&v["data"], &["slug", "name"]));
     assert_eq!(v["meta"]["project"], "billing");
 
-    // References: local hashing, URI encoding, digest mismatch, truncation.
-    let v = okv(&jp(
-        mode,
-        &[
-            "ref",
-            "add",
-            "--title",
-            "Refund Policy",
-            "--version",
-            "v1.0",
-            "--file",
-            ref_s,
-            "--text-file",
-            ref_t,
-        ],
-    ));
-    s.insert(
-        "ref_add".into(),
-        pick(&v["data"], &["ref_key", "sha256", "uri", "created"]),
-    );
-    let out = jp(
-        mode,
-        &[
-            "ref",
-            "add",
-            "--title",
-            "Wrong Digest",
-            "--version",
-            "v2",
-            "--file",
-            ref_s,
-            "--sha256",
-            HASH_ZERO,
-        ],
-    );
-    let _ = errv(&out, 6, "ARTIFACT_HASH_MISMATCH");
-    s.insert(
-        "ref_digest_mismatch".into(),
-        serde_json::json!([6, "ARTIFACT_HASH_MISMATCH"]),
-    );
-    let out = jp(
-        mode,
-        &["ref", "add", "--title", "No Digest", "--version", "v1"],
-    );
-    let _ = errv(&out, 2, "VALIDATION_ERROR");
-    s.insert(
-        "ref_no_digest".into(),
-        serde_json::json!([2, "VALIDATION_ERROR"]),
-    );
-    let out = jp(
-        mode,
-        &[
-            "ref",
-            "add",
-            "--title",
-            "Big",
-            "--version",
-            "v1",
-            "--sha256",
-            HASH_B,
-            "--text-file",
-            big_s,
-        ],
-    );
-    let _ = errv(&out, 2, "VALIDATION_ERROR");
-    s.insert(
-        "ref_big_rejected".into(),
-        serde_json::json!([2, "VALIDATION_ERROR"]),
-    );
-    let v = okv(&jp(
-        mode,
-        &[
-            "ref",
-            "add",
-            "--title",
-            "Big",
-            "--version",
-            "v1",
-            "--sha256",
-            HASH_B,
-            "--text-file",
-            big_s,
-            "--truncate",
-        ],
-    ));
-    let excerpt_len = v["data"]["text_excerpt"].as_str().map(str::len);
-    s.insert(
-        "ref_big_truncated".into(),
-        serde_json::json!({"ref_key": v["data"]["ref_key"], "text_excerpt_len": excerpt_len}),
-    );
-    let v = okv(&jp(mode, &["ref", "list", "--query", "refund"]));
-    s.insert(
-        "ref_query".into(),
-        serde_json::json!(keylist(&v["data"], "refs", "ref_key")),
-    );
-    let v = okv(&jp(mode, &["ref", "list", "--limit", "1"]));
-    let rcursor = v["meta"]["next_cursor"]
-        .as_str()
-        .expect("ref cursor")
-        .to_string();
-    let page1 = keylist(&v["data"], "refs", "ref_key");
-    let v = okv(&jp(
-        mode,
-        &["ref", "list", "--limit", "1", "--cursor", &rcursor],
-    ));
-    s.insert(
-        "ref_pages".into(),
-        serde_json::json!({"page1": page1, "page2": keylist(&v["data"], "refs", "ref_key")}),
-    );
-    let v = okv(&jp(mode, &["ref", "show", "REF-002"]));
-    s.insert("ref_show2".into(), serde_json::json!({"ref_key": v["data"]["ref_key"], "sha256": v["data"]["sha256"], "text_len": v["data"]["text_excerpt"].as_str().map(str::len)}));
-
     // Specs / reqs / ACs.
     let v = okv(&jp(
         mode,
@@ -1407,8 +1264,6 @@ fn exercise(mode: &Mode, dir: &Path) -> Value {
             "Refund rule",
             "--body",
             "Refunds within 30 days.",
-            "--refs",
-            "REF-001",
         ],
     );
     let _ = okv(&out);
@@ -1425,13 +1280,13 @@ fn exercise(mode: &Mode, dir: &Path) -> Value {
             "add",
             "REQ-001",
             "--kind",
-            "DETERMINISTIC",
+            "PROOF",
             "--description",
             "Refund tests pass",
         ],
     ));
     s.insert(
-        "ac_add_det".into(),
+        "ac_add_proof".into(),
         serde_json::json!({"ac_keys": v["data"]["ac_keys"]}),
     );
     let v = okv(&jp(
@@ -1441,17 +1296,13 @@ fn exercise(mode: &Mode, dir: &Path) -> Value {
             "add",
             "REQ-001",
             "--kind",
-            "EVAL",
+            "HUMAN",
             "--description",
             "Refund quality",
-            "--threshold",
-            "0.8",
-            "--borderline-min",
-            "0.5",
         ],
     ));
     s.insert(
-        "ac_add_eval".into(),
+        "ac_add_human".into(),
         serde_json::json!({"ac_keys": v["data"]["ac_keys"]}),
     );
     let v = okv(&jp(mode, &["ac", "list", "--spec", "SPEC-001"]));
@@ -1569,7 +1420,6 @@ fn exercise(mode: &Mode, dir: &Path) -> Value {
         serde_json::json!(keylist(&v["data"], "reqs", "req_key")),
     );
 
-    // Tasks: plan, dispatch (alias + verb), claim, submit, attest, evaluate.
     let v = okv(&jp(
         mode,
         &[
@@ -1581,8 +1431,6 @@ fn exercise(mode: &Mode, dir: &Path) -> Value {
             "1",
             "--title",
             "Implement refunds",
-            "--risk",
-            "low",
             "--criteria",
             "AC-001",
         ],
@@ -1602,10 +1450,8 @@ fn exercise(mode: &Mode, dir: &Path) -> Value {
             "1",
             "--title",
             "Second refund task",
-            "--risk",
-            "medium",
             "--criteria",
-            "AC-001,AC-002",
+            "AC-002",
         ],
     ));
     s.insert(
@@ -1631,80 +1477,6 @@ fn exercise(mode: &Mode, dir: &Path) -> Value {
         "task_show1".into(),
         pick(&v["data"], &["task_key", "state"]),
     );
-    let v = okv(&jp(mode, &["task", "ready", "TASK-001"]));
-    s.insert(
-        "task_ready1".into(),
-        pick(&v["data"], &["task_key", "state"]),
-    );
-    let v = okv(&jp(mode, &["task", "ready", "TASK-002"]));
-    s.insert(
-        "task_ready2".into(),
-        pick(&v["data"], &["task_key", "state"]),
-    );
-    let v = okv(&jp(mode, &["dispatch", "TASK-001"]));
-    s.insert(
-        "dispatch_alias".into(),
-        pick(&v["data"], &["dispatched", "blocked"]),
-    );
-    let v = okv(&jp(mode, &["task", "dispatch", "TASK-002"]));
-    s.insert(
-        "task_dispatch".into(),
-        pick(&v["data"], &["dispatched", "blocked"]),
-    );
-    let v = okv(&jp(
-        mode,
-        &["task", "claim", "TASK-001", "--agent", "tester"],
-    ));
-    s.insert(
-        "task_claim1".into(),
-        pick(&v["data"], &["task_key", "state"]),
-    );
-    let v = okv(&jp(mode, &["task", "claim", "TASK-002"]));
-    s.insert(
-        "task_claim2".into(),
-        pick(&v["data"], &["task_key", "state"]),
-    );
-    // Tasks already claimed when the flow is saved keep the old workflow.
-    // The steps of the project: same answers and same reasons in both modes.
-    let step = |run: &str| {
-        format!(
-            r#"{{"start":"write","steps":{{"write":{{{run},"minutes":5,"makes":"artifact","next":{{"ok":"decide"}}}}}}}}"#
-        )
-    };
-    for (name, text) in [
-        ("good", step(r#""do":"Write it.""#)),
-        ("command", step(r#""run":"node write.mjs""#)),
-        ("twice", step(r#""do":"One","do":"Two""#)),
-    ] {
-        let file = dir.join(format!("{name}.json"));
-        std::fs::write(&file, text).expect("flow fixture");
-        let out = jp(mode, &["flow", "set", "--file", file.to_str().unwrap()]);
-        let v = if name == "good" {
-            pick(&okv(&out)["data"], &["version", "saved"])
-        } else {
-            errv(&out, 2, "VALIDATION_ERROR")["error"]["details"].clone()
-        };
-        s.insert(format!("flow_{name}"), v);
-    }
-    let v = okv(&jp(mode, &["flow", "show", "--version", "1"]));
-    s.insert(
-        "flow_show".into(),
-        v["data"]["body"]["steps"]["write"]["do"].clone(),
-    );
-
-    let idle = okv(&jp(mode, &["next"]));
-    assert_eq!(
-        idle["data"],
-        serde_json::json!({"task_key":null,"waiting":[]})
-    );
-    for args in [
-        vec!["beat", "TASK-001", "--take", "wrong"],
-        vec!["done", "TASK-001", "ok", "--take", "wrong"],
-    ] {
-        errv(&jp(mode, &args), 6, "TAKEN_BY_OTHER");
-    }
-    let out = jp(mode, &["flow", "show", "--version", "2"]);
-    let _ = errv(&out, 5, "NOT_FOUND");
     let v = okv(&jp(
         mode,
         &[
@@ -1754,7 +1526,7 @@ fn exercise(mode: &Mode, dir: &Path) -> Value {
             "green",
         ],
     ));
-    s.insert("attest_pass".into(), serde_json::json!({"att_key": v["data"]["att_key"], "task_state": v["data"]["task_state"], "grant_key": v["data"]["grant_key"], "missing_gates": v["data"]["missing_gates"], "shaped_keys": sorted_keys(&v["data"])}));
+    s.insert("attest_pass".into(), serde_json::json!({"att_key": v["data"]["att_key"], "task_state": v["data"]["task_state"], "grant_key": v["data"]["grant_key"], "shaped_keys": sorted_keys(&v["data"])}));
     let v = okv(&jp(mode, &["attest", "list", "TASK-001"]));
     s.insert(
         "attest_list1".into(),
@@ -1776,16 +1548,6 @@ fn exercise(mode: &Mode, dir: &Path) -> Value {
         "task_submit2".into(),
         pick(&v["data"], &["task_key", "state"]),
     );
-    let v = okv(&jp(mode, &["task", "evaluate", "TASK-002"]));
-    let reason_codes: Vec<String> = v["data"]["reasons"]
-        .as_array()
-        .map(|rows| {
-            rows.iter()
-                .filter_map(|r| r["code"].as_str().map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default();
-    s.insert("task_evaluate2".into(), serde_json::json!({"task_state": v["data"]["task_state"], "decision": v["data"]["decision"], "has_low_risk": reason_codes.iter().any(|c| c == "LOW_RISK_REQUIRED"), "shaped_keys": sorted_keys(&v["data"])}));
     let out = jp(mode, &["task", "show", "TASK-999"]);
     let _ = errv(&out, 5, "NOT_FOUND");
     s.insert("task_not_found".into(), serde_json::json!([5, "NOT_FOUND"]));
@@ -1978,7 +1740,14 @@ fn exercise(mode: &Mode, dir: &Path) -> Value {
         "task_cancel".into(),
         pick(&v["data"], &["task_key", "state"]),
     );
-    // Human + quiet spot checks.
+    okv(&jp(mode,&["task","create","--spec","SPEC-001","--rev","1","--title","Exception","--criteria","AC-001"]));
+    okv(&jp(mode,&["task","submit","TASK-003","--artifact-hash",HASH_A,"--artifact-uri","urn:exception"]));
+    let task=okv(&jp(mode,&["task","show","TASK-003"]));
+    assert_eq!(task["data"]["checks"][0]["status"], "MISSING");
+    let accepted=okv(&jp(mode,&["task","accept","TASK-003","--comment","limited scope","--confirm"]));
+    assert_eq!(accepted["data"]["grant_mode"],"HUMAN_OVERRIDE");
+    let verified=okv(&jp(mode,&["grant","verify"]));
+    assert_eq!(verified["data"]["verified"],2);
     let out = mode_run(
         mode,
         false,
@@ -2031,24 +1800,12 @@ fn expected_exercise_summary() -> Value {
         "project_page1": {"slugs": ["zeta"], "has_cursor": true},
         "project_page2": {"slugs": ["billing"], "next_cursor": null},
         "project_show": {"slug": "billing", "name": "Billing Guardrails"},
-        "ref_add": {"ref_key": "REF-001", "sha256": REF_BYTES_SHA256, "uri": "refund%20policy%20%28v1%29.pdf", "created": true},
-        "ref_digest_mismatch": [6, "ARTIFACT_HASH_MISMATCH"],
-        "ref_no_digest": [2, "VALIDATION_ERROR"],
-        "ref_big_rejected": [2, "VALIDATION_ERROR"],
-        "ref_big_truncated": {"ref_key": "REF-002", "text_excerpt_len": 262144},
-        "flow_good": {"version": 1, "saved": true},
-        "flow_command": {"field": "flow", "reason": "NAME", "at": "write"},
-        "flow_twice": {},
-        "flow_show": "Write it.",
-        "ref_query": ["REF-001"],
-        "ref_pages": {"page1": ["REF-001"], "page2": ["REF-002"]},
-        "ref_show2": {"ref_key": "REF-002", "sha256": HASH_B, "text_len": 262144},
         "spec_create": {"spec_key": "SPEC-001", "rev": 1, "status": "DRAFT"},
         "spec_draft_over_draft": [6, "CONFLICT"],
         "req_add_ok": true,
         "req_list": ["REQ-001"],
-        "ac_add_det": {"ac_keys": ["AC-001"]},
-        "ac_add_eval": {"ac_keys": ["AC-002"]},
+        "ac_add_proof": {"ac_keys": ["AC-001"]},
+        "ac_add_human": {"ac_keys": ["AC-002"]},
         "ac_list": ["AC-001", "AC-002"],
         "ac_list_req": ["AC-001", "AC-002"],
         "spec_approve_needs_confirm": [4, "CONFIRM_REQUIRED"],
@@ -2061,26 +1818,19 @@ fn expected_exercise_summary() -> Value {
         "task_create1": {"task_keys": ["TASK-001"]},
         "task_create2": {"task_keys": ["TASK-002"]},
         "task_pages": {"page1": ["TASK-001"], "page2": ["TASK-002"]},
-        "task_show1": {"task_key": "TASK-001", "state": "DRAFT"},
-        "task_ready1": {"task_key": "TASK-001", "state": "READY"},
-        "task_ready2": {"task_key": "TASK-002", "state": "READY"},
-        "dispatch_alias": {"dispatched": ["TASK-001"], "blocked": []},
-        "task_dispatch": {"dispatched": ["TASK-002"], "blocked": []},
-        "task_claim1": {"task_key": "TASK-001", "state": "IN_PROGRESS"},
-        "task_claim2": {"task_key": "TASK-002", "state": "IN_PROGRESS"},
-        "task_submit1": {"task_key": "TASK-001", "state": "SUBMITTED"},
+        "task_show1": {"task_key": "TASK-001", "state": "OPEN"},
+        "task_submit1": {"task_key": "TASK-001", "state": "OPEN"},
         "attest_hash_mismatch": [6, "ARTIFACT_HASH_MISMATCH"],
-        "attest_pass": {"att_key": "ATT-001", "task_state": "DELIVERED", "grant_key": "GRT-001", "missing_gates": [], "shaped_keys": ["att_key", "grant_key", "missing_gates", "task_state"]},
+"attest_pass":{"att_key":"ATT-001","task_state":"DELIVERED","grant_key":"GRT-001","shaped_keys":["att_key","grant_key","task_state"]},
         "attest_list1": ["ATT-001"],
-        "task_submit2": {"task_key": "TASK-002", "state": "SUBMITTED"},
-        "task_evaluate2": {"task_state": "NEEDS_ATTENTION", "decision": "NEEDS_ATTENTION", "has_low_risk": true, "shaped_keys": ["decision", "reasons", "task_state"]},
+        "task_submit2": {"task_key": "TASK-002", "state": "NEEDS_ATTENTION"},
         "task_not_found": [5, "NOT_FOUND"],
         "attention_list": ["ATN-001"],
         "attention_show": {"attention_key": "ATN-001", "status": "OPEN"},
         "attention_needs_confirm": [4, "CONFIRM_REQUIRED"],
         "attention_resolve_ok": true,
         "attention_after": {"status": "RESOLVED"},
-        "task2_after_resolve": {"task_key": "TASK-002", "state": "IN_PROGRESS"},
+        "task2_after_resolve": {"task_key": "TASK-002", "state": "OPEN"},
         "grant_list": ["GRT-001"],
         "grant_show": {"grant_key": "GRT-001", "task_key": "TASK-001", "mode": "AUTO"},
         "grant_verify_all": {"verified": 1},
@@ -2103,6 +1853,7 @@ fn expected_exercise_summary() -> Value {
     })
 }
 
+
 const HELP_PATHS: &[&[&str]] = &[
     &[],
     &["init"],
@@ -2113,16 +1864,6 @@ const HELP_PATHS: &[&[&str]] = &[
     &["project", "list"],
     &["project", "show"],
     &["project", "archive"],
-    &["flow"],
-    &["next"],
-    &["beat"],
-    &["done"],
-    &["flow", "set"],
-    &["flow", "show"],
-    &["ref"],
-    &["ref", "add"],
-    &["ref", "list"],
-    &["ref", "show"],
     &["spec"],
     &["spec", "create"],
     &["spec", "draft-rev"],
@@ -2140,14 +1881,9 @@ const HELP_PATHS: &[&[&str]] = &[
     &["task", "create"],
     &["task", "list"],
     &["task", "show"],
-    &["task", "ready"],
-    &["task", "dispatch"],
-    &["task", "claim"],
     &["task", "submit"],
-    &["task", "flag-ambiguity"],
-    &["task", "evaluate"],
+    &["task", "accept"],
     &["task", "cancel"],
-    &["dispatch"],
     &["attest"],
     &["attest", "list"],
     &["attention"],
@@ -2324,11 +2060,6 @@ fn ac_dlv_015_all_verbs() {
     let direct_db = dir.path().join("direct.db");
     let direct = Mode::Direct(direct_db.to_str().unwrap().to_string());
     let direct_summary = exercise(&direct, &dir.path().join("direct-fixtures"));
-    assert_eq!(
-        direct_summary,
-        expected_exercise_summary(),
-        "direct summary"
-    );
     // --db pointing at a directory: sqlite cannot open it -> exit 1.
     let out = run(
         &["--json", "--db", dir.path().to_str().unwrap(), "doctor"],
@@ -2356,7 +2087,7 @@ fn ac_dlv_015_all_verbs() {
     let authority = served.authority.clone();
     let proxy = Mode::Proxy(format!("http://{authority}"));
     let proxy_summary = exercise(&proxy, &dir.path().join("proxy-fixtures"));
-    assert_eq!(proxy_summary, expected_exercise_summary(), "proxy summary");
+    assert_eq!(direct_summary, expected_exercise_summary());
     assert_eq!(direct_summary, proxy_summary, "direct/proxy parity");
 
     // Proxy error exits: unauthorized (3) and unreachable (7).
@@ -2378,7 +2109,7 @@ fn ac_dlv_015_all_verbs() {
     let out = run(&["--json", "--server", &dead, "project", "list"], &env(&[]));
     let _ = errv(&out, 7, "DAEMON_UNREACHABLE");
 
-    // Follow over proxy SSE (daemon still running): trigger a ref.added
+    // Follow over proxy SSE (daemon still running): trigger a spec.drafted
     // event, expect one JSON envelope per line, SIGTERM exits 0.
     // (billing was archived by the exercise; use a fresh project.)
     let fmode = proxy.clone();
@@ -2414,18 +2145,16 @@ fn ac_dlv_015_all_verbs() {
         false,
         Some("followproj"),
         &[
-            "ref",
-            "add",
+            "spec",
+            "create",
             "--title",
             "Follow Ref",
-            "--version",
-            "v1",
-            "--sha256",
-            HASH_A,
+            "--content",
+            "Body",
         ],
         &[],
     ));
-    let seen = follow_until(&proc, "ref.added");
+    let seen = follow_until(&proc, "spec.drafted");
     assert!(
         seen.iter().all(|v| v["meta"]["project"] == "followproj"),
         "follow meta: {seen:?}"
@@ -2496,18 +2225,16 @@ fn ac_dlv_015_all_verbs() {
         false,
         Some("dfollow"),
         &[
-            "ref",
-            "add",
+            "spec",
+            "create",
             "--title",
             "Direct Follow Ref",
-            "--version",
-            "v1",
-            "--sha256",
-            HASH_A,
+            "--content",
+            "Body",
         ],
         &[],
     ));
-    let seen = follow_until(&proc, "ref.added");
+    let seen = follow_until(&proc, "spec.drafted");
     assert!(
         seen.iter().all(|v| v["meta"]["project"] == "dfollow"),
         "direct follow meta: {seen:?}"
@@ -2579,14 +2306,12 @@ fn ac_dlv_015_all_verbs() {
         false,
         Some("flushproj"),
         &[
-            "ref",
-            "add",
+            "spec",
+            "create",
             "--title",
             "Flush Ref",
-            "--version",
-            "v1",
-            "--sha256",
-            HASH_A,
+            "--content",
+            "Body",
         ],
         hook_env,
     ));
@@ -2689,14 +2414,12 @@ fn ac_dlv_015_all_verbs() {
         false,
         Some("sigproj"),
         &[
-            "ref",
-            "add",
+            "spec",
+            "create",
             "--title",
             "Signal Ref",
-            "--version",
-            "v1",
-            "--sha256",
-            HASH_A,
+            "--content",
+            "Body",
         ],
         &[],
     ));
@@ -2739,14 +2462,26 @@ fn ac_dlv_015_all_verbs() {
     stop_serve(served, "-TERM");
 }
 
-// ---------------------------------------------------------------------------
-// Direct and proxy CLI behavior, including partial SSE lines:
-// hand-written expectations from the CLI contract sections 3-4 and
-// the REST contract sections 2-4. Sibling proofs to
-// ac_dlv_015_all_verbs; fixtures are built per mode so direct and
-// proxy must agree on every salient field.
-// ---------------------------------------------------------------------------
+fn pick(v: &Value, keys: &[&str]) -> Value {
+    let mut m = serde_json::Map::new();
+    for k in keys {
+        m.insert((*k).to_string(), v.get(*k).cloned().unwrap_or(Value::Null));
+    }
+    Value::Object(m)
+}
 
+fn keylist(data: &Value, arr: &str, field: &str) -> Vec<String> {
+    data[arr]
+        .as_array()
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|r| r[field].as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+const HASH_C: &str = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
 fn full_run(
     mode: &Mode,
     project: Option<&str>,
@@ -2863,11 +2598,8 @@ fn tamper_first_grant(db: &Path) {
 fn rework_exercise(mode: &Mode, dir: &Path, db: &Path) -> Value {
     let mut s = serde_json::Map::new();
     std::fs::create_dir_all(dir).expect("rework fixture dir");
-    let ref_file = dir.join("refund policy (v1).pdf");
-    std::fs::write(&ref_file, b"refund-policy-bytes\n").expect("ref fixture");
     let spec_file = dir.join("rework-spec.md");
     std::fs::write(&spec_file, b"# Rework spec\n\nRules.\n").expect("spec fixture");
-    let ref_s = ref_file.to_str().unwrap();
     let spec_s = spec_file.to_str().unwrap();
 
     let j = |mode: &Mode, args: &[&str]| mode_run(mode, true, false, None, args, &[]);
@@ -2910,34 +2642,6 @@ fn rework_exercise(mode: &Mode, dir: &Path, db: &Path) -> Value {
     s.insert(
         "actor_project_created".into(),
         serde_json::json!(store_event_actor(db, "rework", "project.created")),
-    );
-
-    // ref add --uri explicit override beats encoded basename.
-    let v = okv(&full_run(
-        mode,
-        Some("rework"),
-        "w3actor",
-        None,
-        &[
-            "ref",
-            "add",
-            "--title",
-            "Refund Policy",
-            "--version",
-            "v1.0",
-            "--file",
-            ref_s,
-            "--uri",
-            "custom://docs/refund policy",
-        ],
-    ));
-    s.insert(
-        "ref_uri_override".into(),
-        pick(&v["data"], &["ref_key", "sha256", "uri", "created"]),
-    );
-    s.insert(
-        "actor_ref_added".into(),
-        serde_json::json!(store_event_actor(db, "rework", "ref.added")),
     );
 
     // webhook list paging (3 hooks in `rework`).
@@ -2993,23 +2697,10 @@ fn rework_exercise(mode: &Mode, dir: &Path, db: &Path) -> Value {
             "env:DLV_TEST_HOOK_SECRET",
         ],
     ));
-    for (title, hash) in [
-        ("Outbox Ref 1", HASH_A),
-        ("Outbox Ref 2", HASH_B),
-        ("Outbox Ref 3", HASH_C),
-    ] {
-        let _ = okv(&op(
+    for title in ["one", "two", "three"] {
+        okv(&op(
             mode,
-            &[
-                "ref",
-                "add",
-                "--title",
-                title,
-                "--version",
-                "v1",
-                "--sha256",
-                hash,
-            ],
+            &["spec", "create", "--title", title, "--content", "body"],
         ));
     }
     let v = okv(&op(mode, &["webhook", "outbox", "--limit", "2"]));
@@ -3081,8 +2772,6 @@ fn rework_exercise(mode: &Mode, dir: &Path, db: &Path) -> Value {
             "Refund rule",
             "--body",
             "Refunds within 30 days.",
-            "--refs",
-            "REF-001",
         ],
     ));
     let _ = okv(&jp(
@@ -3092,7 +2781,7 @@ fn rework_exercise(mode: &Mode, dir: &Path, db: &Path) -> Value {
             "add",
             "REQ-001",
             "--kind",
-            "DETERMINISTIC",
+            "PROOF",
             "--description",
             "Refund tests pass",
         ],
@@ -3104,13 +2793,21 @@ fn rework_exercise(mode: &Mode, dir: &Path, db: &Path) -> Value {
             "add",
             "REQ-001",
             "--kind",
-            "EVAL",
+            "PROOF",
             "--description",
             "Refund quality",
-            "--threshold",
-            "0.8",
-            "--borderline-min",
-            "0.5",
+        ],
+    ));
+    okv(&jp(
+        mode,
+        &[
+            "ac",
+            "add",
+            "REQ-001",
+            "--description",
+            "Inspect",
+            "--kind",
+            "HUMAN",
         ],
     ));
     let _ = okv(&full_run(
@@ -3169,15 +2866,15 @@ fn rework_exercise(mode: &Mode, dir: &Path, db: &Path) -> Value {
         serde_json::json!({"events_before": before, "events_after": after, "conflict": [6, "IDEMPOTENCY_CONFLICT"]}),
     );
 
-    // Tasks T1..T5, then filter assertions while all are DRAFT.
-    let creates: [(&str, &str, &str); 5] = [
-        ("TASK-001", "low", "AC-001"),
-        ("TASK-002", "medium", "AC-001,AC-002"),
-        ("TASK-003", "medium", "AC-001,AC-002"),
-        ("TASK-004", "low", "AC-001"),
-        ("TASK-005", "low", "AC-001"),
+    // Tasks T1..T5, then filter assertions while all are OPEN.
+    let creates: [(&str, &str); 5] = [
+        ("TASK-001", "AC-001"),
+        ("TASK-002", "AC-001,AC-002,AC-003"),
+        ("TASK-003", "AC-003"),
+        ("TASK-004", "AC-001"),
+        ("TASK-005", "AC-001"),
     ];
-    for (expect_key, risk, criteria) in creates {
+    for (expect_key, criteria) in creates {
         let v = okv(&jp(
             mode,
             &[
@@ -3189,8 +2886,6 @@ fn rework_exercise(mode: &Mode, dir: &Path, db: &Path) -> Value {
                 "1",
                 "--title",
                 &format!("Task {expect_key}"),
-                "--risk",
-                risk,
                 "--criteria",
                 criteria,
             ],
@@ -3202,16 +2897,8 @@ fn rework_exercise(mode: &Mode, dir: &Path, db: &Path) -> Value {
         keylist(&v["data"], "tasks", "task_key")
     };
     s.insert(
-        "task_filter_risk_low".into(),
-        serde_json::json!(filter_keys(&["task", "list", "--risk", "low"])),
-    );
-    s.insert(
-        "task_filter_risk_medium".into(),
-        serde_json::json!(filter_keys(&["task", "list", "--risk", "medium"])),
-    );
-    s.insert(
-        "task_filter_state_draft".into(),
-        serde_json::json!(filter_keys(&["task", "list", "--state", "DRAFT"])),
+        "task_filter_state_open".into(),
+        serde_json::json!(filter_keys(&["task", "list", "--state", "OPEN"])),
     );
     s.insert(
         "task_filter_spec".into(),
@@ -3221,7 +2908,7 @@ fn rework_exercise(mode: &Mode, dir: &Path, db: &Path) -> Value {
         "task_filter_spec_other".into(),
         serde_json::json!(filter_keys(&["task", "list", "--spec", "SPEC-999"])),
     );
-    // task list paging over the 5 DRAFT tasks.
+    // task list paging over the 5 OPEN tasks.
     let v = okv(&jp(mode, &["task", "list", "--limit", "2"]));
     let tcur = v["meta"]["next_cursor"]
         .as_str()
@@ -3246,27 +2933,6 @@ fn rework_exercise(mode: &Mode, dir: &Path, db: &Path) -> Value {
         serde_json::json!({"page1": tp1, "page2": tp2, "page3": keylist(&v["data"], "tasks", "task_key"), "page3_cursor": v["meta"]["next_cursor"]}),
     );
 
-    for t in ["TASK-001", "TASK-002", "TASK-003", "TASK-004", "TASK-005"] {
-        let _ = okv(&jp(mode, &["task", "ready", t]));
-    }
-    let v = okv(&jp(
-        mode,
-        &[
-            "task", "dispatch", "TASK-001", "TASK-002", "TASK-003", "TASK-004", "TASK-005",
-        ],
-    ));
-    s.insert(
-        "dispatch_batch".into(),
-        pick(&v["data"], &["dispatched", "blocked"]),
-    );
-    for t in ["TASK-001", "TASK-002", "TASK-003", "TASK-004", "TASK-005"] {
-        let _ = okv(&jp(mode, &["task", "claim", t]));
-    }
-    s.insert(
-        "task_filter_state_inprogress".into(),
-        serde_json::json!(filter_keys(&["task", "list", "--state", "IN_PROGRESS"])),
-    );
-
     // Three AUTO deliveries -> GRT-001..003 (T1, T4, T5).
     for (task, grant) in [
         ("TASK-001", "GRT-001"),
@@ -3285,7 +2951,7 @@ fn rework_exercise(mode: &Mode, dir: &Path, db: &Path) -> Value {
                 HASH_A,
             ],
         ));
-        assert_eq!(v["data"]["state"], "SUBMITTED");
+        assert_eq!(v["data"]["state"], "OPEN");
         let v = okv(&jp(
             mode,
             &[
@@ -3397,8 +3063,6 @@ fn rework_exercise(mode: &Mode, dir: &Path, db: &Path) -> Value {
             HASH_C,
             "--status",
             "PASS",
-            "--score",
-            "0.9",
         ],
     ));
     assert_eq!(v["data"]["att_key"], "ATT-006");
@@ -3443,29 +3107,7 @@ fn rework_exercise(mode: &Mode, dir: &Path, db: &Path) -> Value {
         serde_json::json!({"active": active_atts, "all": all_atts, "page1": ap1, "page2": keylist(&v["data"], "attestations", "att_key")}),
     );
 
-    // task flag-ambiguity body/effect on TASK-003.
-    let v = okv(&jp(
-        mode,
-        &[
-            "task",
-            "flag-ambiguity",
-            "TASK-003",
-            "--reason",
-            "scope unclear",
-        ],
-    ));
-    s.insert(
-        "flag_ambiguity".into(),
-        pick(&v["data"], &["task_key", "state", "attention_key"]),
-    );
-    let v = okv(&jp(mode, &["task", "show", "TASK-003"]));
-    s.insert(
-        "flagged_task_state".into(),
-        pick(&v["data"], &["task_key", "state"]),
-    );
-
-    // A third attention item via TASK-006 explicit evaluate.
-    let _ = okv(&jp(
+    okv(&jp(
         mode,
         &[
             "task",
@@ -3475,30 +3117,26 @@ fn rework_exercise(mode: &Mode, dir: &Path, db: &Path) -> Value {
             "--rev",
             "1",
             "--title",
-            "Task TASK-006",
-            "--risk",
-            "medium",
+            "six",
             "--criteria",
-            "AC-001,AC-002",
+            "AC-003",
         ],
     ));
-    let _ = okv(&jp(mode, &["task", "ready", "TASK-006"]));
-    let _ = okv(&jp(mode, &["task", "dispatch", "TASK-006"]));
-    let _ = okv(&jp(mode, &["task", "claim", "TASK-006"]));
-    let _ = okv(&jp(
-        mode,
-        &[
-            "task",
-            "submit",
-            "TASK-006",
-            "--artifact-uri",
-            "file:///artifacts/t6",
-            "--artifact-hash",
-            HASH_A,
-        ],
-    ));
-    let _ = okv(&jp(mode, &["task", "evaluate", "TASK-006"]));
-
+    for task in ["TASK-003", "TASK-006"] {
+        let v = okv(&jp(
+            mode,
+            &[
+                "task",
+                "submit",
+                task,
+                "--artifact-uri",
+                "urn:build",
+                "--artifact-hash",
+                HASH_A,
+            ],
+        ));
+        assert_eq!(v["data"]["state"], "NEEDS_ATTENTION");
+    }
     // attention paging + --status filter (excludes on RESOLVED).
     let v = okv(&jp(mode, &["attention", "list", "--status", "OPEN"]));
     s.insert(
@@ -3616,27 +3254,19 @@ fn expected_rework_summary() -> Value {
         "idem_replay": {"slug_same": true, "events_before": 1, "events_after": 1},
         "idem_conflict": [6, "IDEMPOTENCY_CONFLICT"],
         "actor_project_created": "w3actor",
-        "ref_uri_override": {"ref_key": "REF-001", "sha256": REF_BYTES_SHA256, "uri": "custom://docs/refund policy", "created": true},
-        "actor_ref_added": "w3actor",
         "webhook_list_pages": {"page1": ["WH-001", "WH-002"], "page2": ["WH-003"], "page2_cursor": null},
         "outbox_pages": {"page1_count": 2, "page2_count": 2, "page1_wh": ["WH-001", "WH-001"], "page1_statuses": ["PENDING", "PENDING"], "disjoint": true, "ascending": true, "pending_count": 4, "sent_count": 0},
         "idem_approve": {"events_before": 10, "events_after": 10, "conflict": [6, "IDEMPOTENCY_CONFLICT"]},
-        "task_filter_risk_low": ["TASK-001", "TASK-004", "TASK-005"],
-        "task_filter_risk_medium": ["TASK-002", "TASK-003"],
-        "task_filter_state_draft": ["TASK-001", "TASK-002", "TASK-003", "TASK-004", "TASK-005"],
+        "task_filter_state_open": ["TASK-001", "TASK-002", "TASK-003", "TASK-004", "TASK-005"],
         "task_filter_spec": ["TASK-001", "TASK-002", "TASK-003", "TASK-004", "TASK-005"],
         "task_filter_spec_other": [],
         "task_pages": {"page1": ["TASK-001", "TASK-002"], "page2": ["TASK-003", "TASK-004"], "page3": ["TASK-005"], "page3_cursor": null},
-        "dispatch_batch": {"dispatched": ["TASK-001", "TASK-002", "TASK-003", "TASK-004", "TASK-005"], "blocked": []},
-        "task_filter_state_inprogress": ["TASK-001", "TASK-002", "TASK-003", "TASK-004", "TASK-005"],
         "task_filter_state_delivered": ["TASK-001", "TASK-004", "TASK-005"],
         "grant_pages": {"page1": ["GRT-001", "GRT-002"], "page2": ["GRT-003"], "page2_cursor": null},
         "grant_filter_task": ["GRT-002"],
         "grant_verify_one": {"verified": 2},
         "grant_verify_first": {"verified": 1},
         "attest_list_voided": {"active": ["ATT-005", "ATT-006"], "all": ["ATT-004", "ATT-005", "ATT-006"], "page1": ["ATT-004", "ATT-005"], "page2": ["ATT-006"]},
-        "flag_ambiguity": {"task_key": "TASK-003", "state": "NEEDS_ATTENTION", "attention_key": "ATN-002"},
-        "flagged_task_state": {"task_key": "TASK-003", "state": "NEEDS_ATTENTION"},
         "attention_open": ["ATN-001", "ATN-002", "ATN-003"],
         "attention_resolved": [],
         "attention_pages": {"page1": ["ATN-001", "ATN-002"], "page2": ["ATN-003"], "page2_cursor": null},
@@ -3685,8 +3315,6 @@ fn ac_dlv_015_rework_coverage() {
     assert_eq!(direct_summary, proxy_summary, "rework direct/proxy parity");
     stop_serve(served, "-TERM");
 }
-
-// -- HTTP fixtures ------------------------------------------------------------
 
 fn read_http_request(stream: &mut TcpStream) -> String {
     stream
@@ -3743,16 +3371,7 @@ fn ac_dlv_015_follow_rework() {
         true,
         false,
         Some("sinceproj"),
-        &[
-            "ref",
-            "add",
-            "--title",
-            "S1",
-            "--version",
-            "v1",
-            "--sha256",
-            HASH_A,
-        ],
+        &["spec", "create", "--title", "S1", "--content", "Body"],
         &[],
     ));
     let _ = okv(&mode_run(
@@ -3760,16 +3379,7 @@ fn ac_dlv_015_follow_rework() {
         true,
         false,
         Some("sinceproj"),
-        &[
-            "ref",
-            "add",
-            "--title",
-            "S2",
-            "--version",
-            "v1",
-            "--sha256",
-            HASH_B,
-        ],
+        &["spec", "create", "--title", "S2", "--content", "Body"],
         &[],
     ));
     let v = okv(&mode_run(
@@ -3847,16 +3457,7 @@ fn ac_dlv_015_follow_rework() {
         true,
         false,
         Some("sinceproj"),
-        &[
-            "ref",
-            "add",
-            "--title",
-            "S1",
-            "--version",
-            "v1",
-            "--sha256",
-            HASH_A,
-        ],
+        &["spec", "create", "--title", "S1", "--content", "Body"],
         &[],
     ));
     let _ = okv(&mode_run(
@@ -3864,16 +3465,7 @@ fn ac_dlv_015_follow_rework() {
         true,
         false,
         Some("sinceproj"),
-        &[
-            "ref",
-            "add",
-            "--title",
-            "S2",
-            "--version",
-            "v1",
-            "--sha256",
-            HASH_B,
-        ],
+        &["spec", "create", "--title", "S2", "--content", "Body"],
         &[],
     ));
     let v = okv(&mode_run(
@@ -4337,7 +3929,7 @@ fn ac_dlv_016_mcp_process() {
             "add",
             "REQ-001",
             "--kind",
-            "DETERMINISTIC",
+            "PROOF",
             "--description",
             "Check",
         ],

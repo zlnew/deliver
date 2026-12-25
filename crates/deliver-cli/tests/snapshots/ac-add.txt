@@ -1,21 +1,18 @@
 Append a criterion to a requirement
 
-Usage: deliver ac add [OPTIONS] --kind <KIND> --description <TEXT> <REQ-XXX>
+Usage: deliver ac add [OPTIONS] --description <TEXT> <REQ-XXX>
 
 Arguments:
   <REQ-XXX>  Requirement key
 
 Options:
       --db <PATH>              SQLite database file path [env: DELIVER_DB]
-      --kind <KIND>            SPEC, DETERMINISTIC, EVAL or HUMAN [possible values: SPEC, DETERMINISTIC, EVAL, HUMAN]
+      --kind <KIND>            PROOF or HUMAN [default: PROOF] [possible values: PROOF, HUMAN]
       --description <TEXT>     Criterion description
       --server <URL>           Route commands via daemon REST API [env: DELIVER_SERVER]
-      --threshold <0..1>       EVAL pass threshold
       --token <SECRET>         Bearer token for --server [env: DELIVER_TOKEN]
-      --borderline-min <0..1>  EVAL borderline minimum
       --project <SLUG>         Active project slug [env: DELIVER_PROJECT]
       --json                   Emit machine-readable JSON envelope on stdout [env: DELIVER_JSON]
-      --rule-json <JSON>       Criterion rule JSON
       --idempotency-key <KEY>  Idempotency key for mutating commands
       --actor <NAME>           Recorded actor name [env: DELIVER_ACTOR; default: $USER/local]
   -q, --quiet                  Suppress non-essential human output

@@ -44,7 +44,7 @@ test('the never-do list comes first and holds every rule in full', () => {
     '- Never pass `--confirm` (or `"confirm": true`) for a human decision without the owner\'s explicit and current instruction to run exactly that decision. First show the person the item. Pass it only after they chose that exact action on that exact key.',
     '- Never treat an old or general instruction as permission for a new decision.',
     '- For a human decision, record the owner\'s name in `--actor` only on the owner\'s explicit and current instruction to run exactly that decision, and quote that instruction in `--comment` or `--note`. If you do not know the owner\'s name, ask; never guess or use your own name.',
-    '- For what you do yourself, such as claim, submit or attest, your own name in `--actor` is right.',
+    '- For what you do yourself, such as submit or attest, your own name in `--actor` is right.',
     '- Never print, log or save a token, and never put one in a command. The person sets `DELIVER_TOKEN`; you only use it.',
     '- Never edit the database file directly, not even to repair it. Use commands only.',
     '- Never retry a write with a new idempotency key when you do not know whether the first try worked. Repeat the same command with the same key and the same `--actor`. If you used no key, read the state first.',
@@ -71,15 +71,15 @@ test('human decisions record the owner as actor and quote the explicit instructi
   assert.match(mcp, /explicit and current instruction/i, 'mcp-reference: explicit and current');
   assert.match(mcp, /quoted in `comment` or `note`/i, 'mcp-reference: quote field');
   const human = pages.get('references/human-decisions.md');
-  assert.match(human, /For your own actions, such as claim, submit or attest, your own name in `--actor` is right/i, 'human-decisions: own actions');
+  assert.match(human, /For your own actions, such as submit or attest, your own name in `--actor` is right/i, 'human-decisions: own actions');
 });
 
 test('worker and evaluator flows use their own name for their own actions', () => {
   const worker = pages.get('references/worker-flow.md');
   const evaluator = pages.get('references/evaluator-flow.md');
-  assert.match(worker, /Your own name in `--actor` is right for what you do yourself, such as claim, submit or flag a spec as unclear/i);
+  assert.match(worker, /Your own name in `--actor` is right for what you do yourself, such as submit/i);
   assert.match(evaluator, /Your own name in `--actor` is right for your own actions, such as attest/i);
-  for (const name of ['claim', 'submit', 'flag-ambiguity']) assert.match(worker, new RegExp('deliver task ' + name), name);
+  assert.match(worker, /deliver task submit/);
   assert.ok([...worker.matchAll(/--actor worker-1/g)].length >= 3, 'worker examples use --actor worker-1');
   assert.ok([...evaluator.matchAll(/--actor evaluator-1/g)].length >= 1, 'evaluator examples use --actor evaluator-1');
 });

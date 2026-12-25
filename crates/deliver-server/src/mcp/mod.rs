@@ -107,14 +107,6 @@ async fn forward(client: &Client, request: Request<Body>) -> Result<Value, ApiEr
         .ok_or_else(internal)?;
     let ops = [
         ProjectGet,
-        FlowGet,
-        FlowSet,
-        StepDone,
-        StepBeat,
-        StepNext,
-        RefList,
-        RefGet,
-        RefUpsert,
         SpecGet,
         SpecCreate,
         SpecDraft,
@@ -125,12 +117,9 @@ async fn forward(client: &Client, request: Request<Body>) -> Result<Value, ApiEr
         TaskPlan,
         TaskList,
         TaskGet,
-        TaskDispatch,
-        TaskClaim,
         TaskSubmitArtifact,
-        TaskFlagAmbiguity,
+        TaskAccept,
         AttestSubmit,
-        TaskEvaluate,
         AttentionList,
         AttentionResolve,
         GrantGet,
@@ -235,12 +224,8 @@ fn proxy_response(response: Result<crate::client::Reply, ClientError>) -> Value 
                 | "CONFLICT"
                 | "INVALID_TRANSITION"
                 | "ARTIFACT_HASH_MISMATCH"
-                | "TAKEN_BY_OTHER"
-                | "TIME_IS_UP"
-                | "ANSWER_NOT_ALLOWED"
                 | "IDEMPOTENCY_CONFLICT"
                 | "SPEC_NOT_APPROVED"
-                | "DEPENDENCY_UNMET"
                 | "DAEMON_UNREACHABLE") => c,
                 _ => "INTERNAL_ERROR",
             };
@@ -357,8 +342,6 @@ impl ServerHandler for Session {
     ) -> Result<ListResourceTemplatesResult, ErrorData> {
         let descriptions = [
             "Project statistics and latest grants",
-            "Registered reference metadata",
-            "Reference metadata and excerpt",
             "Latest spec revision",
             "Task, criteria, attestations and grant",
             "Open attention items",

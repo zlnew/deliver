@@ -61,7 +61,6 @@ fn humanize(data: &Value) -> String {
     let key_field = |row: &Value| -> Option<String> {
         for field in [
             "slug",
-            "ref_key",
             "spec_key",
             "req_key",
             "ac_key",
@@ -79,43 +78,11 @@ fn humanize(data: &Value) -> String {
         None
     };
     if let Some(obj) = data.as_object() {
-        if let Some(waiting) = obj.get("waiting") {
-            return format!("Waiting: {waiting}");
-        }
-        if let Some(take) = obj.get("take") {
-            let allowed = obj
-                .get("allowed_flags")
-                .map(|v| format!("\nallowed_flags: {v}"))
-                .unwrap_or_default();
-            return format!(
-                "{} {} until {}\n{}\nanswers: {}\nflags: {}{allowed}\ntake: {}",
-                data["task_key"].as_str().unwrap_or_default(),
-                data["step"].as_str().unwrap_or_default(),
-                data["until"].as_str().unwrap_or_default(),
-                data["do"]
-                    .as_str()
-                    .or_else(|| data["run"].as_str())
-                    .unwrap_or_default(),
-                data["answers"],
-                data["flags"],
-                take.as_str().unwrap_or_default()
-            );
-        }
-        if !data["flow_version"].is_null() && obj.contains_key("holder") {
-            return format!(
-                "{} {}\nflow: {} step: {}\nholder: {}\nflags: {}\nsteps: {}",
-                data["task_key"],
-                data["state"],
-                data["flow_version"],
-                data["step"],
-                data["holder"],
-                data["flags"],
-                data["steps"]
-            );
+        if let (Some(task), Some(state)) = (data["task_key"].as_str(), data["state"].as_str()) {
+            return format!("task_key: {task}\nstate: {state}");
         }
         for name in [
             "projects",
-            "refs",
             "specs",
             "tasks",
             "attestations",
