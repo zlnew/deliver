@@ -88,3 +88,46 @@ if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" bash release.sh build) >"$FI
 fi
 assert_contains "$FIXTURE_BASE/space.out" "whitespace"
 echo "PASS build refuses whitespace in remapped paths with a clear message"
+
+make_fixture build-broken-index plain
+install_build_stubs "$FIXTURE_BIN"
+printf '\nuncommitted edit\n' >> "$FIXTURE_WORK/README.md"
+printf 'broken index\n' > "$FIXTURE_WORK/.git/index"
+if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" bash release.sh build) >"$FIXTURE_BASE/build-broken-index.out" 2>&1; then
+  fail "build accepted a broken git index"
+fi
+assert_contains "$FIXTURE_BASE/build-broken-index.out" "git status failed"
+echo "PASS build fails clearly when git status fails"
+
+make_fixture build-hidden-untracked plain
+install_build_stubs "$FIXTURE_BIN"
+git -C "$FIXTURE_WORK" config status.showUntrackedFiles no
+mkdir -p "$FIXTURE_WORK/.cargo" "$FIXTURE_WORK/ui/dist"
+printf 'fn main() {}\n' > "$FIXTURE_WORK/crates/deliver-cli/build.rs"
+printf '[build]\nrustflags = []\n' > "$FIXTURE_WORK/.cargo/config.toml"
+printf '<!doctype html>\n' > "$FIXTURE_WORK/ui/dist/evil.html"
+if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" bash release.sh build) >"$FIXTURE_BASE/build-hidden-untracked.out" 2>&1; then
+  fail "build accepted untracked files hidden by showUntrackedFiles=no"
+fi
+assert_contains "$FIXTURE_BASE/build-hidden-untracked.out" "not clean"
+echo "PASS build sees untracked files when showUntrackedFiles=no is configured"
+
+make_fixture build-no-glibc plain
+install_build_stubs "$FIXTURE_BIN"
+cat > "$FIXTURE_BIN/objdump" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+cat > "$FIXTURE_BIN/readelf" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+chmod +x "$FIXTURE_BIN/objdump" "$FIXTURE_BIN/readelf"
+if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" bash release.sh build) >"$FIXTURE_BASE/build-no-glibc.out" 2>&1; then
+  fail "build accepted a glibc target without a detected minimum glibc version"
+fi
+assert_contains "$FIXTURE_BASE/build-no-glibc.out" "glibc"
+if [[ -d "$FIXTURE_WORK/dist-release/0.1.0-beta.1" ]]; then
+  fail "failed glibc detection left release files"
+fi
+echo "PASS build fails when a glibc target has no detected minimum glibc version"

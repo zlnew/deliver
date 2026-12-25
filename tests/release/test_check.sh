@@ -217,3 +217,26 @@ assert_not_contains "$FIXTURE_BASE/check-real-audit.log" "visibility UNKNOWN"
 assert_contains "$FIXTURE_BASE/check-real-audit.log" "FAILED  secret-scan"
 assert_contains "$FIXTURE_BASE/check-real-audit.log" "secret finding"
 echo "PASS real public-audit receives --settings and history secret scan runs"
+
+make_fixture check-broken-index fast
+install_check_stubs "$FIXTURE_BIN"
+printf '\nuncommitted edit\n' >> "$FIXTURE_WORK/README.md"
+printf 'broken index\n' > "$FIXTURE_WORK/.git/index"
+expect_failed_step branch "broken git index fails check branch" FIXTURE_GIT_WARN=0
+assert_contains "$FIXTURE_BASE/check.log" "git status failed"
+
+make_fixture check-hidden-untracked fast
+install_check_stubs "$FIXTURE_BIN"
+git -C "$FIXTURE_WORK" config status.showUntrackedFiles no
+printf '<!doctype html>\n' > "$FIXTURE_WORK/ui/dist/evil.html"
+expect_failed_step branch "showUntrackedFiles=no does not hide untracked ui/dist"
+assert_contains "$FIXTURE_BASE/check.log" "ui/dist/evil.html"
+
+make_fixture check-lsremote-stderr fast
+install_check_stubs "$FIXTURE_BIN"
+if ! (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" env -u RELEASE_SETTINGS RELEASE_SETTINGS="$FIXTURE_SETTINGS" FIXTURE_GIT_WARN=1 FIXTURE_GIT_DECOY_REF=1 bash release.sh check) >"$FIXTURE_BASE/check-lsremote.log" 2>&1; then
+  cat "$FIXTURE_BASE/check-lsremote.log" >&2
+  fail "check failed when ls-remote wrote stderr or decoy refs"
+fi
+assert_contains "$FIXTURE_BASE/check-lsremote.log" "ok      branch"
+echo "PASS ls-remote stderr and decoy refs do not break check branch"

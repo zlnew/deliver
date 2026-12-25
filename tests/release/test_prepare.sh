@@ -47,6 +47,25 @@ fi
 assert_eq "main" "$(git branch --show-current)" "stable version refusal left a new branch"
 assert_contains "$log" "beta or rc"
 
+if PATH="$FIXTURE_BIN:$PATH" RELEASE_SETTINGS="$FIXTURE_SETTINGS" bash release.sh prepare 0.0.1-beta.1 >"$FIXTURE_BASE/prepare-lower.log" 2>&1; then
+  cat "$FIXTURE_BASE/prepare-lower.log" >&2
+  fail "prepare accepted a version lower than current"
+fi
+assert_contains "$FIXTURE_BASE/prepare-lower.log" "newer"
+assert_eq "main" "$(git branch --show-current)" "lower version refusal left a new branch"
+if git show-ref --verify --quiet refs/heads/release/v0.0.1-beta.1; then
+  fail "lower version refusal created a release branch"
+fi
+
+git tag -a v0.1.0-beta.2 -m "existing tag"
+if PATH="$FIXTURE_BIN:$PATH" RELEASE_SETTINGS="$FIXTURE_SETTINGS" bash release.sh prepare 0.1.0-beta.2 >"$FIXTURE_BASE/prepare-existing-tag.log" 2>&1; then
+  cat "$FIXTURE_BASE/prepare-existing-tag.log" >&2
+  fail "prepare accepted an existing tag version"
+fi
+assert_contains "$FIXTURE_BASE/prepare-existing-tag.log" "already exists"
+git tag -d v0.1.0-beta.2 >/dev/null
+assert_eq "main" "$(git branch --show-current)" "existing tag refusal left a new branch"
+
 if ! PATH="$FIXTURE_BIN:$PATH" RELEASE_SETTINGS="$FIXTURE_SETTINGS" bash release.sh prepare 0.1.0-beta.2 >"$log" 2>&1; then
   cat "$log" >&2
   fail "prepare 0.1.0-beta.2 failed"
@@ -81,8 +100,12 @@ const uiLock = JSON.parse(readFileSync('ui/package-lock.json', 'utf8'));
 if (uiLock.version !== want) throw Error(`ui/package-lock.json version is ${uiLock.version}`);
 if (uiLock.packages[''].version !== want) throw Error(`ui/package-lock.json root package version is ${uiLock.packages[''].version}`);
 const changelog = readFileSync('CHANGELOG.md', 'utf8');
-if (!new RegExp('^## \\[' + want + '\\] - \\d{4}-\\d{2}-\\d{2}$', 'm').test(changelog)) {
-  throw Error('changelog has no dated section for the new version');
+const heading = `## [${want}]`;
+if (!changelog.split('\n').includes(heading)) {
+  throw Error('changelog has no exact version heading');
+}
+if (changelog.split('\n').some(line => line.startsWith(heading + ' - '))) {
+  throw Error('changelog version heading must not carry a date');
 }
 const unreleased = changelog.match(/^## \[Unreleased\]\s*\n([\s\S]*?)^## \[/m)?.[1] ?? '';
 if (unreleased.trim() !== '') throw Error('Unreleased text was not moved');

@@ -13,13 +13,19 @@ const end = readme.indexOf('## Known limits', start);
 if (start < 0 || end < 0) throw Error('README has no Release section');
 const section = readme.slice(start, end);
 for (const phrase of [
-  'bash release.sh prepare 0.1.0-beta.2',
+  'bash release.sh prepare 0.1.0-beta.2 --settings ../settings.json',
   'merge',
   'git pull',
   'bash release.sh build',
   'bash release.sh tag 0.1.0-beta.2 --confirm',
   'bash release.sh publish 0.1.0-beta.2 --confirm',
   '--settings',
+  'npm --prefix ui ci',
+  'Playwright',
+  'ci/public-audit.md',
+  "owner's explicit decision",
+  'only on their word',
+  '## [<version>]',
   'local build for Linux x86_64 with glibc',
   '.build.json',
   'install.sh --from-source',
@@ -28,7 +34,7 @@ for (const phrase of [
   if (!section.includes(phrase)) throw Error(`README Release section is missing: ${phrase}`);
 }
 const order = [
-  'bash release.sh prepare 0.1.0-beta.2',
+  'bash release.sh prepare 0.1.0-beta.2 --settings ../settings.json',
   'merge',
   'git pull',
   'bash release.sh build',

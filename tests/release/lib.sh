@@ -95,6 +95,9 @@ fi
 if [[ "${FIXTURE_DIRTY_UI_GATE:-}" == "1" ]]; then
   printf '\n<!-- ui gate rebuilt dist -->\n' >> ui/dist/index.html
 fi
+if [[ -n "${FIXTURE_SWAP_TARGET:-}" && -f "${FIXTURE_SWAP_TARGET}" ]]; then
+  printf 'swapped during check\n' > "${FIXTURE_SWAP_TARGET}"
+fi
 echo "stub ui-gate ok"
 EOF
     cat > "$work/ci/trace.mjs" <<'EOF'
@@ -172,6 +175,15 @@ install_git_spy() {
 set -euo pipefail
 if [[ "\${1:-}" == "push" && -n "\${FIXTURE_GIT_LOG:-}" ]]; then
   printf 'GIT_PUSH:%s\n' "\$*" >> "\$FIXTURE_GIT_LOG"
+fi
+if [[ "\${1:-}" == "ls-remote" ]]; then
+  if [[ "\${FIXTURE_GIT_WARN:-}" == "1" ]]; then
+    printf 'warning: test stderr must not be parsed as data\n' >&2
+  fi
+  if [[ "\${FIXTURE_GIT_DECOY_REF:-}" == "1" ]]; then
+    printf '0000000000000000000000000000000000000000\trefs/tags/v0.1.0-beta.1-extra\n'
+    printf '1111111111111111111111111111111111111111\trefs/heads/main-other\n'
+  fi
 fi
 exec "$real_git" "\$@"
 EOF
