@@ -185,7 +185,7 @@ test('AC-DLV-027 system linkage and scan', () => {
   windows(['KERNEL32.dll','bcrypt.dll']);
   assert.throws(() => windows(['other.dll']));
   scan(Buffer.from('/src/deliver/crates/cli.rs'));
-  for (const marker of ['/'+'home'+'/fake/', '/'+'Users'+'/fake/', 'C:\\Users\\','/.worktrees/','SYNTHETIC'])
+  for (const marker of ['/'+'home'+'/fake/', '/'+'Users'+'/fake/', 'C:'+'\\Users\\','/.'+'worktrees/','SYNTHETIC'])
     for (const encoding of ['utf8','utf16le']) assert.throws(() => scan(Buffer.from(marker,encoding),['SYNTHETIC']));
 });
 test('AC-DLV-015/025 real binary crash, reopen, embedded PWA and its packed variants', () => {
@@ -323,8 +323,8 @@ test('AC-DLV-015 trusted native report parsing and smoke proof', () => {
   forged(0,(_,f) => f.proof = 'embedded '+f.ui+'\n',/smoke/);
 });
 test('AC-DLV-027 independent host and canary scan, bare and nested paths', () => {
-  for (const marker of ['/'+'home'+'/runner','/'+'Users'+'/runner','/root','/root/',
-    'C:\\Users\\runner','/src/deliver/'+'home'+'/runner','DELIVER_RELEASE_CANARY']) {
+  for (const marker of ['/'+'home'+'/runner','/'+'Users'+'/runner','/'+'root','/'+'root/',
+    'C:'+'\\Users\\runner','/src/deliver/'+'home'+'/runner','DELIVER_RELEASE_CANARY']) {
     forged(0,a => a.bytes = Buffer.concat([a.bytes,Buffer.from(marker)]),/host|canary/);
     for (const encoding of ['utf8','utf16le'])
       assert.throws(() => scan(Buffer.from(marker,encoding),['DELIVER_RELEASE_CANARY']));
@@ -362,7 +362,7 @@ test('AC-DLV-015 wrong PE machine', () => {
   forged(4,a => a.bytes.writeUInt16LE(0xaa64,132),/invalid PE/);
 });
 test('AC-DLV-027 Windows runner root in either separator and encoding', () => {
-  for (const path of ['D:/a/','D:\\a\\repo','x:/a/work']) {
+  for (const path of ['D:'+'/a/','D:'+'\\a\\repo','x:'+'/a/work']) {
     for (const encoding of ['utf8','utf16le']) assert.throws(() => scan(Buffer.from(path,encoding)),/host/);
   }
   scan(Buffer.from('D:/assets/portable'));
