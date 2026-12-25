@@ -33,6 +33,30 @@ Optional: `limit`, `cursor`
 {}
 ```
 
+### flow_get
+
+Read only. The steps of a project: `data.body`, and the list of all versions. The newest one, unless you give `version`.
+
+Required: `project`
+
+Optional: `version`
+
+```json
+{"project": "example"}
+```
+
+### flow_set
+
+Save the steps of a project as a new version. The rules are in [flow set](cli-reference.md#deliver-flow-set). Only when the owner asked for these steps: they decide who checks work and when the owner is asked.
+
+Required: `project`, `flow`
+
+Optional: none
+
+```json
+{"project": "example", "flow": {"start": "write", "steps": {"write": {"do": "Write the report.", "minutes": 30, "makes": "artifact", "next": {"ok": "decide"}}}}}
+```
+
 ### ref_upsert
 
 Record a source document. The same hash again returns the first reference.
@@ -299,4 +323,4 @@ Read only. Handy when the client can read resources. A Markdown answer has the t
 
 ## Only in the CLI
 
-Only the 19 tools on this page exist over MCP. Every other command is in the CLI only: see the [CLI reference](cli-reference.md). If you have no shell, ask the person to run the command.
+Only the 21 tools on this page exist over MCP. Every other command is in the CLI only: see the [CLI reference](cli-reference.md). If you have no shell, ask the person to run the command.

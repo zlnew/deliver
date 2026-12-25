@@ -1342,6 +1342,34 @@ fn exercise(mode: &Mode, dir: &Path) -> Value {
         "ref_big_truncated".into(),
         serde_json::json!({"ref_key": v["data"]["ref_key"], "text_excerpt_len": excerpt_len}),
     );
+    // The steps of the project: same answers and same reasons in both modes.
+    let step = |run: &str| {
+        format!(
+            r#"{{"start":"write","steps":{{"write":{{{run},"minutes":5,"makes":"artifact","next":{{"ok":"decide"}}}}}}}}"#
+        )
+    };
+    for (name, text) in [
+        ("good", step(r#""do":"Write it.""#)),
+        ("command", step(r#""run":"node write.mjs""#)),
+        ("twice", step(r#""do":"One","do":"Two""#)),
+    ] {
+        let file = dir.join(format!("{name}.json"));
+        std::fs::write(&file, text).expect("flow fixture");
+        let out = jp(mode, &["flow", "set", "--file", file.to_str().unwrap()]);
+        let v = if name == "good" {
+            pick(&okv(&out)["data"], &["version", "saved"])
+        } else {
+            errv(&out, 2, "VALIDATION_ERROR")["error"]["details"].clone()
+        };
+        s.insert(format!("flow_{name}"), v);
+    }
+    let v = okv(&jp(mode, &["flow", "show", "--version", "1"]));
+    s.insert(
+        "flow_show".into(),
+        v["data"]["body"]["steps"]["write"]["do"].clone(),
+    );
+    let out = jp(mode, &["flow", "show", "--version", "2"]);
+    let _ = errv(&out, 5, "NOT_FOUND");
     let v = okv(&jp(mode, &["ref", "list", "--query", "refund"]));
     s.insert(
         "ref_query".into(),
@@ -1995,6 +2023,10 @@ fn expected_exercise_summary() -> Value {
         "ref_no_digest": [2, "VALIDATION_ERROR"],
         "ref_big_rejected": [2, "VALIDATION_ERROR"],
         "ref_big_truncated": {"ref_key": "REF-002", "text_excerpt_len": 262144},
+        "flow_good": {"version": 1, "saved": true},
+        "flow_command": {"field": "flow", "reason": "NAME", "at": "write"},
+        "flow_twice": {},
+        "flow_show": "Write it.",
         "ref_query": ["REF-001"],
         "ref_pages": {"page1": ["REF-001"], "page2": ["REF-002"]},
         "ref_show2": {"ref_key": "REF-002", "sha256": HASH_B, "text_len": 262144},
@@ -2068,6 +2100,9 @@ const HELP_PATHS: &[&[&str]] = &[
     &["project", "list"],
     &["project", "show"],
     &["project", "archive"],
+    &["flow"],
+    &["flow", "set"],
+    &["flow", "show"],
     &["ref"],
     &["ref", "add"],
     &["ref", "list"],

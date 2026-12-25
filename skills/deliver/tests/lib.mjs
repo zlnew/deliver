@@ -194,6 +194,7 @@ const attest = 'deliver attest TASK-001 --criterion AC-001 --artifact-hash "$(ca
 const recipes = {
   blank: [null, ''],
   project: ['blank', 'deliver init; deliver project create example --name Example'],
+  flow: ['project', 'deliver flow set --file flow.json'],
   draft: ['project', `deliver ref add --title Policy --version v1 --file policy.md
     deliver spec create --title "Refund policy" --content-file spec.md
     deliver req add SPEC-001 --rev 1 --title "Refund window" --body "Refunds close after 30 days." --refs REF-001
@@ -236,6 +237,7 @@ function build(name) {
   else {
     writeFileSync(join(dir, 'policy.md'), 'Refunds close after 30 days.\n');
     writeFileSync(join(dir, 'spec.md'), '# Refund policy\n');
+    writeFileSync(join(dir, 'flow.json'), JSON.stringify({ start: 'write', steps: { write: { do: 'Write it.', minutes: 30, makes: 'artifact', next: { ok: 'decide' } } } }));
     writeFileSync(join(dir, 'report.md'), 'Report\n');
     writeFileSync(join(dir, 'report.sha256'), sha('Report\n'));
   }

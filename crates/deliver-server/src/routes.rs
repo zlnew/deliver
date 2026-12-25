@@ -22,6 +22,7 @@ use std::sync::Arc;
 mod attention;
 mod events;
 mod export;
+mod flow;
 mod grants;
 mod projects;
 mod refs;
@@ -33,6 +34,7 @@ mod webhooks;
 // Share only request shapes with the client, never handler logic.
 pub(crate) use {
     attention::ResolveWire,
+    flow::SetFlow,
     grants::VerifyBody,
     projects::CreateProject,
     refs::CreateRef,
@@ -76,6 +78,10 @@ pub fn api_router(state: AppState) -> Router {
         .route(
             "/api/v1/projects/{slug}/archive",
             post(projects::archive_project),
+        )
+        .route(
+            "/api/v1/projects/{slug}/flow",
+            get(flow::show_flow).post(flow::set_flow),
         )
         .route(
             "/api/v1/projects/{slug}/refs",

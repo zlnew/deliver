@@ -38,6 +38,12 @@ pub enum Cmd {
         slug: String,
         confirm: bool,
     },
+    FlowSet {
+        file: String,
+    },
+    FlowShow {
+        version: Option<i64>,
+    },
     RefAdd {
         title: String,
         version: String,
@@ -158,6 +164,25 @@ pub fn project_command() -> Command {
                 .about("Archive a project")
                 .arg(pos_arg("slug", "SLUG", "Project slug"))
                 .arg(confirm_arg()),
+        )
+}
+
+pub fn flow_command() -> Command {
+    Command::new("flow")
+        .about("Manage the steps of a project")
+        .subcommand_required(true)
+        .subcommand(
+            Command::new("set")
+                .about("Check the steps in a JSON file and save them as a new version")
+                .arg(req_arg("file", "file", "PATH", "JSON file with the steps")),
+        )
+        .subcommand(
+            Command::new("show")
+                .about("Show the newest version of the steps")
+                .arg(
+                    opt_arg("version", "version", "N", "An older version")
+                        .value_parser(clap::value_parser!(i64)),
+                ),
         )
 }
 
@@ -392,6 +417,12 @@ pub fn parse(name: &str, m: &ArgMatches) -> Result<Cmd, CliError> {
         ("project", Some(("archive", s))) => Cmd::ProjectArchive {
             slug: get_req_str(s, "slug")?,
             confirm: s.get_flag("confirm"),
+        },
+        ("flow", Some(("set", s))) => Cmd::FlowSet {
+            file: get_req_str(s, "file")?,
+        },
+        ("flow", Some(("show", s))) => Cmd::FlowShow {
+            version: s.get_one::<i64>("version").copied(),
         },
         ("ref", Some(("add", s))) => Cmd::RefAdd {
             title: get_req_str(s, "title")?,
@@ -685,6 +716,42 @@ pub async fn run(g: &Globals, cmd: &Cmd) -> Result<Outcome, CliError> {
                 Ok(outcome_from_response(&resp))
             }
         },
+        Cmd::FlowSet { file } => {
+            let slug = &require_project(g)?;
+            // Two equal keys in the file are a mistake, not "the last one wins".
+            let flow = deliver_core::canonical::parse_strict(&read_file_bytes(file)?)
+                .map_err(|_| CliError::validation("the file is not valid JSON"))?;
+            match select_backend(g)? {
+                Backend::Proxy(client) => {
+                    let args = client_args(
+                        g,
+                        true,
+                        &[("slug", slug.clone())],
+                        Vec::new(),
+                        Some(json!({ "flow": flow })),
+                    );
+                    proxy_outcome(&client, Operation::FlowSet, args).await
+                }
+                Backend::Direct(_) => {
+                    let resp = direct_call(g, |s| s.set_flow(audit(g), slug, &flow))?;
+                    Ok(outcome_from_response(&resp))
+                }
+            }
+        }
+        Cmd::FlowShow { version } => {
+            let slug = &require_project(g)?;
+            match select_backend(g)? {
+                Backend::Proxy(client) => {
+                    let query = version.iter().map(|v| ("version", v.to_string())).collect();
+                    let args = client_args(g, false, &[("slug", slug.clone())], query, None);
+                    proxy_outcome(&client, Operation::FlowGet, args).await
+                }
+                Backend::Direct(_) => {
+                    let data = direct_call(g, |s| s.show_flow(slug, *version))?;
+                    Ok(outcome_from_detail(data, Some(slug.clone())))
+                }
+            }
+        }
         Cmd::RefAdd {
             title,
             version,

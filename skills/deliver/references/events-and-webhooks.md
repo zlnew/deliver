@@ -34,6 +34,7 @@ This prints one JSON object per line and does not end. Without `--since` it firs
 |---|---|
 | `project.created` | A project was created |
 | `project.archived` | A project was archived and is now read only |
+| `flow.saved` | A new version of the steps was saved |
 | `ref.added` | A reference document was added |
 | `spec.drafted` | A spec or a new draft revision was created |
 | `spec.updated` | Requirements or criteria of a draft changed |

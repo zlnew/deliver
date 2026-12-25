@@ -45,6 +45,8 @@ macro_rules! inputs {
 
 inputs! {
     "project_list" => ProjectList { limit: Option<u16>, cursor: Option<String> },
+    "flow_get" => FlowGet { version: Option<u64> },
+    "flow_set" => FlowSet { flow: Map<String, Value> },
     "ref_upsert" => RefUpsert {
         title: String,
         version: String,
@@ -168,7 +170,7 @@ fn field(key: &str) -> Value {
             json!({"type":"number","minimum":0,"maximum":1})
         }
         "ambiguity" | "override" => json!({"type":"boolean"}),
-        "rule_json" => json!({"type":"object"}),
+        "rule_json" | "flow" => json!({"type":"object"}),
         "confirm" => json!({"type":"boolean","const":true}),
         "kind" => json!({"type":"string","enum":["SPEC","DETERMINISTIC","EVAL","HUMAN"]}),
         "mode" => json!({"type":"string","enum":["append","replace"]}),
@@ -196,6 +198,20 @@ pub(super) fn discovery() -> Vec<rmcp::model::Tool> {
             "",
             "limit cursor",
             false,
+        ),
+        (
+            "flow_get",
+            "Read the steps of a project, the newest version unless one is given.",
+            "project",
+            "version",
+            false,
+        ),
+        (
+            "flow_set",
+            "Save a new version of the steps of a project. Only when the owner asked for it: the steps decide who checks work and when the owner is asked.",
+            "project flow",
+            "",
+            true,
         ),
         (
             "ref_upsert",

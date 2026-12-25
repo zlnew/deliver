@@ -107,14 +107,24 @@ impl ClientError {
             return None;
         };
         let mut safe = serde_json::Map::new();
-        for key in ["field", "expected", "received", "limit_bytes", "grant_key"] {
+        for key in [
+            "field",
+            "reason",
+            "at",
+            "expected",
+            "received",
+            "limit_bytes",
+            "grant_key",
+        ] {
             let Some(value) = details.get(key) else {
                 continue;
             };
             let valid = match (key, value) {
                 ("field", Value::String(s)) => {
-                    matches!(s.as_str(), "artifact_text" | "stored_copy")
+                    matches!(s.as_str(), "artifact_text" | "stored_copy" | "flow")
                 }
+                ("reason", Value::String(s)) => deliver_core::flow::Reason::is_code(s),
+                ("at", Value::String(s)) => deliver_core::flow::is_name(s),
                 ("expected" | "received", Value::String(s)) => {
                     s.len() == 64 && s.parse::<deliver_core::canonical::Sha256Hex>().is_ok()
                 }
@@ -202,6 +212,8 @@ operations! {
     ProjectCreate POST "projects" [], required CreateProject;
     ProjectGet GET "projects/{slug}" [];
     ProjectArchive POST "projects/{slug}/archive" [], optional ConfirmBody;
+    FlowGet GET "projects/{slug}/flow" ["version"];
+    FlowSet POST "projects/{slug}/flow" [], required SetFlow;
     RefList GET "projects/{slug}/refs" ["q", "limit", "cursor"];
     RefUpsert POST "projects/{slug}/refs" [], required CreateRef;
     RefGet GET "projects/{slug}/refs/{ref_key}" [];

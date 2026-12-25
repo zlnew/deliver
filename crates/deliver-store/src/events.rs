@@ -7,6 +7,7 @@ use serde_json::Value;
 pub(crate) const TYPES: &[&str] = &[
     "project.created",
     "project.archived",
+    "flow.saved",
     "ref.added",
     "spec.drafted",
     "spec.updated",

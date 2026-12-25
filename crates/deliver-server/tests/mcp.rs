@@ -254,6 +254,8 @@ async fn ac_dlv_016_closed_inputs() {
     let f = Fixture::new();
     let cases = [
         ("project_list", json!({})),
+        ("flow_get", json!({})),
+        ("flow_set", json!({"flow":{}})),
         (
             "ref_upsert",
             json!({"title":"Record","version":"1","sha256":"a".repeat(64)}),

@@ -175,6 +175,8 @@ fn route(input: Input) -> Result<(Method, String, Value), ApiError> {
     use Input::*;
     Ok(match input {
         ProjectList { .. } => return Err(internal()),
+        FlowGet { version } => (Method::GET, "flow".into(), fields!(version)),
+        FlowSet { flow } => (Method::POST, "flow".into(), fields!(flow)),
         RefUpsert {
             title,
             version,

@@ -107,6 +107,8 @@ async fn forward(client: &Client, request: Request<Body>) -> Result<Value, ApiEr
         .ok_or_else(internal)?;
     let ops = [
         ProjectGet,
+        FlowGet,
+        FlowSet,
         RefList,
         RefGet,
         RefUpsert,

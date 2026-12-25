@@ -109,6 +109,9 @@ impl From<StoreError> for ApiError {
                     json!({"field":"artifact_text","limit_bytes":262144}),
                 );
             }
+            InvalidFlow(error) => {
+                return Self::with_details(ApiCode::ValidationError, flow_details(&error));
+            }
             CopyMismatch {
                 field,
                 expected,
@@ -140,6 +143,16 @@ impl From<StoreError> for ApiError {
         }
         .into()
     }
+}
+
+/// Why a flow was refused. Both parts are safe to repeat: the reason comes
+/// from a closed list and the name has passed the name rule.
+pub fn flow_details(error: &deliver_core::flow::FlowError) -> Value {
+    let mut details = json!({"field":"flow","reason":error.reason.code()});
+    if let Some(at) = &error.at {
+        details["at"] = json!(at);
+    }
+    details
 }
 
 impl IntoResponse for ApiError {
