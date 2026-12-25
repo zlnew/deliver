@@ -13,6 +13,64 @@ interfaces and data migrations are experimental and may change without notice.
 Use disposable projects or verified backups; do not rely on stability or
 production support.
 
+## Install
+
+`install.sh` installs Deliver for your own user on Linux or macOS (x86_64 and
+arm64). Run it from a checkout of this repository. First look at the plan,
+which writes nothing:
+
+```sh
+./install.sh --dry-run
+```
+
+Then choose where the binary comes from. No release files are published for
+this beta, so build it here (this needs Rust and a C toolchain, and writes to
+`target/` in this checkout):
+
+```sh
+./install.sh --from-source
+```
+
+If you have a release file, put it in one folder with its `SHA256SUMS.txt`.
+The script checks the file and stops if the checksum is wrong:
+
+```sh
+./install.sh --archive <file> --checksums SHA256SUMS.txt
+```
+
+To check it yourself first, run
+`sha256sum --check --ignore-missing SHA256SUMS.txt` in that folder (on macOS
+`shasum -a 256 --check --ignore-missing SHA256SUMS.txt`). A checksum finds a
+damaged or changed file. It does not prove who made it.
+
+Without either option the script downloads the release of this checkout and
+checks it in the same way. On Linux it takes the musl file, which does not need
+glibc. If the release has only the gnu file, it takes that one and says so;
+it needs a Linux with glibc.
+
+What the script does:
+
+- It puts the binary in `~/.local/bin/deliver` and creates the database if
+  there is none. It never opens or replaces an existing database.
+- It copies the [agent skill](skills/deliver/SKILL.md) to
+  `~/.agents/skills/deliver` and links it into each tool that has a config
+  folder: Claude Code, Codex, pi, opencode and Antigravity. Use `--targets` or
+  `--all` to choose, and `--copy` for copies instead of links.
+- It prints the MCP setting for each tool. You add it yourself; the script
+  never changes the settings of a tool.
+- With `--service` it writes a systemd user unit and a token file (Linux). It
+  does not start the server, but prints the command that does.
+- It keeps anything of yours that is different and says so. With `--force` it
+  moves the old one to `~/.deliver-backup` and then replaces it.
+- It writes only in your home folder and in the folder that you choose with
+  `--prefix`. It follows links to check this. The one exception is
+  `--from-source`, which builds in `target/` of this checkout.
+
+Before you replace an older binary, stop the server and
+[back up the database](skills/deliver/references/setup-and-operations.md#back-up-and-restore).
+`./install.sh --help` lists all options. The sources for the folders and
+formats are in the [install notes](docs/install-notes.md).
+
 ## Build and test from source
 
 From the repository root, use Rust 1.88 or newer with Cargo, a C toolchain for
@@ -37,6 +95,7 @@ cargo build --locked --workspace
 cargo test --locked --workspace
 node --test ci/*.test.mjs
 node ci/trace.mjs
+bash tests/install/run.sh
 ```
 
 ## Quick start
