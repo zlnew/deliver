@@ -1,6 +1,6 @@
 // Every shell example runs against a throwaway database, starting from the state its section describes.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { blocks, commands, json, pages, sections, shell, state } from './lib.mjs';
@@ -77,7 +77,11 @@ async function run(script, start, dir, label) {
 }
 const folder = start => state({ serve: 'project', follow: 'delivered', server: 'claimed' }[start] ?? start);
 
-for (const [name, headings] of Object.entries(plan)) test(name + ': every example runs', async () => {
+// Only the backup example needs a program that is not part of Deliver or the shell.
+const sqlite = !spawnSync('sqlite3', ['-version']).error;
+const skip = text => /^sqlite3 /m.test(text) && !sqlite && 'sqlite3 is not installed, so the backup example did not run';
+
+for (const [name, headings] of Object.entries(plan)) test(name + ': every example runs', async t => {
   const found = blocks(pages.get(name) ?? '').filter(block => block.lang === 'sh');
   assert.deepEqual([...new Set(found.map(block => block.heading))], Object.keys(headings));
   let dir, start;
@@ -85,7 +89,7 @@ for (const [name, headings] of Object.entries(plan)) test(name + ': every exampl
     // Two blocks under one heading belong together.
     const own = block.heading === found[i - 1]?.heading ? '+' : headings[block.heading];
     if (own !== '+') { start = own; dir = folder(own); }
-    await run(block.text, start, dir, `${name}:${block.line}`);
+    await t.test(`${name}:${block.line} ${block.heading}`, { skip: skip(block.text) }, () => run(block.text, start, dir, `${name}:${block.line}`));
   }
 });
 
@@ -192,11 +196,41 @@ test('the gate behaves as the skill says', () => {
   assert.equal(score(0.8, 'BORDERLINE').status, 0);
   assert.equal(show(dir, 'attention show ATN-001').reasons[0].code, 'EVAL_BORDERLINE');
 
+  // Without borderline_min there is no borderline range: the threshold itself fails.
+  const flat = shell(`deliver ac add REQ-001 --kind EVAL --description Tone --threshold 0.8; deliver spec approve SPEC-001 --rev 1 --confirm
+    deliver task create --spec SPEC-001 --rev 1 --title E --risk low --criteria AC-004; deliver task ready TASK-001
+    deliver dispatch TASK-001; deliver task claim TASK-001; deliver task submit TASK-001 --artifact-uri report.md ${hash}`, dir = state('draft'));
+  assert.equal(flat.status, 0, flat.stderr);
+  const plain = (value, status) => json(`deliver attest TASK-001 --criterion AC-004 ${hash} --status ${status} --score ${value} --json`, dir);
+  for (const status of ['BORDERLINE', 'PASS']) {
+    const refused = plain(0.8, status);
+    assert.deepEqual([refused.body.error?.code, refused.status], ['VALIDATION_ERROR', 2], status);
+  }
+  assert.equal(plain(0.8, 'FAIL').status, 0);
+  assert.equal(show(dir, 'attention show ATN-001').reasons[0].code, 'GATE_FAILED');
+
+  // A webhook secret is a reference, never a bare name.
+  dir = state('project');
+  const hook = secret => json(`deliver webhook add --url https://hooks.example.com/deliver --events task.delivered --secret ${secret} --json`, dir);
+  assert.deepEqual([hook('HOOK_SECRET').body.error?.code, hook('HOOK_SECRET').status], ['VALIDATION_ERROR', 2]);
+  assert.equal(hook('env:HOOK_SECRET').status, 0);
+
   // A server from the environment beats DELIVER_DB; both as flags is refused.
   dir = state('project');
   assert.equal(json('deliver task list --json', dir, { DELIVER_SERVER: 'http://127.0.0.1:1' }).body.error.code, 'DAEMON_UNREACHABLE');
   assert.equal(json('deliver --db deliver.db --server http://127.0.0.1:1 task list --json', dir).body.error.code, 'VALIDATION_ERROR');
+  assert.equal(json('deliver --db deliver.db task list --json', dir, { DELIVER_SERVER: 'http://127.0.0.1:1' }).body.error.code, 'VALIDATION_ERROR');
   assert.equal(json('deliver init --json', dir, { DELIVER_SERVER: 'http://127.0.0.1:1' }).body.error.code, 'VALIDATION_ERROR');
+});
+
+test('the warning about output without --json is still true', () => {
+  const note = 'the CLI prints keys now: update the warning in SKILL.md';
+  const dir = state('claimed');
+  const list = shell('deliver task list', dir), show = shell('deliver task show TASK-001', dir);
+  assert.deepEqual([list.status, show.status], [0, 0]);
+  assert.ok(list.stdout.includes('SPEC-001') && !list.stdout.includes('TASK-001'), note);
+  assert.ok(!show.stdout.includes('TASK-001'), note);
+  assert.match(pages.get('SKILL.md'), /without it `task list` shows the spec key and `task show` prints no key/i);
 });
 
 test('a server needs its token', async () => {

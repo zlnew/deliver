@@ -21,7 +21,7 @@ If a rule blocks you, stop and tell the person what you need.
 
 ## Before the first command
 
-1. Use the CLI with `--json`, or the MCP tools. Both follow the same rules. Without `--json` the CLI leaves out lists such as criteria and new task keys.
+1. Use the CLI with `--json`, or the MCP tools. Both follow the same rules. Always pass `--json` to read keys: without it `task list` shows the spec key and `task show` prints no key. Lists such as criteria are missing too.
 2. Read the answer, not only the exit code. Success is `{"ok":true,"data":…}`, failure is `{"ok":false,"error":{"code":…}}`. Look up a code in [troubleshooting](references/troubleshooting.md).
 3. Name the project with `--project` or `DELIVER_PROJECT`.
 4. Check which database you talk to. A command without a server creates a missing database file, so a wrong path looks like an empty Deliver. If `DELIVER_SERVER` is set, all work goes to that server.
@@ -113,4 +113,4 @@ deliver dispatch TASK-001 --json
 - Only `--risk low` can finish without a person. State the real risk; never lower it to avoid a review.
 - `dispatch` exits with 0 even when it dispatched nothing. Read `data.blocked`.
 - A task with `--depends-on` becomes ready only after those tasks are delivered.
-- MCP has no tool for `task ready`, `task cancel`, grants, events, webhooks or export. Use the CLI for them.
+- MCP has only the tools in the [MCP reference](references/mcp-reference.md). `task ready`, for example, needs the CLI.

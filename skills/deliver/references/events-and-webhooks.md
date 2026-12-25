@@ -70,7 +70,7 @@ deliver webhook add --url https://hooks.example.com/deliver \
 
 - The address must be `https`, without a query, a fragment or a login in it.
 - `--events` is a list of the types above, or `*` for all.
-- `--secret` is the name of a variable, never the secret itself. The variable must be set in the process that sends: the server, or your shell for `webhook flush`.
+- `--secret` is written `env:NAME`, as in `--secret env:HOOK_SECRET`. A bare name is refused with `VALIDATION_ERROR` (exit 2). Never put the secret itself there. The variable must be set in the process that sends: the server, or your shell for `webhook flush`.
 
 ## What the receiver gets
 

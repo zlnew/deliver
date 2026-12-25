@@ -47,7 +47,15 @@ deliver attest TASK-001 --criterion AC-001 \
 | `EVAL` | Must agree with the score | Required, 0 to 1 |
 | `HUMAN` | Refused. A person signs it. | |
 
-For `EVAL`, compare the score with the criterion: above `threshold` is `PASS`, from `borderline_min` up to and including `threshold` is `BORDERLINE`, below is `FAIL`. Example with threshold 0.8 and minimum 0.6: 0.81 passes, 0.8 is borderline, 0.59 fails.
+For `EVAL`, compare the score with `threshold` and `borderline_min` of the criterion:
+
+| Score | With `borderline_min` | `borderline_min` is `null` |
+|---|---|---|
+| Above `threshold` | `PASS` | `PASS` |
+| From `borderline_min` up to and including `threshold` | `BORDERLINE` | `FAIL` |
+| Lower | `FAIL` | `FAIL` |
+
+Example with threshold 0.8 and minimum 0.6: 0.81 passes, 0.8 is borderline, 0.59 fails. With threshold 0.8 and no minimum, 0.8 fails. A status that does not agree with the score is refused with `VALIDATION_ERROR` (exit 2), so without a minimum `BORDERLINE` is always refused.
 
 Record a failure as a failure. Never round a score up, and never leave out a bad result.
 

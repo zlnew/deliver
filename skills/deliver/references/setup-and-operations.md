@@ -23,7 +23,7 @@ deliver doctor --json
 
 ## Settings
 
-A flag beats its variable.
+A flag beats its own variable.
 
 | Variable | Flag | Meaning |
 |---|---|---|
@@ -35,7 +35,7 @@ A flag beats its variable.
 | `DELIVER_ACTOR` | `--actor` | Name in the history. Default: the login name. |
 | `DELIVER_PUBLIC_HOST` | `--public-host` | Host names of a trusted HTTPS proxy, only for `serve` and `mcp http`. |
 
-- `DELIVER_SERVER` beats `DELIVER_DB`. The flags `--db` and `--server` together are an error.
+- `DELIVER_SERVER` beats `DELIVER_DB`. The flag `--db` together with a server, from `--server` or from `DELIVER_SERVER`, is a `VALIDATION_ERROR`. To use a file, unset `DELIVER_SERVER`.
 - `init`, `serve` and `mcp http` work on a file. They fail while `DELIVER_SERVER` is set.
 - A command never falls back from a server to a file.
 
@@ -82,7 +82,7 @@ How to register either one differs per tool. `install.sh` in the Deliver reposit
 
 ## Back up and restore
 
-Deliver has no backup command. Use the `sqlite3` program, with `DELIVER_DB` set to the file. It is safe while Deliver runs; copying the file is not, because recent changes can still be in a second file next to it. Choose a new name for each backup: an existing file is overwritten.
+Deliver has no backup command. You need the `sqlite3` program, which does not come with Deliver; if it is missing, ask the person to install it. Set `DELIVER_DB` to the file. This way is safe while Deliver runs; copying the file is not, because recent changes can still be in a second file next to it. Choose a new name for each backup: an existing file is overwritten.
 
 ```sh
 sqlite3 "$DELIVER_DB" ".backup 'deliver-backup.db'"
