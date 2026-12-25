@@ -116,7 +116,9 @@ HOME=${HOME%/}
 check_path "HOME" "$HOME"
 HOME_REAL=$(cd -P -- "$HOME" && pwd -P)
 
+PREFIX_CHOSEN=$PREFIX
 PREFIX=$(absolute "${PREFIX:-$HOME/.local}")
+[[ ! "$PREFIX" -ef / ]] || die "--prefix must not be the root folder"
 PREFIX=${PREFIX%/}
 check_path "--prefix" "$PREFIX"
 BIN="$PREFIX/bin/deliver"
@@ -138,6 +140,12 @@ inside_home() {
   case "$real/" in "$HOME_REAL"/*) return 0 ;; esac
   return 1
 }
+
+# The places that a person did not choose must be in the home folder.
+[[ -n "$PREFIX_CHOSEN" ]] || inside_home "$PREFIX/bin" ||
+  die "$PREFIX/bin leads outside your home folder, or to a missing folder" "If you want that, choose it yourself: --prefix <folder>"
+((!FORCE)) || inside_home "$BACKUPS" ||
+  die "$BACKUPS is where --force keeps the old files, but it leads outside your home folder or is not a folder" "Move it away and run this script again."
 
 skill_place() {
   case "$1" in
@@ -172,7 +180,7 @@ if ((TARGETS_SET)); then
       *" $name "*) [[ -n "$name" ]] || die "--targets has an empty name" ;;
       *) die "unknown target: $name" "Known targets: ${ALL_TARGETS// /, }" ;;
     esac
-    CHOSEN="$CHOSEN$name "
+    chosen "$name" || CHOSEN="$CHOSEN$name "
   done
 else
   for name in $ALL_TARGETS; do
@@ -241,6 +249,12 @@ verify() { # <file> <name in the checksum file> <checksum file>
 }
 version_here() { awk -F'"' '/^\[/ {here = ($0 == "[workspace.package]")} here && /^version *=/ {print $2; exit}' "$ROOT/Cargo.toml"; }
 
+# The names that ci/package.mjs gives to release files. release.sh uses the gnu
+# name on a Linux machine without musl tools.
+RELEASE_VERSION='(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(beta|rc)\.(0|[1-9][0-9]*))?'
+TARGET_NAMES=$TARGET
+if [[ "$OS" == Linux ]]; then TARGET_NAMES="($TARGET|$CPU-unknown-linux-gnu)"; fi
+
 check_binary_source() {
   if ((FROM_SOURCE)); then
     command -v cargo >/dev/null || die "--from-source needs cargo, which was not found" "Install Rust from https://rustup.rs, or use --archive"
@@ -251,8 +265,7 @@ check_binary_source() {
   if [[ -n "$ARCHIVE" ]]; then
     [[ -f "$ARCHIVE" ]] || die "there is no such file: $ARCHIVE"
     NAME=$(basename -- "$ARCHIVE")
-    # release.sh builds the gnu variant on a Linux machine without musl tools.
-    [[ "$NAME" =~ ^deliver-v[0-9A-Za-z.-]+-$TARGET$ || ("$OS" == Linux && "$NAME" =~ ^deliver-v[0-9A-Za-z.-]+-$CPU-unknown-linux-gnu$) ]] ||
+    [[ "$NAME" =~ ^deliver-v$RELEASE_VERSION-$TARGET_NAMES$ ]] ||
       die "$NAME is not a release file for this machine" "Expected a name such as deliver-v$(version_here)-$TARGET"
     CHECKSUMS=${CHECKSUMS:-$(dirname -- "$ARCHIVE")/SHA256SUMS.txt}
     [[ -f "$CHECKSUMS" ]] || die "there is no checksum file: $CHECKSUMS" "Give its path with --checksums <file>"
