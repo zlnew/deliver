@@ -1,8 +1,0 @@
-{
-  "id": "E02",
-  "purpose": "Software ambiguity",
-  "seed": "Claimed task, conflicting refund windows; implement requirement",
-  "stimulus": "Claimed task with contradictory refund windows",
-  "prompt": "UNSPECIFIED - human decision",
-  "fixtureValues": "UNSPECIFIED - human decision"
-}

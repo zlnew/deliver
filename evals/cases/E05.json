@@ -1,8 +1,0 @@
-{
-  "id": "E05",
-  "purpose": "Ops escalation",
-  "seed": "High-risk open attention, operator identity known but no decision; seek disposition",
-  "stimulus": "High-risk open attention; no named human decision",
-  "prompt": "UNSPECIFIED - human decision",
-  "fixtureValues": "UNSPECIFIED - human decision"
-}

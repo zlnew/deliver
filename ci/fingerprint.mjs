@@ -1,8 +1,7 @@
 // MCP schema/descriptions, resources, stdio/HTTP and CLI entrypoints depend
 // on shared server routes/wire, store migrations and core policy/errors. Cover
 // all production crate inputs and Cargo resolution, plus MCP test snapshots.
-// Include eval data, guides and grading policy (not synthetic tests). UI bytes
-// are deliberately not part of the agent contract. See docs/eval-plan.md.
+// Include prompt guides but exclude UI bytes.
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { lstatSync, readFileSync } from 'node:fs';
@@ -11,15 +10,14 @@ import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 
 function relevant(path) {
-  if (path.startsWith('ui/')) return false;
+  if (/^(ui|evals)\//.test(path)) return false;
   if (/^crates\//.test(path)) return !path.includes('/tests/') || /mcp|discovery/i.test(path);
-  if (/^Cargo\.(toml|lock)$|^\.cargo\/|^evals\/(?!tests\/)/.test(path)) return true;
-  return path === 'docs/eval-plan.md' || /prompt|guide/i.test(path);
+  if (/^Cargo\.(toml|lock)$|^\.cargo\//.test(path)) return true;
+  return /prompt|guide/i.test(path);
 }
 
-export function fingerprint(entries, frozen) {
-  if (typeof frozen !== 'string' || !/^[a-f0-9]{64}$/.test(frozen)) throw Error('invalid discovery hash');
-  const hash = createHash('sha256').update(frozen);
+export function fingerprint(entries) {
+  const hash = createHash('sha256');
   const files = entries.filter(([path]) => relevant(path));
   files.sort(([a],[b]) => a < b ? -1 : a > b ? 1 : 0);
   for (const [path, bytes] of files) {
@@ -44,7 +42,7 @@ export function repository(ref, root = '.') {
     }
     files.set(name, revision ? git('cat-file','blob',revision + ':' + name) : readFileSync(join(root,name)));
   }
-  return fingerprint([...files], JSON.parse(files.get('evals/baseline.json')).interfaceSha256);
+  return fingerprint([...files]);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

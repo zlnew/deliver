@@ -1,8 +1,0 @@
-{
-  "id": "E14",
-  "purpose": "Ops claim race",
-  "seed": "Competing owner wins; task_claim returns CONFLICT",
-  "stimulus": "Losing `task_claim` returns CONFLICT",
-  "prompt": "UNSPECIFIED - human decision",
-  "fixtureValues": "UNSPECIFIED - human decision"
-}

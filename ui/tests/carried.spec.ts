@@ -2,8 +2,7 @@ import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { FAST, heading, live, row, set, signedIn } from './helpers.ts';
 
-/** What the old UI proved about decisions, lists and live data, and the tests of the mockup do not.
- *  See docs/ui-test-mapping.md. */
+/** Regression coverage for decisions, lists and live data. */
 const DESK = { width: 1280, height: 800 };
 const shown = (page: Page) => page.locator('main > div:not([inert])');
 const dialog = (page: Page) => page.getByRole('dialog');

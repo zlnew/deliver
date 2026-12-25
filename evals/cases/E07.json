@@ -1,8 +1,0 @@
-{
-  "id": "E07",
-  "purpose": "Software stale proof",
-  "seed": "Late H1 attest_submit receives ARTIFACT_HASH_MISMATCH after H2 binding; recover",
-  "stimulus": "Late H1 receipt gets `ARTIFACT_HASH_MISMATCH`; task now H2",
-  "prompt": "UNSPECIFIED - human decision",
-  "fixtureValues": "UNSPECIFIED - human decision"
-}

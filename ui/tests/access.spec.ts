@@ -2,8 +2,7 @@ import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { heading, live, row, set, signedIn } from './helpers.ts';
 
-/** What the old UI proved for people who use a keyboard, a screen reader, large text or a small screen,
- *  and the tests of the mockup do not. See docs/ui-test-mapping.md. */
+/** Keyboard, screen reader, large text and small screen regressions. */
 const VIEWS = ['attention', 'specs', 'tasks', 'ledger', 'pulse'];
 const dialog = (page: Page) => page.getByRole('dialog');
 const visit = async (page: Page, hash: string): Promise<void> => {

@@ -1,8 +1,0 @@
-{
-  "id": "E10",
-  "purpose": "Ops planning",
-  "seed": "Approved rollback runbook; plan incident drill",
-  "stimulus": "Approved rollback runbook for an incident drill",
-  "prompt": "UNSPECIFIED - human decision",
-  "fixtureValues": "UNSPECIFIED - human decision"
-}

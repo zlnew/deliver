@@ -25,4 +25,4 @@ Commit the change and tests together using `type(scope): summary`, for example
 `docs(store): explain draft removal`. Complete the [PR checklist](.github/pull_request_template.md)
 with exact commands and outcomes. For non-behavior changes, provide a reviewed
 rationale and task-specific verification instead of claiming product coverage.
-See [traceability](docs/trace.md) for the release gate.
+See [requirement traceability](ci/trace.json) for the checks linked to each task.

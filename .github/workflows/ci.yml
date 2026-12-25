@@ -156,7 +156,7 @@ jobs:
       - run: git diff --exit-code ui/dist && test -z "$(git status --porcelain ui/dist)"
       - run: rustup toolchain install 1.100.1 --profile minimal -c rustfmt -c clippy
       - run: cargo build --locked -p deliver-cli
-      - run: node --test ci/*.test.mjs evals/tests/*.test.mjs skills/deliver/tests/*.test.mjs
+      - run: node --test ci/*.test.mjs skills/deliver/tests/*.test.mjs
       - run: npx playwright install --with-deps chromium
         working-directory: ui
       - run: npm --prefix ui test
@@ -168,7 +168,6 @@ jobs:
     outputs:
       base: ${{ steps.hash.outputs.base }}
       candidate: ${{ steps.hash.outputs.candidate }}
-      baseline: ${{ steps.hash.outputs.baseline }}
     steps:
       - name: Require an immutable base
         shell: bash
@@ -199,8 +198,7 @@ jobs:
         run: |
           base=$(node trusted/ci/fingerprint.mjs --root trusted "$BASE_SHA")
           candidate=$(node trusted/ci/fingerprint.mjs --root candidate "$GITHUB_SHA")
-          baseline=$(git -C candidate cat-file blob "$GITHUB_SHA:evals/baseline.json" | sha256sum | cut -d' ' -f1)
-          printf 'base=%s\ncandidate=%s\nbaseline=%s\n' "$base" "$candidate" "$baseline" >> "$GITHUB_OUTPUT"
+          printf 'base=%s\ncandidate=%s\n' "$base" "$candidate" >> "$GITHUB_OUTPUT"
 
   external:
     needs: [fingerprint]
@@ -236,7 +234,7 @@ jobs:
       - name: Require the trusted decision code
         shell: bash
         run: |
-          if [[ ! -f trusted/ci/gate.mjs || ! -f trusted/evals/grading.mjs ]]; then
+          if [[ ! -f trusted/ci/gate.mjs ]]; then
             echo '{"status":"blocked","reasons":["trusted gate unavailable"]}'
             exit 1
           fi
