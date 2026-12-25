@@ -4,12 +4,18 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-**Back up your database before upgrading.** Schema 4 saves a private copy beside the database before it changes anything. Look for the printed path ending in `.before-schema-4` or a numbered copy. To go back, stop Deliver and use the previous binary with a separate copy of that backup. Keep the newer database for any work done since the upgrade.
+**Back up your database before you upgrade.** This version changes its form to schema 4. It saves a private copy beside the database first and prints the path, which ends in `.before-schema-4`. The older version cannot open the new form: [upgrade and go back](docs/upgrade.md) says how.
 
-- Spec lists count proven requirements. Spec details show proof for each requirement and check. Task checks show who sent each result and whether that name also submitted the work.
-- A new draft copies the newest revision and replaces any waiting draft. Attention lists include drafts with checks. The existing `spec.drafted` event announces each new draft.
-- Tasks start open. Submit work and send pass or fail results for proof checks. The last passing result delivers the work or asks the owner for sign-off. Owners can accept missing proof with a reason.
-- Removed steps, flags, references, dependencies, risk levels, scoring, and the ready, dispatch, claim and evaluate commands. Old records, results, scores, reasons, references, events and hashes stay in the database. The report keeps historical evidence.
+This version does one thing: it shows what is proven. What did not help with that is gone.
+
+- **Proof you can see.** A plan says how many of its requirements are proven. Each check says whether it is proven, failed or still without proof, who sent the result, and whether the same name did the work.
+- **New web page.** Each plan is a star that gets brighter with every proof. Four places: what waits for you, all plans, all records, and webhooks. There are pages for one plan and one task, and everything the owner decides works with mouse, touch and keyboard.
+- **A yes counts for what is on the screen.** If the plan or the work changes while you read, the page stops and asks you to look again.
+- **Fewer states.** A task is open until it is delivered, rejected or canceled. Hand in work, send results, and the last one that was missing completes it, or asks for your yes when a check is only yours. You can accept work without proof, with a reason; it is recorded as your word, not as proof.
+- **One waiting draft.** A new draft starts from the newest revision and replaces the draft that waited. Plans that wait for approval are in the attention list.
+- **Removed:** steps and flags (they were new in beta 1), risk levels and scores, dependencies, references, and the commands ready, dispatch, claim and evaluate. Old records, results, events and hashes stay in the database, and old records still verify.
+- The README starts with the problem and a short example. Details moved to pages in `docs/`.
+- New logo.
 
 ## [0.2.0-beta.1]
 
