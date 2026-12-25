@@ -127,11 +127,50 @@ grant access.
   over Streamable HTTP on loopback by default, under the same bind and
   token rule as `serve`.
 
+## Release
+
+The preferred release path is the [release workflow](.github/workflows/release.yml)
+when GitHub Actions works. It builds the five targets listed in
+`ci/package.mjs`: `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`,
+`aarch64-apple-darwin`, `x86_64-apple-darwin` and `x86_64-pc-windows-msvc`.
+Each binary is published as `deliver-<tag>-<target>` (for example
+`deliver-v0.1.0-beta.1-x86_64-unknown-linux-musl`) next to `SHA256SUMS.txt`.
+
+When Actions is unavailable, use `release.sh` from a full checkout with the
+pinned Rust toolchain from `rust-toolchain.toml` and Node.js:
+
+```sh
+bash release.sh check
+bash release.sh prepare 0.1.0-beta.2
+bash release.sh build
+bash release.sh tag 0.1.0-beta.2 --confirm
+bash release.sh publish 0.1.0-beta.2 --confirm
+```
+
+`check` runs the repository checks and reports each step as `ok` or `FAILED`.
+`prepare` bumps the version in `Cargo.toml`, `Cargo.lock`, `ui/package.json`
+and `CHANGELOG.md` on a new `release/v<version>` branch and never commits to
+`main`. `build` builds from a clean checkout with the same release flags and
+path remapping as the workflow, twice, and writes reproducible archives plus
+`SHA256SUMS.txt` under the ignored `dist-release/<version>/` directory using
+the archive names from `ci/release.mjs`; it builds only targets this machine
+can really build and lists every other target as skipped with the reason
+(never faked). On a machine without musl tools or macOS/Windows toolchains,
+the local host target can be built for local use while the official targets
+are listed as skipped. `tag` and `publish` refuse without `--confirm`; `tag`
+requires a green `check` and refuses if the tag exists or the tree moved since
+`build`, and pushes only the annotated tag. `publish` uses `GH` (default `gh`)
+to create the GitHub release from the tag with the files in
+`dist-release/<version>/`, marks pre-release versions as pre-releases, and
+uses the changelog section plus a note that lists which targets were built
+locally and that the others are installed from source.
+
 ## Known limits of this beta
 
 - The GitHub Actions workflows in `.github/workflows` have never run
   remotely; CI there is unverified.
-- The release workflow is staged but unexercised, and no binaries are
+- The release workflow is staged but unexercised; `release.sh` is the
+  supported local path when Actions is unavailable, and no binaries are
   published for this beta.
 - The human screen-reader walkthrough (AC-DLV-026) has not been performed.
 - The first external agent evaluation baseline (E01-E15) has not been
