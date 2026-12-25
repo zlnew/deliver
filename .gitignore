@@ -44,6 +44,3 @@ Thumbs.db
 
 # Local release build output
 dist-release/
-
-# Local audit configuration
-/ci/public-audit.private.json

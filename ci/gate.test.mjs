@@ -80,8 +80,8 @@ check('AC-DLV-025 UI-only changes preserve the fingerprint', () => {
 
 const graph = {
   format:[], ui:[], lint:['ui'], boundaries:[], advisory:[], 'history-scan':[],
-  trace:['format','ui','lint','boundaries','advisory','history-scan'],
-  'build-test':['trace'], browser:['trace'], fingerprint:['build-test','browser'],
+  'gate-tests':['format','ui','lint','boundaries','advisory','history-scan'],
+  'build-test':['gate-tests'], browser:['gate-tests'], fingerprint:['build-test','browser'],
   external:['fingerprint']
 };
 const jobs = Object.keys(graph);
@@ -215,9 +215,9 @@ function policy(source) {
   assert.match(aggregate, /^    if: always\(\)$/m);
   assert.ok(aggregate.includes('toJSON(needs)'));
   for (const job of Object.values(body)) {
-    // Earlier gates exercise the candidate's boundary and trace checks;
+    // Earlier gates exercise the candidate's boundary checks;
     // only the trusted checkout may supply verdict scripts.
-    assert.doesNotMatch(job, /\bnode\s+(?:\.\/)?(?:ci\/(?!(?:trace|workspace-check)\.mjs\b)|evals\/)/);
+    assert.doesNotMatch(job, /\bnode\s+(?:\.\/)?(?:ci\/(?!workspace-check\.mjs\b)|evals\/)/);
   }
   const trustedRef = 'github.event.pull_request.base.sha || github.event.before';
   for (const job of [body.fingerprint, aggregate]) {
@@ -247,11 +247,11 @@ test('REQ-DLV-007/015/025/027 protected workflow and broken copies', () => {
     ['    steps:', '    permissions: {}\n    steps:'], ['pull_request:', 'pull_request_target:'],
     ['pull_request:', 'workflow_run:'], ['cargo fmt','echo secrets.VALUE; cargo fmt'],
     ['persist-credentials: false','persist-credentials: true'], ['concurrency:', 'other:'],
-    ['if: always()', 'if: success()'], [', external]',']'], ['needs: [trace]','needs: [ui]'],
+    ['if: always()', 'if: success()'], [', external]',']'], ['needs: [gate-tests]','needs: [ui]'],
     ["github.event_name == 'push'",'true'], ['status=missing','status=pass'],
     ['toJSON(needs)','null'], ['node trusted/ci/gate.mjs --actions','true'],
     ['node trusted/ci/gate.mjs','node ci/gate.mjs'],
-    ['node ci/trace.mjs','node ci/trace.mjs && node ci/other-verdict.mjs'],
+    ['node --test ci/gate.test.mjs','node --test ci/gate.test.mjs && node ci/other-verdict.mjs'],
     ['node trusted/ci/fingerprint.mjs','node ci/fingerprint.mjs'],
     [/ref: .*before \}\}/,'ref: HEAD'],
     ['github.event.before }}','github.event.before || github.sha }}'],
@@ -262,4 +262,44 @@ test('REQ-DLV-007/015/025/027 protected workflow and broken copies', () => {
     assert.notEqual(broken, workflow);
     assert.throws(() => policy(broken), String(before));
   }
+});
+
+function yaml(path) {
+  const source = existsSync(path) ? readFileSync(path, 'utf8') : '';
+  assert.doesNotMatch(source, /\t/);
+  return source;
+}
+
+test('CI declares read-only PR checks and script-free UI install', () => {
+  const source = yaml('.github/workflows/ci.yml');
+  for (const key of ['on', 'permissions', 'concurrency', 'jobs']) assert.match(source, new RegExp('^' + key + ':', 'm'));
+  for (const job of ['format', 'lint', 'build-test', 'boundaries', 'gate-tests', 'advisory', 'history-scan', 'ui', 'release-readiness']) {
+    assert.ok(source.includes('\n  ' + job + ':\n'), job);
+  }
+  assert.match(source, /contents: read/);
+  assert.match(source, /npm ci --ignore-scripts/);
+});
+
+test('history filter scans additions only, including content resembling a diff header', () => {
+  const source = yaml('.github/workflows/ci.yml');
+  const filter = source.split(' --text |\n')[1].split('\n\n')[0];
+  const scan = input => spawnSync('bash', ['-c', filter], { input, encoding: 'utf8' });
+  const path = ['', 'home', 'example', 'private'].join('/');
+  const patch = 'diff --git a/file b/file\n+++ b/file\n@@ -1 +1 @@\n-' + path + '\n';
+  assert.equal(scan(patch + '+safe').status, 0);
+  for (const hit of [path, '++ b/' + path, 'ghp_' + 'x'.repeat(30),
+    'AKIA' + 'X'.repeat(16), '-----BEGIN ' + 'PRIVATE KEY-----']) {
+    const result = scan(patch + '+' + hit);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /Sensitive content/);
+    assert.ok(!(result.stdout + result.stderr).includes(hit));
+  }
+});
+
+test('Dependabot covers all three ecosystems weekly', () => {
+  const source = yaml('.github/dependabot.yml');
+  assert.match(source, /^version: 2$/m);
+  assert.match(source, /^updates:$/m);
+  for (const ecosystem of ['cargo', 'npm', 'github-actions']) assert.ok(source.includes('package-ecosystem: ' + ecosystem));
+  assert.equal(source.match(/interval: weekly/g)?.length, 3);
 });

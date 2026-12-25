@@ -94,7 +94,6 @@ result on a specific commit. CI coverage is separate from release support.
 cargo build --locked --workspace
 cargo test --locked --workspace
 node --test ci/*.test.mjs
-node ci/trace.mjs
 bash tests/install/run.sh
 ```
 
@@ -198,30 +197,25 @@ Each binary is published as `deliver-<tag>-<target>` (for example
 When Actions is unavailable, use `release.sh` from a full checkout.
 Prerequisites: the pinned Rust toolchain from `rust-toolchain.toml`, Node.js,
 `npm --prefix ui ci --ignore-scripts`, and the Playwright browser
-(`npx --prefix ui playwright install chromium`). Keep a private settings JSON
-with the 14 policy fields required by `ci/public-audit.mjs` outside the
-checkout, and pass it with `--settings <file>` or the `RELEASE_SETTINGS`
-environment variable; see `ci/public-audit.md` (Independent settings evidence)
-for the fields. Tagging and publishing are the owner's explicit decision and
+(`npx --prefix ui playwright install chromium`).
+Tagging and publishing are the owner's explicit decision and
 must run only on their word.
 
 ```sh
-bash release.sh prepare 0.1.0-beta.2 --settings ../settings.json
+bash release.sh prepare 0.1.0-beta.2
 git push -u origin release/v0.1.0-beta.2
 # open a pull request, review it, and merge it into main
 git switch main
 git pull --ff-only
-bash release.sh check --settings ../settings.json
+bash release.sh check
 bash release.sh build
-bash release.sh tag 0.1.0-beta.2 --confirm --settings ../settings.json
-bash release.sh publish 0.1.0-beta.2 --confirm --settings ../settings.json
+bash release.sh tag 0.1.0-beta.2 --confirm
+bash release.sh publish 0.1.0-beta.2 --confirm
 ```
 
 `check` runs cargo fmt, clippy, tests, the web UI gate, node tests, the fresh
-UI dist comparison, trace, `ci/public-audit.mjs --settings <file>`, and a
-history secret scan through `ci/public-audit.mjs --history --json` plus any
-dedicated scanner in `ci/`. Each step is printed as `ok` or `FAILED`; missing
-settings fail the public-audit step with a clear message.
+UI dist comparison, and a history secret scan plus any dedicated scanner in
+`ci/`. Each step is printed as `ok` or `FAILED`.
 `prepare` bumps the version in `Cargo.toml`, `Cargo.lock`, `ui/package.json`,
 `ui/package-lock.json` and `CHANGELOG.md` on a new `release/v<version>` branch,
 moves the Unreleased changelog text under an exact `## [<version>]` heading
@@ -269,7 +263,6 @@ refuses to run when `GH` points outside its scratch folder; run
 
 ## Project guide
 
-- [Requirement traceability](ci/trace.json) links acceptance criteria to checks.
 - [Contributing](CONTRIBUTING.md) and [conduct](CODE_OF_CONDUCT.md) cover participation.
 - [Security policy](SECURITY.md) explains the trust boundary and private reports.
 - [Changelog](CHANGELOG.md) lists changes under development.

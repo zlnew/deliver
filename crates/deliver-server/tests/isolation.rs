@@ -1,4 +1,4 @@
-//! Cross-boundary regressions for the TASK-033 audit in ci/security.md.
+//! Cross-boundary regressions for server isolation.
 #[path = "support/hook_tls.rs"]
 mod hook_tls;
 #[path = "support/hook_receiver.rs"]

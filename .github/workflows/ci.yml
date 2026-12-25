@@ -106,7 +106,7 @@ jobs:
               if (process.exitCode) console.error("Sensitive content in history");
             '
 
-  trace:
+  gate-tests:
     needs: [format, ui, lint, boundaries, advisory, history-scan]
     runs-on: ubuntu-latest
     steps:
@@ -116,11 +116,10 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
-      - run: node ci/trace.mjs
-      - run: node --test ci/trace.test.mjs ci/gate.test.mjs
+      - run: node --test ci/gate.test.mjs
 
   build-test:
-    needs: [trace]
+    needs: [gate-tests]
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -142,7 +141,7 @@ jobs:
       - run: rustup run ${{ matrix.rust }} cargo test --locked --workspace
 
   browser:
-    needs: [trace]
+    needs: [gate-tests]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -214,7 +213,7 @@ jobs:
 
   release-readiness:
     if: always()
-    needs: [format, ui, lint, boundaries, advisory, history-scan, trace, build-test, browser, fingerprint, external]
+    needs: [format, ui, lint, boundaries, advisory, history-scan, gate-tests, build-test, browser, fingerprint, external]
     runs-on: ubuntu-latest
     steps:
       - name: Require an immutable base

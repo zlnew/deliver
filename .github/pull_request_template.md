@@ -2,7 +2,7 @@
 
 - [ ] Task key:
 - [ ] Approved revision:
-- [ ] REQ/AC links (must exist in `ci/trace.json`):
+- [ ] REQ/AC links:
 - [ ] Risk and rollback:
 
 ## Evidence

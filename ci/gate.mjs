@@ -56,7 +56,7 @@ export function fromActions(needs, sha) {
   return {sha, base, fingerprint:candidate, release:true,
     gates:{
       0:combine('format','ui','lint','boundaries','advisory','history-scan'),
-      1:combine('trace'), 2:combine('build-test','browser'), 3:combine('fingerprint','external')
+      1:combine('gate-tests'), 2:combine('build-test','browser'), 3:combine('fingerprint','external')
     }};
 }
 
