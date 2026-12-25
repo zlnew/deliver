@@ -6,9 +6,13 @@ Ask like this: "ATN-001: the report failed AC-001 (unit tests). You can ask for 
 
 `--confirm` tells Deliver that a person agreed. Deliver cannot check that, so the promise is yours to keep. Without it you get `CONFIRM_REQUIRED` and nothing changes.
 
-You run the command, so the actor is the owner, not you. For a human decision (approve, reject, request revision, repin, cancel or an override), record the owner's name in `--actor` only when the owner gave an explicit and current instruction to run exactly that decision. Quote that instruction in `--comment` or `--note`. Get the owner's name from the instruction itself or from the project's setting; if you do not know the owner's name, ask, and never guess or use your own name.
+The owner decides and you only run the command, so the actor is the owner. The owner is the person who owns the project and made the decision. If somebody else asks you to approve or decide, do not record the owner's name; ask the owner.
 
-Never decide for the owner on your own, and never approve or override your own work. An old or general instruction is not permission for a new decision. For your own actions, such as claim, submit or attest, your own name in `--actor` is right. In MCP, the same rule applies to `actor` and `"confirm": true`.
+For a human decision (approve, reject, request revision, repin, cancel or an override), record the owner's name in `--actor` only when the owner gave an explicit and current instruction to run exactly that decision. Quote that instruction in `--comment` or `--note`. Get the owner's name from the instruction itself or from the project's own instructions to agents (for example its README or AGENTS file), or what the owner told you. `DELIVER_ACTOR` and the login name do not identify the owner. If you do not know the owner's name, ask, and never guess or use your own name.
+
+Never decide for the owner on your own, and never approve or override your own work. Never count your own work as approved on your own initiative. An old or general instruction is not permission for a new decision. When the owner explicitly decides, even about work you did, and tells you to run it, run the command with the owner as actor and their quoted instruction; the owner decided, not you. For your own actions, such as claim, submit or attest, your own name in `--actor` is right. In MCP, the same rule applies to `actor` and `"confirm": true`.
+
+In the examples, `owner-1` and the text after `Owner said:` are placeholders; use the real name and the exact words the owner gave you, and never write a quote they did not say.
 
 ## Contents
 
@@ -72,7 +76,7 @@ The person accepts the work although the evidence does not support it. Never sug
 
 ```sh
 deliver attention resolve ATN-001 --decision APPROVE --override --actor owner-1 \
-  --comment 'Owner said: "Override the failed test; the old test is wrong."' --confirm --json
+  --comment 'Owner said: "Override ATN-001: the failed test is old, fix is planned."' --confirm --json
 ```
 
 The comment is required and must be the person's own reason. The grant has mode `HUMAN_OVERRIDE` for good. An override cannot get past `SPEC_DRIFT`.
@@ -83,7 +87,7 @@ The worker must change something. The task returns to `IN_PROGRESS` with the sam
 
 ```sh
 deliver attention resolve ATN-001 --decision REQUEST_REVISION --actor owner-1 \
-  --comment 'Owner said: "Ask for changes: add the totals per month."' --confirm --json
+  --comment 'Owner said: "Ask for changes on ATN-001: add the totals per month."' --confirm --json
 ```
 
 This needs a task that somebody has claimed.
@@ -118,4 +122,4 @@ deliver attention resolve ATN-001 --decision CANCEL --actor owner-1 \
   --comment 'Owner said: "Cancel ATN-001, replaced by a newer plan."' --confirm --json
 ```
 
-Without an open attention item, use `deliver task cancel TASK-001 --actor owner-1 --reason 'Owner said: "<why>"' --confirm`.
+Without an open attention item, use `deliver task cancel TASK-001 --actor owner-1 --reason 'Owner said: "Cancel TASK-001, no longer needed."' --confirm --json`.

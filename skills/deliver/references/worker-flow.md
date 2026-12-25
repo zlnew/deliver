@@ -26,10 +26,10 @@ Read `data.criteria`: these are the checks your work must pass. Is something unc
 ## 2. Claim it
 
 ```sh
-deliver task claim TASK-001 --agent worker-1 --idempotency-key task-001-claim --json
+deliver task claim TASK-001 --agent worker-1 --actor worker-1 --idempotency-key task-001-claim --json
 ```
 
-The task must be `DISPATCHED`. `CONFLICT` means that somebody has claimed it: choose another task.
+The task must be `DISPATCHED`. `CONFLICT` means that somebody has claimed it: choose another task. Your own name in `--actor` is right for what you do yourself, such as claim, submit or flag a spec as unclear.
 
 ## 3. Do the work and hash the file
 
@@ -52,6 +52,7 @@ deliver task submit TASK-001 \
   --artifact-uri report.md \
   --artifact-hash "$(sha256sum report.md | cut -d ' ' -f 1)" \
   --note "Report with totals per month" \
+  --actor worker-1 \
   --idempotency-key task-001-submit-1 --json
 ```
 
@@ -78,7 +79,7 @@ deliver task show TASK-001 --json
 Do not pick a meaning yourself. Say what is unclear and which answers are possible:
 
 ```sh
-deliver task flag-ambiguity TASK-001 --reason "REQ-001 says 30 days. Calendar days or working days?" --json
+deliver task flag-ambiguity TASK-001 --actor worker-1 --reason "REQ-001 says 30 days. Calendar days or working days?" --json
 ```
 
 The task goes to `NEEDS_ATTENTION` at once and waits for a person. If the work is done but rests on a guess, submit it with `--ambiguity --note "<your guess>"`. That also asks a person first.

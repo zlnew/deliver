@@ -109,5 +109,6 @@ The person decides this. Removing turns the webhook off for good and marks its w
 
 ```sh
 deliver webhook list --json
-deliver webhook remove WH-001 --confirm --json
+# Owner said: "Remove webhook WH-001."
+deliver webhook remove WH-001 --actor owner-1 --confirm --json
 ```

@@ -38,8 +38,11 @@ deliver attest TASK-001 --criterion AC-001 \
   --summary "grep found the title" \
   --evidence-uri check.log \
   --attestor evaluator-1 \
+  --actor evaluator-1 \
   --idempotency-key task-001-ac-001-1 --json
 ```
+
+Your own name in `--actor` is right for your own actions, such as attest.
 
 | Criterion kind | `--status` | `--score` |
 |---|---|---|

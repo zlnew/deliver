@@ -15,7 +15,7 @@ The tools do the same as the commands with similar names, under the same rules. 
 
 - Leave out an optional argument you do not need. `null` is a `VALIDATION_ERROR`.
 - Every tool that writes also takes `actor` and `idempotency_key`. The default actor is the name of the MCP client. For a retry repeat both.
-- `"confirm": true` means that a person agreed to this action. For a human decision, `actor` is the owner's name, set only on their explicit and current instruction and quoted in the comment; see [human decisions](human-decisions.md).
+- `"confirm": true` means that a person agreed to this action. For a human decision, `actor` is the owner's name, set only on their explicit and current instruction and quoted in `comment` or `note`; see [human decisions](human-decisions.md).
 - A refused call has `isError: true` and the error in `structuredContent.error.code`. What to do: [troubleshooting](troubleshooting.md). Any tool can return `VALIDATION_ERROR`, `NOT_FOUND`, `UNAUTHORIZED`, `DAEMON_UNREACHABLE` and `INTERNAL_ERROR`; a tool that writes also `IDEMPOTENCY_CONFLICT`, and `CONFLICT` in an archived project. The lists below name only the others.
 - In the examples, `<sha256 of the file>` stands for the 64 characters you computed.
 
@@ -83,8 +83,10 @@ Optional: none
 
 Errors: `CONFIRM_REQUIRED`; `INVALID_TRANSITION` the revision is approved, or was replaced by a newer one.
 
+Owner said: "Remove REQ-001 from SPEC-001 rev 1."
+
 ```json
-{"project": "example", "spec_key": "SPEC-001", "rev": 1, "req_key": "REQ-001", "confirm": true}
+{"project": "example", "spec_key": "SPEC-001", "rev": 1, "req_key": "REQ-001", "actor": "owner-1", "confirm": true}
 ```
 
 ### criteria_set
@@ -114,7 +116,7 @@ Optional: `note`
 Errors: `CONFIRM_REQUIRED`; `INVALID_TRANSITION` the revision is not a draft.
 
 ```json
-{"project": "example", "spec_key": "SPEC-001", "rev": 1, "confirm": true}
+{"project": "example", "spec_key": "SPEC-001", "rev": 1, "actor": "owner-1", "note": "Owner said: \"Approve SPEC-001 rev 1.\"", "confirm": true}
 ```
 
 ### spec_get
@@ -278,7 +280,7 @@ Optional: `override`, `comment`, `to_rev`, `ac_keys`
 Errors: `CONFIRM_REQUIRED`; `CONFLICT` it is resolved already; `INVALID_TRANSITION` the reasons do not allow this decision.
 
 ```json
-{"project": "example", "attention_key": "ATN-001", "decision": "APPROVE", "confirm": true}
+{"project": "example", "attention_key": "ATN-001", "decision": "APPROVE", "actor": "owner-1", "comment": "Owner said: \"Approve ATN-001.\"", "confirm": true}
 ```
 
 ## Resources
