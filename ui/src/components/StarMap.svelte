@@ -128,7 +128,8 @@
   canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: pan-y; }
   .tip { position: absolute; z-index: 1; translate: -50%; display: grid; gap: 1px; width: max-content; max-width: min(300px, calc(100% - 16px)); padding: 9px 16px; border-radius: 16px; background: rgba(30, 28, 23, .95); box-shadow: 0 0 0 1px var(--hair); color: var(--dim); font-size: .875rem; line-height: 1.35; text-align: center; pointer-events: none; }
   .tip b { color: var(--ink); font-size: .9375rem; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
-  li a { position: absolute; left: 50%; top: 50%; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  /* Only for the keyboard and for screen readers. The picture shows which one it is. */
+  li a { position: absolute; left: calc(50% - 22px); top: calc(50% - 22px); width: 44px; height: 44px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .under { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; min-height: 44px; }
   .under a { order: 9; flex: 1 0 100%; padding: 2px 0 10px; font-size: .9375rem; }
   .under button { margin-left: auto; margin-right: -12px; width: 44px; min-height: 44px; padding: 0; }
