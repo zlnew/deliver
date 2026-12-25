@@ -33,7 +33,7 @@ Usage:
   release.sh tag <version> --confirm
   release.sh publish <version> --confirm
 
-<version> is a beta or rc version such as 0.1.0-beta.2 (a leading v is accepted).
+<version> is X.Y.Z, X.Y.Z-beta.N or X.Y.Z-rc.N (a leading v is accepted).
 EOF
 }
 
@@ -59,10 +59,24 @@ normalize_version() {
   local raw=${1:-}
   local version=${raw#v}
   [[ -n "$version" ]] || die "missing version"
-  if ! node --input-type=module -e "import {validateTag} from './ci/package.mjs'; validateTag(process.argv[1]);" "v$version" >/dev/null 2>&1; then
-    die "invalid release version '$raw' (use a beta or rc version like 0.1.0-beta.2)"
+  if ! node --input-type=module -e "import {validateReleaseTag} from './ci/package.mjs'; validateReleaseTag(process.argv[1]);" "v$version" >/dev/null 2>&1; then
+    die "invalid release version '$raw' (use X.Y.Z, X.Y.Z-beta.N or X.Y.Z-rc.N)"
   fi
   printf '%s\n' "$version"
+}
+
+require_prerelease_tag() {
+  local version=$1 refs hash ref suffix
+  [[ "$version" == *-* ]] && return 0
+  refs=$(git ls-remote --tags --refs origin "refs/tags/v$version-*") ||
+    die "cannot read origin tags"
+  while read -r hash ref; do
+    suffix=${ref#"refs/tags/v$version-"}
+    if [[ "$suffix" =~ ^(beta|rc)\.(0|[1-9][0-9]*)$ ]]; then
+      return 0
+    fi
+  done <<< "$refs"
+  die "release $version needs a beta or rc tag for $version on origin first"
 }
 
 step_ok() {
@@ -562,9 +576,11 @@ cmd_prepare() {
   if [[ "$version" == "$current_version" ]]; then
     die "version $version is already current"
   fi
+  require_prerelease_tag "$version"
+  # sort -V puts ~ before the end of a version, so a prerelease sorts first.
   local newest_version
-  newest_version=$(printf '%s\n%s\n' "$current_version" "$version" | LC_ALL=C sort -V | tail -n 1)
-  if [[ "$newest_version" != "$version" ]]; then
+  newest_version=$(printf '%s\n%s\n' "${current_version/-/\~}" "${version/-/\~}" | LC_ALL=C sort -V | tail -n 1)
+  if [[ "$newest_version" != "${version/-/\~}" ]]; then
     die "version $version must be newer than current version $current_version"
   fi
   if git rev-parse --verify --quiet "refs/tags/v$version" >/dev/null; then
@@ -676,8 +692,8 @@ cmd_build() {
   local version tag toolchain
   version=$(version_from_cargo)
   [[ -n "$version" ]] || die "Cargo.toml workspace version is missing"
-  if ! node --input-type=module -e "import {validateTag} from './ci/package.mjs'; validateTag(process.argv[1]);" "v$version" >/dev/null 2>&1; then
-    die "current version '$version' is not a valid beta or rc release version"
+  if ! node --input-type=module -e "import {validateReleaseTag} from './ci/package.mjs'; validateReleaseTag(process.argv[1]);" "v$version" >/dev/null 2>&1; then
+    die "current version '$version' is not a valid release version"
   fi
   tag="v$version"
   toolchain=$(toolchain_channel)
@@ -1050,6 +1066,7 @@ cmd_tag() {
     die "version $version does not match Cargo.toml version $repo_version"
   fi
   assert_origin_push_matches_fetch
+  require_prerelease_tag "$version"
   if git rev-parse --verify --quiet "refs/tags/$tag" >/dev/null; then
     die "tag $tag already exists"
   fi
@@ -1238,7 +1255,8 @@ output.push(
   '',
   'Other systems install from source with `install.sh --from-source`.',
   '',
-  '**Beta warning:** This is pre-release software, not a stable release. Back up your data before testing.',
+  tag.includes('-') ? '**Beta warning:** This is pre-release software, not a stable release. Back up your data before testing.'
+    : 'Back up your database before you upgrade.',
   '',
   'Download all binaries and SHA256SUMS.txt into one directory. Verify before running:',
   '',
@@ -1254,6 +1272,8 @@ NODE
   gh_args+=(--title "$tag" --notes-file "$notes_file" --verify-tag --repo "$repo")
   if [[ "$version" == *-* ]]; then
     gh_args+=(--prerelease)
+  else
+    gh_args+=(--latest)
   fi
   echo "release.sh: publishing $tag with $gh_cmd to $repo (${#assets[@]} files)"
   if ! "$gh_cmd" "${gh_args[@]}"; then

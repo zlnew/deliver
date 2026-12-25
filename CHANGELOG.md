@@ -4,6 +4,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- `release.sh` can publish a finished version after a beta or rc, and `install.sh` accepts its files.
+
 - Steps can report flags or say they found none. Flags can trigger a second review and ask the owner for approval. In a flow, risk is now a note.
 
 - A project can have a flow: its steps, saved in versions that never change. `flow set` and `flow show` check and show them, also over REST and MCP.

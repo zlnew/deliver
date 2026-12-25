@@ -13,13 +13,16 @@ export const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 export function check(ok, message) {
   if (!ok) throw Error(message);
 }
-export function validateTag(tag) {
+export function validateReleaseTag(tag) {
   check(typeof tag === 'string' &&
     /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-(beta|rc)\.(0|[1-9]\d*))?$/.test(tag),'malformed tag');
-  check(tag.includes('-'),'stable forbidden: first tag must be beta/rc; GA unavailable');
+}
+export function validateTag(tag) {
+  validateReleaseTag(tag);
+  check(tag.includes('-'),'stable forbidden in the GitHub workflow');
 }
 export function binaryName(tag,target) {
-  validateTag(tag);
+  validateReleaseTag(tag);
   check(targets.includes(target),'unknown target');
   return 'deliver-'+tag+'-'+target;
 }
