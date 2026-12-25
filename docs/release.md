@@ -85,6 +85,10 @@ For a finished version such as `0.2.0`, `prepare` and `tag` need a beta or rc ta
 that version on origin. `publish` then marks it as latest, with a reminder to back
 up the database in place of the beta warning.
 
+## Tell people
+
+Drafts for posts and for the GitHub page are in [launch](launch/README.md).
+
 ## Test the release script
 
 `tests/release/run.sh` refuses to run when `GH` points outside its scratch folder. If

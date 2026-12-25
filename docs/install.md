@@ -18,7 +18,7 @@ checksum is wrong. A checksum finds a damaged file. It does not prove who made i
 To choose a version, set `DELIVER_VERSION`:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/zlnew/deliver/main/get.sh | DELIVER_VERSION=0.2.0-beta.1 bash
+curl -fsSL https://raw.githubusercontent.com/zlnew/deliver/main/get.sh | DELIVER_VERSION=0.2.0-beta.2 bash
 ```
 
 If Deliver is already there, read [upgrade](upgrade.md) first.
