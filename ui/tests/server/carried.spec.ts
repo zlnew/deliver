@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import { approve, banner, decide, expect, grants, healthy, open, row, shown, test } from './world.ts';
 
-/** What the old UI proved against a server, and the tests of the mockup do not. See docs/ui-test-mapping.md. */
+/** Regression coverage against a real server. */
 const dialog = (page: Page) => page.getByRole('dialog');
 interface Sent { path: string; key: string | undefined; body: unknown }
 /** Every write that leaves the page. */

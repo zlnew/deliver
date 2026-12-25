@@ -1,4 +1,4 @@
-/* Values come from the approved mockup (docs/design/deliver-v1/mockups/deliver-ui-mockup.html).
+/* Design values for the live UI.
    Font sizes are rem, so the phone's text size setting works; 1rem is 16px by default. */
 :root {
   color-scheme: dark;

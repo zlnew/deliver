@@ -2,45 +2,9 @@
 
 A clickable version of the Deliver web UI. All data is made up and lives in the browser. Nothing here talks to a real server.
 
-## Try it
+## Running the UI
 
-**What it is.** AI agents do work, such as writing refund rules. Deliver checks that work and asks a person when something needs a decision. This is a practice copy with a made-up company, so you cannot break anything.
-
-**If someone sent you a link,** open it and go to step 4.
-
-**If you have the folder on your computer:**
-
-1. Install [Node.js](https://nodejs.org) if you do not have it.
-2. Open a terminal in the `ui-mockup` folder and run this line:
-   ```sh
-   npm ci && npm run build && npm run serve
-   ```
-3. Open the address it prints, for example `http://127.0.0.1:7491`.
-4. Press **Open the demo**. There is no password. A short tour opens, and you can skip it.
-
-**What to click first:**
-
-1. In **Review**, open "Set midnight cutoff". An agent has a question for you. Press **Answer the question**, type an answer and send it.
-2. Open "Stop refunds over the limit". A check failed. Press **Make a decision** to see what you can do about it.
-3. Open **Records** to see the proof of finished work.
-
-If you do not know a word, press the small "i" next to it, or press **Help** for the full list. Reload the page to start over.
-
-## Run it from the source
-
-| Command | Does |
-|---|---|
-| `npm run serve` | Serves `dist/` on port 7491 |
-| `npm run check` | svelte-check (warnings fail) and `tsc`, on TypeScript 7 |
-| `npm run build` | `dist/` with hashed files, icons and `sizes.json` |
-| `npm test` | Playwright tests, port 7492 |
-| `npm run shoot` | All screenshots, axe and overflow checks, port 7493. `npm run shoot -- attention` does one group |
-
-`PORT` (7491 to 7499) and `HOST` change the address. `HOST=0.0.0.0` lets a phone on the same network open it. Playwright needs its Chromium installed.
-
-**Sign-in:** "Open the demo", or any text as the access token. The token `expired` is refused, to show that state.
-
-**Dev panel:** Alt+D, or open `/?dev=1`. It sets latency, fails the next request, sends a 401, goes offline, cuts the connection once, emits an event, breaks the next write, and switches scenario. "Files do not match" gives every readable file a wrong fingerprint. The same settings work in the URL: `/?scenario=large&latency=1500`, `offline=1`, `auth=0` (server without a token).
+See [the UI guide](README.md) for current commands. The following notes describe the original design reviews.
 
 ## What changed in round 4
 
@@ -295,7 +259,7 @@ None of the 26 has an install script. `esbuild` has one, as before.
 
 ## Evidence
 
-Artifact folder: `.archive/artifacts/deliver-ui-ui-mockup-opus/` in the personal workspace. `index.md` lists 499 screenshots. `axe.json` has the axe results: 244 pages at 390 and 1440 wide, 0 with violations. `text-inventory.txt` is from round 3.
+The design review recorded 499 screenshots.
 
 Every state is shot at 390, 820 and 1440. The main screens are also shot at 360, 412, 768 and 1280, on a phone in landscape, and with 200% text. The file section and the connection states are also shot at 360 with 200% text.
 

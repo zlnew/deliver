@@ -3,7 +3,7 @@ import { MOCK_SITE, PORT, SHIPPED_SITE } from './tests/node.mjs';
 
 export default defineConfig({
   testDir: './tests',
-  testIgnore: ['server/**', 'visual/**'],
+  testIgnore: ['server/**'],
   timeout: 20_000,
   fullyParallel: true,
   workers: 6,

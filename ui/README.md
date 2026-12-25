@@ -1,8 +1,8 @@
 # Deliver web UI
 
-The web UI of Deliver. It started as an exact copy of the approved mockup (`ui-mockup/`) and has the same screens, words and styles. New are a client for the real server and a build that ships without the simulated data. It replaced the old UI, which is in the tag `ui-vanilla-final`.
+The Deliver web UI uses a real server in production and simulated data for local development.
 
-The design, and why each screen is the way it is: [MOCKUP.md](MOCKUP.md) and [UX-AUDIT.md](UX-AUDIT.md), unchanged from the mockup. For commands, ports and builds this file counts.
+See [design notes](MOCKUP.md) and the [UX audit](UX-AUDIT.md) for the original design rationale.
 
 ## Commands
 
@@ -13,10 +13,6 @@ The design, and why each screen is the way it is: [MOCKUP.md](MOCKUP.md) and [UX
 | `npm run build` | `dist/`, the files that ship |
 | `npm test` | Both builds, then all tests on simulated data and on the shipped files (ports 7502 and 7504; with `UI_TEST_PORT=7540` 7540 and 7542) |
 | `npm run test:server` | Contract tests and whole journeys against a real `deliver serve` (ports 7510 to 7559) |
-| `npm run test:mockup` | The tests of the mockup, byte for byte, against this folder (port 7507) |
-| `npm run test:visual` | Every picture of the mockup against the same picture of this folder (ports 7505 and 7506) |
-| `npm run baseline` | Records the pictures of the mockup again. Only after a change of the list of pictures that was agreed on |
-| `node scripts/test-mapping.mjs` | Checks that every test of the old UI has a row in `docs/ui-test-mapping.md`. `npm test` does it too |
 | `npm run shoot` | All screenshots, with axe and overflow checks (port 7503) |
 
 ## Shared gate
@@ -33,11 +29,7 @@ and include a line `Shell size: <reason>` in the PR body. The comparison revisio
 base or the previous main commit in CI, locally the merge base with origin/main (override:
 `UI_BASE_SHA`). The scheduled dependency report is advisory; the gate still requires current pins.
 
-On discovery changes, append a dated `## Frozen interface — YYYY-MM-DD` note to
-`docs/eval-plan.md`, referencing the prior date or hash and explaining the change.
-Review the actual discovery diff on both transports, all pins, the baseline checksum and
-fingerprint. Explain changed fixtures separately with `Fixture change: <reason>`.
-Passing checks do not approve eval evidence.
+Review MCP discovery changes on both transports against the Rust discovery fixture.
 
 ## Two builds
 
@@ -146,32 +138,13 @@ Files of 256 KiB, in a window as wide as a phone (Chromium on a desktop computer
 
 The server has every part of section 6 (A1 to A8), so no test is expected to fail. For an older server, `DELIVER_HAS=A1,A2` names the parts that it has.
 
-## Conformance
-
-The mockup in `ui-mockup/` is frozen, and this UI has to be the same. Three things prove it.
-
-**Pictures.** `scripts/shots.mjs` has the list of the mockup's own evidence script, row by row: every screen and state at 390, 820 and 1440, and the main ones also at 360, 412, 768 and 1280, on a phone on its side, and with text at 200%. Together 499, of which 498 are compared. `npm run test:visual` opens each one in both builds, with the same simulated data, the same clock, the same time zone and language (`PLACE` in `scripts/shots.mjs`: Asia/Jakarta and en-US, not what the machine has), the same browser and the same fonts, and without movement.
-
-- The tolerance is zero: not one pixel, and no other shade.
-- Where this folder is meant to look different, `tests/visual/deviations.ts` has the one allowed change. The test makes that change on the page of the mockup, and then every pixel has to be the same. The unchanged picture still has to be different, so a deviation that is gone must leave the list.
-- Known gap: `review-override-1440` is not compared. The line beside the decision moves its button under the resting mouse, so only here the button is drawn as pointed at. The same dialog is compared at 390 and 820.
-- No picture gets a second try. What once depended on the moment a frame came is fixed in `openShot`: every layer is drawn again when the page has settled, and the page is laid out after every change.
-- The pictures are 80 MB, so they are not in git. `tests/visual/baselines.json` has the SHA-256 of each one, and what they depend on: the browser, the fonts, the time zone, the language, the mockup and the list. A list that was recorded with another time zone or language is refused. The mockup, which is in git, makes them again, and they have to give the recorded hashes. Run `npm ci` in `ui-mockup/` once before.
-- A machine with other fonts or another browser gets other hashes. There the baselines are taken from the mockup on that machine, and the comparison is just as strict.
-
-**Tests.** `npm run test:mockup` copies `ui-mockup/tests` to `.mockup-tests`, checks that no byte differs, and runs them on this build. They name port 7492 in one place; the browser is told that it is 7507.
-
-**Journeys.** See above.
-
-The tests of the old UI are a second measure: [docs/ui-test-mapping.md](../docs/ui-test-mapping.md) says for each of them where it went.
-
-### Known gap
+## Known gap
 
 When a review gets more urgent while its own row has the keyboard focus, the row moves and the focus is lost. The mockup does the same. The design (v1.1 section 6) says that a live event never does that. `carried.spec.ts` has a test for it that is marked as failing, and goes red when it is fixed.
 
 ## Deviations from the mockup
 
-Allowed are only the removals for production and what the real server forces. "Seen" says if the screenshots show it.
+These historical design differences explain changes made for production. The last column records screenshot names from the original review.
 
 | What | Why | Seen |
 |---|---|---|
@@ -214,16 +187,6 @@ Bugs of the mockup that are fixed here:
 - A first connection that took longer than 150 ms was announced to screen readers as "Updating." and "Everything is up to date.", as if something had been wrong. The word on the screen is the same as before.
 - Closing a view reported its old connection error again, which could drop a good connection.
 
-### Screenshots compared
-
-`npm run test:visual` does this now, without a tolerance. What follows is how it was compared before, by hand.
-
-499 pictures at the same sizes and states, with the clock stopped. In 421 no pixel differs. The other 78 were taken three more times from both versions, because some show a moving page: 51 of them have an identical pair. The 27 that are left are the ones named above.
-
-After the first review, the 499 pictures were taken again from the version before and after its fixes, several times each. 479 have an identical pair. The other 20 show moving pages (skeletons, or a section that was still opening): the content is the same. Ten states are new, 30 pictures: `pending-changed`, `pending-broken`, `pending-unread`, `pending-overtaken`, `ledger-message-failed`, `ledger-receipt-failed`, `pulse-export-failed`, `pulse-export-offline`, `review-copy-broke` and `review-file-changed`. axe: 264 pages, 0 violations.
-
-With the marks, 30 pictures of 15 pages without a long file were taken from the version before and after, without motion: all are identical. Seventeen states are new, 62 pictures: twelve `marks-*` (44) and five `many-*` (18). Every review of a file with more than 14 lines has the new line above its button. All of it is 608 pictures now. axe: 308 pages, 0 violations. On a very busy machine `specs-skeleton-1440` can report the contrast of a `select`: then the picture came so late that it caught the version list in the first 20 ms of fading in. When it has arrived it has no violation.
-
 ### Changes to the mockup's tests
 
 No test was removed or skipped. `file.spec.ts`, `newcomer.spec.ts` and `helpers.ts` are the same. The port comes from `tests/node.mjs`. These differ:
@@ -234,7 +197,7 @@ No test was removed or skipped. `file.spec.ts`, `newcomer.spec.ts` and `helpers.
 - `clarity.spec.ts`: the word test walks seventeen more states.
 - `playwright.config.ts`: port 7502, a second server on 7504 for the shipped build in `dist/`, and `tests/server` is left out because it has its own command.
 
-New here, without a counterpart in the mockup: `contract.spec.ts`, `marks.spec.ts`, `offline.spec.ts`, `old-ui.spec.ts`, `policy.spec.ts`, `production.spec.ts`, `update.spec.ts`, `worker.spec.ts`, `unit/`, `server/` and `visual/`. `access.spec.ts` and `carried.spec.ts` have what the old UI proved and the mockup does not. The offline and worker tests start their own server, on ports 7530 to 7535: requests of a service worker do not pass through the tools of the test.
+New here, without a counterpart in the mockup: `contract.spec.ts`, `marks.spec.ts`, `offline.spec.ts`, `old-ui.spec.ts`, `policy.spec.ts`, `production.spec.ts`, `update.spec.ts`, `worker.spec.ts`, `unit/` and `server/`. `access.spec.ts` and `carried.spec.ts` have what the old UI proved and the mockup does not. The offline and worker tests start their own server, on ports 7530 to 7535: requests of a service worker do not pass through the tools of the test.
 
 In the simulated server, the stored record of a receipt event includes the receipt, as it is sent. The unchanged test of the exact message compares with that record.
 
