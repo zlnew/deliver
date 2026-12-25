@@ -1,4 +1,4 @@
-// TASK-036. Run from the workspace root with Cargo on PATH.
+// Run from the workspace root with Cargo on PATH.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';

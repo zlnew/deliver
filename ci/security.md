@@ -1,4 +1,4 @@
-# Security and pure-attestation audit (TASK-033)
+# Security and pure-attestation audit
 
 > **After the UI cut-over.** This audit read the old web UI, which is in the
 > tag `ui-vanilla-final`. UI files named below with "old" are paths in that
@@ -213,7 +213,7 @@ test).
 | F1 | **Fixed by this audit** (was: private-data retention) | old `ui/src/main.ts` `bootstrap()` | With a stored unauthenticated IndexedDB snapshot, a bootstrap probe returning 401 left private summaries in place, contrary to the original UI design ("401 clears private data"; clear "when authentication becomes required"). The probe's `unauthorized` branch returned without clearing | Fixed minimally: the branch now calls the existing `handleUnauthorized()` (stops sync, clears token and snapshots via `clearSnapshots(origin)`, shows the signed-out form), reusing the routine every other 401 path already used. Offline/read behaviour is untouched (the `offline` branch still shows cold-offline). Regression: e2e `boot 401 removes previously public summaries…` fails on pre-fix HEAD (snapshot record survives) and passes with the fix. Dist + `assets.rs` pins regenerated; budgets hold |
 | F2 | Low (defence in depth) | `crates/deliver-server/src/assets.rs` (shell responses) | The served shell sends **no `Content-Security-Policy`** (verified against the real binary: only content-type, cache-control, etag). Current code renders stored text as text nodes and has no HTML sinks, so this is not an exploitable hole today; CSP would be a safety net if a future change adds a sink | Adopt a strict policy for shell responses, e.g. `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; worker-src …; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`. The worker question below decides `worker-src`. Recommendation only — no production change in this task |
 | F3 | Medium-low (forward risk) | old `ui/src/main.ts` worker transport | The SSE/auth probe runs in a **Blob-URL worker** (`URL.createObjectURL(new Blob([WORKER_SOURCE]))`) to keep expected 401s/stream drops off the page console. A strict `worker-src 'self'` would **break** this worker (blob: workers are not `'self'`), so F2's policy needs `worker-src 'self' blob:` while the blob worker exists — workable (only same-origin app code can create blobs under a strict `script-src`), but weaker than a file worker | Prefer a **hashed worker file** served like the other assets (`worker-src 'self'`, worker bytes covered by the same budget/allowlist machinery), falling back to the existing page-fetch path if workers are unavailable. Dropping the worker entirely is the smaller change but reintroduces console noise the worker was added to avoid. Decision for the human/owner; not changed here |
-| F4 | Low (CI supply chain) | `.github/workflows/ci.yml` | Original mutable action refs (see historical "Fork CI" below) | Pinning closed by TASK-037: checkout and setup-node use full commit SHAs; checkout credentials are not persisted. Runner authorization and protected settings remain external. Fingerprint and gate run from the trusted base, but PRs supply the workflow YAML: required review of `.github/workflows/**` and `ci/**` depends on owner-configured CODEOWNERS and branch protection |
+| F4 | Low (CI supply chain) | `.github/workflows/ci.yml` | Original mutable action refs (see historical "Fork CI" below) | Pinning complete: checkout and setup-node use full commit SHAs; checkout credentials are not persisted. Runner authorization and protected settings remain external. Fingerprint and gate run from the trusted base, but PRs supply the workflow YAML: required review of `.github/workflows/**` and `ci/**` depends on owner-configured CODEOWNERS and branch protection |
 | F5 | Info | MCP `confirm: null` | See Observation below. Not a defect | Design pack should state the rule |
 
 No other product bugs were found. No design contradiction was found other
@@ -234,7 +234,7 @@ not a defect: production code and `tests/mcp.rs` are unchanged.
 Recommendation: the design pack (or contract erratum) state "`null` is
 absent" explicitly so the parity is contractual, not incidental.
 
-### Fork CI: no privileged secrets (report only; TASK-037 owns CI)
+### Fork CI: no privileged secrets (report only)
 
 `.github/workflows/ci.yml` as read:
 
@@ -245,7 +245,7 @@ absent" explicitly so the parity is contractual, not incidental.
   every job; no job widens it. (Residual note: `actions/checkout`
   defaults to persisting its read-only credential in local git config;
   with read-only permissions and no secrets in env that is low risk, but
-  TASK-037 may set `persist-credentials: false` for tidiness.)
+  the workflow can set `persist-credentials: false` for tidiness.)
 - **Secrets**: no `secrets.*` reference anywhere in the workflow; the
   only `${{ }}` expressions are `github.ref` (concurrency key) and the
   matrix rust version. `cargo audit` runs `cargo install --locked
@@ -255,13 +255,13 @@ absent" explicitly so the parity is contractual, not incidental.
   read-only and never echoes matches.
 - **Pinning**: actions are referenced by mutable major tags
   (`actions/checkout@v4`, `actions/setup-node@v4`); the file's own header
-  already flags that TASK-037 must pin to full commit SHAs. Toolchannel
+  already flags that actions must be pinned to full commit SHAs. Toolchannel
   installs via `rustup` are version-pinned.
 - **Conclusion**: a fork PR gets a read-only token, no secrets, and no
   privileged trigger. The mutable-tag pinning is the one hardening item,
-  tracked by TASK-037. No workflow file was edited by this audit.
+  resolved as noted in F4. No workflow file was edited by this audit.
 
-## Release workflow (TASK-038, staged only)
+## Release workflow (staged only)
 
 No settings or approvals are implied. Before enabling, owners must protect
 main (including required CI), require CODEOWNERS review of
@@ -321,7 +321,7 @@ Items specifically reserved for a human/owner decision:
    CSP on every asset response, and no Blob worker.
 3. **`confirm: null` charter note** — add the "null is absent" sentence
    to the design pack (Observation above).
-4. **TASK-037 CI pinning** — full-SHA action pins (F4); this audit only
+4. **CI pinning** — full-SHA action pins (F4); this audit only
    reports.
 
 ## Reproduction

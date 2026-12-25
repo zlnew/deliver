@@ -1,4 +1,4 @@
-// TASK-038, REQ-DLV-015 / AC-DLV-015, 025, 027. All approvals and runs synthetic.
+// REQ-DLV-015 / AC-DLV-015, 025, 027. All approvals and runs synthetic.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';

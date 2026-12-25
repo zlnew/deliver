@@ -1,4 +1,4 @@
-# Public visibility preflight (TASK-039)
+# Public visibility preflight
 
 Run from a complete, trusted local checkout. No installation,
 network, tag, push, history edit or visibility change. Compare the printed
