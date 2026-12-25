@@ -237,7 +237,8 @@ impl Approval<'_> {
             let replacement: Option<i64> = self
                 .db
                 .query_row(
-                    "SELECT rev+1 FROM spec_revisions WHERE id=? AND approved_at IS NULL",
+                    "SELECT (SELECT max(n.rev) FROM spec_revisions n WHERE n.spec_id=v.spec_id)
+                     FROM spec_revisions v WHERE v.id=? AND v.approved_at IS NULL",
                     [&id],
                     |row| row.get(0),
                 )
