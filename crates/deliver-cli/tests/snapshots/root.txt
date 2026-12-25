@@ -1,0 +1,35 @@
+Deliver task tracking
+
+Usage: deliver [OPTIONS] <COMMAND>
+
+Commands:
+  init       Create/migrate the SQLite DB (idempotent)
+  doctor     Check DB integrity and diagnostics
+  serve      Serve the REST API and embedded UI over HTTP
+  mcp        Serve the Model Context Protocol
+  project    Manage projects
+  ref        Manage references
+  spec       Manage specs
+  req        Manage requirements
+  ac         Manage acceptance criteria
+  task       Manage tasks
+  dispatch   Dispatch READY tasks (batch, alias of task dispatch)
+  attest     Submit or list task attestations
+  attention  Manage the attention queue
+  grant      Manage delivery grants
+  webhook    Manage webhooks and the outbox
+  events     List or follow audit events
+  export     Export project data
+  help       Print this message or the help of the given subcommand(s)
+
+Options:
+      --db <PATH>              SQLite database file path [env: DELIVER_DB]
+      --server <URL>           Route commands via daemon REST API [env: DELIVER_SERVER]
+      --token <SECRET>         Bearer token for --server [env: DELIVER_TOKEN]
+      --project <SLUG>         Active project slug [env: DELIVER_PROJECT]
+      --json                   Emit machine-readable JSON envelope on stdout [env: DELIVER_JSON]
+      --idempotency-key <KEY>  Idempotency key for mutating commands
+      --actor <NAME>           Recorded actor name [env: DELIVER_ACTOR; default: $USER/local]
+  -q, --quiet                  Suppress non-essential human output
+  -h, --help                   Print help
+  -V, --version                Print version

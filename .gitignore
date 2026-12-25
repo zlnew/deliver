@@ -1,0 +1,46 @@
+# Local data and credentials
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite3
+*.sqlite*-wal
+*.sqlite*-shm
+*.sqlite*-journal
+.env*
+# Credential files only; source files such as token.rs or tokens.css stay trackable.
+token.json
+tokens.json
+.token
+.token.*
+*.token
+*-token.json
+*_token.json
+.deliver/
+*.local
+*.local.*
+local.config.*
+config.local.*
+
+# Build and test output
+target/
+node_modules/
+screenshots/
+artifacts/
+test-artifacts/
+test-results/
+playwright-report/
+coverage/
+
+# Editors and operating systems
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# Local release build output
+dist-release/

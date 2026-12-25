@@ -1,0 +1,22 @@
+Bind an artifact to a task
+
+Usage: deliver task submit [OPTIONS] --artifact-uri <URI> --artifact-hash <HEX> <TASK-XXX>
+
+Arguments:
+  <TASK-XXX>  Task key
+
+Options:
+      --artifact-uri <URI>     Artifact URI
+      --db <PATH>              SQLite database file path [env: DELIVER_DB]
+      --artifact-hash <HEX>    Artifact SHA-256 hex digest
+      --server <URL>           Route commands via daemon REST API [env: DELIVER_SERVER]
+      --text-file <PATH>       The text is stored with the task and shown to reviewers. Once the task is finished it cannot be deleted. Never include secrets.
+      --token <SECRET>         Bearer token for --server [env: DELIVER_TOKEN]
+      --ambiguity              Flag ambiguity (requires --note)
+      --project <SLUG>         Active project slug [env: DELIVER_PROJECT]
+      --json                   Emit machine-readable JSON envelope on stdout [env: DELIVER_JSON]
+      --note <TEXT>            Submission summary / ambiguity note
+      --idempotency-key <KEY>  Idempotency key for mutating commands
+      --actor <NAME>           Recorded actor name [env: DELIVER_ACTOR; default: $USER/local]
+  -q, --quiet                  Suppress non-essential human output
+  -h, --help                   Print help

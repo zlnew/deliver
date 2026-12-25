@@ -1,0 +1,18 @@
+Serve the REST API and embedded UI over HTTP
+
+Usage: deliver serve [OPTIONS]
+
+Options:
+      --bind <ADDR>                Socket address to bind [default: 127.0.0.1:7420]
+      --db <PATH>                  SQLite database file path [env: DELIVER_DB]
+      --no-ui                      Disable the embedded web UI
+      --server <URL>               Route commands via daemon REST API [env: DELIVER_SERVER]
+      --no-webhooks                Disable the background webhook worker
+      --token <SECRET>             Bearer token for --server [env: DELIVER_TOKEN]
+      --project <SLUG>             Active project slug [env: DELIVER_PROJECT]
+      --json                       Emit machine-readable JSON envelope on stdout [env: DELIVER_JSON]
+      --idempotency-key <KEY>      Idempotency key for mutating commands
+      --actor <NAME>               Recorded actor name [env: DELIVER_ACTOR; default: $USER/local]
+  -q, --quiet                      Suppress non-essential human output
+      --public-host <host[:port]>  Trusted HTTPS proxy authority; repeatable, requires a token [env: DELIVER_PUBLIC_HOST, comma-separated]
+  -h, --help                       Print help

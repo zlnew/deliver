@@ -1,0 +1,245 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  format:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.100.1 --profile minimal -c rustfmt -c clippy
+      - run: cargo fmt --all --check
+
+  ui:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+        working-directory: ui
+      - run: npm --prefix ui run check
+      - run: npm --prefix ui run build
+      - run: git diff --exit-code ui/dist && test -z "$(git status --porcelain ui/dist)"
+      - run: rustup toolchain install 1.100.1 --profile minimal
+      - run: bash ci/ui-gate.sh
+        env:
+          UI_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+
+  lint:
+    needs: [ui]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - run: npm --prefix ui ci --ignore-scripts
+      - run: npm --prefix ui run build
+      - run: git diff --exit-code ui/dist && test -z "$(git status --porcelain ui/dist)"
+      - run: rustup toolchain install 1.100.1 --profile minimal -c rustfmt -c clippy
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+  boundaries:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - run: rustup toolchain install 1.100.1 --profile minimal -c rustfmt -c clippy
+      - shell: bash
+        run: cargo metadata --locked --format-version 1 | node ci/workspace-check.mjs
+      - run: node --test ci/workspace-check.test.mjs
+
+  advisory:
+    # cargo deny check awaits an owner decision on deny.toml; cargo audit is the interim advisory check.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.100.1 --profile minimal -c rustfmt -c clippy
+      - run: cargo install --locked cargo-audit
+      - run: cargo audit
+
+  history-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - shell: bash
+        run: |
+          # Suppress commit metadata. Read every addition, including merge resolutions.
+          # Never echo matches into build logs.
+          git log -p --all -m --format= --no-color --no-ext-diff --text |
+            node --input-type=module -e '
+              import { createInterface } from "node:readline";
+              const sensitive = /\/(home|Users)\/[^/\s]+|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|gh[pousr]_[A-Za-z0-9]{30,}|(?:AKIA|ASIA)[A-Z0-9]{16}/;
+              let inHunk = false;
+              for await (const line of createInterface({ input: process.stdin })) {
+                if (line.startsWith("diff --git ")) inHunk = false;
+                if (line.startsWith("@@ ")) inHunk = true;
+                if (inHunk && line.startsWith("+") && sensitive.test(line)) process.exitCode = 1;
+              }
+              if (process.exitCode) console.error("Sensitive content in history");
+            '
+
+  gate-tests:
+    needs: [format, ui, lint, boundaries, advisory, history-scan]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - run: node --test ci/gate.test.mjs
+
+  build-test:
+    needs: [gate-tests]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        rust: ['1.88.0', '1.100.1']
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - run: npm --prefix ui ci --ignore-scripts
+      - run: npm --prefix ui run build
+      - run: git diff --exit-code ui/dist && test -z "$(git status --porcelain ui/dist)"
+      - run: rustup toolchain install ${{ matrix.rust }} --profile minimal
+      - run: rustup run ${{ matrix.rust }} cargo build --locked --workspace
+      - run: rustup run ${{ matrix.rust }} cargo test --locked --workspace
+
+  browser:
+    needs: [gate-tests]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - run: npm --prefix ui ci --ignore-scripts
+      - run: npm --prefix ui run build
+      - run: git diff --exit-code ui/dist && test -z "$(git status --porcelain ui/dist)"
+      - run: rustup toolchain install 1.100.1 --profile minimal -c rustfmt -c clippy
+      - run: cargo build --locked -p deliver-cli
+      - run: node --test ci/*.test.mjs skills/deliver/tests/*.test.mjs
+      - run: npx playwright install --with-deps chromium
+        working-directory: ui
+      - run: npm --prefix ui test
+      - run: npm --prefix ui run test:server
+
+  fingerprint:
+    needs: [build-test, browser]
+    runs-on: ubuntu-latest
+    outputs:
+      base: ${{ steps.hash.outputs.base }}
+      candidate: ${{ steps.hash.outputs.candidate }}
+    steps:
+      - name: Require an immutable base
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [[ ! "$BASE_SHA" =~ ^[a-f0-9]{40}$ || "$BASE_SHA" == 0000000000000000000000000000000000000000 ]]; then
+            echo '{"status":"blocked","reasons":["trusted revision unavailable"]}'
+            exit 1
+          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.base.sha || github.event.before }}
+          path: trusted
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          path: candidate
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - id: hash
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          base=$(node trusted/ci/fingerprint.mjs --root trusted "$BASE_SHA")
+          candidate=$(node trusted/ci/fingerprint.mjs --root candidate "$GITHUB_SHA")
+          printf 'base=%s\ncandidate=%s\n' "$base" "$candidate" >> "$GITHUB_OUTPUT"
+
+  external:
+    needs: [fingerprint]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      status: ${{ steps.report.outputs.status }}
+    steps:
+      # No repository access or runner integration. Only a separately authorized service
+      # may qualify a reviewed immutable SHA. Missing evidence blocks below.
+      - id: report
+        run: echo 'status=missing' >> "$GITHUB_OUTPUT"
+
+  release-readiness:
+    if: always()
+    needs: [format, ui, lint, boundaries, advisory, history-scan, gate-tests, build-test, browser, fingerprint, external]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require an immutable base
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [[ ! "$BASE_SHA" =~ ^[a-f0-9]{40}$ || "$BASE_SHA" == 0000000000000000000000000000000000000000 ]]; then
+            echo '{"status":"blocked","reasons":["trusted revision unavailable"]}'
+            exit 1
+          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.base.sha || github.event.before }}
+          path: trusted
+      - name: Require the trusted decision code
+        shell: bash
+        run: |
+          if [[ ! -f trusted/ci/gate.mjs ]]; then
+            echo '{"status":"blocked","reasons":["trusted gate unavailable"]}'
+            exit 1
+          fi
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: node trusted/ci/gate.mjs --actions

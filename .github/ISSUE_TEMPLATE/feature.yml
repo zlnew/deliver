@@ -1,0 +1,21 @@
+name: Feature request
+description: Suggest a change to Deliver.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For vulnerabilities, follow [SECURITY.md](../blob/main/SECURITY.md) instead.
+        Use synthetic data only. No secrets, personal details, local paths or raw logs.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+      placeholder: For example, finding a draft among many similar titles takes several searches.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: How would you verify the change worked?
+    validations:
+      required: true

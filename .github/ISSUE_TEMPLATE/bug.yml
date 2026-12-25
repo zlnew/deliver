@@ -1,0 +1,21 @@
+name: Bug report
+description: Report unexpected behavior.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For vulnerabilities, follow [SECURITY.md](../blob/main/SECURITY.md) instead.
+        Use synthetic data only. No secrets, personal details, local paths or raw logs.
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Affected revision and steps to reproduce
+      placeholder: Describe the revision and how you created a draft in a disposable project.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What did you expect and what happened instead?
+    validations:
+      required: true
