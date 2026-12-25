@@ -4,16 +4,16 @@ import type { AttentionRow } from '../../src/lib/types.ts';
 import { sha256 } from './deliver.mjs';
 import { approve, banner, decide, expect, grants, healthy, open, row, shown, test, word } from './world.ts';
 
-/** What people do with the shipped app, on a real `deliver serve` that has the data of the mockup. */
+/** What people do with the shipped app, on a real `deliver serve` that has the simulated data. */
 
-/** Where the server cannot be in the state of the mockup. See seed.ts. */
+/** Where the server cannot be in the simulated state. See seed.ts. */
 const SERVER_RULE: Record<string, string> = {
   'ATN-005 TASK-005 OPEN AMBIGUITY_FLAGGED,MISSING_EVIDENCE': 'ATN-005 TASK-005 OPEN AMBIGUITY_FLAGGED',
   'TASK-008 Check refund totals: READY': 'TASK-008 Check refund totals: DRAFT',
 };
 const byRule = (line: string): string => SERVER_RULE[line] ?? line;
 
-test('the server has the data of the mockup, under the same numbers', async ({ world: { deliver, store } }) => {
+test('the server has the simulated data, under the same numbers', async ({ world: { deliver, store } }) => {
   const api = createServerApi({ token: () => deliver.token, onUnauthorized: () => {} }, { base: deliver.base });
   const all = new AbortController().signal;
   for (const p of store.projects) {
@@ -25,7 +25,7 @@ test('the server has the data of the mockup, under the same numbers', async ({ w
   }
 });
 
-test('sign in: a wrong token is refused, the right one shows the reviews of the mockup', async ({ page, world }) => {
+test('sign in: a wrong token is refused, the right one shows the seeded reviews', async ({ page, world }) => {
   await page.addInitScript(() => localStorage.setItem('deliver.guide', 'seen'));
   await page.goto(`${world.site}#/billing/attention`);
   await page.getByLabel('Access token', { exact: true }).fill('not-the-token');

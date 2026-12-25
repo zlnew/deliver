@@ -32,7 +32,7 @@ export function createMockApi(store: Store, controls: Controls, context: ApiCont
     return delay(controls.offline ? 60 : min + Math.random() * (max - min), signal);
   };
   function authorize(token: string | null): void {
-    // Any token works in the mockup, except this one, which shows the refusal.
+    // Any token works on the simulated server, except this one, which shows the refusal.
     if (!controls.requireToken || (token !== null && token !== 'expired')) return;
     context.onUnauthorized(token);
     throw new ApiError('UNAUTHORIZED', 'The access token was not accepted.', 401);

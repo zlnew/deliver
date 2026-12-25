@@ -300,7 +300,7 @@ test('another review becomes more urgent: the list is in its new order, and the 
   await expect(row(page, mine!)).toBeFocused();
 });
 
-/** A known gap, here and in the mockup: the browser drops the focus when its own row is moved in the
+/** A known gap: the browser drops the focus when its own row is moved in the
  *  page. The design (v1.1 section 6) says that a live event never does that. When this passes, the run gets red and the mark must go. */
 test.fail('the review with the focus becomes more urgent: the focus goes with it', async ({ page }) => {
   await signedIn(page, 'billing/attention');

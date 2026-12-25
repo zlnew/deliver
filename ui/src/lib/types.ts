@@ -1,6 +1,6 @@
 /**
- * Wire types. Names and enums follow docs/design/deliver-v1/03-rest-sse-contract.md and
- * 05-data-schema.md. Members marked with a number such as A1 come from section 6 of the contract
+ * Wire types. Names and enums follow the REST contract and the data schema.
+ * Members marked with a number such as A1 come from section 6 of the contract
  * ("UI v1.1 additions"). They may be null here, because a server without that addition does not
  * send them. The client then says less; it never invents a value.
  */

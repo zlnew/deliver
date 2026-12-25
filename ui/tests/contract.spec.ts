@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { FAST, live, row, signedIn } from './helpers.ts';
 
-/** What section 6 of the REST contract asks of the app, on top of what the mockup did. */
+/** What section 6 of the REST contract asks of the app. */
 const starts = (page: Page) => page.evaluate(() => [...window.mock.controls.starts]);
 const newest = (page: Page) => page.evaluate(() => window.mock.store.project('billing').events.at(-1)?.event_id);
 const file = (page: Page) => page.locator('main > div:not([inert]) .file');

@@ -3,12 +3,12 @@ import { Store } from '../../src/mock/store.ts';
 import { sha256 } from './deliver.mjs';
 import type { Deliver } from './deliver.mjs';
 
-/** The data of the mockup on a real server, sent through the REST API. Nothing is written down a
- *  second time: the mockup fills its own store, every step of that is noted, and the same steps are
+/** The data of the simulator on a real server, sent through the REST API. Nothing is written down a
+ *  second time: the simulator fills its own store, every step of that is noted, and the same steps are
  *  then taken here in the same order. So the numbers are the same too: ATN-003 is the same review.
  *
  *  The server has rules that the store leaves to its seed:
- *  - It finishes a low-risk task by itself as soon as every check passed. Where the mockup keeps such
+ *  - It finishes a low-risk task by itself as soon as every check passed. Where the simulator keeps such
  *    a task open, the last result is not sent.
  *  - It stops at the first result that is not a pass. So the passes are sent first.
  *  - It takes no question about a task that already waits for a person, and no other reason beside
@@ -47,7 +47,7 @@ export function script(): { steps: Step[]; store: Store } {
 interface Req { req_key: string; title: string; body: string; criteria: { ac_key: string; description: string }[] }
 type Wanted = Parameters<Store['addRevision']>[3][number];
 
-export async function seedMockup({ call, breakCopy }: Deliver): Promise<Store> {
+export async function seedServer({ call, breakCopy }: Deliver): Promise<Store> {
   const { steps, store } = script();
   /** Check numbers, by `project spec version check`. */
   const acs = new Map<string, string>();

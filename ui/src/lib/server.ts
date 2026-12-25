@@ -79,8 +79,7 @@ function firstLines(text: string, count: number): string {
   return text.slice(0, end);
 }
 
-/** The real server behind the Api interface: REST and events as in the contract
- *  (docs/design/deliver-v1/03-rest-sse-contract.md). */
+/** Implements the REST and server-sent event contracts for the Api interface. */
 export function createServerApi(context: ApiContext, { base = '', send = (url, init) => fetch(url, init), timeout = 30_000 }: ServerOptions = {}): Api {
   function address(path: string, query: Query = {}): string {
     const words = new URLSearchParams();
