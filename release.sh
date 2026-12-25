@@ -108,6 +108,52 @@ run_function_step() {
   fi
 }
 
+list_untracked_files() {
+  git ls-files --others -- . \
+    ':(exclude)target' \
+    ':(exclude)dist-release' \
+    ':(exclude)ui/node_modules' \
+    ':(exclude)ui/dist-mock' \
+    ':(exclude)ui/server-data' \
+    ':(exclude)ui/test-results' \
+    ':(exclude)ui/test-results-server' \
+    ':(exclude)ui/test-results-visual' \
+    ':(exclude)ui/test-results-mockup' \
+    ':(exclude)ui/shots' \
+    ':(exclude)ui/playwright-report' \
+    ':(exclude)ui-mockup/node_modules' \
+    ':(exclude)screenshots' \
+    ':(exclude)artifacts' \
+    ':(exclude)test-artifacts' \
+    ':(exclude)test-results' \
+    ':(exclude)playwright-report' \
+    ':(exclude)coverage'
+}
+
+redact_url() {
+  local url=${1:-}
+  if [[ "$url" =~ ^([a-zA-Z][a-zA-Z0-9+.-]*://)[^/@]*@(.*)$ ]]; then
+    url="${BASH_REMATCH[1]}${BASH_REMATCH[2]}"
+  elif [[ "$url" =~ ^[^/@:]+@([^/:]+:.*)$ ]]; then
+    url="${BASH_REMATCH[1]}"
+  fi
+  printf '%s\n' "$url"
+}
+
+origin_fetch_url() {
+  local output urls=()
+  if ! output=$(git config --get-all remote.origin.url 2>&1); then
+    printf 'origin remote URL is missing\n'
+    return 1
+  fi
+  mapfile -t urls <<<"$output"
+  if ((${#urls[@]} != 1)) || [[ -z "${urls[0]}" ]]; then
+    printf 'origin must have exactly one remote.origin.url (found %s)\n' "${#urls[@]}"
+    return 1
+  fi
+  printf '%s\n' "${urls[0]}"
+}
+
 check_branch() {
   local mode=${1:-main}
   local problems=()
@@ -117,6 +163,13 @@ check_branch() {
   elif [[ -n "$status" ]]; then
     problems+=("working tree is not clean")
     problems+=("$status")
+  fi
+  local untracked_files
+  if ! untracked_files=$(list_untracked_files 2>&1); then
+    problems+=("git ls-files failed: $untracked_files")
+  elif [[ -n "$untracked_files" ]]; then
+    problems+=("working tree contains untracked or ignored build inputs")
+    problems+=("$untracked_files")
   fi
   if ! branch=$(git symbolic-ref --quiet --short HEAD); then
     problems+=("HEAD is detached")
@@ -686,6 +739,13 @@ cmd_build() {
   if [[ -n "$status" ]]; then
     die "build requires a clean checkout of the exact commit; working tree is not clean"
   fi
+  local untracked_files
+  if ! untracked_files=$(list_untracked_files 2>&1); then
+    die "git ls-files failed: $untracked_files"
+  fi
+  if [[ -n "$untracked_files" ]]; then
+    die "build inputs contain untracked or ignored files: $untracked_files"
+  fi
   local version tag toolchain
   version=$(version_from_cargo)
   [[ -n "$version" ]] || die "Cargo.toml workspace version is missing"
@@ -1010,12 +1070,16 @@ NODE
 }
 
 assert_origin_push_matches_fetch() {
-  local fetch_url push_output push_urls=() url
-  if ! fetch_url=$(git remote get-url origin 2>&1); then
-    die "cannot read origin fetch URL: $fetch_url"
+  local raw_fetch fetch_url push_output push_urls=() url safe_fetch safe_url
+  if ! raw_fetch=$(origin_fetch_url 2>&1); then
+    die "$raw_fetch"
   fi
+  if ! fetch_url=$(git remote get-url origin 2>&1); then
+    die "cannot read origin fetch URL: $(redact_url "$fetch_url")"
+  fi
+  safe_fetch=$(redact_url "$fetch_url")
   if ! push_output=$(git remote get-url --push --all origin 2>&1); then
-    die "cannot read origin push URL: $push_output"
+    die "cannot read origin push URL: $(redact_url "$push_output")"
   fi
   mapfile -t push_urls <<<"$push_output"
   if ((${#push_urls[@]} == 0)) || [[ -z "${push_urls[0]}" ]]; then
@@ -1023,7 +1087,8 @@ assert_origin_push_matches_fetch() {
   fi
   for url in "${push_urls[@]}"; do
     if [[ "$url" != "$fetch_url" ]]; then
-      die "origin push URL '$url' differs from fetch URL '$fetch_url'; refusing to push"
+      safe_url=$(redact_url "$url")
+      die "origin push URL '$safe_url' differs from fetch URL '$safe_fetch'; refusing to push"
     fi
   done
 }
@@ -1099,8 +1164,11 @@ origin_repo_from_url() {
     const url = process.argv[1].trim();
     let match = url.match(/^(?:https?|ssh|git):\/\/(?:[^@/]+@)?([^/:]+)(?::\d+)?\/([^?#]+)$/);
     if (!match) match = url.match(/^(?:[^@/]+@)?([^/:]+):([^?#]+)$/);
+    const safe = url
+      .replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/@]*@/i, "$1")
+      .replace(/^[^/@:]+@([^/:]+:)/, "$1");
     const bad = () => {
-      console.error(`unsupported origin URL "${url}"; expected github.com/<owner>/<repo>`);
+      console.error(`unsupported origin URL "${safe}"; expected github.com/<owner>/<repo>`);
       process.exit(1);
     };
     if (!match) bad();
@@ -1108,6 +1176,7 @@ origin_repo_from_url() {
     const path = match[2].replace(/^\/+/, "").replace(/\/+$/, "").replace(/\.git$/, "");
     const parts = path.split("/");
     if (host !== "github.com" || parts.length !== 2 || !parts[0] || !parts[1] ||
+        parts[0] === "." || parts[0] === ".." || parts[1] === "." || parts[1] === ".." ||
         !/^[A-Za-z0-9_.-]+$/.test(parts[0]) || !/^[A-Za-z0-9_.-]+$/.test(parts[1])) bad();
     process.stdout.write(`github.com/${parts[0]}/${parts[1]}`);
   ' "$url" 2>&1); then
@@ -1178,8 +1247,8 @@ cmd_publish() {
   verify_build_state_for "$version" "$local_tag_commit" "$tag_tree" "publish $tag"
 
   local origin_url repo
-  if ! origin_url=$(git config --get remote.origin.url); then
-    die "origin remote URL is missing; publish needs a GitHub origin"
+  if ! origin_url=$(origin_fetch_url 2>&1); then
+    die "$origin_url"
   fi
   if ! repo=$(origin_repo_from_url "$origin_url" 2>&1); then
     die "cannot use origin URL: $repo"
