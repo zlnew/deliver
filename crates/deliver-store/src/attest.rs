@@ -24,6 +24,7 @@ pub(crate) fn reason_items(reasons: Vec<deliver_core::policy::GateReason>) -> Ve
             MissingEvidence => "No receipt submitted",
             StaleEvidence => "Only voided receipts remain",
             AmbiguityFlagged => "An ambiguity is unresolved",
+            TriesUsed => "The tries for a step are used up",
             SpecDrift => "The pinned specification has drifted",
         };
         let mut item = json!({"code":reason.reason,"detail":detail});
@@ -184,55 +185,21 @@ impl Store {
             fresh: true,
         };
         let attestor = string(body, "attestor", 128)?.unwrap_or(audit.actor);
-        let summary = string(body, "summary", 2000)?;
+        string(body, "summary", 2000)?;
         let uri = string(body, "evidence_uri", 1024)?;
         if attestor.trim().is_empty() || uri.is_some_and(|u| u.trim().is_empty()) {
             return Err(Error::Validation);
         }
         self.write(req, |w| {
             let task = w.evidence(key)?;
+            if task.flow {
+                return Err(Error::InvalidTransition);
+            }
             let state = task.guard(Action::SubmitReceipt {
                 proof,
                 bound_to_current: task.hash.as_deref() == Some(hash),
             })?;
-            let criterion: String = w.db.query_row(
-                "SELECT id FROM criteria WHERE project_id=? AND ac_key=?",
-                params![w.project_id, ac],
-                |r| r.get(0),
-            )?;
-            w.void_receipts(&task, key, Some(&criterion), "SUPERSEDED")?;
-            let att = w.allocate("ATT")?;
-            w.db.execute(
-                "INSERT INTO attestations(id,project_id,att_key,task_id,criterion_id,artifact_hash,
-             status,score,evidence_summary,evidence_uri,attestor,source,created_at)
-             VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                params![
-                    w.next_id(IdTable::Attestations)?,
-                    w.project_id,
-                    att,
-                    task.id,
-                    criterion,
-                    hash,
-                    status,
-                    score,
-                    summary,
-                    uri,
-                    attestor,
-                    audit.source.to_string(),
-                    w.now
-                ],
-            )?;
-            w.event(
-                "attestation.submitted",
-                &att,
-                &json!({
-                    "task_key":key,
-                    "ac_key":ac,
-                    "artifact_hash":hash,
-                    "status":status,
-                    "score":score
-                }),
-            )?;
+            let att = w.record_proof(&task, key, body)?;
             let mut data = w.triage(w.evidence(key)?, key, state, false)?;
             data["att_key"] = json!(att);
             Ok(data)
@@ -253,9 +220,70 @@ impl Store {
             &[],
         )?;
         self.write(req, |w| {
-            let task = w.evidence(key)?;
-            let state = task.guard(Action::Evaluate { explicit: true })?;
-            w.triage(task, key, state, true)
+            if w.proof_task(key)?.flow {
+                return Err(Error::InvalidTransition);
+            }
+            w.decide(key)
         })
+    }
+}
+impl Write<'_> {
+    pub(crate) fn record_proof(
+        &self,
+        task: &ProofTask,
+        key: &str,
+        body: &Value,
+    ) -> Result<String, Error> {
+        let ac = body["ac_key"].as_str().ok_or(Error::Validation)?;
+        let hash = hash(body)?;
+        let status = body["status"].as_str().ok_or(Error::Validation)?;
+        let score = body["score"].as_f64();
+        let attestor = body["attestor"].as_str().unwrap_or(self.audit.actor);
+        let summary = body["summary"].as_str();
+        let uri = body["evidence_uri"].as_str();
+        let criterion: String = self.db.query_row(
+            "SELECT id FROM criteria WHERE project_id=? AND ac_key=?",
+            params![self.project_id, ac],
+            |r| r.get(0),
+        )?;
+        self.void_receipts(task, key, Some(&criterion), "SUPERSEDED")?;
+        let att = self.allocate("ATT")?;
+        self.db.execute(
+            "INSERT INTO attestations(id,project_id,att_key,task_id,criterion_id,artifact_hash,
+             status,score,evidence_summary,evidence_uri,attestor,source,created_at)
+             VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            params![
+                self.next_id(IdTable::Attestations)?,
+                self.project_id,
+                att,
+                task.id,
+                criterion,
+                hash,
+                status,
+                score,
+                summary,
+                uri,
+                attestor,
+                self.audit.source.to_string(),
+                self.now
+            ],
+        )?;
+        self.event(
+            "attestation.submitted",
+            &att,
+            &json!({
+                "task_key":key,
+                "ac_key":ac,
+                "artifact_hash":hash,
+                "status":status,
+                "score":score
+            }),
+        )?;
+        Ok(att)
+    }
+    pub(crate) fn decide(&self, key: &str) -> Result<Value, Error> {
+        let task = self.evidence(key)?;
+        let state = task.guard(Action::Evaluate { explicit: true })?;
+        self.triage(task, key, state, true)
     }
 }

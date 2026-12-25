@@ -3,6 +3,7 @@ import type { CriterionKind, Decision, GateStatus, ReasonCode, VoidReason } from
 
 /** Plain words for server codes. Only the exact-text viewer shows raw codes. */
 const LABELS: Record<string, string> = {
+  TRIES_USED: 'No tries left',
   SPEC_DRIFT: 'Spec changed', GATE_FAILED: 'Check failed', LOW_RISK_REQUIRED: 'High risk',
   EVAL_BORDERLINE: 'Borderline score', HUMAN_CRITERION: 'Needs sign-off', AMBIGUITY_FLAGGED: 'Question for you',
   MISSING_EVIDENCE: 'Check not done', STALE_EVIDENCE: 'Check out of date',
@@ -25,6 +26,7 @@ const LABELS: Record<string, string> = {
   'webhook.removed': 'Notification turned off', 'webhook.flushed': 'Messages sent',
   // Not in the design pack table: event types the audit list also has to show in plain words.
   'project.created': 'Project created', 'project.archived': 'Project archived', 'flow.saved': 'Steps saved', 'ref.added': 'Reference added',
+  'step.taken': 'Step started', 'step.timeout': 'Time ran out for a step', 'step.ended': 'Step answered',
   'spec.drafted': 'Spec draft created', 'spec.updated': 'Spec draft edited',
   'task.created': 'Task created', 'task.ready': 'Task ready to start', 'task.claimed': 'Agent picked up the task',
   'task.artifact_submitted': 'File submitted', 'task.artifact_changed': 'File changed', 'task.evaluating': 'Checks running',
@@ -62,6 +64,7 @@ export const VOID_LABEL: Record<VoidReason, string> = {
   REPIN_SPEC: 'No longer counts: the spec was updated',
 };
 export const EXPLAIN: Record<ReasonCode, string> = {
+  TRIES_USED: 'The tries for a step are used up.',
   SPEC_DRIFT: 'The rules changed after this task started, so the work may follow old rules.',
   GATE_FAILED: 'A check found a problem in the file.',
   LOW_RISK_REQUIRED: 'A mistake here could be costly, so a person always decides.',
@@ -73,6 +76,7 @@ export const EXPLAIN: Record<ReasonCode, string> = {
 };
 /** The usual next step. A suggestion, never a default for something that cannot be undone. */
 export const NEXT_STEP: Record<ReasonCode, string> = {
+  TRIES_USED: 'Request a revision to start again.',
   SPEC_DRIFT: 'Update the task to the latest spec. Stop it only if the work is no longer needed.',
   GATE_FAILED: 'Ask for changes, so the agent can fix it.',
   LOW_RISK_REQUIRED: 'Look at the file and the check results. Approve if they are right.',
@@ -85,6 +89,7 @@ export const NEXT_STEP: Record<ReasonCode, string> = {
 
 export type Tone = 'gold' | 'ok' | 'bad' | 'spec' | 'dim';
 const TONES: Record<string, Tone> = {
+  TRIES_USED: 'bad',
   SPEC_DRIFT: 'spec', GATE_FAILED: 'bad', LOW_RISK_REQUIRED: 'bad',
   MISSING_EVIDENCE: 'bad', STALE_EVIDENCE: 'bad', HUMAN_OVERRIDE: 'bad', REJECT: 'bad', REJECTED: 'bad',
   FAIL: 'bad', VOID: 'bad', DEAD: 'bad', REMOVED: 'bad',

@@ -242,6 +242,7 @@ fn words(code: &str) -> &str {
         "AUTO" => "Approved automatically",
         "HUMAN_APPROVED" => "Approved by you",
         "HUMAN_OVERRIDE" => "Approved anyway",
+        "TRIES_USED" => "The tries for a step are used up",
         "SPEC_DRIFT" => "Spec changed",
         "GATE_FAILED" => "Check failed",
         "LOW_RISK_REQUIRED" => "High risk",

@@ -173,6 +173,13 @@ impl Store {
             if task.snapshot.state == TaskState::InProgress {
                 return Err(Error::Conflict);
             }
+            if w.db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM flows WHERE project_id=?)",
+                [&w.project_id],
+                |r| r.get::<_, bool>(0),
+            )? {
+                return Err(Error::InvalidTransition);
+            }
             task.check(Action::Claim)?;
             let changed = w.db.execute(
                 "UPDATE tasks SET state='IN_PROGRESS',claimed_by=?,updated_at=?
@@ -232,6 +239,7 @@ impl Store {
         self.write(r, |w| {
             let task = w.task(key)?;
             task.check(Action::Cancel { confirmed: confirm })?;
+            w.stop_step(&task.id)?;
             w.set_task_state(&task.id, TaskState::Canceled)?;
             w.canceled_event(key,Some(reason))?;
             let attention = w.resolve_open(
@@ -408,6 +416,10 @@ impl Write<'_> {
             return Err(Error::Conflict);
         }
         Ok(())
+    }
+
+    pub(crate) fn can_claim(&self, key: &str) -> Result<bool, Error> {
+        Ok(self.task(key)?.check(Action::Claim).is_ok())
     }
 
     fn task(&self, key: &str) -> Result<Task, Error> {

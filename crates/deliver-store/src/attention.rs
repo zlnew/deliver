@@ -231,6 +231,7 @@ impl Write<'_> {
         self.set_task_state(&task.id, to)?;
         match to {
             TaskState::InProgress => {
+                self.reset_steps(&task.id)?;
                 self.db.execute(
                     "UPDATE tasks SET ambiguity_flag=0,ambiguity_note=NULL
                      WHERE id=? AND project_id=?",

@@ -18,6 +18,7 @@ mod read;
 mod refs;
 mod replay;
 mod revisions;
+mod steps;
 mod submit;
 mod tasks;
 mod write;
