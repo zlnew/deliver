@@ -4,11 +4,15 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-- Steps can report flags or say they found none. Flags can trigger a second review and ask the owner for approval. In a flow, risk is now a note.
+## [0.2.0-beta.1]
 
-- A project can have a flow: its steps, saved in versions that never change. `flow set` and `flow show` check and show them, also over REST and MCP.
-- Agents can take steps, report progress and answer through the CLI, REST and MCP. Task details show the holder and recent steps.
-- Schema 3 only adds tables and columns. Back up the database before upgrading: going back means putting that backup back.
+**Back up your database before you upgrade.** This version changes its form to schema 3. It only adds tables and columns, but the older version cannot open it any more: going back means putting that backup back.
+
+- Steps. A project can say which steps its work goes through, for example work, check, review. Agents ask Deliver for the next step with `next`, say that they are still busy with `beat`, and answer with `done`. Two agents never get the same step, nobody reviews their own work under the same name, and after the last try the owner is asked.
+- Flags. A step can report what it found, for example "database: it adds a table", or say that it found nothing. The project says for each flag whether the owner is asked. A second review can be there only for flagged work.
+- `flow set` and `flow show` save and show the steps and flags of a project. Saved versions never change, and a task keeps the version it started with.
+- All of this works through the CLI, REST and MCP. Projects without steps work as before.
+- For a task with steps, risk is only a note. The flags decide whether the owner is asked.
 
 ## [0.1.0-beta.2]
 
