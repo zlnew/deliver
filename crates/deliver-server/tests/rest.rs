@@ -3758,3 +3758,126 @@ async fn a3_file() {
     );
     server.abort();
 }
+
+#[tokio::test]
+async fn proof_contract() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Arc::new(Store::open(dir.path().join("proof.db")).unwrap());
+    let a = Audit {
+        actor: "writer",
+        source: ActorSource::Http,
+        key: None,
+    };
+    s.create_project(a, "one", "One", None).unwrap();
+    s.create_spec(a, "one", "Plan", "Intent").unwrap();
+    s.upsert_requirement(a, "one", "SPEC-001", 1, None, "Total", "Sum")
+        .unwrap();
+    let (base, server) = corpus_spawn(s.clone(), Some(TOKEN)).await;
+    let client = Client::builder().no_proxy().build().unwrap();
+    let spec = "/projects/one/specs/SPEC-001";
+    let attention = "/projects/one/attention";
+    let task = "/projects/one/tasks/TASK-001";
+    let submit = |n| {
+        row(
+            "POST",
+            &format!("/projects/one/tasks/TASK-{n:03}/artifact"),
+            200,
+        )
+        .body(json!({"artifact_uri":"urn:one","artifact_hash":"a".repeat(64)}))
+    };
+    let result = |status| {
+        row("POST","/projects/one/tasks/TASK-001/attestations",200)
+        .body(json!({"ac_key":"AC-001","artifact_hash":"a".repeat(64),"status":status,"attestor":"checker","summary":"Sum","evidence_uri":"urn:test"}))
+    };
+    let first=corpus_run(&client,&base,vec![
+        row("GET",attention,200).data(json!({"items":[],"plans":[]})),
+        row("PUT","/projects/one/reqs/REQ-001/criteria",200).body(json!({"mode":"append","criteria":[{"kind":"PROOF","description":"Sum"},{"kind":"HUMAN","description":"Review"}]})),
+        row("GET",spec,200).data(json!({"approved":null,"proven":{"done":0,"total":1}})),
+        row("GET",attention,200).data(json!({"plans":[{"spec_key":"SPEC-001","rev":1,"title":"Plan","created_by":"writer"}]})),
+        row("POST",&format!("{spec}/revisions/1/approve"),200).body(json!({"confirm":true})),
+        row("POST","/projects/one/tasks",200).body(json!({"spec_key":"SPEC-001","rev":1,"tasks":[{"title":"Build","ac_keys":["AC-002","AC-001"]},{"title":"Again","ac_keys":["AC-002"]}]})),
+        row("GET",task,200).data(json!({"state":"OPEN","submitted_by":null,"needs_new_work":false,"checks":[{"ac_key":"AC-001","status":"MISSING","result":null},{"ac_key":"AC-002","status":"MISSING","result":null}]})),
+        submit(1),result("FAIL"),
+        row("GET",spec,200).data(json!({"reqs":[{"proof":"FAILED","criteria":[{"proof":"FAILED"},{"proof":"NO_PROOF"}]}]})),
+        row("GET",task,200),row("GET","/projects/one/tasks",200),
+        result("PASS").data(json!({"task_state":"NEEDS_ATTENTION"})),
+        submit(2),
+    ]).await;
+    assert_eq!(
+        first[3]["data"]["plans"][0]["created_at"],
+        first[2]["data"]["created_at"]
+    );
+    let shown = &first[10]["data"];
+    assert_eq!(shown["checks"], first[11]["data"]["tasks"][0]["checks"]);
+    let check = &shown["checks"][0];
+    assert_eq!(
+        check,
+        &json!({"ac_key":"AC-001","kind":"PROOF","description":"Sum","status":"FAILED","result":{"att_key":"ATT-001","attestor":"checker","by_worker":false,"summary":"Sum","uri":"urn:test","created_at":shown["attestations"][0]["created_at"]}})
+    );
+    for key in [
+        "risk",
+        "claimed_by",
+        "missing_gates",
+        "depends_on",
+        "flags",
+        "steps",
+        "step",
+        "holder",
+        "flow_version",
+        "ambiguity_flag",
+        "ambiguity_note",
+        "gates",
+    ] {
+        assert!(shown.get(key).is_none(), "{key}");
+    }
+    let draft = || row("POST", &format!("{spec}/revisions"), 200).body(json!({"content":"next"}));
+    let next = corpus_run(
+        &client,
+        &base,
+        vec![
+            draft(),
+            draft().data(json!({"rev":3})),
+            row("POST", &format!("{spec}/revisions/2/approve"), 409)
+                .body(json!({"confirm":true}))
+                .code("INVALID_TRANSITION"),
+            row("GET", "/projects/one/attention?status=OPEN&limit=1", 200)
+                .data(json!({"plans":[{"rev":3}]})),
+            row("GET", "/projects/one/attention?status=RESOLVED", 200).data(json!({"plans":[]})),
+        ],
+    )
+    .await;
+    assert!(
+        next[2]["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("revision 3")
+    );
+    let cursor = next[3]["meta"]["next_cursor"].as_str().unwrap();
+    let item = &next[3]["data"]["items"][0];
+    assert!(item.get("gates").is_none());
+    assert_eq!(item["reasons"][0]["code"], "HUMAN_CRITERION");
+    let approved = json!({"rev":1,"proven":{"done":1,"total":1}});
+    let end=corpus_run(&client,&base,vec![
+        row("GET",&format!("{attention}?status=OPEN&limit=1&cursor={cursor}"),200).data(json!({"plans":[]})),
+        row("POST",&format!("{attention}/ATN-001/resolve"),200).body(json!({"decision":"APPROVE","confirm":true})),
+        row("GET",task,200).data(json!({"state":"DELIVERED","checks":[{"status":"PASSED"},{"status":"PASSED","result":null}]})),
+        row("GET",&format!("{spec}?rev=1"),200).data(json!({"reqs":[{"proof":"NO_PROOF"}]})),
+        row("POST",&format!("{attention}/ATN-002/resolve"),200).body(json!({"decision":"REJECT","confirm":true})),
+        row("GET",&format!("{spec}?rev=1"),200).data(json!({"reqs":[{"proof":"PROVEN","criteria":[{"proof":"PROVEN"},{"proof":"PROVEN"}]}]})),
+        row("GET",spec,200).data(json!({"rev":3,"approved":approved,"reqs":[{"proof":"NO_PROOF","criteria":[{"proof":"NO_PROOF"},{"proof":"NO_PROOF"}]}]})),
+        row("GET","/projects/one/specs",200).data(json!({"specs":[{"proven":{"done":0,"total":1},"approved":approved}]})),
+    ]).await;
+    assert_eq!(
+        end[7]["data"]["specs"][0]["reqs"],
+        json!([{"req_key":"REQ-003","title":"Total","proof":"NO_PROOF"}])
+    );
+    assert_eq!(end[6]["data"]["revisions"][1]["status"], "SUPERSEDED");
+    for field in ["threshold", "borderline_min", "rule_json"] {
+        assert!(
+            end[6]["data"]["reqs"][0]["criteria"][0]
+                .get(field)
+                .is_none()
+        );
+    }
+    server.abort();
+}

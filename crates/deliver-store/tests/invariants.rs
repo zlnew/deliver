@@ -1580,6 +1580,9 @@ fn upgrade(version: usize) {
             "OPEN"
         );
     }
+    let old = db.show_spec("one", "SPEC-001", None).unwrap();
+    assert_eq!(old["reqs"][0]["proof"], "FAILED");
+    assert_eq!(old["reqs"][0]["criteria"][0]["proof"], "FAILED");
     let task = db.show_task("one", &scored).unwrap();
     assert_eq!(task["checks"][0]["status"], "FAILED");
     assert_eq!(task["attestations"][0]["score"], 0.7);
@@ -2007,7 +2010,32 @@ fn drift_blocks_acceptance_and_repin_clears_work() {
     let task = s.show_task("one", &key).unwrap();
     assert_eq!(task["state"], "OPEN");
     assert!(task["artifact_hash"].is_null() && task["submitted_by"].is_null());
+    assert_eq!(
+        s.show_spec("one", "SPEC-001", None).unwrap()["reqs"][0]["criteria"][3]["proof"],
+        "NO_PROOF"
+    );
     assert_eq!(bind(&s, &key, H1)["state"], "NEEDS_ATTENTION");
+    s.resolve_attention(
+        a,
+        "one",
+        "ATN-002",
+        ResolveRequest {
+            decision: AttentionDecision::Approve,
+            confirm: true,
+            comment: None,
+            to_rev: None,
+            ac_keys: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        s.show_spec("one", "SPEC-001", None).unwrap()["reqs"][0]["criteria"][3]["proof"],
+        "PROVEN"
+    );
+    assert_eq!(
+        s.show_spec("one", "SPEC-001", Some(1)).unwrap()["reqs"][0]["criteria"][3]["proof"],
+        "NO_PROOF"
+    );
 }
 
 #[test]
@@ -2160,5 +2188,117 @@ fn ac_dlv_009_reject_late_h1() {
             .verify_grants("one", None)
             .unwrap(),
         Err("GRT-001".into())
+    );
+}
+
+#[test]
+fn proof_follows_current_version_then_sealed_passes_only() {
+    let (_dir, s, _) = fixture(true);
+    let proof = |i: usize| {
+        s.show_spec("one", "SPEC-001", None).unwrap()["reqs"][0]["criteria"][i]["proof"].clone()
+    };
+    let delivered = plan(&s, &["AC-001"]);
+    bind(&s, &delivered, H1);
+    receipt(&s, &delivered, "AC-001", H1, "PASS", None).unwrap();
+    assert_eq!(proof(0), "PROVEN"); // legacy EVAL
+    let open = plan(&s, &["AC-001", "AC-002", "AC-003"]);
+    assert_eq!(proof(0), "NO_PROOF");
+    bind(&s, &open, H1);
+    receipt(&s, &open, "AC-001", H1, "FAIL", None).unwrap();
+    let other = plan(&s, &["AC-001"]);
+    assert_eq!(proof(0), "FAILED");
+    bind(&s, &open, H2);
+    assert_eq!(proof(0), "NO_PROOF");
+    receipt(&s, &open, "AC-002", H2, "PASS", None).unwrap();
+    receipt(&s, &open, "AC-003", H2, "FAIL", None).unwrap();
+    s.accept_task(REF_AUDIT, "one", &open, "Exception", true)
+        .unwrap();
+    s.cancel_task(REF_AUDIT, "one", &other, "unused", true)
+        .unwrap();
+    assert_eq!(proof(0), "NO_PROOF");
+    assert_eq!(proof(1), "PROVEN");
+    assert_eq!(proof(2), "NO_PROOF");
+    let new = plan(&s, &["AC-001"]);
+    bind(&s, &new, H1);
+    receipt(&s, &new, "AC-001", H1, "PASS", None).unwrap();
+    assert_eq!(proof(0), "PROVEN");
+}
+
+#[test]
+fn proof_requires_matching_lineage_text_kind_and_legacy_thresholds() {
+    for (edit, want) in [
+        ("SELECT 1", "PROVEN"),
+        (
+            "UPDATE requirements SET title='Changed' WHERE req_key='REQ-002'",
+            "NO_PROOF",
+        ),
+        (
+            "UPDATE requirements SET body='Changed' WHERE req_key='REQ-002'",
+            "NO_PROOF",
+        ),
+        (
+            "UPDATE criteria SET description='Changed' WHERE ac_key='AC-006'",
+            "NO_PROOF",
+        ),
+        (
+            "UPDATE criteria SET lineage_id=id WHERE ac_key='AC-006'",
+            "NO_PROOF",
+        ),
+        (
+            "UPDATE criteria SET threshold=0.9 WHERE ac_key='AC-006'",
+            "NO_PROOF",
+        ),
+        (
+            "UPDATE criteria SET borderline_min=0.5 WHERE ac_key='AC-006'",
+            "NO_PROOF",
+        ),
+        (
+            "UPDATE criteria SET kind='SPEC',threshold=NULL,borderline_min=NULL WHERE ac_key='AC-006'",
+            "NO_PROOF",
+        ),
+    ] {
+        let (_dir, s, c) = fixture(true);
+        let t = plan(&s, &["AC-001"]);
+        bind(&s, &t, H1);
+        receipt(&s, &t, "AC-001", H1, "PASS", None).unwrap();
+        s.draft_spec(REF_AUDIT, "one", "SPEC-001", "Next").unwrap();
+        c.execute_batch(edit).unwrap();
+        s.approve_spec(REF_AUDIT, "one", "SPEC-001", 2, true, None)
+            .unwrap();
+        let proof = |rev| {
+            s.show_spec("one", "SPEC-001", Some(rev)).unwrap()["reqs"][0]["criteria"][0]["proof"]
+                .clone()
+        };
+        assert_eq!(proof(1), "PROVEN");
+        assert_eq!(proof(2), want, "{edit}");
+    }
+}
+
+#[test]
+fn human_proof_requires_a_request_for_that_check() {
+    let (_dir, s, c) = proof_fixture();
+    let t = plan(&s, &["AC-004"]);
+    bind(&s, &t, H1);
+    s.resolve_attention(
+        REF_AUDIT,
+        "one",
+        "ATN-001",
+        ResolveRequest {
+            decision: AttentionDecision::Approve,
+            confirm: true,
+            comment: None,
+            to_rev: None,
+            ac_keys: None,
+        },
+    )
+    .unwrap();
+    let proof =
+        || s.show_spec("one", "SPEC-001", None).unwrap()["reqs"][0]["criteria"][3]["proof"].clone();
+    assert_eq!(proof(), "PROVEN");
+    c.execute_batch(r#"UPDATE attention_items SET reasons_json='[{"code":"HUMAN_CRITERION","ac_key":"AC-005"}]'"#).unwrap();
+    assert_eq!(proof(), "NO_PROOF");
+    assert_eq!(
+        s.show_task("one", &t).unwrap()["checks"][0]["status"],
+        "MISSING"
     );
 }
