@@ -7,6 +7,10 @@ afterwards. To find out, you have to check everything yourself.
 
 **Your agent says it is done. Deliver shows the proof.**
 
+![The first page of Deliver with an example project, an expense tracker. It says: 6 of 12 planets are lit, the rest is dark: said, not proven, 2 things need you. A star map is under it, and then the two things: a page to look at and a plan to read.](docs/images/sky.webp)
+
+*An example project. A planet is something you asked for. It is lit when it is proven.*
+
 ## A short example
 
 A shop must show the right total. You write that down with one check, and you
@@ -72,6 +76,10 @@ Everything is in one SQLite file on your own computer.
 There is also a web page, in a browser or on a phone. It shows each plan as a
 star that gets brighter with every proof, and what waits for you. You
 [start it](docs/server.md) with `deliver serve`.
+
+![One plan of the example with four things that were asked for. The numbers stay right: proven. The page is fast: failed, because it opens in 0.9 seconds and not in half a second. The other two are open: one has no work yet, and one waits for the yes of the owner.](docs/images/plan.webp)
+
+*One plan of the example. One thing is proven, one failed, and two are open.*
 
 ## Who it is for
 

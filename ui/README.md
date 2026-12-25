@@ -13,6 +13,16 @@ The Deliver web UI uses a real server in production and simulated data for local
 | `npm run test:server` | Contract tests and the shipped app against a real `deliver serve` (ports 7510 to 7559) |
 | `npm run shoot` | All screenshots, with axe and overflow checks (port 7503) |
 
+## Pictures for the README
+
+After `npm --prefix ui ci --ignore-scripts` this makes all files in `docs/images/` again, from the repository root:
+
+```sh
+cargo build -p deliver-cli && node ui/scripts/pictures.mjs
+```
+
+It needs Playwright Chromium. It starts a real server with a temporary database (port 7505, or `PORT` from 7500 to 7599), fills it with the made-up work in `scripts/example.mjs`, takes the pictures and removes everything. It uses `target/debug/deliver`, or `DELIVER_BIN`. It stops when a page has an error or a picture is above 400 KB. Look at the pictures before you commit them. `link.png` is the picture for links to the repository.
+
 ## Shared gate
 
 `dist/` is committed, because the server embeds it when it is compiled. After a change of the UI run
