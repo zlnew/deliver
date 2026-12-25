@@ -1,0 +1,66 @@
+# Run a server
+
+You need a server for the web page, for webhooks, or when several agents or
+computers use the same database. For one agent on one computer the commands and
+`mcp stdio` work without it.
+
+```sh
+deliver serve
+```
+
+It prints `listening on http://127.0.0.1:7420` and runs until you stop it. Open
+that address in a browser for the web page. Nobody has tried the page with a
+screen reader yet. To see if the server is up:
+
+```sh
+curl http://127.0.0.1:7420/api/v1/health
+```
+
+The answer has `"data":{"ok":true}`.
+
+To start it as a systemd service, see `--service` in [install](install.md).
+
+## Use the server from commands
+
+```sh
+export DELIVER_SERVER=http://127.0.0.1:7420
+deliver project list
+```
+
+`serve` itself works on a file, so do not set `DELIVER_SERVER` for it.
+
+## Tokens
+
+Without a token, every program on this computer can use the server. Set the same
+`DELIVER_TOKEN` for the server and for the commands. Requests without it are then
+refused; only the web page itself and the health check stay open. The flag
+`--token` works too, but it is visible in the list of processes.
+
+`--bind <address>` listens on another address. Any address that other computers can
+reach needs a token, or the server does not start.
+
+## Behind Tailscale serve or another TLS proxy
+
+Keep Deliver on this computer only, and let the proxy keep the `Host` of the
+client. With `DELIVER_TOKEN` set, run these in two terminals:
+
+```sh
+deliver serve --public-host example-host.tailnet.ts.net
+tailscale serve --bg --https=443 http://127.0.0.1:7420
+```
+
+Use the exact public host: no port for HTTPS on 443, else with the port, for
+example `example-host.tailnet.ts.net:8443`. For more hosts, repeat the flag or
+separate them with commas in `DELIVER_PUBLIC_HOST`. If you use the flag, Deliver
+ignores the variable. Empty or malformed hosts, and hosts that start with `-`, are
+refused. `--public-host` always needs a token. The address in the browser must be
+the public HTTPS address. Forwarded headers never give access.
+
+## MCP over HTTP
+
+```sh
+deliver mcp http
+```
+
+This serves `http://127.0.0.1:7421/mcp`, with the same rules for `--bind`, tokens
+and `--public-host`. A tool that starts Deliver itself uses `deliver mcp stdio`.

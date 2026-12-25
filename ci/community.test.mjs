@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 
 const read = path => readFileSync(path, 'utf8').replaceAll('\r\n', '\n');
@@ -25,6 +26,16 @@ test(trace + ': community files and local guide links', () => {
       .map(match => match[1]).filter(link => !link.startsWith('https://'));
     assert.ok(links.length, path);
     for (const link of links) assert.ok(statSync(link, { throwIfNoEntry: false })?.isFile(), link);
+  }
+  for (const page of [...guides, ...readdirSync('docs').filter(p => p.endsWith('.md')).map(p => 'docs/' + p)]) {
+    for (const [, link, anchor] of read(page).matchAll(/\]\((?!https:)([^)#\s]*)(?:#([^)]*))?\)/g)) {
+      const target = link ? join(dirname(page), link) : page;
+      assert.ok(statSync(target, { throwIfNoEntry: false })?.isFile(), page + ': ' + link);
+      if (!anchor) continue;
+      const headings = [...read(target).matchAll(/^#+ (.+)$/gm)]
+        .map(match => match[1].toLowerCase().replace(/[^\w\- ]/g, '').replaceAll(' ', '-'));
+      assert.ok(headings.includes(anchor), page + ': ' + link + '#' + anchor);
+    }
   }
 });
 
