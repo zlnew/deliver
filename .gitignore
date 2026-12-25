@@ -41,3 +41,6 @@ coverage/
 *~
 .DS_Store
 Thumbs.db
+
+# Local release build output
+dist-release/
