@@ -194,6 +194,7 @@ const attest = 'deliver attest TASK-001 --criterion AC-001 --artifact-hash "$(ca
 const recipes = {
   blank: [null, ''],
   project: ['blank', 'deliver init; deliver project create example --name Example'],
+  available: ['dispatched', 'deliver flow set --file flow.json'],
   flow: ['project', 'deliver flow set --file flow.json'],
   draft: ['project', `deliver ref add --title Policy --version v1 --file policy.md
     deliver spec create --title "Refund policy" --content-file spec.md

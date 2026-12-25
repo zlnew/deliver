@@ -1,5 +1,31 @@
 # Worker flow
 
+## Contents
+
+- [Projects with a flow](#projects-with-a-flow)
+- [Projects without a flow](#projects-without-a-flow)
+- [1. Read the task and its spec](#1-read-the-task-and-its-spec)
+- [2. Claim it](#2-claim-it)
+- [3. Do the work and hash the file](#3-do-the-work-and-hash-the-file)
+- [4. Submit](#4-submit)
+- [5. Wait for the gate](#5-wait-for-the-gate)
+- [When the spec is unclear](#when-the-spec-is-unclear)
+- [When a person asks for changes](#when-a-person-asks-for-changes)
+
+## Projects with a flow
+
+Use `deliver next` or `step_next` with your own name. List only scripts you can run. If nothing is free, read `waiting`. Leave a held step to its holder. Never review your own work under another name.
+
+Read the goal, spec, criteria, notes, instructions and allowed answers. Keep `take` private. Do the work before `until`. Deliver runs nothing. Report progress with `beat` or `step_beat`. For a script, send a beat more often than once a minute, within the step's time limit.
+
+Use `done` or `step_done` with the same name and token. Include the artifact for successful work. Explain failures or questions in a note. Failed checks can send work back. When tries run out, a person decides what to do. Deliver makes the final decision.
+
+- `TAKEN_BY_OTHER` means stop and ask for another step.
+- `TIME_IS_UP` means discard the old token and ask again.
+- `ANSWER_NOT_ALLOWED` means choose from `answers` and retry while you hold the step.
+
+## Projects without a flow
+
 You do one task. You finish when Deliver says `DELIVERED`, or when a person takes over.
 
 Copy this list and tick it off:

@@ -57,6 +57,42 @@ Optional: none
 {"project": "example", "flow": {"start": "write", "steps": {"write": {"do": "Write the report.", "minutes": 30, "makes": "artifact", "next": {"ok": "decide"}}}}}
 ```
 
+### step_next
+
+Take one step. Keep its token private. If none is free, read `waiting`.
+
+Required: `project`
+
+Optional: `can`
+
+```json
+{"project":"example","actor":"worker-1","can":["check"]}
+```
+
+### step_beat
+
+Report progress with the same name and token.
+
+Required: `project`, `task_key`, `take`
+
+Optional: `says`
+
+```json
+{"project":"example","actor":"worker-1","task_key":"TASK-001","take":"<take from next>","says":"Writing"}
+```
+
+### step_done
+
+Give an allowed answer. Include the artifact if needed. Never include secrets in stored text.
+
+Required: `project`, `task_key`, `take`, `answer`
+
+Optional: `note`, `artifact_uri`, `artifact_hash`, `artifact_text`
+
+```json
+{"project":"example","actor":"worker-1","task_key":"TASK-001","take":"<take from next>","answer":"ok","artifact_uri":"report.md","artifact_hash":"<sha256 of the file>"}
+```
+
 ### ref_upsert
 
 Record a source document. The same hash again returns the first reference.
@@ -199,7 +235,7 @@ Optional: `state`, `risk`, `spec_key`, `limit`, `cursor`
 
 ### task_get
 
-Read only. One task with criteria, receipts, open attention item and grant.
+Read only. One task with its flow version, step, holder, last 50 ended steps, criteria, receipts, open attention item and grant.
 
 Required: `project`, `task_key`
 
@@ -323,4 +359,4 @@ Read only. Handy when the client can read resources. A Markdown answer has the t
 
 ## Only in the CLI
 
-Only the 21 tools on this page exist over MCP. Every other command is in the CLI only: see the [CLI reference](cli-reference.md). If you have no shell, ask the person to run the command.
+Only the 24 tools on this page exist over MCP. Every other command is in the CLI only: see the [CLI reference](cli-reference.md). If you have no shell, ask the person to run the command.

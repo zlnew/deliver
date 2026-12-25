@@ -414,6 +414,9 @@ impl Write<'_> {
             )?;
             if target == DECIDE {
                 data = self.decide(&t.key)?;
+                data.as_object_mut()
+                    .ok_or(Error::InvalidData)?
+                    .remove("task_state");
                 data["task_key"] = json!(t.key);
             } else {
                 t.name = target.to_owned();

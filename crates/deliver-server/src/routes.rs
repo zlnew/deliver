@@ -34,7 +34,7 @@ mod webhooks;
 // Share only request shapes with the client, never handler logic.
 pub(crate) use {
     attention::ResolveWire,
-    flow::SetFlow,
+    flow::{BeatBody, DoneBody, NextBody, SetFlow},
     grants::VerifyBody,
     projects::CreateProject,
     refs::CreateRef,
@@ -78,6 +78,15 @@ pub fn api_router(state: AppState) -> Router {
         .route(
             "/api/v1/projects/{slug}/archive",
             post(projects::archive_project),
+        )
+        .route("/api/v1/projects/{slug}/next", post(flow::next))
+        .route(
+            "/api/v1/projects/{slug}/tasks/{task_key}/beat",
+            post(flow::beat),
+        )
+        .route(
+            "/api/v1/projects/{slug}/tasks/{task_key}/done",
+            post(flow::done),
         )
         .route(
             "/api/v1/projects/{slug}/flow",

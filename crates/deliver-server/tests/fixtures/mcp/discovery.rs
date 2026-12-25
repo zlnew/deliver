@@ -211,10 +211,13 @@ async fn boundary(h: &Http) {
     }
 }
 
-const NAMES: [&str; 21] = [
+const NAMES: [&str; 24] = [
     "project_list",
     "flow_get",
     "flow_set",
+    "step_next",
+    "step_beat",
+    "step_done",
     "ref_upsert",
     "spec_draft",
     "req_upsert",
@@ -324,7 +327,7 @@ async fn qualify(mut peer: Peer, f: &Fixture) {
     assert!(submission["description"].as_str().unwrap().contains("The text is stored with the task and shown to reviewers. Once the task is finished it cannot be deleted. Never include secrets."));
     assert_eq!(
         hex::encode(Sha256::digest(frozen.to_string())),
-        "8d6bb06581b34411257647356483276cfdd079d9f7112083581ce8cc88ad387c"
+        "d5136a6c43c360101195198cd5e6b7da202fb48b91fccfd243d20245ee2e80bd"
     );
     error(
         peer.call(20, "tools/call", json!({"name":"task_list","arguments":[]}))
@@ -409,6 +412,20 @@ async fn qualify(mut peer: Peer, f: &Fixture) {
     let steps = json!({"start":"write","steps":{"write":{"do":"Write it.","minutes":5,"makes":"artifact","next":{"ok":"decide"}}}});
     assert_eq!(ok!("flow_set",{"flow":steps})["version"], 1);
     assert_eq!(ok!("flow_get",{"version":1})["body"], steps);
+    assert_eq!(ok!("step_next", {})["waiting"], json!([]));
+    for (name, args) in [
+        (
+            "step_beat",
+            json!({"task_key":"TASK-001","take":"a".repeat(32)}),
+        ),
+        (
+            "step_done",
+            json!({"task_key":"TASK-001","take":"a".repeat(32),"answer":"ok"}),
+        ),
+    ] {
+        tool(&mut peer, name, args, Some("TAKEN_BY_OTHER")).await;
+    }
+
     let refused = json!({"flow":{"start":"write","steps":{"write":{"run":"sh x","minutes":5,"next":{"ok":"decide"}}}}});
     tool(&mut peer, "flow_set", refused, Some("VALIDATION_ERROR")).await;
     ok!("task_flag_ambiguity",{"task_key":"TASK-002","reason":"unclear"});

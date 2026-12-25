@@ -79,6 +79,34 @@ fn humanize(data: &Value) -> String {
         None
     };
     if let Some(obj) = data.as_object() {
+        if let Some(waiting) = obj.get("waiting") {
+            return format!("Waiting: {waiting}");
+        }
+        if let Some(take) = obj.get("take") {
+            return format!(
+                "{} {} until {}\n{}\nanswers: {}\ntake: {}",
+                data["task_key"].as_str().unwrap_or_default(),
+                data["step"].as_str().unwrap_or_default(),
+                data["until"].as_str().unwrap_or_default(),
+                data["do"]
+                    .as_str()
+                    .or_else(|| data["run"].as_str())
+                    .unwrap_or_default(),
+                data["answers"],
+                take.as_str().unwrap_or_default()
+            );
+        }
+        if !data["flow_version"].is_null() && obj.contains_key("holder") {
+            return format!(
+                "{} {}\nflow: {} step: {}\nholder: {}\nsteps: {}",
+                data["task_key"],
+                data["state"],
+                data["flow_version"],
+                data["step"],
+                data["holder"],
+                data["steps"]
+            );
+        }
         for name in [
             "projects",
             "refs",

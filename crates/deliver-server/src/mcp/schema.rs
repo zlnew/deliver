@@ -47,6 +47,17 @@ inputs! {
     "project_list" => ProjectList { limit: Option<u16>, cursor: Option<String> },
     "flow_get" => FlowGet { version: Option<u64> },
     "flow_set" => FlowSet { flow: Map<String, Value> },
+    "step_next" => StepNext { can: Option<Vec<String>> },
+    "step_beat" => StepBeat { task_key: TaskKey, take: String, says: Option<String> },
+    "step_done" => StepDone {
+        task_key: TaskKey,
+        take: String,
+        answer: String,
+        note: Option<String>,
+        artifact_uri: Option<String>,
+        artifact_hash: Option<Sha256Hex>,
+        artifact_text: Option<String>,
+    },
     "ref_upsert" => RefUpsert {
         title: String,
         version: String,
@@ -143,6 +154,10 @@ fn field(key: &str) -> Value {
     match key {
         "project" => json!({"type":"string","pattern":"^[a-z][a-z0-9-]{0,62}$"}),
         "idempotency_key" => json!({"type":"string","pattern":"^[A-Za-z0-9._:-]{1,128}$"}),
+        "can" => json!({"type":"array","maxItems":40,"items":field("answer")}),
+        "answer" => json!({"type":"string","pattern":"^[a-z][a-z0-9-]{0,39}$"}),
+        "take" => json!({"type":"string","pattern":"^[0-9a-f]{32}$"}),
+        "says" => json!({"type":"string","maxLength":200}),
         "artifact_text" => json!({"type":"string","maxLength":262144}),
         "sha256" | "artifact_hash" => json!({"type":"string","pattern":"^[0-9a-f]{64}$"}),
         "ref_keys" => array(field("ref_key")),
@@ -211,6 +226,27 @@ pub(super) fn discovery() -> Vec<rmcp::model::Tool> {
             "Save a new version of the steps of a project. Only when the owner asked for it: the steps decide who checks work and when the owner is asked.",
             "project flow",
             "",
+            true,
+        ),
+        (
+            "step_next",
+            "Take an available step or see why none is free.",
+            "project",
+            "can",
+            true,
+        ),
+        (
+            "step_beat",
+            "Report progress on a held step.",
+            "project task_key take",
+            "says",
+            true,
+        ),
+        (
+            "step_done",
+            "Answer a held step. Include the artifact when required.",
+            "project task_key take answer",
+            "note artifact_uri artifact_hash artifact_text",
             true,
         ),
         (
@@ -345,6 +381,11 @@ pub(super) fn discovery() -> Vec<rmcp::model::Tool> {
         let mut schema=object(required,&optional);
         match name{
             "spec_draft"=>schema["oneOf"]=json!([{"required":["title"]},{"required":["spec_key"]}]),
+            "step_done"=>{
+                schema["properties"]["note"]=json!({"type":"string","maxLength":4000});
+                schema["properties"]["artifact_uri"]=json!({"type":"string","minLength":1,"maxLength":1024});
+                schema["dependentRequired"]=json!({"artifact_uri":["artifact_hash"],"artifact_hash":["artifact_uri"],"artifact_text":["artifact_uri","artifact_hash"]});
+            },
             "flow_get"=>schema["properties"]["version"]=json!({"type":"integer","minimum":1}),
             "attention_list"=>schema["properties"]["status"]=json!({"type":"string","enum":["OPEN","RESOLVED"]}),
             "attention_resolve"=>schema["allOf"]=json!([
