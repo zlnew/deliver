@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# bash tests/first-try.sh [page], default docs/first-try.md.
 # Each bash block runs in the same shell. Compare each text block to that step alone.
 set -euo pipefail
 tmp=$(mktemp -d)
@@ -15,7 +16,7 @@ awk -v dir="$tmp" '
   mode=="command" { print }
   mode=="output" { print > (dir "/" step ".want") }
   END { if (step < 3 || mode) exit 1; print "steps=" step }
-' docs/first-try.md > "$tmp/run"
+' "${1:-docs/first-try.md}" > "$tmp/run"
 trap 'cat "$tmp"/*.out >&2' ERR
 source "$tmp/run"
 trap - ERR

@@ -1,10 +1,29 @@
 # Contributing
 
 External patches remain on hold pending human rights review. Read the
-[code of conduct](CODE_OF_CONDUCT.md) and follow the [source setup](README.md).
+[code of conduct](CODE_OF_CONDUCT.md) and follow [build and test](#build-and-test).
 Use disposable databases, synthetic examples and loopback test receivers.
 Never commit secrets, personal data, local paths or raw logs. Report suspected
 vulnerabilities through the [security policy](SECURITY.md), not a public issue.
+
+## Build and test
+
+You need Rust 1.88 or newer, a C compiler, and Node.js 22 or newer for the checks
+and the web UI. `ui/dist` is committed and goes into the binary, so a build of the
+CLI does not need a build of the UI.
+
+```sh
+cargo build --locked --workspace
+cargo test --locked --workspace
+node --test ci/*.test.mjs
+bash tests/install/run.sh
+```
+
+The binary is `target/debug/deliver`. [CI](.github/workflows/ci.yml) builds on
+Ubuntu; see the [runs](https://github.com/zlnew/deliver/actions) for one commit.
+
+The examples in the [README](README.md) and in [first try](docs/first-try.md) are
+tests: each `bash` block runs, and each line of a `text` block must be in the output.
 
 ## From requirement to evidence
 

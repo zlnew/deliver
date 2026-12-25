@@ -1,17 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
-source "$here/lib.sh"
+REPO_ROOT=$(cd "$here/../.." && pwd -P)
 
 node - "$REPO_ROOT" <<'NODE'
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 const root = process.argv[2];
-const readme = readFileSync(join(root, 'README.md'), 'utf8');
-const start = readme.indexOf('## Release');
-const end = readme.indexOf('## Known limits', start);
-if (start < 0 || end < 0) throw Error('README has no Release section');
-const section = readme.slice(start, end);
+const page = readFileSync(join(root, 'docs/release.md'), 'utf8');
 for (const phrase of [
   'bash release.sh prepare 0.1.0-beta.2',
   'merge',
@@ -30,7 +26,7 @@ for (const phrase of [
   'five official targets',
   'env -u GH bash tests/release/run.sh',
 ]) {
-  if (!section.includes(phrase)) throw Error(`README Release section is missing: ${phrase}`);
+  if (!page.includes(phrase)) throw Error(`docs/release.md is missing: ${phrase}`);
 }
 const order = [
   'bash release.sh prepare 0.1.0-beta.2',
@@ -39,11 +35,11 @@ const order = [
   'bash release.sh build',
   'bash release.sh tag 0.1.0-beta.2 --confirm',
   'bash release.sh publish 0.1.0-beta.2 --confirm',
-].map(text => section.indexOf(text));
+].map(text => page.indexOf(text));
 for (let i = 1; i < order.length; i += 1) {
-  if (order[i] <= order[i - 1]) throw Error('README release steps are out of order');
+  if (order[i] <= order[i - 1]) throw Error('release steps are out of order');
 }
 const changelog = readFileSync(join(root, 'CHANGELOG.md'), 'utf8');
 if (!changelog.includes('release.sh')) throw Error('CHANGELOG does not mention release.sh');
 NODE
-echo "PASS README release steps are ordered and documented with local glibc labelling"
+echo "PASS release steps are ordered and documented with local glibc labelling"
