@@ -28,7 +28,7 @@ t_checksum_mismatch_stops_dry_run() {
 }
 t_checksum_line_must_name_the_file_once() {
   printf '%s  other\n' "$(hash_of "$DIST/$NAME")" >"$DIST/SHA256SUMS.txt"
-  from_archive; code 1; has "has no"
+  from_archive; code 1; has "exactly one valid checksum"
   printf '%s  %s\n' "$(hash_of "$DIST/$NAME")" "$NAME" "$(printf '0%.0s' {1..64})" "$NAME" >"$DIST/SHA256SUMS.txt"
   from_archive; code 1
   printf 'abc  %s\n' "$NAME" >"$DIST/SHA256SUMS.txt"
@@ -51,13 +51,36 @@ t_archive_name_must_have_the_release_shape() {
   local name cpu=x86_64-unknown-linux-musl
   for name in "deliver-v..-$cpu" "deliver-v-$cpu" "deliver-$cpu" "deliver-v0.1-$cpu" "deliver-v0.1.0.1-$cpu" "deliver-v0..0-$cpu" \
     "deliver-v01.1.0-$cpu" "deliver-v0.1.0-beta-$cpu" "deliver-v0.1.0-beta..1-$cpu" "deliver-v0.1.0-beta.1-extra-$cpu" "deliver-v0.1.0-alpha.1-$cpu" \
-    "deliver-v0.1.0-$cpu-extra" "deliver-v0.1.0-$cpu.gz" "x-deliver-v0.1.0-$cpu" "deliver-v0.1.0-x86_64-unknown-linux-uclibc"; do
+    "deliver-v0.1.0-beta.1-$cpu-extra" "deliver-v0.1.0-beta.1-$cpu.gz" "x-deliver-v0.1.0-beta.1-$cpu" "deliver-v0.1.0-beta.1-x86_64-unknown-linux-uclibc" \
+    "deliver-v0.1.0-$cpu" "deliver-v1.0.0-$cpu"; do
     release "$name" one
     install_sh --archive "$DIST/$name" --targets global
     code 1; has "is not a release file"; [[ -z "$(ls -A "$H")" ]] || fail "$name was accepted"
   done
-  for name in "deliver-v0.1.0-$cpu" "deliver-v0.1.0-beta.1-$cpu" "deliver-v10.20.30-rc.40-$cpu"; do
+  for name in "deliver-v0.1.0-beta.1-$cpu" "deliver-v10.20.30-rc.40-$cpu"; do
     release "$name" one; install_sh --archive "$DIST/$name" --targets global; code 0
+  done
+}
+t_archive_versions_are_the_ones_of_the_release_code() {
+  command -v node >/dev/null || skip "node is not installed"
+  local version wanted accepted=0
+  for version in 0.1.0 1.2.3 0.1.0-beta.1 0.1.0-beta.0 0.1.0-rc.12 0.1.0-beta 0.1.0-beta.01 0.1.0-BETA.1 0.1.0-alpha.1 0.1 01.1.0-beta.1 0.1.0-beta.1.2; do
+    wanted=1
+    if (cd "$REPO" && node --input-type=module -e "import {validateTag} from './ci/package.mjs'; validateTag(process.argv[1])" "v$version" 2>/dev/null); then wanted=0 accepted=$((accepted + 1)); fi
+    release "deliver-v$version-x86_64-unknown-linux-musl" one
+    install_sh --archive "$DIST/deliver-v$version-x86_64-unknown-linux-musl" --targets global --dry-run
+    [[ "$RC" == "$wanted" ]] || fail "version $version: ci/package.mjs says $wanted, install.sh says $RC"
+  done
+  [[ "$accepted" == 3 ]] || fail "expected 3 good versions, ci/package.mjs accepts $accepted"
+}
+t_archive_name_with_a_line_break_is_refused() {
+  local name break=$'\n'
+  # The checksum file is right for the name without the line break.
+  for name in "$NAME$break" "$NAME$break$break" "$break$NAME" "deliver-v$VERSION$break-x86_64-unknown-linux-musl" "x$break$NAME"; do
+    cp "$DIST/$NAME" "$CASE/$name"
+    install_sh --archive "$CASE/$name" --checksums "$DIST/SHA256SUMS.txt"
+    code 1; has "not a release file"; nothing_written
+    rm "$CASE/$name"
   done
 }
 t_archive_missing() { install_sh --archive "$DIST/nothing"; code 1; has "nothing"; }
@@ -138,13 +161,48 @@ t_download_ignores_a_checksum_listed_twice() {
   folder_with "$gnu"; cat "$DIST/SHA256SUMS.txt" >"$CASE/line"; cat "$CASE/line" >>"$DIST/SHA256SUMS.txt"; install_sh
   code 1; [[ -z "$(ls -A "$H")" ]] || fail "something was written"
 }
+t_download_with_a_broken_musl_entry_does_not_take_gnu() {
+  local gnu="deliver-v$VERSION-x86_64-unknown-linux-gnu" hash line
+  folder_with "$gnu" "$NAME"; hash=$(hash_of "$DIST/$NAME"); cp "$DIST/SHA256SUMS.txt" "$CASE/good"
+  # A second line for the musl file: the same, another hash, or one in a wrong form.
+  for line in "$hash  $NAME" "$(printf '0%.0s' {1..64})  $NAME" "abc  $NAME" "$hash *$NAME" "$hash  ./$NAME" "$hash $NAME"; do
+    { cat "$CASE/good"; echo "$line"; } >"$DIST/SHA256SUMS.txt"
+    install_sh; code 1; has "exactly one valid checksum"; hasnt "has no musl file"; nothing_written
+    # The same line as the only one for the musl file.
+    [[ "$line" != "$hash  $NAME" && "$line" != 0000* ]] || continue
+    { grep gnu "$CASE/good"; echo "$line"; } >"$DIST/SHA256SUMS.txt"
+    install_sh; code 1; has "exactly one valid checksum"; nothing_written
+  done
+  # The same rule for the gnu file, when it is the one to take.
+  { grep gnu "$CASE/good"; grep gnu "$CASE/good"; } >"$DIST/SHA256SUMS.txt"
+  install_sh; code 1; has "exactly one valid checksum"; nothing_written
+}
 t_download_has_no_gnu_file_on_macos() {
   machine Darwin x86_64; folder_with "deliver-v$VERSION-x86_64-unknown-linux-gnu"; install_sh
   code 1; hasnt "linux-gnu"; [[ -z "$(ls -A "$H")" ]] || fail "something was written"
 }
 t_download_needs_https() {
-  EXTRA=(DELIVER_RELEASE_BASE="http://127.0.0.1:7599/x")
-  install_sh; code 1; has "https://"
+  # The server has good files, so only the address can stop the script.
+  web_server
+  EXTRA=(DELIVER_RELEASE_BASE="http://127.0.0.1:$WEB_PORT")
+  install_sh --all; code 1; has "https://"; nothing_written
+  no_requests
+}
+t_download_command_alone_refuses_http() {
+  # The second guard: curl itself, without the check of the address before it.
+  web_server
+  sed -n '/^fetch() {/,/^}/p' "$ROOT/install.sh" >"$CASE/fetch.sh"
+  grep -q curl "$CASE/fetch.sh" || fail "fetch was not found in install.sh"
+  (
+    die() { echo "$1"; exit 9; }
+    OTHER_WAYS=("")
+    . "$CASE/fetch.sh"
+    BASE="file://$DIST"; fetch SHA256SUMS.txt "$CASE/from-file"
+    BASE="http://127.0.0.1:$WEB_PORT"; fetch SHA256SUMS.txt "$CASE/from-http"
+  ) && fail "it accepted http" || [[ $? == 9 ]] || fail "it failed for another reason"
+  cmp "$DIST/SHA256SUMS.txt" "$CASE/from-file"
+  missing "$CASE/from-http"
+  no_requests
 }
 t_default_names_match_the_release_code() {
   command -v node >/dev/null || skip "node is not installed"

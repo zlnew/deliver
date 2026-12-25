@@ -92,6 +92,39 @@ install_sh() {
 }
 from_archive() { install_sh --archive "$DIST/$NAME" "$@"; }
 
+nothing_written() { [[ -z "$(ls -A "$H")" ]] || fail "something was written: $(ls -A "$H")"; }
+
+# Serves the release folder on a free port from 7560 to 7569 until the test
+# ends. Sets WEB_PORT. Every request adds a line to the file WEB_LOG.
+web_server() {
+  command -v node >/dev/null || skip "node is not installed"
+  local base; base="$WORK/web-$(basename "$CASE")"
+  WEB_LOG="$base.log"; : >"$WEB_LOG"
+  node -e '
+    const http = require("node:http"), fs = require("node:fs"), path = require("node:path");
+    const [dir, log, ready] = process.argv.slice(1);
+    const listen = port => {
+      const server = http.createServer((request, response) => {
+        fs.appendFileSync(log, request.url + "\n");
+        fs.readFile(path.join(dir, path.basename(request.url)), (error, bytes) => { response.statusCode = error ? 404 : 200; response.end(bytes); });
+      });
+      server.on("error", () => { if (port < 7569) listen(port + 1); else process.exit(1); });
+      server.listen(port, "127.0.0.1", () => { fs.writeFileSync(ready + ".new", String(port)); fs.renameSync(ready + ".new", ready); });
+    };
+    listen(7560);' "$DIST" "$WEB_LOG" "$base.port" >/dev/null 2>&1 &
+  WEB_PID=$!
+  trap 'kill "$WEB_PID" 2>/dev/null' EXIT
+  local try
+  for try in {1..100}; do [[ ! -f "$base.port" ]] || break; sleep 0.1; done
+  WEB_PORT=$(cat "$base.port") || fail "the test server did not start"
+}
+# Fails if the server saw a request. Then proves that it would have noticed one.
+no_requests() {
+  [[ ! -s "$WEB_LOG" ]] || fail "it sent a request: $(cat "$WEB_LOG")"
+  curl --noproxy '*' -fsS -o /dev/null "http://127.0.0.1:$WEB_PORT/SHA256SUMS.txt"
+  [[ "$(cat "$WEB_LOG")" == /SHA256SUMS.txt ]] || fail "the test server does not record requests"
+}
+
 # The summary or plan as "<status> <what>" lines, with the same words for both.
 steps() {
   printf '%s\n' "$OUT" | awk '/^(Summary|Plan)/ {on=1; next} on && /^$/ {exit} on {print substr($0, 3, 33)}' |
