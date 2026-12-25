@@ -98,7 +98,11 @@ export function candidate(files) {
   const versions = workspace?.match(/^[ \t]*version\b.*$/gm) ?? [];
   const version = headers.length === 1 && versions.length === 1
     ? versions[0].match(/^version[ \t]*=[ \t]*"([^"]+)"[ \t]*(?:#.*)?$/)?.[1] : undefined;
-  if (!version || !release.test(version)) return new Set(['Cargo.toml']);
+  // Forms the line parser cannot read safely: multi-line strings, bare CR, quoted keys, respelled or dotted workspace.package.
+  const unsafe = /"""|'''|\r(?!\n)/.test(manifest) || /^[ \t]*(?:"[^"\n]*"|'[^'\n]*')[ \t]*[=.]/m.test(workspace ?? '') ||
+    (manifest.match(/^[ \t]*\[[^\[\n]*\]/gm) ?? []).filter(h => h.replace(/[\s"']/g, '') === '[workspace.package]').length !== 1 ||
+    /^[ \t]*["']?(?:workspace["']?[ \t]*\.[ \t]*["']?)?package["']?[ \t]*[.=]/m.test(manifest);
+  if (unsafe || !version || !release.test(version)) return new Set(['Cargo.toml']);
   const packages = (files.get('Cargo.lock') ?? '').split(/^\[\[package\]\]\s*$/m).slice(1);
   const members = new Set();
   for (const [path, content] of files) {

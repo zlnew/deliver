@@ -505,6 +505,14 @@ test(`${proof} malformed workspace manifest fails closed`, t => {
     ['mismatched quotes', '[workspace.package]\nversion = "0.1.0-beta.2\''],
     ['indented header', '[workspace.package]\n  [other.table]\nversion = "0.1.0-beta.2"'],
     ['single quotes', "[workspace.package]\nversion = '0.1.0-beta.2'"],
+    ['respaced workspace header', '[workspace.package]\nversion = "0.1.0-beta.2"\n\n[ workspace . package ]\nversion = "9.9.9"'],
+    ['quoted workspace header', '[workspace.package]\nversion = "0.1.0-beta.2"\n\n[workspace."package"]\nversion = "9.9.9"'],
+    ['quoted version key', '[workspace.package]\nversion = "0.1.0-beta.2"\n"version" = "9.9.9"'],
+    ['dotted package version', '[workspace]\npackage.version = "9.9.9"\n\n[workspace.package]\nversion = "0.1.0-beta.2"'],
+    ['inline package version', '[workspace]\npackage = { version = "9.9.9" }\n\n[workspace.package]\nversion = "0.1.0-beta.2"'],
+    ['multiline description version', '[workspace.package]\ndescription = """\nversion = "0.1.0-beta.2"\n"""'],
+    ['multiline description with quoted version', '[workspace.package]\ndescription = """\nversion = "0.1.0-beta.2"\n"""\n"version" = "9.9.9"'],
+    ['bare carriage return', '[workspace.package]\nversion = "0.1.0-beta.2"\n\rjunk'],
   ];
   for (const [label, manifest] of cases) {
     putAll('0.1.0-beta.2');
@@ -520,4 +528,18 @@ test(`${proof} version must come from the workspace package section`, t => {
   assert.deepEqual(audit(0).findings, []);
   put('Cargo.toml', '[workspace.package]\nedition = "2024"\n\n[dependencies]\nversion = "0.1.0-beta.2"');
   assert.deepEqual(audit(1).findings.map(f => [f.class, f.location]), [['version', 'Cargo.toml']]);
+});
+
+test(`${proof} valid workspace manifest variants pass`, t => {
+  const { put, audit } = releaseFixture(t);
+  const manifests = [
+    ['CRLF', '[workspace.package]\r\nversion = "0.1.0-beta.2"\r\n'],
+    ['BOM', '\uFEFF[workspace]\nmembers = ["crates/*"]\n\n[workspace.package]\nversion = "0.1.0-beta.2"\n'],
+    ['trailing comment', '[workspace.package]\nversion = "0.1.0-beta.2" # release\n'],
+    ['tabs around equals', '[workspace.package]\nversion\t=\t"0.1.0-beta.2"\n'],
+  ];
+  for (const [label, manifest] of manifests) {
+    put('Cargo.toml', manifest);
+    assert.deepEqual(audit(0).findings, [], label);
+  }
 });
