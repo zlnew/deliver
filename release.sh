@@ -112,8 +112,9 @@ check_branch() {
   local mode=${1:-main}
   local problems=()
   local status branch head head_local origin_main remote_main remote_output
-  status=$(git status --porcelain)
-  if [[ -n "$status" ]]; then
+  if ! status=$(git status --porcelain --untracked-files=all 2>&1); then
+    problems+=("git status failed: $status")
+  elif [[ -n "$status" ]]; then
     problems+=("working tree is not clean")
     problems+=("$status")
   fi
@@ -133,10 +134,10 @@ check_branch() {
     if ! head_local=$(git rev-parse --verify --quiet main); then
       problems+=("local main is missing")
     fi
-    if ! remote_output=$(git ls-remote origin refs/heads/main 2>&1); then
-      problems+=("cannot read origin main from origin: $remote_output")
+    if ! remote_output=$(git ls-remote origin refs/heads/main); then
+      problems+=("cannot read origin main from origin")
     else
-      remote_main=$(printf '%s\n' "$remote_output" | awk 'NR==1{print $1}')
+      remote_main=$(printf '%s\n' "$remote_output" | awk '$2 == "refs/heads/main" { print $1 }')
       if [[ -z "$remote_main" ]]; then
         problems+=("origin has no refs/heads/main")
       elif [[ -n "${head_local:-}" && "$remote_main" != "$head_local" ]]; then
@@ -153,11 +154,11 @@ check_branch() {
     if ! origin_main=$(git rev-parse --verify --quiet origin/main); then
       problems+=("origin/main is missing")
     fi
-    if ! remote_output=$(git ls-remote origin refs/heads/main 2>&1); then
-      problems+=("cannot read origin main from origin: $remote_output")
+    if ! remote_output=$(git ls-remote origin refs/heads/main); then
+      problems+=("cannot read origin main from origin")
       remote_main=""
     else
-      remote_main=$(printf '%s\n' "$remote_output" | awk 'NR==1{print $1}')
+      remote_main=$(printf '%s\n' "$remote_output" | awk '$2 == "refs/heads/main" { print $1 }')
       if [[ -z "$remote_main" ]]; then
         problems+=("origin has no refs/heads/main")
       fi
@@ -274,7 +275,10 @@ check_ui_dist() {
     printf 'npm --prefix ui run build failed:\n%s\n' "$build_output"
     return 1
   fi
-  ui_status_after=$(git status --porcelain --untracked-files=all -- ui/dist)
+  if ! ui_status_after=$(git status --porcelain --untracked-files=all -- ui/dist 2>&1); then
+    printf 'git status failed for ui/dist: %s\n' "$ui_status_after"
+    return 1
+  fi
   if [[ "$ui_status_after" != "$check_ui_status_initial" ]]; then
     if [[ -z "$check_ui_status_initial" ]]; then
       git restore --source=HEAD --worktree -- ui/dist 2>/dev/null || true
@@ -372,7 +376,9 @@ run_check() {
   cleanup_dirs+=("$check_tmp")
   mkdir -p "$check_tmp"
   export TMPDIR="$check_tmp"
-  check_ui_status_initial=$(git status --porcelain --untracked-files=all -- ui/dist)
+  if ! check_ui_status_initial=$(git status --porcelain --untracked-files=all -- ui/dist 2>&1); then
+    check_ui_status_initial="git status failed: $check_ui_status_initial"
+  fi
   check_failed=0
   run_function_step "branch" "git status, branch main, origin/main and origin main" "check_branch" "$mode"
   run_function_step "version" "Cargo.toml, Cargo.lock, ui/package.json, ui/package-lock.json and CHANGELOG.md" "check_version"
@@ -415,12 +421,11 @@ cmd_check() {
 }
 
 prepare_files() {
-  local apply=$1 version=$2 date=$3
-  RELEASE_APPLY="$apply" RELEASE_VERSION="$version" RELEASE_DATE="$date" node --input-type=module <<'NODE'
+  local apply=$1 version=$2
+  RELEASE_APPLY="$apply" RELEASE_VERSION="$version" node --input-type=module <<'NODE'
 import {readFileSync, writeFileSync} from 'node:fs';
 const apply = process.env.RELEASE_APPLY !== '0';
 const version = process.env.RELEASE_VERSION;
-const date = process.env.RELEASE_DATE;
 
 function readText(path) {
   try {
@@ -523,7 +528,7 @@ const writes = new Map();
   while (content.length && content[0].trim() === '') content.shift();
   while (content.length && content[content.length - 1].trim() === '') content.pop();
   if (!content.length) throw Error('CHANGELOG.md Unreleased section is empty');
-  const heading = `## [${version}] - ${date}`;
+  const heading = `## [${version}]`;
   const output = [
     ...lines.slice(0, start + 1),
     '',
@@ -572,27 +577,38 @@ cmd_prepare() {
   if ! branch_message=$(check_branch main 2>&1); then
     die "prepare requires a clean main equal to origin main: $branch_message"
   fi
-  local current_branch current_version branch date
-  current_branch=$(git symbolic-ref --quiet --short HEAD) || die "prepare needs a branch checkout"
-  if [[ "$current_branch" != "main" ]]; then
-    die "prepare must start on main (current branch '$current_branch')"
-  fi
+  local current_version branch
   current_version=$(version_from_cargo)
   if [[ "$version" == "$current_version" ]]; then
     die "version $version is already current"
+  fi
+  local newest_version
+  newest_version=$(printf '%s\n%s\n' "$current_version" "$version" | LC_ALL=C sort -V | tail -n 1)
+  if [[ "$newest_version" != "$version" ]]; then
+    die "version $version must be newer than current version $current_version"
+  fi
+  if git rev-parse --verify --quiet "refs/tags/v$version" >/dev/null; then
+    die "tag v$version already exists"
+  fi
+  local prepare_remote_output prepare_remote_present
+  if ! prepare_remote_output=$(git ls-remote --tags origin "refs/tags/v$version"); then
+    die "cannot read origin tags for v$version"
+  fi
+  prepare_remote_present=$(printf '%s\n' "$prepare_remote_output" | awk -v ref="refs/tags/v$version" '$2 == ref { print $1 }')
+  if [[ -n "$prepare_remote_present" ]]; then
+    die "tag v$version already exists on origin"
   fi
   branch="release/v$version"
   if git show-ref --verify --quiet "refs/heads/$branch"; then
     die "branch $branch already exists"
   fi
-  date=$(date +%F)
   local validation_output
-  if ! validation_output=$(prepare_files 0 "$version" "$date" 2>&1); then
+  if ! validation_output=$(prepare_files 0 "$version" 2>&1); then
     die "prepare validation failed: $validation_output"
   fi
   git checkout -q -b "$branch"
   local apply_output
-  if ! apply_output=$(prepare_files 1 "$version" "$date" 2>&1); then
+  if ! apply_output=$(prepare_files 1 "$version" 2>&1); then
     die "prepare failed to update files: $apply_output"
   fi
   git add Cargo.toml Cargo.lock ui/package.json ui/package-lock.json CHANGELOG.md
@@ -664,7 +680,9 @@ cmd_build() {
     die "build cannot remap paths containing whitespace; move the checkout and set HOME without spaces"
   fi
   local status
-  status=$(git status --porcelain)
+  if ! status=$(git status --porcelain --untracked-files=all 2>&1); then
+    die "git status failed: $status"
+  fi
   if [[ -n "$status" ]]; then
     die "build requires a clean checkout of the exact commit; working tree is not clean"
   fi
@@ -768,6 +786,9 @@ cmd_build() {
       die "built binary for $target contains a canary marker or host path"
     fi
     glibc_required=$(detect_glibc "$first_exe" "$target")
+    if [[ "$target" == *-linux-gnu && -z "$glibc_required" ]]; then
+      die "could not determine the minimum glibc version for $target from $first_exe using objdump or readelf"
+    fi
     if [[ -n "$glibc_required" ]]; then
       if [[ -z "$overall_glibc" ]] || [[ "$(printf '%s\n%s\n' "$overall_glibc" "$glibc_required" | LC_ALL=C sort -V | tail -n 1)" == "$glibc_required" ]]; then
         overall_glibc=$glibc_required
@@ -845,15 +866,31 @@ cmd_build() {
   done
 }
 
+known_targets_csv() {
+  local official host toolchain
+  if ! official=$(node --input-type=module -e "import {targets} from './ci/package.mjs'; console.log(targets.join(','));" 2>/dev/null); then
+    die "cannot read known release targets from ci/package.mjs"
+  fi
+  toolchain=$(toolchain_channel)
+  host=""
+  if [[ -n "$toolchain" ]] && command -v rustc >/dev/null 2>&1; then
+    host=$(rustc +"$toolchain" -vV 2>/dev/null | awk '/^host: /{host=$2} END{print host}') || host=""
+  fi
+  if [[ -n "$host" ]]; then printf '%s,%s\n' "$official" "$host"; else printf '%s\n' "$official"; fi
+}
+
 verify_build_state_for() {
   local version=$1 expected_sha=$2 expected_tree=$3 context=$4
-  local output
-  if ! output=$(RELEASE_VERSION="$version" RELEASE_SHA="$expected_sha" RELEASE_TREE="$expected_tree" node --input-type=module <<'NODE' 2>&1
+  local allowed_targets output
+  allowed_targets=$(known_targets_csv)
+  if ! output=$(RELEASE_VERSION="$version" RELEASE_SHA="$expected_sha" RELEASE_TREE="$expected_tree" RELEASE_TAG="v$version" RELEASE_ALLOWED_TARGETS="$allowed_targets" node --input-type=module <<'NODE' 2>&1
 import {readFileSync, readdirSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 const version = process.env.RELEASE_VERSION;
 const sha = process.env.RELEASE_SHA;
 const tree = process.env.RELEASE_TREE;
+const tag = process.env.RELEASE_TAG;
+const allowedTargets = new Set((process.env.RELEASE_ALLOWED_TARGETS ?? '').split(',').filter(Boolean));
 const dir = `dist-release/${version}`;
 function fail(message) { throw Error(message); }
 try {
@@ -891,14 +928,36 @@ try {
   }
   for (const file of files) {
     if (typeof file.name !== 'string' || !/^[a-zA-Z0-9][\w.-]*$/.test(file.name) ||
+        typeof file.target !== 'string' || !allowedTargets.has(file.target) ||
         typeof file.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(file.sha256) ||
         !Number.isSafeInteger(file.size)) {
-      fail('invalid build state file entry');
+      fail('invalid build state file entry or unknown target');
+    }
+    if (file.name !== `deliver-${tag}-${file.target}`) {
+      fail(`${file.name} does not match target label ${file.target}`);
+    }
+    if (file.glibc !== null && file.glibc !== undefined &&
+        (typeof file.glibc !== 'string' || !/^\d+(\.\d+)+$/.test(file.glibc))) {
+      fail(`invalid glibc label for ${file.name}`);
     }
     const bytes = readFileSync(`${dir}/${file.name}`);
     const digest = createHash('sha256').update(bytes).digest('hex');
     if (bytes.length !== file.size || digest !== file.sha256) {
       fail(`${dir}/${file.name} does not match .build.json (hash or size changed)`);
+    }
+  }
+  const fileTargets = files.map(item => item.target);
+  if (!Array.isArray(state.built) || state.built.length !== fileTargets.length ||
+      state.built.some((target, index) => target !== fileTargets[index])) {
+    fail('build state built targets do not match files');
+  }
+  if (state.skipped !== undefined) {
+    if (!Array.isArray(state.skipped)) fail('invalid skipped target list');
+    for (const item of state.skipped) {
+      if (!item || typeof item.target !== 'string' || !item.target ||
+          typeof item.reason !== 'string' || !item.reason.trim()) {
+        fail('invalid skipped target entry');
+      }
     }
   }
   const sums = readFileSync(`${dir}/SHA256SUMS.txt`, 'utf8');
@@ -918,6 +977,55 @@ NODE
   ); then
     die "$context: $output"
   fi
+  local glibc_rows=()
+  mapfile -t glibc_rows < <(RELEASE_VERSION="$version" node -e '
+    const fs = require("node:fs");
+    const state = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+    for (const file of state.files ?? []) {
+      console.log([file.name, file.target, file.glibc ?? ""].join("\t"));
+    }
+  ' "dist-release/$version/.build.json")
+  local overall_actual="" row name target recorded actual
+  for row in "${glibc_rows[@]}"; do
+    IFS=$'\t' read -r name target recorded <<<"$row"
+    actual=$(detect_glibc "dist-release/$version/$name" "$target")
+    if [[ "$actual" != "$recorded" ]]; then
+      die "$context: .build.json glibc label '$recorded' for $name does not match the binary minimum '$actual'; run release.sh build again"
+    fi
+    if [[ -n "$actual" ]]; then
+      if [[ -z "$overall_actual" ]] || [[ "$(printf '%s\n%s\n' "$overall_actual" "$actual" | LC_ALL=C sort -V | tail -n 1)" == "$actual" ]]; then
+        overall_actual=$actual
+      fi
+    fi
+  done
+  local state_overall
+  state_overall=$(RELEASE_VERSION="$version" node -e '
+    const fs = require("node:fs");
+    const state = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+    process.stdout.write(state.glibc ?? "");
+  ' "dist-release/$version/.build.json")
+  if [[ "$state_overall" != "$overall_actual" ]]; then
+    die "$context: .build.json glibc label '$state_overall' does not match the binary minimum '$overall_actual'; run release.sh build again"
+  fi
+}
+
+assert_origin_push_matches_fetch() {
+  local fetch_url push_output push_urls=() url
+  if ! fetch_url=$(git remote get-url origin 2>&1); then
+    die "cannot read origin fetch URL: $fetch_url"
+  fi
+  if ! push_output=$(git remote get-url --push --all origin 2>&1); then
+    die "cannot read origin push URL: $push_output"
+  fi
+  mapfile -t push_urls <<<"$push_output"
+  if ((${#push_urls[@]} == 0)) || [[ -z "${push_urls[0]}" ]]; then
+    die "origin has no push URL"
+  fi
+  for url in "${push_urls[@]}"; do
+    if [[ "$url" != "$fetch_url" ]]; then
+      die "origin push URL '$url' differs from fetch URL '$fetch_url'; refusing to push"
+    fi
+  done
 }
 
 cmd_tag() {
@@ -958,14 +1066,16 @@ cmd_tag() {
   if [[ "$repo_version" != "$version" ]]; then
     die "version $version does not match Cargo.toml version $repo_version"
   fi
+  assert_origin_push_matches_fetch
   if git rev-parse --verify --quiet "refs/tags/$tag" >/dev/null; then
     die "tag $tag already exists"
   fi
-  local remote_tag_output
-  if ! remote_tag_output=$(git ls-remote --tags origin "refs/tags/$tag" 2>&1); then
-    die "cannot read origin tags: $remote_tag_output"
+  local remote_tag_output remote_tag_present
+  if ! remote_tag_output=$(git ls-remote --tags origin "refs/tags/$tag"); then
+    die "cannot read origin tags: git ls-remote failed"
   fi
-  if [[ -n "$remote_tag_output" ]]; then
+  remote_tag_present=$(printf '%s\n' "$remote_tag_output" | awk -v ref="refs/tags/$tag" '$2 == ref { print $1 }')
+  if [[ -n "$remote_tag_present" ]]; then
     die "tag $tag already exists on origin"
   fi
   echo "release.sh: running check before tagging $tag"
@@ -978,31 +1088,33 @@ cmd_tag() {
   verify_build_state_for "$version" "$head" "$tree" "tag $tag"
   git tag -a "$tag" -m "Release $tag" "$head"
   if ! git push --no-follow-tags origin "refs/tags/$tag"; then
-    die "pushing tag $tag to origin failed; the local tag was left in place"
+    die "pushing tag $tag to origin failed; retry with: git push --no-follow-tags origin refs/tags/$tag"
   fi
   echo "release.sh: tagged $tag at $head and pushed only that tag"
 }
 
 origin_repo_from_url() {
-  local url=$1
-  node -e '
-    const url = process.argv[1];
-    let host = "";
-    let path = "";
-    let match = url.match(/^(?:https?|ssh|git):\/\/(?:[^@/]+@)?([^/:]+)(?::\d+)?\/(.+?)\/?$/);
-    if (!match) match = url.match(/^(?:[^@/]+@)?([^/:]+):(.+?)\/?$/);
-    if (match) {
-      host = match[1];
-      path = match[2];
-    } else {
-      const parts = url.replace(/\/+$/, "").split("/").filter(Boolean);
-      host = "local";
-      path = parts.slice(-2).join("/") || "unknown/unknown";
-    }
-    path = path.replace(/\.git$/, "");
-    if (host === "github.com" || host === "www.github.com") process.stdout.write(path);
-    else process.stdout.write(`${host}/${path}`);
-  ' "$url"
+  local url=$1 output
+  if ! output=$(node -e '
+    const url = process.argv[1].trim();
+    let match = url.match(/^(?:https?|ssh|git):\/\/(?:[^@/]+@)?([^/:]+)(?::\d+)?\/([^?#]+)$/);
+    if (!match) match = url.match(/^(?:[^@/]+@)?([^/:]+):([^?#]+)$/);
+    const bad = () => {
+      console.error(`unsupported origin URL "${url}"; expected github.com/<owner>/<repo>`);
+      process.exit(1);
+    };
+    if (!match) bad();
+    const host = match[1].toLowerCase();
+    const path = match[2].replace(/^\/+/, "").replace(/\/+$/, "").replace(/\.git$/, "");
+    const parts = path.split("/");
+    if (host !== "github.com" || parts.length !== 2 || !parts[0] || !parts[1] ||
+        !/^[A-Za-z0-9_.-]+$/.test(parts[0]) || !/^[A-Za-z0-9_.-]+$/.test(parts[1])) bad();
+    process.stdout.write(`github.com/${parts[0]}/${parts[1]}`);
+  ' "$url" 2>&1); then
+    printf '%s\n' "$output"
+    return 1
+  fi
+  printf '%s\n' "$output"
 }
 
 cmd_publish() {
@@ -1049,10 +1161,10 @@ cmd_publish() {
   fi
   tag_tree=$(git rev-parse "$local_tag_commit^{tree}")
   local remote_tag_output remote_commit
-  if ! remote_tag_output=$(git ls-remote --tags origin "refs/tags/$tag" "refs/tags/$tag^{}" 2>&1); then
-    die "cannot read origin tag $tag: $remote_tag_output"
+  if ! remote_tag_output=$(git ls-remote --tags origin "refs/tags/$tag" "refs/tags/$tag^{}"); then
+    die "cannot read origin tag $tag: git ls-remote failed"
   fi
-  remote_commit=$(printf '%s\n' "$remote_tag_output" | awk -v ref="refs/tags/$tag" '$2 == ref "^{}" { peeled=$1 } $2 == ref { direct=$1 } END { if (peeled != "") print peeled; else if (direct != "") print direct }')
+  remote_commit=$(printf '%s\n' "$remote_tag_output" | awk -v ref="refs/tags/$tag" '$2 == (ref "^{}") { peeled=$1 } $2 == ref { direct=$1 } END { if (peeled != "") print peeled; else if (direct != "") print direct }')
   if [[ -z "$remote_commit" ]]; then
     die "tag $tag does not exist on origin; run release.sh tag $tag --confirm first"
   fi
@@ -1060,18 +1172,23 @@ cmd_publish() {
   if [[ "$remote_commit" != "$local_commit" ]]; then
     die "local tag $tag ($local_commit) and origin tag ($remote_commit) point at different commits"
   fi
+  if ! git merge-base --is-ancestor "$local_tag_commit" refs/heads/main; then
+    die "tag $tag is not on main"
+  fi
   verify_build_state_for "$version" "$local_tag_commit" "$tag_tree" "publish $tag"
 
   local origin_url repo
   if ! origin_url=$(git config --get remote.origin.url); then
     die "origin remote URL is missing; publish needs a GitHub origin"
   fi
-  repo=$(origin_repo_from_url "$origin_url")
-  [[ -n "$repo" ]] || die "cannot derive the GitHub repository from origin URL"
+  if ! repo=$(origin_repo_from_url "$origin_url" 2>&1); then
+    die "cannot use origin URL: $repo"
+  fi
 
   if ! run_check main "$settings_file"; then
     die "check is not green; refusing to publish $tag"
   fi
+  verify_build_state_for "$version" "$local_tag_commit" "$tag_tree" "publish $tag"
 
   local state_path="dist-release/$version/.build.json"
   local state_files=()
@@ -1123,8 +1240,13 @@ const output = [content, '', '## Release files', ''];
 if (built.length) output.push(`Built locally: ${built.join(', ')}.`);
 else output.push('Built locally: none.');
 for (const file of localBuilds) {
-  const glibc = file.glibc ? ` (minimum glibc ${file.glibc}, GLIBC_${file.glibc})` : '';
-  output.push(`This is a local build for Linux x86_64 with glibc${glibc}: ${file.name}. It is not one of the five official release targets.`);
+  if (file.target.endsWith('-linux-gnu')) {
+    const arch = file.target.split('-')[0];
+    const glibc = file.glibc ? ` (minimum glibc ${file.glibc}, GLIBC_${file.glibc})` : '';
+    output.push(`This is a local build for Linux ${arch} with glibc${glibc}: ${file.name}. It is not one of the five official release targets.`);
+  } else {
+    output.push(`This is a local build for ${file.target}: ${file.name}. It is not one of the five official release targets.`);
+  }
 }
 if (officialBuilt.length) output.push(`Official targets built locally: ${officialBuilt.join(', ')}.`);
 else output.push('The five official targets were not built locally.');
