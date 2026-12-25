@@ -159,7 +159,8 @@ fi
 assert_contains "$FIXTURE_BASE/publish-badorigin.out" "github.com"
 [[ ! -s "$FIXTURE_BASE/badorigin-gh.log" ]] || fail "gh was called for an unknown origin host"
 
-ssh_bad="ssh://git@ssh.github.com:443/zlnew/deliver.git"
+ssh_user=git
+ssh_bad="ssh://${ssh_user}@ssh.github.com:443/zlnew/deliver.git"
 git remote set-url origin "$ssh_bad"
 git config url."$FIXTURE_ORIGIN".insteadOf "$ssh_bad"
 : > "$FIXTURE_BASE/badorigin-gh.log"
