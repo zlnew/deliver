@@ -4,6 +4,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.2.0-beta.2]
+
 **Back up your database before you upgrade.** This version changes its form to schema 4. It saves a private copy beside the database first and prints the path, which ends in `.before-schema-4`. The older version cannot open the new form: [upgrade and go back](docs/upgrade.md) says how.
 
 This version does one thing: it shows what is proven. What did not help with that is gone.
