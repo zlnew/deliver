@@ -404,7 +404,12 @@ target_skip_reason() {
     reasons+=("musl-gcc is not installed (needed for static SQLite and the native linker)")
   fi
   if ((${#reasons[@]})); then
-    (IFS='; '; printf '%s' "${reasons[*]}")
+    local joined="" reason
+    for reason in "${reasons[@]}"; do
+      if [[ -n "$joined" ]]; then joined="$joined; "; fi
+      joined="$joined$reason"
+    done
+    printf '%s' "$joined"
     return 1
   fi
   return 0
