@@ -78,7 +78,7 @@ Everything works as with a file. `UNAUTHORIZED` means a wrong or missing token. 
 
 `deliver mcp http` serves them at `http://127.0.0.1:7421/mcp`, with the same token rule as `serve`.
 
-How to register either one differs per tool. `install.sh` in the Deliver repository does it.
+How to register it differs per tool. `install.sh` in the Deliver repository prints the exact setting for `mcp stdio`; it does not change the settings of a tool. The person adds it.
 
 ## Back up and restore
 
