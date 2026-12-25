@@ -17,7 +17,7 @@ t_mcp_claude() {
   [[ "$(. /dev/stdin <<<"$line" | tail -n 5 | tr '\n' '|')" == "$H/.local/bin/deliver|--project|<slug>|mcp|stdio|" ]] || fail "wrong arguments"
 }
 t_mcp_claude_path_with_a_space() {
-  from_archive --targets claude --prefix "$CASE/a b"; code 0
+  ALLOWED="./a b"; from_archive --targets claude --prefix "$CASE/a b"; code 0
   local line; line=$(printf '%s\n' "$OUT" | grep '^claude mcp add')
   claude() { printf '%s\n' "$@"; }
   [[ "$(. /dev/stdin <<<"$line")" == *"$CASE/a b/bin/deliver"* ]] || fail "the path was split"
@@ -54,6 +54,12 @@ t_mcp_settings_are_never_written() {
   for file in $files; do [[ "$(cat "$H/$file")" == "mine secret-value" ]] || fail "$file was changed"; done
   hasnt "secret-value"
   if grep -E '^(claude|codex|pi|opencode|agy|sudo|systemctl|tailscale) ' "$CALLS"; then fail "a tool was called"; fi
+}
+t_a_target_named_twice_counts_once() {
+  from_archive --targets global,global; code 0; hasnt "MCP settings"
+  [[ "$(steps | grep -c '(shared)')" == 1 ]] || fail "global is there twice"
+  from_archive --targets codex,claude,codex; code 0
+  [[ "$(steps | grep -c codex)" == 1 && "$(printf '%s\n' "$OUT" | grep -c 'mcp_servers.deliver')" == 1 ]] || fail "codex is there twice"
 }
 t_next_steps_name_the_skill() {
   from_archive --all; code 0

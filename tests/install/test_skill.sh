@@ -91,6 +91,15 @@ t_folder_that_leads_outside_the_home_is_skipped() {
   from_archive --targets global,claude
   code 3; has "outside"; [[ -z "$(ls -A "$CASE/outside")" ]] || fail "it wrote outside the home"
 }
+t_backup_folder_that_leads_outside_the_home_stops() {
+  mkdir -p "$CASE/outside" "$H/.claude/skills/deliver"; echo mine >"$H/.claude/skills/deliver/SKILL.md"
+  ln -s "$CASE/outside" "$H/.deliver-backup"
+  from_archive --targets claude --force; code 1; has ".deliver-backup"
+  from_archive --targets claude --force --dry-run; code 1; has ".deliver-backup"
+  [[ -z "$(ls -A "$CASE/outside")" ]] || fail "the backup went outside the home"
+  [[ "$(cat "$H/.claude/skills/deliver/SKILL.md")" == mine ]] || fail "it was changed"
+  missing "$H/.local"
+}
 t_unknown_target_stops() {
   from_archive --targets global,cursor; code 1; has "cursor"
   from_archive --targets ""; code 1

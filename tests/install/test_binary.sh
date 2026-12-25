@@ -47,6 +47,19 @@ t_archive_built_by_release_sh_for_this_linux_is_accepted() {
   install_sh --archive "$DIST/deliver-v$VERSION-x86_64-unknown-linux-gnu" --targets global
   code 0
 }
+t_archive_name_must_have_the_release_shape() {
+  local name cpu=x86_64-unknown-linux-musl
+  for name in "deliver-v..-$cpu" "deliver-v-$cpu" "deliver-$cpu" "deliver-v0.1-$cpu" "deliver-v0.1.0.1-$cpu" "deliver-v0..0-$cpu" \
+    "deliver-v01.1.0-$cpu" "deliver-v0.1.0-beta-$cpu" "deliver-v0.1.0-beta..1-$cpu" "deliver-v0.1.0-beta.1-extra-$cpu" "deliver-v0.1.0-alpha.1-$cpu" \
+    "deliver-v0.1.0-$cpu-extra" "deliver-v0.1.0-$cpu.gz" "x-deliver-v0.1.0-$cpu" "deliver-v0.1.0-x86_64-unknown-linux-uclibc"; do
+    release "$name" one
+    install_sh --archive "$DIST/$name" --targets global
+    code 1; has "is not a release file"; [[ -z "$(ls -A "$H")" ]] || fail "$name was accepted"
+  done
+  for name in "deliver-v0.1.0-$cpu" "deliver-v0.1.0-beta.1-$cpu" "deliver-v10.20.30-rc.40-$cpu"; do
+    release "$name" one; install_sh --archive "$DIST/$name" --targets global; code 0
+  done
+}
 t_archive_missing() { install_sh --archive "$DIST/nothing"; code 1; has "nothing"; }
 t_archive_that_does_not_run_is_not_installed() {
   printf '#!/bin/sh\nexit 1\n' >"$DIST/$NAME"
@@ -84,6 +97,51 @@ t_download_missing_names_the_other_ways() {
   install_sh
   code 1; has "--archive"; has "--from-source"; [[ -z "$(ls -A "$H")" ]] || fail "something was written"
 }
+# folder_with <name>...: a release folder with these files and their checksums.
+folder_with() {
+  local name
+  rm -f "$DIST"/*
+  for name in "$@"; do
+    fake_deliver "$DIST/$name" "$name"
+    printf '%s  %s\n' "$(hash_of "$DIST/$name")" "$name" >>"$DIST/SHA256SUMS.txt"
+  done
+  [[ $# != 0 ]] || printf '%s  other\n' "$(printf '0%.0s' {1..64})" >"$DIST/SHA256SUMS.txt"
+  EXTRA=(DELIVER_RELEASE_BASE="file://$DIST")
+}
+t_download_with_musl_only() {
+  folder_with "$NAME"; install_sh --targets global
+  code 0; cmp "$DIST/$NAME" "$H/.local/bin/deliver"; has "Using $NAME"
+}
+t_download_with_gnu_only() {
+  local gnu="deliver-v$VERSION-x86_64-unknown-linux-gnu"
+  folder_with "$gnu"; install_sh --targets global
+  code 0; cmp "$DIST/$gnu" "$H/.local/bin/deliver"
+  [[ "$(printf '%s\n' "$OUT" | grep -c "^Using $gnu")" == 1 ]] || fail "it does not say which file"
+  printf '%s\n' "$OUT" | grep "^Using $gnu" | grep -q glibc || fail "it does not mention glibc"
+}
+t_download_with_both_takes_musl() {
+  folder_with "deliver-v$VERSION-x86_64-unknown-linux-gnu" "$NAME"; install_sh --targets global
+  code 0; cmp "$DIST/$NAME" "$H/.local/bin/deliver"; hasnt "glibc"
+}
+t_download_with_neither_stops() {
+  folder_with; install_sh
+  code 1; has "$NAME"; has "x86_64-unknown-linux-gnu"; has "--from-source"; [[ -z "$(ls -A "$H")" ]] || fail "something was written"
+  folder_with "deliver-v$VERSION-aarch64-unknown-linux-gnu"; install_sh; code 1; [[ -z "$(ls -A "$H")" ]] || fail "something was written"
+}
+t_download_gnu_with_a_wrong_hash_stops() {
+  local gnu="deliver-v$VERSION-x86_64-unknown-linux-gnu"
+  folder_with "$gnu"; echo changed >>"$DIST/$gnu"; install_sh
+  code 1; has "does not match"; [[ -z "$(ls -A "$H")" ]] || fail "something was written"
+}
+t_download_ignores_a_checksum_listed_twice() {
+  local gnu="deliver-v$VERSION-x86_64-unknown-linux-gnu"
+  folder_with "$gnu"; cat "$DIST/SHA256SUMS.txt" >"$CASE/line"; cat "$CASE/line" >>"$DIST/SHA256SUMS.txt"; install_sh
+  code 1; [[ -z "$(ls -A "$H")" ]] || fail "something was written"
+}
+t_download_has_no_gnu_file_on_macos() {
+  machine Darwin x86_64; folder_with "deliver-v$VERSION-x86_64-unknown-linux-gnu"; install_sh
+  code 1; hasnt "linux-gnu"; [[ -z "$(ls -A "$H")" ]] || fail "something was written"
+}
 t_download_needs_https() {
   EXTRA=(DELIVER_RELEASE_BASE="http://127.0.0.1:7599/x")
   install_sh; code 1; has "https://"
@@ -102,7 +160,7 @@ fake_cargo() {
   chmod 755 "$FAKES/cargo"
 }
 t_from_source_runs_the_locked_build() {
-  fake_cargo
+  fake_cargo; ALLOWED="./checkout/target"
   install_sh --from-source --targets global
   code 0; cmp "$CASE/built" "$H/.local/bin/deliver"
   grep -qx "cargo build --release --locked -p deliver-cli in $ROOT" "$CALLS" || fail "wrong build command: $(cat "$CALLS")"
@@ -143,7 +201,22 @@ t_binary_path_that_is_a_folder_stops() {
   mkdir -p "$H/.local/bin/deliver"
   from_archive --force; code 1; has "folder"
 }
+t_prefix_must_not_be_the_root_folder() {
+  local prefix
+  for prefix in / // /. ; do
+    from_archive --prefix "$prefix"; code 1; has "root folder"
+    from_archive --prefix "$prefix" --dry-run; code 1; has "root folder"
+  done
+  [[ -z "$(ls -A "$H")" ]] || fail "something was written"
+}
+t_default_place_that_leads_outside_the_home_stops() {
+  mkdir "$CASE/outside" "$H/.local"; ln -s "$CASE/outside" "$H/.local/bin"
+  from_archive --targets global; code 1; has "--prefix"; missing "$H/$SKILL"
+  # Chosen by the user, so allowed.
+  ALLOWED="./outside"; from_archive --targets global --prefix "$H/.local"; code 0
+}
 t_prefix_changes_the_place() {
+  ALLOWED="./other place"
   from_archive --targets global,codex --prefix "$CASE/other place"
   code 0; [[ -x "$CASE/other place/bin/deliver" ]] || fail "not there"; missing "$H/.local/bin"
   has "command = \"$CASE/other place/bin/deliver\""

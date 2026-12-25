@@ -40,7 +40,7 @@ FAKE
 new_case() {
   CASE="$WORK/$1"
   H="$CASE/home" ROOT="$CASE/checkout" FAKES="$CASE/fakes" DIST="$CASE/dist" CALLS="$CASE/calls"
-  EXTRA=()
+  EXTRA=() ALLOWED=""
   mkdir -p "$H" "$ROOT" "$FAKES" "$DIST"
   : >"$CALLS"
   cp "$REPO/install.sh" "$REPO/Cargo.toml" "$ROOT/"
@@ -68,16 +68,35 @@ release() {
   printf '%s  %s\n' "$(hash_of "$DIST/$1")" "$1" >"$DIST/SHA256SUMS.txt"
 }
 
-# Runs install.sh in the throwaway home. Sets OUT (both streams) and RC.
-# Add variables with EXTRA=(NAME=value).
+# Every path and content of the test outside the home, except the log of the
+# fakes and the path in ALLOWED (from the test folder, such as "./other place").
+outside_home() {
+  (cd "$CASE" && { find .; find . -type f -exec cksum {} +; } | awk -v allowed="./home|./calls|$ALLOWED" '
+    BEGIN {n = split(allowed, skip, "|")}
+    {path = substr($0, index($0, "./"))
+     for (i = 1; i <= n; i++) if (path == skip[i] || index(path, skip[i] "/") == 1) next
+     print}' | LC_ALL=C sort)
+}
+
+# Runs install.sh in the throwaway home. Sets OUT (both streams) and RC, and
+# fails if anything outside the home changed. Add variables with EXTRA=(NAME=value).
 install_sh() {
+  local before
+  before=$(outside_home)
   set +e
   OUT=$(cd "$CASE" && env -i PATH="$FAKES:$PATH" HOME="$H" CALLS="$CALLS" TERM=dumb \
     ${EXTRA[@]+"${EXTRA[@]}"} bash "$ROOT/install.sh" "$@" 2>&1 </dev/null)
   RC=$?
   set -e
+  [[ "$(outside_home)" == "$before" ]] || fail "something outside the home changed: $(diff <(echo "$before") <(outside_home))"
 }
 from_archive() { install_sh --archive "$DIST/$NAME" "$@"; }
+
+# The summary or plan as "<status> <what>" lines, with the same words for both.
+steps() {
+  printf '%s\n' "$OUT" | awk '/^(Summary|Plan)/ {on=1; next} on && /^$/ {exit} on {print substr($0, 3, 33)}' |
+    sed -e 's/^installed/install  /' -e 's/^linked/link  /' -e 's/^created /create  /' -e 's/^replaced/replace /' -e 's/ *$//'
+}
 
 # The JSON object that follows the first line with this text.
 json_after() { printf '%s\n' "$OUT" | awk -v head="$1" 'index($0, head) {on=1} on && /^\{/ {in_json=1} in_json {print} in_json && /^\}/ {exit}'; }

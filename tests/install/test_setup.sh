@@ -45,7 +45,22 @@ t_service_files() {
   hasnt "$(cut -d = -f 2 "$H/.config/deliver/env")"
   has "systemctl --user"
   ! grep systemctl "$CALLS" || fail "the service manager was called"
-  if command -v systemd-analyze >/dev/null; then systemd-analyze --user verify "$H/$UNIT"; fi
+  unit_is_clean
+}
+# systemd-analyze only warns about a line that it ignores, so look at the text.
+unit_is_clean() {
+  command -v systemd-analyze >/dev/null || return 0
+  local said; said=$(systemd-analyze --user verify "$H/$UNIT" 2>&1) || fail "bad unit: $said"
+  [[ "$said" != *deliver.service* ]] || fail "systemd complains: $said"
+}
+t_service_with_spaces_in_the_home() {
+  H="$CASE/home/my own home"; mkdir -p "$H"
+  from_archive --targets global --service; code 0
+  # systemd does not remove quotes here. With quotes it ignores the file, and
+  # the server runs without its token.
+  grep -qx "EnvironmentFile=$H/.config/deliver/env" "$H/$UNIT" || fail "$(cat "$H/$UNIT")"
+  grep -qx "ExecStart=\"$H/.local/bin/deliver\" serve --bind 127.0.0.1:7420" "$H/$UNIT" || fail "$(cat "$H/$UNIT")"
+  unit_is_clean
 }
 t_service_port() {
   from_archive --targets global --service --port 7555; code 0; grep -q "127.0.0.1:7555$" "$H/$UNIT"
@@ -86,6 +101,34 @@ t_dry_run_writes_nothing() {
     .config/opencode/skills/deliver .gemini/config/skills/deliver $UNIT .config/deliver/env; do has "$H/$place"; done
   has "[mcp_servers.deliver]"; has "deliver doctor"
 }
+same_steps() { # <options>: the plan must list what the real run then does
+  from_archive "$@" --dry-run; code 0; local plan; plan=$(steps)
+  [[ -n "$plan" ]] || fail "no plan"
+  from_archive "$@"
+  [[ "$(steps)" == "$plan" ]] || fail "the plan was different: $(diff <(echo "$plan") <(steps))"
+}
+t_dry_run_plan_is_what_the_real_run_does() {
+  mkdir -p "$H/.local/bin" "$H/.claude/skills/deliver"; echo other >"$H/.local/bin/deliver"
+  same_steps --all --service; has "skipped    database"
+  same_steps --all --service --force
+  same_steps --all --service --force
+  rm -rf "$H"; mkdir "$H"; same_steps --all --copy --service
+}
+t_dry_run_does_not_promise_a_database() {
+  # The new binary is not here yet, so nobody knows if the old one is different.
+  mkdir -p "$H/.local/bin"; echo other >"$H/.local/bin/deliver"
+  EXTRA=(DELIVER_RELEASE_BASE="file://$DIST")
+  install_sh --targets global --dry-run; code 0; hasnt "create     database"; has "check      database"
+  install_sh --targets global; code 3; has "skipped    database"
+  install_sh --targets global --dry-run --force; code 0; has "create     database"
+  install_sh --targets global --force; code 0; has "created    database"
+}
+t_a_full_install_changes_only_the_home_and_the_prefix() {
+  local before; ALLOWED="./place"; before=$(outside_home)
+  from_archive --all --service --prefix "$CASE/place"; code 0
+  [[ "$(outside_home)" == "$before" ]] || fail "something else changed"
+  [[ "$(cd "$CASE/place" && find . -type f)" == ./bin/deliver ]] || fail "more than the binary is in the prefix"
+}
 t_dry_run_without_a_source_does_not_download() {
   EXTRA=(DELIVER_RELEASE_BASE="https://127.0.0.1:7599/none")
   install_sh --dry-run --all; code 0; has "https://127.0.0.1:7599/none/$NAME"; [[ -z "$(ls -A "$H")" ]] || fail "something was written"
@@ -109,7 +152,7 @@ t_home_must_be_usable() {
   EXTRA=(HOME=/); from_archive; code 1
   mkdir "$CASE/ho\$me"; EXTRA=(HOME="$CASE/ho\$me"); from_archive; code 1
 }
-t_help_works() { install_sh --help; code 0; has "--dry-run"; has "--targets"; }
+t_help_works() { install_sh --help; code 0; has "--dry-run"; has "--targets"; has "target/"; }
 t_nothing_temporary_is_left() {
   from_archive --all --service; code 0
   [[ -z "$(find "$H" -name '*install*')" ]] || fail "left: $(find "$H" -name '*install*')"
