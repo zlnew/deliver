@@ -63,7 +63,8 @@ What the script does:
 - It keeps anything of yours that is different and says so. With `--force` it
   moves the old one to `~/.deliver-backup` and then replaces it.
 - It writes only in your home folder and in the folder that you choose with
-  `--prefix`. It follows links to check this.
+  `--prefix`. It follows links to check this. The one exception is
+  `--from-source`, which builds in `target/` of this checkout.
 
 Before you replace an older binary, stop the server and
 [back up the database](skills/deliver/references/setup-and-operations.md#back-up-and-restore).
