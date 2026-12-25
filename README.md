@@ -130,40 +130,61 @@ grant access.
 ## Release
 
 The preferred release path is the [release workflow](.github/workflows/release.yml)
-when GitHub Actions works. It builds the five targets listed in
+when GitHub Actions works. It builds the five official targets listed in
 `ci/package.mjs`: `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`,
 `aarch64-apple-darwin`, `x86_64-apple-darwin` and `x86_64-pc-windows-msvc`.
 Each binary is published as `deliver-<tag>-<target>` (for example
 `deliver-v0.1.0-beta.1-x86_64-unknown-linux-musl`) next to `SHA256SUMS.txt`.
 
 When Actions is unavailable, use `release.sh` from a full checkout with the
-pinned Rust toolchain from `rust-toolchain.toml` and Node.js:
+pinned Rust toolchain from `rust-toolchain.toml` and Node.js. Keep a private
+settings JSON with the 14 policy fields required by `ci/public-audit.mjs`
+outside the checkout, and pass it with `--settings <file>` or the
+`RELEASE_SETTINGS` environment variable:
 
 ```sh
-bash release.sh check
 bash release.sh prepare 0.1.0-beta.2
+git push -u origin release/v0.1.0-beta.2
+# open a pull request, review it, and merge it into main
+git switch main
+git pull --ff-only
+bash release.sh check --settings ../settings.json
 bash release.sh build
-bash release.sh tag 0.1.0-beta.2 --confirm
-bash release.sh publish 0.1.0-beta.2 --confirm
+bash release.sh tag 0.1.0-beta.2 --confirm --settings ../settings.json
+bash release.sh publish 0.1.0-beta.2 --confirm --settings ../settings.json
 ```
 
-`check` runs the repository checks and reports each step as `ok` or `FAILED`.
-`prepare` bumps the version in `Cargo.toml`, `Cargo.lock`, `ui/package.json`
-and `CHANGELOG.md` on a new `release/v<version>` branch and never commits to
-`main`. `build` builds from a clean checkout with the same release flags and
-path remapping as the workflow, twice, and writes reproducible archives plus
-`SHA256SUMS.txt` under the ignored `dist-release/<version>/` directory using
-the archive names from `ci/release.mjs`; it builds only targets this machine
-can really build and lists every other target as skipped with the reason
-(never faked). On a machine without musl tools or macOS/Windows toolchains,
-the local host target can be built for local use while the official targets
-are listed as skipped. `tag` and `publish` refuse without `--confirm`; `tag`
-requires a green `check` and refuses if the tag exists or the tree moved since
-`build`, and pushes only the annotated tag. `publish` uses `GH` (default `gh`)
-to create the GitHub release from the tag with the files in
-`dist-release/<version>/`, marks pre-release versions as pre-releases, and
-uses the changelog section plus a note that lists which targets were built
-locally and that the others are installed from source.
+`check` runs cargo fmt, clippy, tests, the web UI gate, node tests, the fresh
+UI dist comparison, trace, `ci/public-audit.mjs --settings <file>`, and a
+history secret scan through `ci/public-audit.mjs --history --json` plus any
+dedicated scanner in `ci/`. Each step is printed as `ok` or `FAILED`; missing
+settings fail the public-audit step with a clear message.
+`prepare` bumps the version in `Cargo.toml`, `Cargo.lock`, `ui/package.json`,
+`ui/package-lock.json` and `CHANGELOG.md` on a new `release/v<version>` branch
+and never commits to `main`. `build` builds from a clean checkout with the
+same release flags and path remapping as the workflow, twice, and writes
+reproducible archives plus `SHA256SUMS.txt` under the ignored
+`dist-release/<version>/` directory using the archive names from
+`ci/release.mjs`; it builds only targets this machine can really build and
+lists every other target as skipped with the reason (never faked).
+
+On a machine without musl tools or macOS/Windows toolchains, `build` also
+builds the local host target as a labelled local build. On Linux x86_64 this
+is a dynamic glibc build, not one of the five official targets; the minimum
+glibc version it requires is read from the binary (for example with
+`objdump -T`) and stored in `.build.json`. The release notes say in plain
+words that this is a local build for Linux x86_64 with glibc, that the
+five official targets were not built locally, and that other systems install
+from source with `install.sh --from-source`. `tag` and `publish` refuse without
+`--confirm`; `tag` requires a green `check`, refuses if the tag exists on the
+local or origin repository or if the tree moved since `build`, and pushes only
+the annotated tag with `--no-follow-tags`. `publish` requires a green `check`,
+verifies the files and hashes against `.build.json`, refuses extra files in
+`dist-release/<version>/`, reads the changelog and notes from the tag rather
+than the working copy, refuses when local and origin tags point at different
+commits, passes `--repo` from the origin remote, uses `GH` (default `gh`),
+marks pre-release versions as pre-releases, and adds the beta warning and
+checksum verification steps to the notes.
 
 ## Known limits of this beta
 
@@ -171,7 +192,8 @@ locally and that the others are installed from source.
   remotely; CI there is unverified.
 - The release workflow is staged but unexercised; `release.sh` is the
   supported local path when Actions is unavailable, and no binaries are
-  published for this beta.
+  published for this beta. A local glibc build is labelled as such and is not
+  one of the five official static or system-linked release targets.
 - The human screen-reader walkthrough (AC-DLV-026) has not been performed.
 - The first external agent evaluation baseline (E01-E15) has not been
   performed.

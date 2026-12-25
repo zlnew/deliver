@@ -10,7 +10,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Back up the database before upgrading: schema 2 requires restoring that backup to go back. Copies are unencrypted, including in the WAL and backups. Rebinding is not secure erasure. The text is stored with the task and shown to reviewers. Once the task is finished it cannot be deleted. Never include secrets.
 
 - Accept trusted TLS proxy hosts with `--public-host` or `DELIVER_PUBLIC_HOST` on `serve` and `mcp http`; a token is required.
-- Add `release.sh` to check, prepare, build, tag and publish a release locally when GitHub Actions is unavailable; `tag` and `publish` need `--confirm`.
+- Add `release.sh` to check, prepare, build, tag and publish a release locally when GitHub Actions is unavailable; `check` needs a policy settings file for the public audit, `tag` and `publish` need `--confirm`, and local glibc builds are labelled in the notes.
 
 ## [0.1.0-beta.1]
 
