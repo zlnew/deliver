@@ -1713,7 +1713,7 @@ fn commit_boundary() {
     );
 }
 
-// --- Rework round 1 additions (ADD only; existing test bodies untouched). ---
+// Approval rules, cancellation after drift, and comment length limits.
 
 fn guarded_run(body: fn()) {
     let (tx, rx) = mpsc::channel();
