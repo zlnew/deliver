@@ -3,6 +3,36 @@ set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 source "$here/lib.sh"
 
+make_fixture prepare-empty-unreleased fast
+install_check_stubs "$FIXTURE_BIN"
+cd "$FIXTURE_WORK"
+node - <<'NODE'
+import {readFileSync, writeFileSync} from 'node:fs';
+const lines = readFileSync('CHANGELOG.md', 'utf8').split('\n');
+const start = lines.findIndex(line => /^## \[Unreleased\]\s*$/.test(line));
+let end = lines.length;
+for (let i = start + 1; i < lines.length; i += 1) {
+  if (/^## \[/.test(lines[i])) { end = i; break; }
+}
+const output = [...lines.slice(0, start + 1), '', ...lines.slice(end)];
+writeFileSync('CHANGELOG.md', output.join('\n'));
+NODE
+commit_push "$FIXTURE_WORK" "empty unreleased section"
+before_head=$(git rev-parse HEAD)
+before_cargo=$(git rev-parse 'HEAD:Cargo.toml')
+if PATH="$FIXTURE_BIN:$PATH" RELEASE_SETTINGS="$FIXTURE_SETTINGS" bash release.sh prepare 0.1.0-beta.2 >"$FIXTURE_BASE/prepare-empty.log" 2>&1; then
+  fail "prepare accepted an empty Unreleased section"
+fi
+assert_contains "$FIXTURE_BASE/prepare-empty.log" "Unreleased"
+assert_eq "$before_head" "$(git rev-parse HEAD)" "failed prepare moved HEAD"
+assert_eq "$before_cargo" "$(git rev-parse 'HEAD:Cargo.toml')" "failed prepare changed Cargo.toml"
+assert_eq "main" "$(git branch --show-current)" "failed prepare left a new branch"
+if git show-ref --verify --quiet refs/heads/release/v0.1.0-beta.2; then
+  fail "failed prepare created the release branch"
+fi
+assert_eq "" "$(git status --porcelain)" "failed prepare left the tree dirty"
+echo "PASS prepare validates empty Unreleased before branching or writing"
+
 make_fixture prepare fast
 install_check_stubs "$FIXTURE_BIN"
 cd "$FIXTURE_WORK"
@@ -10,14 +40,14 @@ cd "$FIXTURE_WORK"
 initial_main=$(git rev-parse main)
 log="$FIXTURE_BASE/prepare.log"
 
-if PATH="$FIXTURE_BIN:$PATH" bash release.sh prepare 0.1.0 >"$log" 2>&1; then
+if PATH="$FIXTURE_BIN:$PATH" RELEASE_SETTINGS="$FIXTURE_SETTINGS" bash release.sh prepare 0.1.0 >"$log" 2>&1; then
   cat "$log" >&2
   fail "prepare accepted a stable version"
 fi
 assert_eq "main" "$(git branch --show-current)" "stable version refusal left a new branch"
 assert_contains "$log" "beta or rc"
 
-if ! PATH="$FIXTURE_BIN:$PATH" bash release.sh prepare 0.1.0-beta.2 >"$log" 2>&1; then
+if ! PATH="$FIXTURE_BIN:$PATH" RELEASE_SETTINGS="$FIXTURE_SETTINGS" bash release.sh prepare 0.1.0-beta.2 >"$log" 2>&1; then
   cat "$log" >&2
   fail "prepare 0.1.0-beta.2 failed"
 fi
@@ -47,6 +77,9 @@ for (const local of locals) {
 }
 const ui = JSON.parse(readFileSync('ui/package.json', 'utf8'));
 if (ui.version !== want) throw Error(`ui/package.json version is ${ui.version}`);
+const uiLock = JSON.parse(readFileSync('ui/package-lock.json', 'utf8'));
+if (uiLock.version !== want) throw Error(`ui/package-lock.json version is ${uiLock.version}`);
+if (uiLock.packages[''].version !== want) throw Error(`ui/package-lock.json root package version is ${uiLock.packages[''].version}`);
 const changelog = readFileSync('CHANGELOG.md', 'utf8');
 if (!new RegExp('^## \\[' + want + '\\] - \\d{4}-\\d{2}-\\d{2}$', 'm').test(changelog)) {
   throw Error('changelog has no dated section for the new version');
@@ -58,12 +91,13 @@ if (!section.includes('New web UI')) throw Error('old Unreleased text is not und
 NODE
 
 git log -1 --format=%s | grep -q '^chore(release):' || fail "prepare commit message is not chore(release)"
+git show --name-only --format= HEAD | grep -qx 'ui/package-lock.json' || fail "prepare did not commit ui/package-lock.json"
 assert_eq "$initial_main" "$(git rev-parse main)" "prepare commit landed on main"
 assert_eq "$branch" "$(git rev-parse --abbrev-ref HEAD)" "unexpected current branch"
 
-if PATH="$FIXTURE_BIN:$PATH" bash release.sh prepare 0.1.0-beta.3 >"$FIXTURE_BASE/prepare-again.log" 2>&1; then
+if PATH="$FIXTURE_BIN:$PATH" RELEASE_SETTINGS="$FIXTURE_SETTINGS" bash release.sh prepare 0.1.0-beta.3 >"$FIXTURE_BASE/prepare-again.log" 2>&1; then
   fail "prepare ran again on the release branch"
 fi
 assert_contains "$FIXTURE_BASE/prepare-again.log" "main"
 
-echo "PASS prepare branch and version bump"
+echo "PASS prepare branch and version bump across Cargo.toml, Cargo.lock, ui/package.json, ui/package-lock.json and CHANGELOG.md"

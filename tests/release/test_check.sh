@@ -7,7 +7,7 @@ expect_failed_step() {
   local label=$1 description=$2
   shift 2
   local log="$FIXTURE_BASE/check.log"
-  if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" env "$@" bash release.sh check) >"$log" 2>&1; then
+  if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" env -u RELEASE_SETTINGS "$@" RELEASE_SETTINGS="$FIXTURE_SETTINGS" bash release.sh check) >"$log" 2>&1; then
     cat "$log" >&2
     fail "$description: check should have failed"
   fi
@@ -21,11 +21,11 @@ expect_failed_step() {
 make_fixture check-green fast
 install_check_stubs "$FIXTURE_BIN"
 log="$FIXTURE_BASE/check.log"
-if ! (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" bash release.sh check) >"$log" 2>&1; then
+if ! (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" env -u RELEASE_SETTINGS bash release.sh check --settings "$FIXTURE_SETTINGS") >"$log" 2>&1; then
   cat "$log" >&2
-  fail "green fixture check should pass"
+  fail "green fixture check with --settings should pass"
 fi
-for label in branch version ui-dist cargo-fmt cargo-clippy cargo-test node-test ui-gate trace public-audit secret-scan; do
+for label in branch version cargo-fmt cargo-clippy cargo-test ui-gate node-test ui-dist trace public-audit secret-scan; do
   if ! grep -qE "^ok +${label}( |$)" "$log"; then
     cat "$log" >&2
     fail "expected ok step $label in green check"
@@ -35,7 +35,42 @@ if grep -q '^FAILED' "$log"; then
   cat "$log" >&2
   fail "green check printed FAILED"
 fi
-echo "PASS check green fixture"
+echo "PASS check green fixture with --settings"
+
+if ! (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" env -u RELEASE_SETTINGS RELEASE_SETTINGS="$FIXTURE_SETTINGS" bash release.sh check) >"$FIXTURE_BASE/check-env.log" 2>&1; then
+  cat "$FIXTURE_BASE/check-env.log" >&2
+  fail "green check with RELEASE_SETTINGS env should pass"
+fi
+echo "PASS check green fixture with RELEASE_SETTINGS env"
+
+if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" env -u RELEASE_SETTINGS bash release.sh check) >"$FIXTURE_BASE/check-no-settings.log" 2>&1; then
+  fail "check passed without settings"
+fi
+assert_contains "$FIXTURE_BASE/check-no-settings.log" "FAILED  public-audit"
+assert_contains "$FIXTURE_BASE/check-no-settings.log" "settings missing"
+echo "PASS check fails clearly when settings are missing"
+
+make_fixture check-tmpdir fast
+install_check_stubs "$FIXTURE_BIN"
+tmp_log="$FIXTURE_BASE/cargo.log"
+if ! (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" env -u RELEASE_SETTINGS RELEASE_SETTINGS="$FIXTURE_SETTINGS" FIXTURE_CARGO_LOG="$tmp_log" bash release.sh check) >"$FIXTURE_BASE/check-tmp.log" 2>&1; then
+  cat "$FIXTURE_BASE/check-tmp.log" >&2
+  fail "check with TMPDIR logging failed"
+fi
+assert_contains "$tmp_log" "TMPDIR=$FIXTURE_WORK/dist-release/"
+echo "PASS check sets TMPDIR inside the ignored repo scratch"
+
+make_fixture check-dirty-gate fast
+install_check_stubs "$FIXTURE_BIN"
+if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" env -u RELEASE_SETTINGS RELEASE_SETTINGS="$FIXTURE_SETTINGS" FIXTURE_DIRTY_UI_GATE=1 bash release.sh check) >"$FIXTURE_BASE/check-dirty-gate.log" 2>&1; then
+  fail "check passed after ui-gate dirtied ui/dist"
+fi
+assert_contains "$FIXTURE_BASE/check-dirty-gate.log" "FAILED  ui-dist"
+assert_contains "$FIXTURE_BASE/check-dirty-gate.log" "ui/dist changed"
+if [[ -n "$(git -C "$FIXTURE_WORK" status --porcelain -- ui/dist)" ]]; then
+  fail "check left ui/dist dirty after restoring it"
+fi
+echo "PASS check detects ui-gate changing ui/dist and restores it"
 
 make_fixture check-dirty fast
 install_check_stubs "$FIXTURE_BIN"
@@ -47,6 +82,14 @@ install_check_stubs "$FIXTURE_BIN"
 git -C "$FIXTURE_WORK" checkout -q -b other
 expect_failed_step branch "wrong branch"
 
+make_fixture check-prepare-env fast
+install_check_stubs "$FIXTURE_BIN"
+git -C "$FIXTURE_WORK" checkout -q -b evil
+printf '\nunreviewed\n' >> "$FIXTURE_WORK/README.md"
+git -C "$FIXTURE_WORK" add README.md
+git -C "$FIXTURE_WORK" commit -qm "unreviewed"
+expect_failed_step branch "prepare env variable cannot bypass check branch" DELIVER_RELEASE_PREPARE_CHECK=1
+
 make_fixture check-origin fast
 install_check_stubs "$FIXTURE_BIN"
 printf '\nlocal only\n' >> "$FIXTURE_WORK/README.md"
@@ -54,11 +97,44 @@ git -C "$FIXTURE_WORK" add README.md
 git -C "$FIXTURE_WORK" commit -qm "local only"
 expect_failed_step branch "main differs from origin/main"
 
+make_fixture check-stale-origin fast
+install_check_stubs "$FIXTURE_BIN"
+git clone -q "$FIXTURE_ORIGIN" "$FIXTURE_BASE/other"
+git -C "$FIXTURE_BASE/other" config user.name test
+git -C "$FIXTURE_BASE/other" config user.email test
+printf '\nremote moved\n' >> "$FIXTURE_BASE/other/README.md"
+git -C "$FIXTURE_BASE/other" add README.md
+git -C "$FIXTURE_BASE/other" commit -qm "other clone moved main"
+git -C "$FIXTURE_BASE/other" push -q origin main
+expect_failed_step branch "stale local origin/main is detected with ls-remote"
+assert_contains "$FIXTURE_BASE/check.log" "origin main"
+
 make_fixture check-version fast
 install_check_stubs "$FIXTURE_BIN"
 sed -i 's/^version = "0\.1\.0-beta\.1"/version = "0.1.0-beta.9"/' "$FIXTURE_WORK/Cargo.toml"
 commit_push "$FIXTURE_WORK" "wrong workspace version"
 expect_failed_step version "version mismatch"
+
+make_fixture check-ui-version fast
+install_check_stubs "$FIXTURE_BIN"
+node -e 'const fs=require("fs"); const p="'$FIXTURE_WORK'/ui/package.json"; const d=JSON.parse(fs.readFileSync(p,"utf8")); d.version="0.1.0-beta.9"; fs.writeFileSync(p, JSON.stringify(d,null,2)+"\n");'
+commit_push "$FIXTURE_WORK" "wrong ui package version"
+expect_failed_step version "ui/package.json version mismatch"
+assert_contains "$FIXTURE_BASE/check.log" "ui/package.json"
+
+make_fixture check-ui-missing fast
+install_check_stubs "$FIXTURE_BIN"
+git -C "$FIXTURE_WORK" rm -q ui/package.json
+commit_push "$FIXTURE_WORK" "remove ui package json"
+expect_failed_step version "missing ui/package.json fails clearly"
+assert_contains "$FIXTURE_BASE/check.log" "ui/package.json"
+
+make_fixture check-ui-lock fast
+install_check_stubs "$FIXTURE_BIN"
+node -e 'const fs=require("fs"); const p="'$FIXTURE_WORK'/ui/package-lock.json"; const lock=JSON.parse(fs.readFileSync(p,"utf8")); lock.packages[""].version="0.1.0-beta.9"; fs.writeFileSync(p, JSON.stringify(lock,null,2)+"\n");'
+commit_push "$FIXTURE_WORK" "wrong ui package lock root version"
+expect_failed_step version "ui/package-lock.json version mismatch"
+assert_contains "$FIXTURE_BASE/check.log" "ui/package-lock.json"
 
 make_fixture check-changelog fast
 install_check_stubs "$FIXTURE_BIN"
@@ -103,10 +179,41 @@ expect_failed_step public-audit "public audit failure" FIXTURE_FAIL_PUBLIC_AUDIT
 
 make_fixture check-secret fast
 install_check_stubs "$FIXTURE_BIN"
+expect_failed_step secret-scan "public audit history secret finding fails secret-scan" FIXTURE_FAIL_SECRET_SCAN=1
+assert_contains "$FIXTURE_BASE/check.log" "secret finding"
+
+make_fixture check-secret-bad fast
+install_check_stubs "$FIXTURE_BIN"
+expect_failed_step secret-scan "broken history scanner fails secret-scan" FIXTURE_BAD_SECRET_SCAN=1
+assert_contains "$FIXTURE_BASE/check.log" "failed"
+
+make_fixture check-secret-script fast
+install_check_stubs "$FIXTURE_BIN"
 cat > "$FIXTURE_WORK/ci/secret-scan.sh" <<'EOF'
 #!/usr/bin/env bash
 echo "stub secret scan failure" >&2
 exit 1
 EOF
 commit_push "$FIXTURE_WORK" "add failing secret scan"
-expect_failed_step secret-scan "secret scan failure"
+expect_failed_step secret-scan "dedicated secret scan failure"
+
+make_fixture check-secret-missing fast
+install_check_stubs "$FIXTURE_BIN"
+git -C "$FIXTURE_WORK" rm -q ci/public-audit.mjs
+commit_push "$FIXTURE_WORK" "remove public audit"
+expect_failed_step secret-scan "missing scanner fails secret-scan with reason"
+assert_contains "$FIXTURE_BASE/check.log" "no history secret scanner"
+
+make_fixture check-real-audit fast
+install_check_stubs "$FIXTURE_BIN"
+cp "$REPO_ROOT/ci/public-audit.mjs" "$FIXTURE_WORK/ci/public-audit.mjs"
+commit_push "$FIXTURE_WORK" "restore real public audit"
+if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" env -u RELEASE_SETTINGS bash release.sh check --settings "$FIXTURE_SETTINGS") >"$FIXTURE_BASE/check-real-audit.log" 2>&1; then
+  fail "real public audit should fail on the repository findings"
+fi
+assert_contains "$FIXTURE_BASE/check-real-audit.log" "FAILED  public-audit"
+assert_contains "$FIXTURE_BASE/check-real-audit.log" "visibility PASS"
+assert_not_contains "$FIXTURE_BASE/check-real-audit.log" "visibility UNKNOWN"
+assert_contains "$FIXTURE_BASE/check-real-audit.log" "FAILED  secret-scan"
+assert_contains "$FIXTURE_BASE/check-real-audit.log" "secret finding"
+echo "PASS real public-audit receives --settings and history secret scan runs"
