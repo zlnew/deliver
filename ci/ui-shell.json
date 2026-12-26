@@ -1,5 +1,5 @@
 {
-  "gzip": 102201,
-  "br": 89120,
-  "note": "The sky of NovaLit: every page has a picture, one line for each planet, and the nova when a star gets its last light. All signs share one list of shapes. About 5 kB of this are Svelte's messages for developers, which the build does not take out yet."
+  "gzip": 97321,
+  "br": 85090,
+  "note": "The sky of NovaLit: every page has a picture, one line for each planet, and the nova when a star gets its last light. It is smaller than before all the same: all signs share one list of shapes, and the build takes out about 5 kB of Svelte's messages for developers."
 }
