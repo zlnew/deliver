@@ -1,13 +1,15 @@
 # NovaLit
 
-Your agent says the work is done. You do not know if that is true.
+**“Done” is a word. Proof is light.**
 
-Maybe the tests never ran. Maybe they ran, and the agent changed the code
-afterwards. To find out, you have to check everything yourself.
+Your agent says the work is done. You do not know if that is true. Maybe the
+tests never ran. Maybe they ran, and the agent changed the code afterwards. To
+find out, you have to check everything yourself.
 
-**Your agent says it is done. NovaLit shows the proof.**
+With NovaLit you write down what should be true and what counts as proof. Then it
+shows what is proven for this exact version of the work, and what is only said.
 
-![The first page of NovaLit with an example project, an expense tracker. It says: 6 of 12 planets are lit, the rest is dark: said, not proven, 2 things need you. A star map is under it, and then the two things: a page to look at and a plan to read.](docs/images/sky.webp)
+![The first page of NovaLit with an example project, an expense tracker. It says: 6 of 12 planets are lit. The rest is dark: said, not proven. 2 things wait for your eyes. Under it is a map with stars around a black hole, and three lists: what waits for you, the tasks that are not done, and how much of each plan is proven.](docs/images/sky.webp)
 
 *An example project. A planet is something you asked for. It is lit when it is proven.*
 
@@ -60,26 +62,32 @@ AC-001 PASSED 2 + 3 shows 5 (sent by tester)
 REQ-001 proven Total
 ```
 
-These are the important lines of the real output. To try it, install NovaLit
-first. The example uses a temporary folder; close the terminal window to leave
-it. If your system has no `sha256sum`, use `shasum -a 256`.
+These are the important lines of the real output. To try it, [install](#install)
+first, and close the window to leave it. No `sha256sum`? Use `shasum -a 256`.
 
 ## How it works
 
-You write what should be true and what counts as proof. Agents or scripts do the
-work and send the results. NovaLit checks that every result is there, passed,
-and belongs to this exact version of the work; new work needs new proof. Some
-checks can be only yours: then NovaLit waits for your yes.
+Agents or scripts do the work and send the results. A task is complete when every
+result is there, passed, and belongs to this exact version. New work needs new
+proof. Some checks can be only yours: then NovaLit waits for your yes. You can
+also accept work without proof, but it is never shown as proven.
 
-Everything is in one SQLite file on your own computer.
+Everything is in one SQLite file on your own computer. There is also a web page,
+in a browser or on a phone: [start it](docs/server.md) with `novalit serve`.
 
-There is also a web page, in a browser or on a phone. It shows each plan as a
-star that gets brighter with every proof, and what waits for you. You
-[start it](docs/server.md) with `novalit serve`.
+![One plan of the example: a rising star, 1 of 4 planets lit. The numbers stay right: lit. The page is fast: eclipsed, it opens in 0.9 seconds. The other two are dark: for one there is no work yet, and one waits for your eyes. Beside them are the four tasks. One is complete.](docs/images/plan.webp)
 
-![One plan of the example with four things that were asked for. The numbers stay right: proven. The page is fast: failed, because it opens in 0.9 seconds and not in half a second. The other two are open: one has no work yet, and one waits for the yes of the owner.](docs/images/plan.webp)
+The page has its own words. Lit means proven, eclipsed means failed, and dark
+means that no proof is there yet:
 
-*One plan of the example. One thing is proven, one failed, and two are open.*
+| On the page | What it is | In commands |
+|---|---|---|
+| Star | A plan. It shines as much as is proven, and stays | `spec` |
+| Planet | One thing you asked for | `req` |
+| Probe | A task for an agent | `task` |
+| Signal | A result that was sent as proof | `attest` |
+| Horizon | The records of complete tasks. NovaLit can see if one was changed | `grant` |
+| Beacon | A message to your other tools | `webhook` |
 
 ## Who it is for
 
@@ -110,30 +118,23 @@ export PATH="$HOME/.local/bin:$PATH"
 novalit --version
 ```
 
-This downloads one file, compares its checksum and puts it in `~/.local/bin`.
-Not every system has a release file yet. If the script says that yours has none,
-[build it from source](docs/install.md#build-from-source).
+This checks the checksum and puts one file in `~/.local/bin`. If it says that your
+system has no release file, [build it from source](docs/install.md#build-from-source).
+Did you use Deliver? That was the old name: [move your data](docs/upgrade.md#from-deliver-to-novalit).
 
 ## Connect an agent
 
-Create a project first:
+With MCP, here for Claude Code. Create a project first:
 
 ```sh
 novalit project create example --name "Example"
-```
-
-**With MCP.** For Claude Code:
-
-```sh
 claude mcp add --scope user novalit -- "$HOME/.local/bin/novalit" --project example mcp stdio
 ```
 
 In another tool, add a local MCP server with the command `novalit` and the
-arguments `--project example mcp stdio`.
-
-**With the command line.** An agent that can run commands can use `novalit`
-directly. The [agent skill](skills/novalit/SKILL.md) teaches it the rules, such
-as never to approve its own work. [How to install the skill](docs/install.md#add-the-agent-skill).
+arguments `--project example mcp stdio`. Or let your agent run the commands: the
+[agent skill](skills/novalit/SKILL.md) teaches it the rules, such as never to
+approve its own work. [Add the skill](docs/install.md#add-the-agent-skill).
 
 Then ask your agent: "Write a plan in NovaLit for this work, and show it to me
 before you start."
@@ -143,7 +144,7 @@ before you start."
 - [A longer first try](docs/first-try.md), with a change after the proof
 - [Install in detail](docs/install.md)
 - [Run a server](docs/server.md) for the web page, or for several agents
-- [Upgrade and go back](docs/upgrade.md)
+- [Upgrade, go back, or move from Deliver](docs/upgrade.md)
 - [All commands](skills/novalit/references/cli-reference.md) and
   [MCP tools](skills/novalit/references/mcp-reference.md)
 - [Contribute](CONTRIBUTING.md), [make a release](docs/release.md),

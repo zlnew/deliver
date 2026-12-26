@@ -32,6 +32,8 @@ If a rule blocks you, stop and tell the person what you need.
 
 If `novalit` or its MCP tools are missing, or a tool must be connected, point the person to `install.sh` in the NovaLit repository.
 
+On the web page a plan is a star, a requirement a planet, a task a probe, a submission a launch, a result a signal, the list of grants the horizon and a webhook a beacon. Dark means no proof yet, eclipsed means failed, lit means proven. A person may use these words; in commands and in your answers use spec, requirement, task and result.
+
 ## Choose your role
 
 Take one role per task. Read its file before you act; the short steps here are only the outline.

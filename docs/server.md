@@ -18,9 +18,10 @@ curl http://127.0.0.1:7420/api/v1/health
 
 The answer has `"data":{"ok":true}`.
 
-On a phone the page looks like this, here with an example project:
+The page has [its own words](../README.md#how-it-works), such as star for a plan. On a
+phone it looks like this, here with an example project:
 
-<img src="images/phone.webp" width="300" alt="The first page of NovaLit on a phone, with an example project: 6 of 12 planets are lit, a star map, and two things that need the owner.">
+<img src="images/phone.webp" width="300" alt="The first page of NovaLit on a phone, with an example project: 6 of 12 planets are lit, 2 things wait for your eyes, a map of stars around a black hole, and those two things.">
 
 To start it as a systemd service, see `--service` in [install](install.md).
 

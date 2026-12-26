@@ -57,13 +57,12 @@ the release. This is the whole file; put in the version that is released:
     "url": "https://github.com/zlnew/novalit",
     "source": "github"
   },
-  "version": "0.2.0-beta.3",
+  "version": "0.2.0-beta.4",
   "websiteUrl": "https://github.com/zlnew/novalit#connect-an-agent"
 }
 ```
 
-Decide first if the name NovaLit stays. The name in the list is part of what can
-not be changed later.
+The name in the list can not be changed later.
 
 Then the owner, and only the owner, installs `mcp-publisher` as the
 [quickstart](https://modelcontextprotocol.io/registry/quickstart) says, and runs this in

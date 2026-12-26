@@ -16,8 +16,8 @@ Post only when all of this is true:
 
 - You have used NovaLit on a real project for a while.
 - You agree with every sentence. Change or delete what is not true for you.
-- A release with everything in the README is out. `0.2.0-beta.3` is the
-  first one with the star map and the pictures. Older ones are missing them.
+- A release with everything in the README is out. `0.2.0-beta.4` is the first
+  one with the name NovaLit and the new screen.
 - You tried the install command from the README on a clean computer.
 - You have time that day to answer.
 
@@ -27,5 +27,5 @@ user so far", "I have not measured", "a beta", and "only tried on Linux x86_64".
 People may ask how much of NovaLit was written by agents, and whether NovaLit
 checked that work. Have a true answer ready.
 
-If the name changes, replace "NovaLit" and the link in these pages, and make the
-pictures again.
+If they ask about the name: up to 0.2.0-beta.3 it was called Deliver. A nova looks
+like a new star, but the star was there all the time. "Lit" means proven.
