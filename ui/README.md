@@ -50,7 +50,7 @@ Four pages, `src/views/`, and two that they lead to:
 | Plan | `plan/SPEC-001`, `plan/SPEC-001/2`, `plan/SPEC-001/REQ-001` | One line for each requirement, its checks and results inside, the tasks, the text, and what changed since the revision before. The last address opens that requirement |
 | Task | `task/TASK-001` | What has to come to light (its checks), what came back (the work), why it was sent, its launches. The owner decides here |
 | Horizon | `records`, `records/GRT-001` | Every crossing (record), newest first; the look for cracks (the check of all records); the export |
-| Beacons | `beacons` | The listeners of this project: what they heard, what waits and what was lost. It looks again every 3 seconds, because a listener makes no event
+| Beacons | `beacons` | The listeners of this project: what they heard, what waits and what was lost. It looks again every 3 seconds, because a listener makes no event |
 
 - **Look:** `src/styles/base.css`, dark only. The font is Archivo (`src/styles/archivo.woff2`, with its license beside it). It ships as a file of its own and is not part of the size below.
 - **Logo:** `src/lib/brand.ts` draws it for the header, `favicon.svg` and, through `scripts/icons.mjs`, every app icon. Small sizes have fewer lines.
