@@ -1,6 +1,6 @@
-# Deliver web UI
+# NovaLit web UI
 
-The Deliver web UI uses a real server in production and simulated data for local development.
+The NovaLit web UI uses a real server in production and simulated data for local development.
 
 ## Commands
 
@@ -45,20 +45,24 @@ Four pages, `src/views/`, and two that they lead to:
 
 | Page | Address `#/<project>/…` | Shows |
 |---|---|---|
-| Sky | `now` | The star map, what needs the owner, what is on its way and why it is not done, what is proven |
-| Stars | `plans` | Every plan with its light. Bright: all proven. Dim: some. Dead: none. Nebula: not approved |
-| Plan | `plan/SPEC-001`, `plan/SPEC-001/2` | Its text, requirements, checks, results and tasks, and what changed since the revision before |
+| Sky | `now` | The star map, what waits for the owner, what is out in the dark, how far the light has come |
+| Stars | `plans` | Every plan with its light. Bright: all proven. Rising: some. Dark: none. Nebula: not approved |
+| Plan | `plan/SPEC-001`, `plan/SPEC-001/2`, `plan/SPEC-001/REQ-001` | One line for each requirement, its checks and results inside, the tasks, the text, and what changed since the revision before. The last address opens that requirement |
 | Task | `task/TASK-001` | Checks, the work, launches. The owner decides here |
 | Horizon | `records`, `records/GRT-001` | Records, the check of all of them, the export |
 | Beacons | `beacons` | Webhooks and their messages |
 
 - **Look:** `src/styles/base.css`, dark only. The font is Archivo (`src/styles/archivo.woff2`, with its license beside it). It ships as a file of its own and is not part of the size below.
 - **Logo:** `src/lib/brand.ts` draws it for the header, `favicon.svg` and, through `scripts/icons.mjs`, every app icon. Small sizes have fewer lines.
-- **Motion** stops with `prefers-reduced-motion`. The stars behind the pages move only when the page changes. The star map moves, and has a button that stops it.
-- **The star map** (`src/components/StarMap.svelte`, drawn by `src/lib/map.ts`) is a picture of the lists under it, on the Sky and Beacons pages. A plan is a star: with each proof it shines more and goes nearer to the hole, and when all is proven it falls in. The code that draws is a file of its own that loads after the lists. Without it there is no map, and all the rest works. It shows the 36 most important stars (14 on a small screen) and the number of the others. It draws only while it can be seen, and when time is stopped, or with `prefers-reduced-motion`, only when something changed. For the keyboard it is one stop: the arrow keys go from star to star.
+- **Words.** A star is a plan, a planet a requirement, a probe a task, a signal a proof, a cycle a revision, a beacon a webhook, and the event horizon the records. The help (`HelpDialog.svelte`) explains them, together with the six laws.
+- **The line of a planet** (`src/lib/brief.ts`) says how it is and the one thing that explains it. The word is what the server says; the rest never says more light than that. `tests/unit/brief.spec.ts` has every case.
+- **Pictures** are lists of shapes (`src/lib/shapes.ts`), drawn by `Drawing.svelte`. `Sigil.svelte` and `Sign.svelte` are the small signs, `Vista.svelte` the large one at the top of a page. Their light is painted once in `Backdrop.svelte`.
+- **Motion** (`src/lib/motion.ts`) is one thing: something comes or goes by its light, in 160 ms. Nothing slides and nothing repeats. A page arrives whole: the old one stays until the new one has its data, but at most 400 ms. With `prefers-reduced-motion` nothing moves.
+- **The nova** (`Nova.svelte`, decided in `App.svelte`) plays once, when the last planet of a star is lit while the window is seen and the connection is live. What was true at the start, after a lost connection or in a hidden window is old news.
+- **The star map** (`src/components/StarMap.svelte`, drawn by `src/lib/map.ts`) is a picture of the lists under it, on the Sky page. A plan is a star: with each proof it shines more and goes nearer to the hole. When all is proven it stays there and shines in full. Only records cross the horizon. The code that draws is a file of its own that loads after the lists. Without it there is no map, and all the rest works. It shows the 36 most important stars (14 on a small screen) and the number of the others. It draws only while it can be seen, at half the frames while nobody points at it, and comes to rest after 12 seconds: then it asks for no frame at all. When time is stopped, or with `prefers-reduced-motion`, only when something changed. For the keyboard it is one stop: the arrow keys go from star to star.
 - **The connection** is mentioned only when it is not fine: a word in the header and a message that can be closed. The word opens the message again.
 - **Writes** go through `src/lib/submission.svelte.ts`, which keeps the key of a write until the server has answered. `useAct` in `src/lib/act.svelte.ts` is what pages use: one write at a time, the reason when it was refused, and "Send it again" when no answer came. A page that is left gives its write up.
-- **A decision is about what was read.** `Seen` keeps the exact version that is on the screen. When it changes, the buttons make way for "Look again". Approving a plan and landing without proof have no version of the content in their address, so the page reads it once more right before.
+- **A decision is about what was read.** `Seen` keeps the exact version that is on the screen. When it changes, the buttons make way for "Look again". Approving a plan and letting a task cross without proof have no version of the content in their address, so the page reads it once more right before.
 - **Lists** (`src/components/Rows.svelte`) start short. A row that has the focus or is open stays, also when it moves or others come before it.
 - **Requests:** a page reads whole lists, never one thing for each row. Tags in `src/lib/connection.svelte.ts` say what an event makes stale.
 
@@ -68,7 +72,7 @@ Four pages, `src/views/`, and two that they lead to:
 |---|---|---|
 | Entry | `src/main.ts` | `src/mock/main.ts` |
 | Data | the real server, `src/lib/server.ts` | simulated, `src/mock/` |
-| Mock controls, "Demo" badge and door | not in the files | yes |
+| Mock controls, "Made-up sky" badge and door | not in the files | yes |
 | Service worker, `sw.js` | yes | no: a page for practice must not stay on a device |
 
 Both entries call `src/start.ts`. Nothing outside `src/mock/` imports that folder; the app only knows optional `Extras` (`src/lib/client.ts`). `tests/production.spec.ts` reads the finished files to prove that nothing of it ships. `npm run dev` and the tests send the same strict policy as the server.
@@ -100,10 +104,10 @@ Both entries call `src/start.ts`. Nothing outside `src/mock/` imports that folde
 - **Written only when it is installed:** all files or none. Files of an older version go when no page uses the older worker any more, or after a page handed over. 502, 503 and 504 are what a proxy answers while the server behind it is stopped.
 - **Taking over early.** A tab of the old UI loads itself again as soon as another worker answers for it, and what is typed in it is lost. So the worker takes over early only from one of its own kind, which answers a question that the worker of the old UI does not know (`DELIVER_FILES`). No answer in 1.5 seconds counts as old: then the browser changes the worker when all tabs are closed. The caches say nothing about this, because they can be deleted under a worker that goes on. The old page asks with a word of its own, `DELIVER_SKIP_WAITING`: no answer to that.
 - **Never touched:** everything that is not in the list, so the API, the event stream, writes, requests with a token, and `sw.js` itself.
-- **A new version** (`src/lib/updates.svelte.ts`) is looked for on each load and each time the event stream comes back, because a server that is replaced drops it. The next load always shows it. A page that is open goes on with its own version and says "A new version of Deliver is ready". Nothing is loaded again unless somebody presses the button.
+- **A new version** (`src/lib/updates.svelte.ts`) is looked for on each load and each time the event stream comes back, because a server that is replaced drops it. The next load always shows it. A page that is open goes on with its own version and says "A new dawn is ready". Nothing is loaded again unless somebody presses the button.
 - **The message waits** until the project is open and healthy: the stream is open, everything on the page was read after that, and nothing is out of date. Closing the message about the connection does not change that. It also waits while a write is under way or got no answer (`updates.safe`), because the key that makes sending it again safe is only in this page. Giving up the write ends the wait.
-- **Nothing from the projects is kept.** Without the server a new page says "You are offline" and has the button "Reconnect". A page that was open keeps what it shows, and says how old it is. Lists that earlier versions saved on the device are deleted (`src/lib/old-ui.ts`).
-- **A server that takes requests but never answers:** the page is there after 3 seconds, and 3 seconds later it says "The server does not answer yet". It goes on asking. After 30 seconds the request is given up, and it says "You are offline" with "Reconnect".
+- **Nothing from the projects is kept.** Without the server a new page says "You are out of reach" and has the button "Reach out again". A page that was open keeps what it shows, and says how old it is. Lists that earlier versions saved on the device are deleted (`src/lib/old-ui.ts`).
+- **A server that takes requests but never answers:** the page is there after 3 seconds, and 3 seconds later it says "It is very quiet". It goes on asking. After 30 seconds the request is given up, and it says "You are out of reach" with "Reach out again".
 
 ## Text that looks different from what a program reads
 

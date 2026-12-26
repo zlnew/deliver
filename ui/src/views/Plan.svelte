@@ -295,6 +295,6 @@
     .ask { padding-top: 32px; border-top: 1px solid var(--hair); }
     /* The question comes after the plan, but its button is always there. */
     .star .deck { position: sticky; z-index: 3; bottom: 0; grid-template-columns: 300px 1fr; align-items: center; gap: 24px; margin: 0; padding: 20px 0 24px; }
-    .star .deck::before { content: ""; position: absolute; z-index: -1; inset: 0 -48px; background: linear-gradient(transparent, var(--bg) 24px 75%, transparent); mask-image: linear-gradient(90deg, transparent, #000 48px calc(100% - 48px), transparent); }
+    .star .deck::before { content: ""; position: absolute; z-index: -1; inset: 0 calc(-1 * var(--side)); background: linear-gradient(transparent, var(--bg) 24px 75%, transparent); mask-image: linear-gradient(90deg, transparent, #000 var(--side) calc(100% - var(--side)), transparent); }
   }
 </style>

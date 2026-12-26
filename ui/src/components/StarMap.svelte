@@ -16,6 +16,7 @@
 <script lang="ts">
   import { calm, tiny } from '../lib/media.svelte.ts';
   import { MIDDLE } from '../lib/hole.ts';
+  import { light } from '../lib/light.svelte.ts';
   import type { SkyMap, Spot } from '../lib/map.ts';
   import { many } from '../lib/words.ts';
   import Icon from './Icon.svelte';
@@ -52,7 +53,7 @@
       made = startMap(on, at, (next) => (spot = next), (key) => {
         const to = links.find((l) => l.key === key)?.to;
         if (to) location.hash = to;
-      });
+      }, (key) => light.nova?.key === key);
       map = made;
     }).catch(() => (failed = true));
     return () => {

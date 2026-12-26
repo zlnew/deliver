@@ -1,5 +1,4 @@
 import { MIDDLE, SMALL, holeOf, smooth } from './hole.ts';
-import { light } from './light.svelte.ts';
 import type { Light } from './words.ts';
 
 /** What goes round the hole. A star goes nearer and shines more with each proof. It never falls in: only
@@ -156,8 +155,8 @@ export interface SkyMap {
 }
 
 /** Draws the map. It decides nothing: it says what somebody points at and what they open. It draws only
- *  while it can be seen. When time stands still, or with less motion, it draws only what changes. */
-export function startMap(canvas: HTMLCanvasElement, name: string, point: (at: Spot | null) => void, open: (key: string) => void): SkyMap {
+ *  while it can be seen. `risen` says if the last proof of a star came in a moment ago. When time stands still, or with less motion, it draws only what changes. */
+export function startMap(canvas: HTMLCanvasElement, name: string, point: (at: Spot | null) => void, open: (key: string) => void, risen: (key: string) => boolean): SkyMap {
   const pen = canvas.getContext('2d');
   if (!pen) throw new Error('This browser does not draw.');
   const g = pen;
@@ -226,7 +225,7 @@ export function startMap(canvas: HTMLCanvasElement, name: string, point: (at: Sp
       const flight = flights.get(body.key) ?? { body, angle: i * 2.39996 + chance(body.key) * 0.5, r: to, nova: 1 };
       flights.set(body.key, flight);
       // The last proof came in just now. Old news makes no flash.
-      if (body.kind === 'star' && body.share === 1 && flight.body.kind === 'star' && flight.body.share < 1 && light.nova?.key === body.key) flight.nova = 0;
+      if (body.kind === 'star' && body.share === 1 && flight.body.kind === 'star' && flight.body.share < 1 && risen(body.key)) flight.nova = 0;
       flight.body = body;
       flight.r = near(flight.r, to, dt * 1.6, 0.1);
       flight.nova = calm ? 1 : Math.min(1, flight.nova + dt / NOVA_S);
