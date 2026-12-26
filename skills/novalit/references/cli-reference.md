@@ -37,9 +37,11 @@ Every command can return `VALIDATION_ERROR` and `INTERNAL_ERROR`, with a key or 
 
 ### novalit init
 
-`novalit init`
+`novalit init [--from PATH]`
 
-Creates the database, or brings it to the schema of this binary. Safe to repeat. `data.db` is the file.
+Creates or upgrades the database. Plain `init` is safe to repeat. `data.db` is the file.
+With `--from`, it copies an old database and upgrades only the copy. Stop all writers first.
+The destination must be a new file.
 
 ```sh
 novalit init --json
