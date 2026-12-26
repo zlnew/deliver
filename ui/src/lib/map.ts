@@ -1,4 +1,5 @@
 import { MIDDLE, SMALL, holeOf, smooth } from './hole.ts';
+import { light } from './light.svelte.ts';
 import type { Light } from './words.ts';
 
 /** What goes round the hole. A star goes nearer and shines more with each proof. It never falls in: only
@@ -224,8 +225,8 @@ export function startMap(canvas: HTMLCanvasElement, name: string, point: (at: Sp
       const to = wayOf(body);
       const flight = flights.get(body.key) ?? { body, angle: i * 2.39996 + chance(body.key) * 0.5, r: to, nova: 1 };
       flights.set(body.key, flight);
-      // The last proof came in while nobody looked, or just now: it is seen once.
-      if (body.kind === 'star' && body.share === 1 && flight.body.kind === 'star' && flight.body.share < 1) flight.nova = 0;
+      // The last proof came in just now. Old news makes no flash.
+      if (body.kind === 'star' && body.share === 1 && flight.body.kind === 'star' && flight.body.share < 1 && light.nova?.key === body.key) flight.nova = 0;
       flight.body = body;
       flight.r = near(flight.r, to, dt * 1.6, 0.1);
       flight.nova = calm ? 1 : Math.min(1, flight.nova + dt / NOVA_S);

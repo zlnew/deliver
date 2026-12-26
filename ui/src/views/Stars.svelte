@@ -7,16 +7,18 @@
   import Star from '../components/Star.svelte';
   import Vista from '../components/Vista.svelte';
   import { useQuery } from '../lib/query.svelte.ts';
-  import { specsQuery } from '../lib/resources.ts';
+  import { specsQuery, waitingQuery } from '../lib/resources.ts';
   import { href } from '../lib/router.svelte.ts';
   import { finds, many, starOf } from '../lib/words.ts';
 
   let { slug }: { slug: string } = $props();
   const specs = useQuery(() => specsQuery(slug));
+  const waiting = useQuery(() => waitingQuery(slug));
+  const toRead = $derived(new Set(waiting.current?.data?.plans.map((p) => p.spec_key)));
   let find = $state('');
   const KINDS = [
     ['nebula', 'Nebulas', 'Something could be born here. You decide.'], ['dim', 'Rising stars', 'Some light has come. Not all of it.'],
-    ['dead', 'Dark stars', 'Only words so far.'], ['bright', 'Bright stars', 'Every planet is lit. Nothing is left to believe.'],
+    ['dead', 'Dark stars', 'They wait for the first light.'], ['bright', 'Bright stars', 'Every planet is lit. Nothing is left to believe.'],
   ] as const;
   const all = $derived((specs.current?.data ?? []).map((s) => ({ s, ...starOf(s) })));
   /** All stars together, as one. */
@@ -38,7 +40,7 @@
           <Rows {rows} id={(x) => x.s.spec_key} first={6} look="tasks two">
             {#snippet row(x)}
               <a class="row" href={href(slug, 'plan', x.s.spec_key)}><Star proof={x.proof} draft={x.draft} />
-                <span class="what"><b><Marked text={x.s.title} /></b><small>{#if x.draft}{x.total ? 'Waits for your eyes' : 'Still being written'}, {many(x.total, 'planet')} so far{:else}{x.done} of {many(x.total, 'planet')} lit{#if x.failed}, <span class="bad">{x.failed} eclipsed</span>{/if}{#if x.waits}. Cycle {x.s.rev} waits for your eyes{/if}{/if}</small></span></a>
+                <span class="what"><b><Marked text={x.s.title} /></b><small>{#if x.draft}{toRead.has(x.s.spec_key) ? 'Waits for your eyes' : 'Still being written'}, {many(x.total, 'planet')} so far{:else}{x.done} of {many(x.total, 'planet')} lit{#if x.failed}, <span class="bad">{x.failed} eclipsed</span>{/if}{#if x.waits && toRead.has(x.s.spec_key)}. Cycle {x.s.rev} waits for your eyes{/if}{/if}</small></span></a>
             {/snippet}
           </Rows>
         </section>

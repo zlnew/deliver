@@ -94,17 +94,19 @@
     };
   });
 
-  // The last proof of a star came in while somebody is here, on whatever page.
+  // The last proof of a star came in while somebody watches, on whatever page. What happened while the
+  // window was hidden or the line was down is old news.
   const specs = useQuery(() => (slug ? specsQuery(slug) : null));
   let dark = new Map<string, boolean>();
   let of: string | null = null;
   $effect(() => {
     const data = specs.current?.data;
-    if (!data) return;
+    if (connection.status !== 'Live') of = null;
+    if (!data || connection.status !== 'Live') return;
     const now = new Map(data.map((s) => [s.spec_key, starOf(s).kind !== 'bright']));
     const risen = of === slug && data.find((s) => dark.get(s.spec_key) && !now.get(s.spec_key));
     [dark, of] = [now, slug];
-    if (!risen) return;
+    if (!risen || document.hidden) return;
     light.nova = { key: risen.spec_key, title: risen.title };
     // It says more than the short message about the same yes.
     toast.text = '';

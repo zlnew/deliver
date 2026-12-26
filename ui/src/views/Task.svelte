@@ -119,9 +119,10 @@
           <section class="part"><h2>Launches</h2><p class="dim">Each launch is one exact version of the work. Every launch starts in the dark.</p>
             <Rows rows={query.current!.data!.launches.toReversed()} id={(l) => `${l.at}${l.hash}`} first={5} look="launches">
               {#snippet row(l)}
-                {const bad = $derived(l.results.findLast((r) => r.status !== 'PASS'))}
+                {const last = $derived(l.results.filter((r) => r.void_reason !== 'SUPERSEDED'))}
+                {const bad = $derived(last.findLast((r) => r.status !== 'PASS'))}
                 <time datetime={l.at}>{upper(when(l.at))}</time>
-                <div><span class="mono">{l.hash}</span><br /><small>Launched by <Marked text={l.by} />. {#if bad}Eclipsed: <Marked text={bad.summary ?? 'no words came with it'} />{:else if l.results.length}{many(l.results.length, 'signal')} arrived.{:else}No light yet.{/if}</small></div>
+                <div><span class="mono">{l.hash}</span><br /><small>Launched by <Marked text={l.by} />. {#if bad}Eclipsed: <Marked text={bad.summary ?? 'no words came with it'} />{:else if last.length}{many(last.length, 'signal')} arrived.{:else}No light yet.{/if}</small></div>
               {/snippet}
             </Rows>
           </section>

@@ -13,13 +13,15 @@
   import Vista from '../components/Vista.svelte';
   import Yes from '../components/Yes.svelte';
   import { Seen, movedOn, useAct } from '../lib/act.svelte.ts';
+  import { brief } from '../lib/brief.ts';
+  import type { Work } from '../lib/brief.ts';
   import { client } from '../lib/client.ts';
   import { compare, diff } from '../lib/diff.ts';
   import type { Part } from '../lib/diff.ts';
   import { useQuery } from '../lib/query.svelte.ts';
   import { baseOf, impactQuery, missionsQuery, specQuery, specsQuery, wordsOf } from '../lib/resources.ts';
   import { href, router } from '../lib/router.svelte.ts';
-  import type { Check, Criterion, Requirement, SpecDetail, TaskRow } from '../lib/types.ts';
+  import type { Criterion, Requirement, SpecDetail } from '../lib/types.ts';
   import { focusTitle } from '../lib/ui.svelte.ts';
   import { LIGHT, many, sentence, missing, starOf, when } from '../lib/words.ts';
 
@@ -63,12 +65,12 @@
   });
   const goneChecks = (lineage: string, now: Criterion[]): Criterion[] => oldReqs.get(lineage)?.criteria.filter((c) => !now.some((n) => n.lineage_id === c.lineage_id)) ?? [];
 
-  /** Every task that has a check, also from another revision, when the words are the same. */
+  /** Every task that has a check, also from an older revision, when the words are the same. */
   const works = $derived.by(() => {
-    const out = new Map<string, { t: TaskRow; c: Check }[]>();
+    const out = new Map<string, Work[]>();
     const { tasks = [], checks: known } = missions.current?.data ?? {};
     for (const t of tasks) {
-      if (t.state === 'CANCELED' || t.state === 'REJECTED') continue;
+      if (t.state === 'CANCELED' || t.state === 'REJECTED' || t.rev > (s?.rev ?? 0)) continue;
       for (const c of t.checks) {
         const was = known?.get(`${t.rev}/${c.ac_key}`);
         if (was) out.set(same(was, was.requirement), [...(out.get(same(was, was.requirement)) ?? []), { t, c }]);
@@ -77,18 +79,9 @@
     return out;
   });
   const same = (c: Criterion, requirement: string): string => JSON.stringify([c.lineage_id, c.kind, c.description, requirement]);
-  /** One planet in one line: how it is, and the one thing that explains it. The rest opens under it. */
-  function brief(r: Requirement): { word: string; text: string } {
-    const all = r.criteria.flatMap((c) => (works.get(same(c, wordsOf(r))) ?? []).map((x) => ({ ...x, kind: c.kind })));
-    if (r.proof === 'FAILED') return { word: 'Eclipsed', text: all.find((x) => x.c.status === 'FAILED')?.c.result?.summary ?? 'the proof failed' };
-    if (r.proof === 'PROVEN') {
-      const by = all.find((x) => x.c.status === 'PASSED' && x.c.result);
-      return { word: 'Lit', text: by ? `${by.c.result!.summary ?? 'a signal came'}${by.c.result!.by_worker ? ' Said by the same name that did the work.' : ''}` : 'somebody saw it and said yes' };
-    }
-    const arrived = all.filter((x) => x.c.status === 'PASSED').length;
-    const open = all.find((x) => x.c.status !== 'PASSED');
-    return { word: 'Dark', text: !open ? 'no probe was sent yet' : arrived ? `${arrived} of ${all.length} signals arrived` : open.kind === 'HUMAN' && open.t.state === 'NEEDS_ATTENTION' ? 'it waits for your eyes' : open.t.artifact_hash ? 'no signal yet' : 'the probe is still on the ground' };
-  }
+  /** A cycle that nobody ignited has no probes of its own. */
+  const born = $derived(!!s?.approved_at && !!missions.current?.data);
+  const line = (r: Requirement) => brief(r.proof, born ? r.criteria.map((c) => ({ kind: c.kind, all: works.get(same(c, wordsOf(r))) ?? [] })) : null);
   /** Somebody who decides about a plan reads all of it. */
   const full = $derived(drafted || marking);
   const its = $derived([...(missions.current?.data?.tasks ?? [])].sort((a, b) => Number(a.state === 'DELIVERED') - Number(b.state === 'DELIVERED') || b.updated_at.localeCompare(a.updated_at)));
@@ -127,11 +120,11 @@
 
 {#snippet proof(c: Criterion, requirement: string)}
   {const all = $derived(works.get(same(c, requirement)) ?? [])}
-  {#snippet one({ t, c: check }: { t: TaskRow; c: Check })}
+  {#snippet one({ t, c: check }: Work)}
     <small>{#if check.result}{#if check.status === 'FAILED'}Eclipsed:{' '}{/if}<Result result={check.result} hash={t.artifact_hash} />, {#if check.status !== 'PASSED' && t.state === 'DELIVERED'}and it crossed in the dark, without this signal:{:else}for{/if}{:else if check.status === 'PASSED'}Somebody saw it and said yes to{:else if t.state === 'DELIVERED'}Crossed in the dark, without this signal:{:else}{missing(t, check)}:{/if}
       <a class="link" href={href(slug, 'task', t.task_key)}><Marked text={t.title} /></a>{#if check.status === 'PASSED' && t.state !== 'DELIVERED'}, still out there{/if}</small>
   {/snippet}
-  {#if !missions.current?.data}{:else if !all.length}<small>No probe was sent yet</small>
+  {#if !missions.current?.data}{:else if !all.length}<small>No probe is out for it</small>
   {:else if all.length === 1}{@render one(all[0]!)}
   {:else}
     <details><summary><small>{all.filter((x) => x.c.status === 'PASSED').length} of {all.length} probes found it. <span class="gold">Look at them</span></small></summary>
@@ -154,9 +147,9 @@
 {#snippet planet(r: Requirement)}
   {#if full}<div class="req" id={r.req_key}><h3><Diff parts={marks(r.title, oldReqs.get(r.lineage_id)?.title)} /></h3>{@render asks(r)}</div>
   {:else}
-    {const { word, text } = $derived(brief(r))}
+    {const { word, text } = $derived(line(r))}
     <details class="planet" id={r.req_key} open={router.route.part === r.req_key}>
-      <summary><i class={['ball', LIGHT[r.proof]]}></i><span class="what"><b><Marked text={r.title} /></b><small><span class={['word', LIGHT[r.proof]]}>{word}:</span>{' '}<Marked {text} /></small></span><i class="turn"></i></summary>
+      <summary><i class={['ball', LIGHT[r.proof]]}></i><span class="what"><b><Marked text={r.title} /></b><small><span class={['word', LIGHT[r.proof]]}>{word}{#if text}:{/if}</span>{#if text}{' '}<Marked {text} />{/if}</small></span><i class="turn"></i></summary>
       {@render asks(r)}
     </details>
   {/if}
@@ -204,7 +197,7 @@
     {#if s && star}
       <p class="lead">
         {#if drafted}{s.approved ? 'A star that wants to change. It has not yet.' : 'A nebula, not a star yet.'} Written by <Marked text={s.created_by} />.
-        {:else}<b>A {NAME[star.kind]} star, {star.done} of {many(star.total, 'planet')} lit.</b> {star.kind === 'bright' ? 'Nothing is left to believe.' : star.done ? 'Every signal feeds it.' : 'It is only words so far. It waits for the first signal.'}{/if}
+        {:else}<b>A {NAME[star.kind]} star, {star.done} of {many(star.total, 'planet')} lit.</b> {star.kind === 'bright' ? 'Nothing is left to believe.' : star.done ? 'Every signal feeds it.' : 'It waits for the first light.'}{/if}
       </p>
       {#if s.rev !== newest}<p class="gold">This is old light. There is a newer cycle. <a class="link" href={href(slug, 'plan', plan)}>Fly to cycle {newest}</a></p>{/if}
       {#if s.approved}<p class="dim">Cycle {s.approved.rev} shines until you say yes to this one: {s.approved.proven.done} of {s.approved.proven.total} lit. <a class="link" href={href(slug, 'plan', plan, s.approved.rev)}>See it</a></p>{/if}

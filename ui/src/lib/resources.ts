@@ -96,7 +96,7 @@ export async function prepare({ slug, view, key, part }: Route): Promise<void> {
   if (!slug || !view) return;
   const all = (...list: QueryOptions<unknown>[]): Promise<unknown> => Promise.all(list.map((o) => queries.ready(o)));
   if (view === 'now') await all(specsQuery(slug), openTasksQuery(slug), waitingQuery(slug));
-  else if (view === 'plans') await all(specsQuery(slug));
+  else if (view === 'plans') await all(specsQuery(slug), waitingQuery(slug));
   else if (view === 'records') await all(grantsQuery(slug), tasksQuery(slug));
   else if (view === 'beacons') await all(webhooksQuery(slug), outboxQuery(slug, PENDING));
   else if (view === 'plan') {
