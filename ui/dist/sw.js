@@ -1,6 +1,6 @@
 // What this does and why: ui/README.md, "Without a connection".
-const CACHE = "deliver-shell-0b12f12d72b3be1e";
-const PRECACHE = ["/","/assets/archivo-X4N5P223.woff2","/assets/chunk-FDAIMOV5.js","/assets/main-F2IZPOIZ.js","/assets/main-F2ZZFAUF.css","/assets/map-ATOQHWZL.js","/favicon.ico","/favicon.svg","/icons/192.png","/icons/512-maskable.png","/icons/512.png","/icons/apple-touch.png","/manifest.webmanifest"];
+const CACHE = "deliver-shell-e975e39ce15efaac";
+const PRECACHE = ["/","/assets/archivo-X4N5P223.woff2","/assets/chunk-FDAIMOV5.js","/assets/main-NIDS6HX5.css","/assets/main-VICNCJ24.js","/assets/map-RXCWAMPU.js","/favicon.ico","/favicon.svg","/icons/192.png","/icons/512-maskable.png","/icons/512.png","/icons/apple-touch.png","/manifest.webmanifest"];
 const NETWORK_FIRST = ["/","/favicon.ico","/favicon.svg","/icons/192.png","/icons/512-maskable.png","/icons/512.png","/icons/apple-touch.png","/manifest.webmanifest"];
 const WAIT_MS = 3000;
 const NO_SERVER = [502, 503, 504];
