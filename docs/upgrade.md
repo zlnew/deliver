@@ -48,10 +48,17 @@ is already there:
 
 ```sh
 (
-  set -eC
+  set -e
   umask 077
+  old="$HOME/.config/deliver/env"
+  new="$HOME/.config/novalit/env"
+  [ -f "$old" ] && [ ! -e "$new" ] || exit 0
   mkdir -p "$HOME/.config/novalit"
-  sed -n 's/^DELIVER_TOKEN/NOVALIT_TOKEN/p' "$HOME/.config/deliver/env" > "$HOME/.config/novalit/env"
+  part=$(mktemp "$new.XXXXXX")
+  trap 'rm -f "$part"' EXIT
+  sed -n 's/^DELIVER_TOKEN=\(.\{1,\}\)$/NOVALIT_TOKEN=\1/p' "$old" > "$part"
+  [ -s "$part" ] || exit 0
+  ln "$part" "$new"
 )
 ```
 

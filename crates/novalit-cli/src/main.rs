@@ -394,16 +394,10 @@ async fn cmd_serve(
     };
     let router = serve_router(config, state, SseConfig::default(), ui);
     emit_stderr(&format!("listening on http://{actual}"));
-    let result = axum::serve(listener, router)
-        .with_graceful_shutdown(wait_for_shutdown_signal())
-        .await;
-    if let Some(handle) = worker {
-        let _ = handle.shutdown().await;
-    }
-    match result {
-        Ok(()) => Ok(0),
-        Err(_) => Err(CliError::internal("server error")),
-    }
+    novalit_server::serve_http(listener, router, worker, wait_for_shutdown_signal())
+        .await
+        .map_err(|_| CliError::internal("server error"))?;
+    Ok(0)
 }
 
 // Parsing failed, so even a token after the offending argument can appear
@@ -503,10 +497,19 @@ async fn run() -> u8 {
     }
 }
 
-#[tokio::main(flavor = "multi_thread")]
-async fn main() -> std::process::ExitCode {
-    match run().await {
-        0 => std::process::ExitCode::SUCCESS,
-        code => std::process::ExitCode::from(code),
-    }
+fn main() -> std::process::ExitCode {
+    let Ok(runtime) = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    else {
+        return std::process::ExitCode::from(emit_error(
+            false,
+            &CliError::internal("failed to start runtime"),
+        ));
+    };
+    let code = runtime.block_on(run());
+    // Dropping a runtime otherwise waits indefinitely for blocking work,
+    // including a SQLite writer still waiting for another process's lock.
+    runtime.shutdown_timeout(std::time::Duration::from_millis(200));
+    std::process::ExitCode::from(code)
 }
