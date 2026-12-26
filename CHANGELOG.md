@@ -4,6 +4,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.2.0-beta.5]
+
 You can now see the proof: each result carries what was really seen, and a PASS without it is refused. You can ask for changes to a plan or reject it, and agents can ask you a question on a task. Your own tools can listen to what happens, in place of webhooks. **Two things can stop your scripts, so read the next part before you upgrade.**
 
 ### Breaking changes
