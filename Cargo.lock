@@ -1074,7 +1074,7 @@ dependencies = [
 
 [[package]]
 name = "novalit-cli"
-version = "0.2.0-beta.4"
+version = "0.2.0-beta.5"
 dependencies = [
  "axum",
  "clap",
@@ -1090,7 +1090,7 @@ dependencies = [
 
 [[package]]
 name = "novalit-core"
-version = "0.2.0-beta.4"
+version = "0.2.0-beta.5"
 dependencies = [
  "base64",
  "hex",
@@ -1105,7 +1105,7 @@ dependencies = [
 
 [[package]]
 name = "novalit-server"
-version = "0.2.0-beta.4"
+version = "0.2.0-beta.5"
 dependencies = [
  "axum",
  "futures-util",
@@ -1132,7 +1132,7 @@ dependencies = [
 
 [[package]]
 name = "novalit-store"
-version = "0.2.0-beta.4"
+version = "0.2.0-beta.5"
 dependencies = [
  "novalit-core",
  "rusqlite",
