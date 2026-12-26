@@ -59,6 +59,28 @@ impl Mapping {
         let key = take_string(fields, "idempotency_key")?;
         let tagged = Value::Object(Map::from_iter([(name.to_owned(), args)]));
         let input: Input = serde_json::from_value(tagged).map_err(|_| validation())?;
+        if let Input::LightGet { att_key } = input {
+            if actor.is_some() || key.is_some() {
+                return Err(validation());
+            }
+            use crate::client::{Args, Operation, Reply};
+            let att = att_key.to_string();
+            return match &self.backend {
+                super::Backend::Local(store, _) => {
+                    let store = store.clone();
+                    let light = blocking(move || store.light(&slug, &att)).await?;
+                    Ok(Reply::Light(light).envelope())
+                }
+                super::Backend::Proxy(client) => {
+                    let mut args = Args::default();
+                    args.path.insert("slug", slug);
+                    args.path.insert("att_key", att);
+                    Ok(super::proxy_response(
+                        client.call(Operation::LightGet, args).await,
+                    ))
+                }
+            };
+        }
         if let Input::ProjectList { limit, cursor } = input {
             if actor.is_some() || key.is_some() {
                 return Err(validation());
@@ -182,7 +204,7 @@ macro_rules! fields {
 fn route(input: Input) -> Result<(Method, String, Value), ApiError> {
     use Input::*;
     Ok(match input {
-        ProjectList { .. } => return Err(internal()),
+        ProjectList { .. } | LightGet { .. } => return Err(internal()),
         SpecDraft {
             title,
             spec_key,
@@ -314,18 +336,21 @@ fn route(input: Input) -> Result<(Method, String, Value), ApiError> {
             summary,
             evidence_uri,
             attestor,
-        } => (
-            Method::POST,
-            format!("tasks/{task_key}/attestations"),
-            fields!(
+            light,
+        } => (Method::POST, format!("tasks/{task_key}/attestations"), {
+            let mut body = fields!(
                 ac_key,
                 artifact_hash,
                 status,
                 summary,
                 evidence_uri,
                 attestor
-            ),
-        ),
+            );
+            if let Some(text) = light {
+                body["light"] = json!({"text":text});
+            }
+            body
+        }),
         AttentionList {
             status,
             limit,

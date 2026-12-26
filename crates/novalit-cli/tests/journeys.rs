@@ -45,6 +45,7 @@ struct Lab {
 impl Lab {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("check.log"), "3 checks passed").unwrap();
         let db = dir.path().join("test.db");
         let lab = Self { dir, db };
         lab.ok("project create billing --name Billing");
@@ -133,7 +134,7 @@ impl Lab {
         self.submit(i);
         assert_eq!(
             self.ok(&format!(
-                "attest TASK-{i:03} --criterion AC-001 --artifact-hash {H1} --status PASS"
+                "attest TASK-{i:03} --criterion AC-001 --artifact-hash {H1} --status PASS --light check.log"
             ))["grant_key"],
             format!("GRT-{i:03}")
         );
@@ -190,7 +191,9 @@ fn ac_dlv_009_rebind() {
     lab.setup("AC-001,AC-002", 1);
     lab.submit(1);
     let receipt = |ac, hash, status| {
-        format!("attest TASK-001 --criterion {ac} --artifact-hash {hash} --status {status}")
+        format!(
+            "attest TASK-001 --criterion {ac} --artifact-hash {hash} --status {status} --light check.log"
+        )
     };
     lab.ok(&receipt("AC-001", H1, "PASS"));
     assert_eq!(lab.ok(&receipt("AC-002", H1, "FAIL"))["task_state"], "OPEN");
@@ -224,7 +227,7 @@ fn ac_dlv_005_006_drift() {
     lab.ok("task create --spec SPEC-001 --rev 1 --title Later --criteria AC-001,AC-002");
     lab.submit(2);
     lab.ok(&format!(
-        "attest TASK-002 --criterion AC-001 --artifact-hash {H1} --status PASS"
+        "attest TASK-002 --criterion AC-001 --artifact-hash {H1} --status PASS --light check.log"
     ));
     lab.ok("spec draft-rev SPEC-001 --content updated");
     lab.ok("spec approve SPEC-001 --rev 2 --confirm");
@@ -270,7 +273,7 @@ fn pending_attestation(
     let mut stream = TcpStream::connect_timeout(&addr.parse().unwrap(), LIMIT).unwrap();
     stream.set_read_timeout(Some(LIMIT)).unwrap();
     stream.set_write_timeout(Some(LIMIT)).unwrap();
-    let body = json!({"ac_key":"AC-001","artifact_hash":H1,"status":"PASS"}).to_string();
+    let body = json!({"ac_key":"AC-001","artifact_hash":H1,"status":"PASS","light":{"text":"3 checks passed"}}).to_string();
     write!(stream,"POST /api/v1/projects/billing/tasks/TASK-001/attestations HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nExpect: 100-continue\r\nIdempotency-Key: crash-proof\r\n\r\n",body.len()).unwrap();
     assert_eq!(
         BufReader::new(&stream).lines().next().unwrap().unwrap(),
@@ -356,7 +359,7 @@ fn ac_dlv_014_020_021_crash_reopen() {
     check(0);
     assert_eq!(lab.count("SELECT count(*) FROM events"), n);
     let args = format!(
-        "attest TASK-001 --criterion AC-001 --artifact-hash {H1} --status PASS --idempotency-key crash-proof"
+        "attest TASK-001 --criterion AC-001 --artifact-hash {H1} --status PASS --light check.log --idempotency-key crash-proof"
     );
     let (daemon, url) = lab.serve();
     let reply = lab.json(Some(&url), &args, 0);
@@ -491,7 +494,7 @@ fn ac_dlv_014_end_to_end() {
     for ac in ["AC-001", "AC-002"] {
         let v = lab.json(
             Some(&url),
-            &format!("attest TASK-001 --criterion {ac} --artifact-hash {H1} --status PASS"),
+            &format!("attest TASK-001 --criterion {ac} --artifact-hash {H1} --status PASS --light check.log"),
             0,
         );
         assert_eq!(v["data"]["task_state"], "OPEN");
@@ -505,7 +508,7 @@ fn ac_dlv_014_end_to_end() {
     lab.hook(&format!("https://127.0.0.1:{port}/hook"));
     let last = m.tool(
         "attest_submit",
-        json!({"task_key":"TASK-001","ac_key":"AC-003","artifact_hash":H1,"status":"PASS"}),
+        json!({"task_key":"TASK-001","ac_key":"AC-003","artifact_hash":H1,"status":"PASS","light":"3 checks passed"}),
     );
     assert_eq!(last["grant_key"], "GRT-001");
     assert_eq!(last["task_state"], "DELIVERED");
@@ -741,7 +744,7 @@ fn proof_in_cli_and_mcp() {
     lab.submit(1);
     for ac in ["AC-001", "AC-002"] {
         lab.ok(&format!(
-            "attest TASK-001 --criterion {ac} --artifact-hash {H1} --status PASS"
+            "attest TASK-001 --criterion {ac} --artifact-hash {H1} --status PASS --light check.log"
         ));
     }
     assert!(
@@ -891,7 +894,7 @@ fn ac_104_to_108_questions_hold_proof() {
     for ac in ["AC-001", "AC-002"] {
         assert_eq!(
             lab.ok(&format!(
-                "attest TASK-001 --criterion {ac} --artifact-hash {H1} --status PASS"
+                "attest TASK-001 --criterion {ac} --artifact-hash {H1} --status PASS --light check.log"
             ))["task_state"],
             "OPEN"
         );
@@ -939,8 +942,11 @@ fn ac_108_old_task_proves_current_revision_atomically() {
     lab.ok("spec draft-rev SPEC-001 --content refunds");
     lab.ok("spec approve SPEC-001 --rev 2 --confirm");
     lab.submit(1);
-    let attest =
-        |ac: &str| format!("attest TASK-001 --criterion {ac} --artifact-hash {H1} --status PASS");
+    let attest = |ac: &str| {
+        format!(
+            "attest TASK-001 --criterion {ac} --artifact-hash {H1} --status PASS --light check.log"
+        )
+    };
     lab.ok(&attest("AC-001"));
     lab.ok("task ask TASK-001 --question Ready");
     lab.ok(&attest("AC-002"));
@@ -974,7 +980,7 @@ fn ac_108_canceling_overlapping_work_reveals_proof_once() {
     lab.submit(1);
     for ac in ["AC-001", "AC-002"] {
         lab.ok(&format!(
-            "attest TASK-001 --criterion {ac} --artifact-hash {H1} --status PASS"
+            "attest TASK-001 --criterion {ac} --artifact-hash {H1} --status PASS --light check.log"
         ));
     }
     let proven = || lab.count("SELECT count(*) FROM events WHERE type='spec.proven'");
@@ -1028,7 +1034,9 @@ fn awaiting_approval() -> (Lab, String) {
     lab.ok("spec approve SPEC-001 --rev 1 --confirm");
     lab.ok("task create --spec SPEC-001 --rev 1 --title Work --criteria AC-001,AC-002");
     lab.submit(1);
-    let attest = format!("attest TASK-001 --criterion AC-001 --artifact-hash {H1} --status PASS");
+    let attest = format!(
+        "attest TASK-001 --criterion AC-001 --artifact-hash {H1} --status PASS --light check.log"
+    );
     lab.ok(&attest);
     (lab, attest)
 }
@@ -1076,5 +1084,93 @@ fn ac_064_sent_back_checks() {
     assert_eq!(
         lab.ok("task show TASK-001")["checks"][0]["status"],
         "PASSED"
+    );
+}
+
+#[test]
+fn ac_129_131_133_139_light_round_trips_from_files_and_pipes() {
+    let lab = Lab::new();
+    lab.setup("AC-001,AC-002", 1);
+    lab.submit(1);
+    let (_daemon, url) = lab.serve();
+    let text = "Résultat\r\n\x1b[2J\t  ".as_bytes();
+    let png = include_bytes!("../../../docs/images/link.png").as_slice();
+    let attest = format!("attest TASK-001 --criterion AC-001 --artifact-hash {H1} --status PASS");
+    let mut n = 0;
+    for server in [None, Some(url.as_str())] {
+        assert!(lab.run(server, &attest, 2).contains("light"));
+        for blank in ["", "  \t\n"] {
+            std::fs::write(lab.dir.path().join("empty"), blank).unwrap();
+            assert!(
+                lab.run(server, &format!("{attest} --light empty"), 2)
+                    .contains("light")
+            );
+        }
+        for bytes in [text, png] {
+            for path in ["wrong.extension", "-"] {
+                n += 1;
+                let mut cmd = lab.cmd(server);
+                cmd.args(attest.split_ascii_whitespace())
+                    .args(["--light", path])
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped());
+                if path == "-" {
+                    cmd.stdin(Stdio::piped());
+                } else {
+                    std::fs::write(lab.dir.path().join(path), bytes).unwrap();
+                }
+                let mut child = cmd.spawn().unwrap();
+                if path == "-" {
+                    child.stdin.take().unwrap().write_all(bytes).unwrap();
+                }
+                let out = child.wait_with_output().unwrap();
+                assert!(out.status.success(), "{out:?}");
+                let read = format!("light ATT-{n:03}");
+                let output = lab
+                    .cmd(server)
+                    .args(read.split_ascii_whitespace())
+                    .output()
+                    .unwrap();
+                if bytes == text {
+                    assert_eq!(output.stdout, text);
+                } else {
+                    assert_eq!(output.status.code(), Some(2));
+                    assert!(output.stdout.is_empty());
+                }
+                let save = format!("{read} --out copy-{n}");
+                lab.run(server, &save, 0);
+                lab.run(server, &save, 2);
+                assert_eq!(
+                    std::fs::read(lab.dir.path().join(format!("copy-{n}"))).unwrap(),
+                    bytes
+                );
+            }
+        }
+    }
+    lab.submit(1);
+    assert_eq!(
+        lab.cmd(None)
+            .args(["light", "ATT-001"])
+            .output()
+            .unwrap()
+            .stdout,
+        text
+    );
+    assert_eq!(lab.count("SELECT count(*) FROM result_light"), 8);
+    let mut mcp = Mcp::start(&lab);
+    assert_eq!(
+        mcp.tool("light_get", json!({"att_key":"ATT-003"})),
+        json!({"kind":"image/png","size_bytes":png.len()})
+    );
+    assert_eq!(
+        mcp.tool("light_get", json!({"att_key":"ATT-001"}))["text"]
+            .as_str()
+            .unwrap()
+            .as_bytes(),
+        text
+    );
+    assert_eq!(
+        lab.ok("task show TASK-001")["checks"][0]["status"],
+        "MISSING"
     );
 }

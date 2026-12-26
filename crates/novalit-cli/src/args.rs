@@ -57,6 +57,8 @@ impl CliError {
     }
     pub fn from_store(err: &StoreError) -> Self {
         match err {
+            StoreError::InvalidLight(message) => Self::validation(message),
+            StoreError::DamagedLight => Self::internal(novalit_core::light::DAMAGED),
             StoreError::InvalidCopy => Self {
                 details: Some(serde_json::json!({"field":"artifact_text","limit_bytes":262144})),
                 ..Self::validation("invalid artifact text file")
@@ -398,6 +400,17 @@ pub fn build_cli() -> Command {
         .subcommand(crate::intent::ac_command())
         .subcommand(crate::work::task_command())
         .subcommand(crate::work::attest_command())
+        .subcommand(
+            Command::new("light")
+                .about("Read the text or save the light of a result")
+                .arg(pos_arg("att_key", "ATT-XXX", "Result key"))
+                .arg(opt_arg(
+                    "out",
+                    "out",
+                    "FILE",
+                    "Save text or a picture to a new file",
+                )),
+        )
         .subcommand(crate::ledger::attention_command())
         .subcommand(crate::ledger::grant_command())
         .subcommand(crate::ledger::webhook_command())
@@ -498,7 +511,7 @@ pub fn resolve(matches: &ArgMatches) -> Result<(Globals, CommandKind), CliError>
             no_webhooks: sub.get_flag("no-webhooks"),
         },
         "project" | "spec" | "req" | "ac" => CommandKind::Intent(crate::intent::parse(name, sub)?),
-        "task" | "attest" => CommandKind::Work(crate::work::parse(name, sub)?),
+        "task" | "attest" | "light" => CommandKind::Work(crate::work::parse(name, sub)?),
         "attention" | "grant" | "webhook" | "events" | "export" => {
             CommandKind::Ledger(crate::ledger::parse(name, sub)?)
         }

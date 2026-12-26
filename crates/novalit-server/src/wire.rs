@@ -101,6 +101,18 @@ impl From<StoreError> for ApiError {
     fn from(error: StoreError) -> Self {
         use StoreError::*;
         match error {
+            InvalidLight(_) => {
+                return Self {
+                    message: error.to_string(),
+                    ..ApiCode::ValidationError.into()
+                };
+            }
+            DamagedLight => {
+                return Self {
+                    message: error.to_string(),
+                    ..ApiCode::InternalError.into()
+                };
+            }
             InvalidCopy => {
                 return Self::with_details(
                     ApiCode::ValidationError,

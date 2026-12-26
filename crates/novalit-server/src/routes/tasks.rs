@@ -52,6 +52,7 @@ pub(crate) struct AttestBody {
     status: String,
     summary: Option<String>,
     evidence_uri: Option<String>,
+    light: Option<Value>,
     attestor: Option<String>,
 }
 
@@ -255,6 +256,9 @@ pub(crate) async fn submit_attestation(
     if let Some(summary) = &input.summary {
         body.insert("summary".to_owned(), json!(summary));
     }
+    if let Some(light) = input.light {
+        body.insert("light".into(), light);
+    }
     if let Some(uri) = &input.evidence_uri {
         body.insert("evidence_uri".to_owned(), json!(uri));
     }
@@ -343,4 +347,21 @@ pub(crate) async fn answer_task(
     })
     .await?;
     Ok(write_response(response))
+}
+
+pub(crate) async fn light(
+    State(state): State<AppState>,
+    JsonPath((slug, key)): JsonPath<(String, String)>,
+    query: QueryParams,
+) -> Result<HttpResponse, ApiError> {
+    query.ensure_only(&[])?;
+    check_slug(&slug)?;
+    let light = blocking(move || state.store.light(&slug, &key)).await?;
+    HttpResponse::builder()
+        .header("content-type", light.mime())
+        .header("x-content-type-options", "nosniff")
+        .header("content-disposition", "attachment")
+        .header("cache-control", "private")
+        .body(light.bytes.into())
+        .map_err(|_| super::internal())
 }

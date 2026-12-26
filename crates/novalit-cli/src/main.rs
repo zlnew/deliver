@@ -259,7 +259,8 @@ async fn cmd_doctor(g: &Globals) -> Result<u8, CliError> {
                 .map_err(|e| CliError::from_client(&e))?;
             match reply {
                 novalit_server::client::Reply::Json { data, .. } => data,
-                novalit_server::client::Reply::Markdown(_) => {
+                novalit_server::client::Reply::Markdown(_)
+                | novalit_server::client::Reply::Light(_) => {
                     return Err(CliError::internal("invalid daemon response"));
                 }
             }

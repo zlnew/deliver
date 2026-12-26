@@ -26,10 +26,7 @@ impl Light {
             let text = std::str::from_utf8(&bytes).map_err(|_| INVALID)?;
             if bytes.len() > TEXT_LIMIT
                 || text.contains('\0')
-                || text
-                    .trim_start_matches(['\u{feff}', ' ', '\t', '\n', '\r'])
-                    .to_ascii_lowercase()
-                    .contains("<svg")
+                || is_svg(text)
                 || bytes.starts_with(b"%PDF-")
             {
                 return Err(INVALID);
@@ -76,6 +73,27 @@ impl Light {
     }
 }
 
+fn is_svg(text: &str) -> bool {
+    let trimmed = text.trim_start_matches('\u{feff}').trim_start();
+    trimmed.starts_with('<') && trimmed.to_ascii_lowercase().contains("<svg")
+}
+
+// PNG stores a CRC-32 after each chunk, over its type and data.
+fn png_crc(bytes: &[u8]) -> [u8; 4] {
+    let mut crc = !0u32;
+    for byte in bytes {
+        crc ^= u32::from(*byte);
+        for _ in 0..8 {
+            crc = if crc & 1 == 1 {
+                (crc >> 1) ^ 0xedb88320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    (!crc).to_be_bytes()
+}
+
 // Require the container and its image data, not just a magic prefix.
 fn picture(b: &[u8]) -> Option<&'static str> {
     if b.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") {
@@ -84,7 +102,11 @@ fn picture(b: &[u8]) -> Option<&'static str> {
         while chunks.len() >= 12 {
             let len = u32::from_be_bytes(chunks[..4].try_into().ok()?) as usize;
             let tag = &chunks[4..8];
-            chunks = chunks.get(len.checked_add(12)?..)?;
+            let chunk = chunks.get(..len.checked_add(12)?)?;
+            if png_crc(&chunk[4..8 + len]) != chunk[8 + len..] {
+                return None;
+            }
+            chunks = &chunks[chunk.len()..];
             if tag == b"IDAT" && len > 0 {
                 data = true
             }
@@ -135,4 +157,63 @@ fn picture(b: &[u8]) -> Option<&'static str> {
         return (data && chunks.is_empty()).then_some("image/webp");
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ac_130_exact_limits_and_invalid_inputs() {
+        let text = "é".repeat(TEXT_LIMIT / 2);
+        assert_eq!(
+            Light::from_body(&json!({"text":text})).unwrap().bytes,
+            text.as_bytes()
+        );
+        for invalid in [
+            json!({"text":format!("{text}x")}),
+            json!({"text":"bad\0text"}),
+            json!({"text":"<?xml version=\"1.0\"?><svg/>"}),
+            json!({"text":"5","picture_base64":"AA=="}),
+            json!({"picture_base64":"5!"}),
+            json!({"picture_base64":STANDARD.encode("words")}),
+            json!({"picture_base64":STANDARD.encode(vec![0;PICTURE_LIMIT+1])}),
+            json!({"unknown":"5"}),
+        ] {
+            assert_eq!(Light::from_body(&invalid).unwrap_err(), INVALID);
+        }
+        let png = include_bytes!("../../../docs/images/link.png");
+        let webp = include_bytes!("../../../docs/images/phone.webp");
+        for (kind, input) in [
+            ("image/png", png.as_slice()),
+            ("image/webp", webp.as_slice()),
+        ] {
+            let light = Light::from_bytes(input.to_vec()).unwrap();
+            assert_eq!(light.kind, kind);
+            assert_eq!(Light::from_body(&light.body()).unwrap().bytes, input);
+            assert!(Light::from_bytes(input[..input.len() - 1].to_vec()).is_err());
+        }
+        // Fill a PNG ancillary chunk to reach the exact picture limit.
+        let mut full = png[..png.len() - 12].to_vec();
+        let padding = PICTURE_LIMIT - png.len() - 12;
+        full.extend((padding as u32).to_be_bytes());
+        let start = full.len();
+        full.extend(b"npAd");
+        full.resize(full.len() + padding, 0);
+        full.extend(png_crc(&full[start..]));
+        full.extend(&png[png.len() - 12..]);
+        assert_eq!(full.len(), PICTURE_LIMIT);
+        assert_eq!(Light::from_bytes(full.clone()).unwrap().kind, "image/png");
+        full.push(0);
+        assert_eq!(Light::from_bytes(full).unwrap_err(), INVALID);
+        let mut bad = png.to_vec();
+        bad[20] ^= 1;
+        assert!(Light::from_bytes(bad).is_err(), "broken PNG header");
+        assert_eq!(
+            Light::from_bytes(b"log: <svg> rendered".to_vec())
+                .unwrap()
+                .kind,
+            "text"
+        );
+    }
 }

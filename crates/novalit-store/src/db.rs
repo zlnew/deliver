@@ -50,7 +50,7 @@ pub enum StoreError {
     InvalidCopy,
     #[error("{0}")]
     InvalidLight(&'static str),
-    #[error("The saved light is damaged.")]
+    #[error("{}", novalit_core::light::DAMAGED)]
     DamagedLight,
     #[error("CONFLICT")]
     Conflict,

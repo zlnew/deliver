@@ -211,7 +211,7 @@ async fn boundary(h: &Http) {
     }
 }
 
-const NAMES: [&str; 19] = [
+const NAMES: [&str; 20] = [
     "project_list",
     "spec_draft",
     "req_upsert",
@@ -229,6 +229,7 @@ const NAMES: [&str; 19] = [
     "task_get",
     "task_submit_artifact",
     "attest_submit",
+    "light_get",
     "attention_list",
     "attention_resolve",
 ];
@@ -317,7 +318,7 @@ async fn qualify(mut peer: Peer, _f: &Fixture) {
     assert!(submission["description"].as_str().unwrap().contains("The text is stored with the task and shown to reviewers. Once the task is finished it cannot be deleted. Never include secrets."));
     assert_eq!(
         hex::encode(Sha256::digest(frozen.to_string())),
-        "1a91aaf9867d72ddb2ce580fcedb2f79d23e891f95e6487dc86fc13029d35877"
+        "0edac6beb448056c9254d8d3e1e5ab45f5f3cd4d40fda8c36079c4371d26ae2b"
     );
     error(
         peer.call(20, "tools/call", json!({"name":"task_list","arguments":[]}))
@@ -426,7 +427,7 @@ async fn qualify(mut peer: Peer, _f: &Fixture) {
     assert!(!shown.to_string().contains("ééé"));
     ok!("task_submit_artifact",{"task_key":"TASK-001","artifact_uri":"https://example.invalid/proof","artifact_hash":"c".repeat(64)});
     assert_eq!(
-        ok!("attest_submit",{"task_key":"TASK-001","ac_key":"AC-001","artifact_hash":"c".repeat(64),"status":"PASS"})
+        ok!("attest_submit",{"task_key":"TASK-001","ac_key":"AC-001","artifact_hash":"c".repeat(64),"status":"PASS","light":"3 checks passed"})
             ["grant_key"],
         "GRT-002"
     );
