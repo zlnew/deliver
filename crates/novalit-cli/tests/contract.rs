@@ -1500,6 +1500,8 @@ fn exercise(mode: &Mode, dir: &Path) -> Value {
             HASH_B,
             "--status",
             "PASS",
+            "--light",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/check.txt"),
         ],
     );
     let _ = errv(&out, 6, "ARTIFACT_HASH_MISMATCH");
@@ -1518,6 +1520,8 @@ fn exercise(mode: &Mode, dir: &Path) -> Value {
             HASH_A,
             "--status",
             "PASS",
+            "--light",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/check.txt"),
             "--summary",
             "green",
         ],
@@ -1920,6 +1924,7 @@ const HELP_PATHS: &[&[&str]] = &[
     &["task", "cancel"],
     &["attest"],
     &["attest", "list"],
+    &["light"],
     &["attention"],
     &["attention", "list"],
     &["attention", "show"],
@@ -2997,6 +3002,8 @@ fn rework_exercise(mode: &Mode, dir: &Path, db: &Path) -> Value {
                 HASH_A,
                 "--status",
                 "PASS",
+                "--light",
+                concat!(env!("CARGO_MANIFEST_DIR"), "/tests/check.txt"),
                 "--summary",
                 "green",
             ],
@@ -3057,6 +3064,8 @@ fn rework_exercise(mode: &Mode, dir: &Path, db: &Path) -> Value {
             HASH_A,
             "--status",
             "PASS",
+            "--light",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/check.txt"),
         ],
     ));
     assert_eq!(v["data"]["att_key"], "ATT-004");
@@ -3083,6 +3092,8 @@ fn rework_exercise(mode: &Mode, dir: &Path, db: &Path) -> Value {
             HASH_C,
             "--status",
             "PASS",
+            "--light",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/check.txt"),
         ],
     ));
     assert_eq!(v["data"]["att_key"], "ATT-005");
@@ -3097,6 +3108,8 @@ fn rework_exercise(mode: &Mode, dir: &Path, db: &Path) -> Value {
             HASH_C,
             "--status",
             "PASS",
+            "--light",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/check.txt"),
         ],
     ));
     assert_eq!(v["data"]["att_key"], "ATT-006");

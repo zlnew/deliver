@@ -253,16 +253,26 @@ Errors: `INVALID_TRANSITION` waiting for a person, or finished; `ARTIFACT_HASH_M
 
 ### attest_submit
 
-Record PASS or FAIL.
+A PASS needs text in `light` up to 256 KB. A FAIL can omit it. Check for secrets first. Use the terminal or REST for a picture.
 
 Required: `project`, `task_key`, `ac_key`, `artifact_hash`, `status`
 
-Optional: `summary`, `evidence_uri`, `attestor`
+Optional: `summary`, `evidence_uri`, `attestor`, `light`
 
 Errors: `ARTIFACT_HASH_MISMATCH` the task has another hash; `INVALID_TRANSITION` nothing is submitted, a person must decide, or the task is already finished.
 
 ```json
-{"project": "example", "task_key": "TASK-001", "ac_key": "AC-001", "artifact_hash": "<sha256 of the file>", "status": "PASS", "summary": "12 tests passed"}
+{"project": "example", "task_key": "TASK-001", "ac_key": "AC-001", "artifact_hash": "<sha256 of the file>", "status": "PASS", "light": "Tests: 12 passed, 0 failed", "summary": "12 tests passed"}
+```
+
+### light_get
+
+Read only. Get the text, or the type and size of a picture.
+
+Required: `project`, `att_key`
+
+```json
+{"project": "example", "att_key": "ATT-001"}
 ```
 
 ### attention_list
@@ -307,4 +317,4 @@ Read only. Handy when the client can read resources. A Markdown answer has the t
 
 ## Only in the CLI
 
-Only the 19 tools on this page exist over MCP. Every other command is in the CLI only: see the [CLI reference](cli-reference.md). If you have no shell, ask the person to run the command.
+Only the 20 tools on this page exist over MCP. Every other command is in the CLI only: see the [CLI reference](cli-reference.md). If you have no shell, ask the person to run the command.

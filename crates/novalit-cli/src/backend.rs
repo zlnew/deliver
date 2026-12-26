@@ -268,7 +268,9 @@ pub async fn proxy_outcome(
             meta_text(&meta, "project"),
             meta_text(&meta, "next_cursor"),
         )),
-        Ok(Reply::Markdown(_)) => Err(CliError::internal("invalid daemon response")),
+        Ok(Reply::Markdown(_) | Reply::Light(_)) => {
+            Err(CliError::internal("invalid daemon response"))
+        }
         Err(e) => Err(CliError::from_client(&e)),
     }
 }

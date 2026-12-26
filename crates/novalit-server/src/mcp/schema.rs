@@ -88,8 +88,10 @@ inputs! {
         status: AttestationStatus,
         summary: Option<String>,
         evidence_uri: Option<String>,
+        light: Option<String>,
         attestor: Option<String>,
     },
+    "light_get" => LightGet { att_key: novalit_core::types::AttKey },
     "attention_list" => AttentionList {
         status: Option<AttentionStatus>,
         limit: Option<u16>,
@@ -125,7 +127,7 @@ fn field(key: &str) -> Value {
     match key {
         "project" => json!({"type":"string","pattern":"^[a-z][a-z0-9-]{0,62}$"}),
         "idempotency_key" => json!({"type":"string","pattern":"^[A-Za-z0-9._:-]{1,128}$"}),
-        "artifact_text" => json!({"type":"string","maxLength":262144}),
+        "light" | "artifact_text" => json!({"type":"string","maxLength":262144}),
         "sha256" | "artifact_hash" => json!({"type":"string","pattern":"^[0-9a-f]{64}$"}),
         "ac_keys" => array(field("ac_key")),
         key if key.ends_with("_key") => {
@@ -275,10 +277,17 @@ pub(super) fn discovery() -> Vec<rmcp::model::Tool> {
         ),
         (
             "attest_submit",
-            "Submit a check result for the bound hash.",
+            "Submit a check result for the bound hash. PASS needs light as text. Send pictures through the terminal or REST. Check for secrets first. Light cannot be removed.",
             "project task_key ac_key artifact_hash status",
-            "summary evidence_uri attestor",
+            "summary evidence_uri attestor light",
             true,
+        ),
+        (
+            "light_get",
+            "Read the text of a result or the type and size of a picture.",
+            "project att_key",
+            "",
+            false,
         ),
         (
             "attention_list",

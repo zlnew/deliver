@@ -139,6 +139,8 @@ fn ac_dlv_009_schema() {
 
     // --- hand-written object lists from 05 sections 4-5 ---
     let expected_tables = [
+        "light_metadata",
+        "result_light",
         "spec_decisions",
         "task_questions",
         "revision_proposals",
@@ -168,6 +170,7 @@ fn ac_dlv_009_schema() {
         "task_steps",
     ];
     let expected_indexes = [
+        "questions_by_task",
         "events_submissions",
         "idx_refs_project_created",
         "idx_specs_project_key",
@@ -202,6 +205,8 @@ fn ac_dlv_009_schema() {
         "steps_page",
     ];
     let expected_triggers = [
+        "result_light_no_UPDATE",
+        "result_light_no_DELETE",
         "spec_decisions_no_UPDATE",
         "spec_decisions_no_DELETE",
         "task_questions_no_UPDATE",
@@ -576,7 +581,7 @@ fn ac_dlv_009_schema() {
         let mut w = Store::open(&path).unwrap().into_connection().unwrap();
         let err = migrate::apply_migration(
             &mut w,
-            6,
+            999,
             "CREATE TABLE partial_probe(x); INSERT INTO no_such_table_xyz VALUES(1);",
         )
         .expect_err("failing migration step must error");
@@ -592,7 +597,10 @@ fn ac_dlv_009_schema() {
             0
         );
         assert_eq!(
-            scalar_int(&w, "SELECT count(*) FROM schema_migrations WHERE version=6"),
+            scalar_int(
+                &w,
+                "SELECT count(*) FROM schema_migrations WHERE version=999"
+            ),
             0
         );
     }
@@ -1242,7 +1250,7 @@ fn ac_dlv_005_skipped_revisions() {
     assert_eq!(
         scalar_int(
             &db,
-            "SELECT count(*) FROM events WHERE type='attention.resolved' AND entity_key='ATN-100' AND json_extract(payload,'$.override')=0 AND json_extract(payload,'$.decision')='REPIN_SPEC'"
+            "SELECT count(*) FROM events WHERE type='attention.resolved' AND entity_key='ATN-100' AND json_extract(payload,'$.override')=0 AND json_extract(payload,'$.decision')='REPIN_SPEC' AND json_type(payload,'$.comment') IS NULL"
         ),
         1
     );
@@ -1345,7 +1353,8 @@ fn receipt(
     status: &str,
     score: Option<f64>,
 ) -> Result<Value, StoreError> {
-    let mut body = json!({"ac_key":ac,"artifact_hash":h,"status":status});
+    let mut body =
+        json!({"ac_key":ac,"artifact_hash":h,"status":status,"light":{"text":"3 tests ran"}});
     if let Some(score) = score {
         body["score"] = json!(score);
     }
@@ -1537,7 +1546,8 @@ fn upgrade(version: usize) {
         );
         exec_ok(&c, "DROP INDEX events_submissions");
     }
-    let backup = dir.path().join("beta.db.before-schema-5");
+    let latest = migrate::MIGRATIONS.last().unwrap().version;
+    let backup = dir.path().join(format!("beta.db.before-schema-{latest}"));
     std::fs::write(&backup, "reserved").unwrap();
     for _ in 0..2 {
         let upgraded = Store::open(&path).unwrap();
@@ -1545,7 +1555,7 @@ fn upgrade(version: usize) {
         assert_eq!(before, Ok(1));
         assert_eq!(
             scalar_int(&c, "SELECT max(version) FROM schema_migrations"),
-            5
+            latest
         );
         assert_eq!(scalar_text(&c, "PRAGMA quick_check"), "ok");
         for t in &tables {
@@ -1564,7 +1574,7 @@ fn upgrade(version: usize) {
         }
     }
 
-    let backup_file = dir.path().join("beta.db.before-schema-5.1");
+    let backup_file = dir.path().join(format!("beta.db.before-schema-{latest}.1"));
     assert_eq!(std::fs::read_to_string(backup).unwrap(), "reserved");
     #[cfg(unix)]
     {
@@ -1580,7 +1590,11 @@ fn upgrade(version: usize) {
         version as i64
     );
     assert_eq!(scalar_int(&copy, "SELECT count(*) FROM tasks"), 12);
-    assert!(!dir.path().join("beta.db.before-schema-5.2").exists());
+    assert!(
+        !dir.path()
+            .join(format!("beta.db.before-schema-{latest}.2"))
+            .exists()
+    );
     let db = Store::open(&path).unwrap();
     for n in 2..=7 {
         assert_eq!(
@@ -1807,7 +1821,10 @@ fn a3_simultaneous_open_new_file() {
                 scope.spawn(|| {
                     barrier.wait();
                     let store = Store::open(&path).unwrap();
-                    assert_eq!(store.doctor().unwrap()["schema_version"], 5);
+                    assert_eq!(
+                        store.doctor().unwrap()["schema_version"],
+                        novalit_store::migrate::MIGRATIONS.last().unwrap().version
+                    );
                 });
             }
         });

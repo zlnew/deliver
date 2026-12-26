@@ -270,8 +270,9 @@ async fn ac_dlv_016_closed_inputs() {
         ),
         (
             "attest_submit",
-            json!({"task_key":"TASK-001","ac_key":"AC-001","artifact_hash":"a".repeat(64),"status":"PASS"}),
+            json!({"task_key":"TASK-001","ac_key":"AC-001","artifact_hash":"a".repeat(64),"status":"PASS","light":"3 checks passed"}),
         ),
+        ("light_get", json!({"att_key":"ATT-001"})),
         ("attention_list", json!({})),
         (
             "attention_resolve",
@@ -383,14 +384,36 @@ async fn ac_dlv_016_resources() {
         "artifact_uri":"https://example.invalid/proof","artifact_hash":"c".repeat(64)}),
     )
     .await;
+    for light in [None, Some(""), Some("  ")] {
+        let mut args = json!({"project":"demo","task_key":"TASK-001","ac_key":"AC-001","artifact_hash":"c".repeat(64),"status":"PASS"});
+        if let Some(text) = light {
+            args["light"] = json!(text);
+        }
+        let refusal = f.call("attest_submit", args).await;
+        assert_eq!(refusal["error"]["code"], "VALIDATION_ERROR");
+        assert!(
+            refusal["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("light")
+        );
+    }
     let receipt = f
         .ok(
             "attest_submit",
             json!({"project":"demo","task_key":"TASK-001","ac_key":"AC-001",
-        "artifact_hash":"c".repeat(64),"status":"PASS"}),
+        "artifact_hash":"c".repeat(64),"status":"PASS","light":"3 checks passed"}),
         )
         .await;
     assert_eq!(receipt["grant_key"], "GRT-001");
+    assert_eq!(
+        f.ok(
+            "light_get",
+            json!({"project":"demo","att_key":receipt["att_key"]})
+        )
+        .await["text"],
+        "3 checks passed"
+    );
     let bundle = f.ok("task_get", task).await;
     assert_eq!(bundle["submitted_by"], "planner");
     assert_eq!(bundle["attestations"][0]["attestor"], "planner");

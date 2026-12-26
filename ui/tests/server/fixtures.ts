@@ -45,7 +45,7 @@ async function seed({ call }: NovaLit, slug: string): Promise<void> {
 /** An agent hands in work for a task, and a result for its proof. */
 export async function handIn(call: NovaLit['call'], slug: string, key: string, { text = TEXT, uri = 'billing://artifacts/invoice-export.txt', copy = true, status = 'PASS', attestor }: { text?: string; uri?: string; copy?: boolean; status?: 'PASS' | 'FAIL' | null; attestor?: string } = {}): Promise<void> {
   await call('POST', `/projects/${slug}/tasks/${key}/artifact`, { artifact_uri: uri, artifact_hash: sha256(text), summary: 'Exports all 42 rows.', ...(copy ? { artifact_text: text } : {}) });
-  if (status) await call('POST', `/projects/${slug}/tasks/${key}/attestations`, { ac_key: 'AC-001', artifact_hash: sha256(text), status, summary: status === 'PASS' ? 'All 42 rows are there.' : 'Only 40 rows are there.', ...(attestor ? { attestor } : {}) });
+  if (status) await call('POST', `/projects/${slug}/tasks/${key}/attestations`, { ac_key: 'AC-001', artifact_hash: sha256(text), status, light: { text: status === 'PASS' ? '42 rows exported' : '40 rows exported' }, summary: status === 'PASS' ? 'All 42 rows are there.' : 'Only 40 rows are there.', ...(attestor ? { attestor } : {}) });
 }
 
 interface Client extends ApiContext {

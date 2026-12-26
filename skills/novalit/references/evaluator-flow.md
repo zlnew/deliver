@@ -2,7 +2,7 @@
 
 You check work that somebody else submitted and record what you saw. NovaLit decides from your receipts.
 
-Your own name in `--actor` is right for your own actions, such as attest. A new submission clears every result.
+Your own name in `--actor` is right for your own actions, such as attest. A new submission starts with no current results. The old copies stay in the history.
 
 ## 1. Read what is pinned
 
@@ -23,7 +23,7 @@ This value must equal `data.artifact_hash`. If it does not, stop and tell the wo
 
 ## 3. Run the check
 
-Run what the criterion says, on this file, now. Keep the output in a file or a link that others can open. NovaLit records the result you send. It runs nothing itself.
+Run what the criterion says, on this file, now. Keep the output in a file. Look for secrets before sending it. A link alone gives no light. NovaLit records the result you send. It runs nothing itself.
 
 ```sh
 grep -c "Report" report.md > check.log
@@ -34,7 +34,7 @@ grep -c "Report" report.md > check.log
 ```sh
 novalit attest TASK-001 --criterion AC-001 \
   --artifact-hash "$(sha256sum report.md | cut -d ' ' -f 1)" \
-  --status PASS \
+  --status PASS --light check.log \
   --summary "grep found the title" \
   --evidence-uri check.log \
   --attestor evaluator-1 \

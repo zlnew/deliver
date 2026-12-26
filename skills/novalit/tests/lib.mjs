@@ -204,7 +204,7 @@ const recipes = {
   approved: ['draft', 'novalit spec approve SPEC-001 --rev 1 --confirm'],
   planned: ['approved', 'novalit task create --spec SPEC-001 --rev 1 --title "Write the report" --criteria AC-001'],
   submitted: ['planned', submit],
-  delivered: ['submitted', attest + 'PASS'],
+  delivered: ['submitted', attest + 'PASS --light check.log'],
   failed: ['submitted', attest + 'FAIL'],
   review: ['approved', `novalit task create --spec SPEC-001 --rev 1 --title Review --criteria AC-002; ${submit}`],
   revise: ['review', 'novalit attention resolve ATN-001 --decision REQUEST_REVISION --comment "Add totals" --confirm'],
@@ -228,6 +228,7 @@ function build(name) {
   else {
     writeFileSync(join(dir, 'policy.md'), 'Refunds close after 30 days.\n');
     writeFileSync(join(dir, 'spec.md'), '# Refund policy\n');
+    writeFileSync(join(dir, 'check.log'), 'Found 1 title\n');
     writeFileSync(join(dir, 'report.md'), 'Report\n');
     writeFileSync(join(dir, 'report.sha256'), sha('Report\n'));
   }

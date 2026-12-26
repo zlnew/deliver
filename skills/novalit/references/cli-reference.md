@@ -387,14 +387,25 @@ novalit task cancel TASK-001 --actor owner-1 \
 
 ### novalit attest
 
-`novalit attest <TASK> --criterion AC --artifact-hash HEX --status STATUS [--summary TEXT] [--evidence-uri URI] [--attestor NAME]`
+`novalit attest <TASK> --criterion AC --artifact-hash HEX --status STATUS [--light PATH] [--summary TEXT] [--evidence-uri URI] [--attestor NAME]`
 
-Record PASS or FAIL.
+A PASS needs light. A FAIL can omit it. Send UTF-8 text without NUL up to 256 KB or a PNG, JPEG or WebP picture up to 512 KB. Use `--light -` for a pipe. Check for secrets first. The copy stays with the result. The evidence URI only says where it came from.
 
 Errors: `ARTIFACT_HASH_MISMATCH` the task has another hash; `INVALID_TRANSITION` nothing is submitted, a person must decide, or the task is already finished.
 
 ```sh
-novalit attest TASK-001 --criterion AC-001 --artifact-hash "$(sha256sum report.md | cut -d ' ' -f 1)" --status PASS --summary "12 tests passed" --json
+grep -c "Report" report.md > check.log
+novalit attest TASK-001 --criterion AC-001 --artifact-hash "$(sha256sum report.md | cut -d ' ' -f 1)" --status PASS --light check.log --summary "Found the title" --json
+```
+
+### novalit light
+
+`novalit light <ATT> [--out FILE]`
+
+Print the text or save the exact bytes to a new file. A picture needs `--out`. The terminal shows control characters safely. A pipe gets the original bytes.
+
+```sh
+novalit light ATT-001
 ```
 
 ### novalit attest list

@@ -292,7 +292,7 @@ fn report_tasks(
          JOIN spec_revisions v ON v.id=t.spec_rev_id AND v.project_id=t.project_id AND v.spec_id=s.id
          WHERE t.project_id=?1 AND (?2 IS NULL OR s.spec_key=?2) ORDER BY t.id")?;
     let mut results = db.prepare(
-        "SELECT c.description,a.status,a.score,a.void_reason,a.att_key
+        "SELECT c.description,a.status,a.score,a.void_reason,a.att_key,(SELECT sha256 FROM result_light WHERE result_id=a.id)
          FROM attestations a JOIN criteria c ON c.id=a.criterion_id AND c.project_id=a.project_id
          WHERE a.project_id=? AND a.task_id=? ORDER BY a.id",
     )?;
@@ -336,6 +336,9 @@ fn report_tasks(
                 " (result number {})\n",
                 check.get::<_, String>(4)?
             ));
+            if let Some(hash) = check.get::<_, Option<String>>(5)? {
+                out.push_str(&format!("    Light (SHA-256): {hash}\n"));
+            }
         }
     }
     if empty {

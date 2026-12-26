@@ -149,6 +149,10 @@ pub fn api_router(state: AppState) -> Router {
             post(tasks::cancel_task),
         )
         .route(
+            "/api/v1/projects/{slug}/results/{att_key}/light",
+            get(tasks::light),
+        )
+        .route(
             "/api/v1/projects/{slug}/tasks/{task_key}/attestations",
             get(tasks::list_attestations).post(tasks::submit_attestation),
         )

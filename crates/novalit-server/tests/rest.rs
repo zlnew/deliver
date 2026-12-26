@@ -1886,7 +1886,7 @@ async fn corpus_phases() {
         let accept = format!("{task}/accept");
         let proof = |key: &str, status: &str| {
             row("POST", &attest, 200)
-                .body(json!({"ac_key":key,"artifact_hash":A64,"status":status}))
+                .body(json!({"ac_key":key,"artifact_hash":A64,"status":status,"light":{"text":"3 checks ran"}}))
         };
         let mut rows = vec![
             row("POST", &submit, 400)
@@ -1897,7 +1897,7 @@ async fn corpus_phases() {
         match n {
             1 => rows.extend([
                 row("POST", &attest, 400)
-                    .body(json!({"ac_key":"AC-005","artifact_hash":A64,"status":"PASS","score":1}))
+                    .body(json!({"ac_key":"AC-005","artifact_hash":A64,"status":"PASS","light":{"text":"3 checks passed"},"score":1}))
                     .code("VALIDATION_ERROR"),
                 row("POST", &attest, 400)
                     .body(json!({"ac_key":"AC-005","artifact_hash":A64,"status":"BORDERLINE"}))
@@ -3074,7 +3074,9 @@ async fn corpus_phases() {
         (
             "POST",
             "/projects/demo/tasks/TASK-001/attestations?bogus=1".to_owned(),
-            Some(json!({"ac_key":"AC-005","artifact_hash":A64,"status":"PASS"})),
+            Some(
+                json!({"ac_key":"AC-005","artifact_hash":A64,"status":"PASS","light":{"text":"3 checks passed"}}),
+            ),
         ),
         ("GET", "/projects/demo/attention?bogus=1".to_owned(), None),
         (
@@ -3479,7 +3481,7 @@ async fn busy_contention_phases() {
                 "/projects/busy-proj/tasks/TASK-002/attestations",
                 200,
             )
-            .body(json!({"ac_key":"AC-001","artifact_hash":A64,"status":"PASS"})),
+            .body(json!({"ac_key":"AC-001","artifact_hash":A64,"status":"PASS","light":{"text":"3 checks passed"}})),
         ],
     )
     .await;
@@ -3494,7 +3496,7 @@ async fn busy_contention_phases() {
                 &base,
                 reqwest::Method::POST,
                 "/projects/busy-proj/tasks/TASK-002/attestations",
-                Some(&json!({"ac_key":"AC-002","artifact_hash":A64,"status":"PASS"})),
+                Some(&json!({"ac_key":"AC-002","artifact_hash":A64,"status":"PASS","light":{"text":"3 checks passed"}})),
             )
             .send()
             .await
@@ -3749,7 +3751,7 @@ async fn a3_file() {
         &base,
         Method::POST,
         &format!("{task}/attestations"),
-        Some(&json!({"artifact_hash":h,"ac_key":"AC-001","status":"PASS"})),
+        Some(&json!({"artifact_hash":h,"ac_key":"AC-001","status":"PASS","light":{"text":"3 checks passed"}})),
     )
     .await;
     assert_eq!(
@@ -3787,7 +3789,7 @@ async fn proof_contract() {
     };
     let result = |status| {
         row("POST","/projects/one/tasks/TASK-001/attestations",200)
-        .body(json!({"ac_key":"AC-001","artifact_hash":"a".repeat(64),"status":status,"attestor":"checker","summary":"Sum","evidence_uri":"urn:test"}))
+        .body(json!({"ac_key":"AC-001","artifact_hash":"a".repeat(64),"status":status,"light":{"text":"2 + 3 = 5\r\n"},"attestor":"checker","summary":"Sum","evidence_uri":"urn:test"}))
     };
     let first=corpus_run(&client,&base,vec![
         row("GET",attention,200).data(json!({"items":[],"plans":[]})),
@@ -3809,12 +3811,41 @@ async fn proof_contract() {
         first[5]["data"]["plans"][0]["created_at"],
         first[2]["data"]["created_at"]
     );
+    assert_eq!(
+        client
+            .get(format!("{base}/projects/one/results/ATT-002/light"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    let response = corpus_req(
+        &client,
+        &base,
+        reqwest::Method::GET,
+        "/projects/one/results/ATT-002/light",
+        None,
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), 200);
+    for (key, value) in [
+        ("content-type", "text/plain; charset=utf-8"),
+        ("x-content-type-options", "nosniff"),
+        ("cache-control", "private"),
+        ("content-disposition", "attachment"),
+    ] {
+        assert_eq!(response.headers()[key], value);
+    }
+    assert_eq!(response.bytes().await.unwrap().as_ref(), b"2 + 3 = 5\r\n");
     let shown = &first[12]["data"];
     assert_eq!(shown["checks"], first[13]["data"]["tasks"][0]["checks"]);
     let check = &shown["checks"][0];
     assert_eq!(
         check,
-        &json!({"ac_key":"AC-001","kind":"PROOF","description":"Sum","status":"FAILED","result":{"att_key":"ATT-001","attestor":"checker","by_worker":false,"summary":"Sum","uri":"urn:test","created_at":shown["attestations"][0]["created_at"]}})
+        &json!({"ac_key":"AC-001","kind":"PROOF","description":"Sum","status":"FAILED","result":{"light":shown["attestations"][0]["light"],"att_key":"ATT-001","attestor":"checker","by_worker":false,"summary":"Sum","uri":"urn:test","created_at":shown["attestations"][0]["created_at"]}})
     );
     for key in [
         "risk",
@@ -3936,5 +3967,99 @@ async fn ac_099_100_104_106_decision_routes() {
         row("GET",task,200).data(json!({"questions":[{"text":"Ready?","answer":"Yes"}]})),
         row("GET","/projects/one/attention",200).data(json!({"questions":[]})),
     ]).await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn ac_130_132_133_bad_light_writes_nothing() {
+    let hash = "a".repeat(64);
+    let dir = tempfile::tempdir().unwrap();
+    let s = Arc::new(Store::open(dir.path().join("light.db")).unwrap());
+    let audit = Audit {
+        actor: "tester",
+        source: ActorSource::Http,
+        key: None,
+    };
+    s.create_project(audit, "one", "One", None).unwrap();
+    s.create_spec(audit, "one", "Sum", "Add prices").unwrap();
+    s.upsert_requirement(audit, "one", "SPEC-001", 1, None, "Total", "Show total")
+        .unwrap();
+    s.set_criteria(
+        audit,
+        "one",
+        "REQ-001",
+        "append",
+        &[json!({"kind":"PROOF","description":"2 + 3 = 5"})],
+    )
+    .unwrap();
+    s.approve_spec(audit, "one", "SPEC-001", 1, true, None)
+        .unwrap();
+    s.plan_tasks(
+        audit,
+        "one",
+        "SPEC-001",
+        1,
+        &[json!({"title":"Sum","ac_keys":["AC-001"]})],
+    )
+    .unwrap();
+    s.submit_artifact(
+        audit,
+        "one",
+        "TASK-001",
+        &json!({"artifact_uri":"urn:sum","artifact_hash":hash}),
+    )
+    .unwrap();
+    let (base, server) = corpus_spawn(s.clone(), None).await;
+    let client = Client::builder().no_proxy().build().unwrap();
+    let path = format!("{base}/projects/one/tasks/TASK-001/attestations");
+    let mut body = json!({"status":"PASS","ac_key":"AC-001","artifact_hash":hash,"evidence_uri":"https://example.invalid/output"});
+    let before = s.list_events("one", None, None, None).unwrap();
+    for light in [
+        None,
+        Some(json!({"text":""})),
+        Some(json!({"text":"  \t"})),
+        Some(json!({"text":"a".repeat(262145)})),
+        Some(json!({"picture_base64":"YWJj"})),
+        Some(json!({"text":"x","picture_base64":"AA=="})),
+        Some(json!({"picture_base64":"A".repeat(699052)})),
+    ] {
+        if let Some(value) = light {
+            body["light"] = value;
+        }
+        let response = client.post(&path).json(&body).send().await.unwrap();
+        assert_eq!(response.status(), 400);
+        let error = response.json::<Value>().await.unwrap();
+        let msg = error["error"]["message"].as_str().unwrap();
+        assert!(
+            msg.contains("light")
+                && (msg.contains("--light") || (msg.contains("256 KB") && msg.contains("512 KB"))),
+            "{msg}"
+        );
+    }
+    assert_eq!(s.list_events("one", None, None, None).unwrap(), before);
+    assert_eq!(
+        s.show_task("one", "TASK-001").unwrap()["attestations"],
+        json!([])
+    );
+    assert_eq!(
+        s.show_spec("one", "SPEC-001", None).unwrap()["proven"]["done"],
+        0
+    );
+    body["status"] = json!("FAIL");
+    body.as_object_mut().unwrap().remove("light");
+    assert_eq!(
+        client
+            .post(&path)
+            .json(&body)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    assert_eq!(
+        s.show_task("one", "TASK-001").unwrap()["checks"][0]["result"].get("light"),
+        Some(&Value::Null)
+    );
     server.abort();
 }

@@ -889,14 +889,14 @@ fn review_pending(db: &Store) {
         CLI,
         "one",
         &key,
-        &json!({"ac_key":"AC-001","status":"PASS","artifact_hash":BUILD}),
+        &json!({"ac_key":"AC-001","status":"PASS","light":{"text":"3 checks passed"},"artifact_hash":BUILD}),
     )
     .unwrap();
     db.attest(
         CLI,
         "one",
         &key,
-        &json!({"ac_key":"AC-003","status":"PASS","artifact_hash":BUILD}),
+        &json!({"ac_key":"AC-003","status":"PASS","light":{"text":"3 checks passed"},"artifact_hash":BUILD}),
     )
     .unwrap();
 }
@@ -1238,4 +1238,19 @@ fn comment_length_boundaries() {
         "[0]"
     );
     assert_eq!(db.verify_grants("one", None).unwrap(), Ok(0));
+}
+
+#[test]
+fn rejection_omits_an_absent_comment() {
+    let (_dir, db, c) = review_fixture();
+    review_pending(&db);
+    db.resolve_attention(CLI, "one", ATN, decision(AttentionDecision::Reject))
+        .unwrap();
+    assert_eq!(
+        scalar(
+            &c,
+            "SELECT json_array(json_type(payload,'$.comment') IS NULL) FROM events WHERE type='task.rejected'"
+        ),
+        "[1]"
+    );
 }

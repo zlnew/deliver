@@ -510,11 +510,11 @@ impl Write<'_> {
             }
             _ => return Err(Error::InvalidTransition),
         }
-        self.event(
-            "attention.resolved",
-            attention,
-            &json!({"task_key":task.key,"attention_key":attention,"decision":decision,"override":false,"comment":comment}),
-        )?;
+        let mut payload = json!({"task_key":task.key,"attention_key":attention,"decision":decision,"override":false});
+        if let Some(words) = comment {
+            payload["comment"] = json!(words);
+        }
+        self.event("attention.resolved", attention, &payload)?;
         if let Some(sid) = pending {
             self.check_proven(&sid)?;
         }
