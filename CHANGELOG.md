@@ -4,6 +4,13 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- The web server and MCP over HTTP stop within three seconds on Ctrl+C or SIGTERM, even with open streams.
+- After you send work back, its checks show `MISSING` until new work and new results arrive. The old results stay in the history.
+- With `--server`, accepting work that only needs approval now tells you to approve it instead.
+- The upgrade guide skips missing or empty tokens and keeps an existing token file.
+
 ## [0.2.0-beta.4]
 
 **Deliver is now NovaLit, and the old name stops working.** This breaks three things:
