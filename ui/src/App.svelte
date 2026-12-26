@@ -75,7 +75,7 @@
   const revision = $derived(/^\d+$/.test(router.route.part ?? '') ? router.route.part : '');
   const page = $derived(phase === 'ready' ? [slug, view, view === 'records' ? '' : router.route.key, revision].join('/') : phase);
   const waits = useQuery(() => (slug ? waitingQuery(slug) : null));
-  const waiting = $derived((waits.current?.data?.items.length ?? 0) + (waits.current?.data?.plans.length ?? 0));
+  const waiting = $derived((waits.current?.data?.items.length ?? 0) + (waits.current?.data?.plans.length ?? 0) + (waits.current?.data?.questions.length ?? 0));
 
   $effect(() => {
     const first = known[0];

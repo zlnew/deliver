@@ -60,9 +60,13 @@ for (const calm of [true, false]) test(`a mouse shows what a star is and opens i
 });
 test('the keyboard: the map is one stop with a summary, the arrow keys go from star to star, Enter opens one', async ({ page }) => {
   await open(page);
-  await expect(map(page)).toHaveAccessibleName('Map of your sky: 1 bright star, 2 rising stars, 1 dark star, 1 nebula. In the middle is the event horizon. The arrow keys go from star to star.');
+  await expect(map(page)).toHaveAccessibleName('Map of your sky: 1 bright star, 2 rising stars, 1 dark star, 4 nebulas. In the middle is the event horizon. The arrow keys go from star to star.');
   await heading(page).focus();
   await page.keyboard.press('Tab');
+  await expect(star(page, 'Split a bill with a friend, Dark. 0 of 2 planets lit')).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await expect(star(page, 'A warning before the money is gone, A nebula. It waits for your eyes')).toBeFocused();
+  await page.keyboard.press('ArrowRight');
   await expect(star(page, 'Monthly totals in a blink, Rising. 1 of 5 planets lit')).toBeFocused();
   await expect(tip(page)).toContainText('Monthly totals in a blink');
   await page.keyboard.press('ArrowRight');
@@ -155,6 +159,7 @@ test('when time is stopped it draws nothing until something happens', async ({ p
   const before = await drawn();
   await page.evaluate(() => {
     const { store } = window.mock;
+    store.answer('expenses', 'TASK-007', 'They stay open.');
     store.launch('expenses', 'TASK-007', 'worker-a', 'x');
     for (const check of [0, 1]) store.show('expenses', 'TASK-007', check, true, 'test script', 'Fine.');
   });
@@ -233,13 +238,13 @@ test('the lists are there first, and stay when the map does not come', async ({ 
   await page.route('**/assets/map-*.js', async (route) => { await asked; await route.abort(); });
   await signedIn(page, 'expenses/now');
   await live(page);
-  await expect(needs(page).getByRole('listitem')).toHaveCount(3);
+  await expect(needs(page).getByRole('listitem')).toHaveCount(5);
   await expect(canvas(page)).toHaveCount(1);
   await expect(map(page)).toHaveCount(0);
   answer();
   await expect(canvas(page)).toHaveCount(0);
   await needs(page).getByRole('link').first().click();
-  await expect(heading(page)).toHaveText('Show totals while they load');
+  await expect(heading(page)).toHaveText('Mark an expense as shared');
 });
 test('a map that nobody touches comes to rest: it asks for no frames any more, until somebody is there', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });

@@ -25,10 +25,13 @@ export function starOf(s: SpecRow | SpecDetail) {
   const { done, total } = waits && s.approved ? s.approved.proven : s.proven;
   const draft = waits && !s.approved;
   const proof: Light[] = waits ? Array.from({ length: total }, (_, i) => (i < done ? 'proven' : 'none')) : s.reqs.map((r) => LIGHT[r.proof]);
-  const kind = draft ? 'nebula' : total > 0 && done === total ? 'bright' : done ? 'dim' : 'dead';
-  return { draft, waits, done, total, proof, kind, failed: proof.filter((p) => p === 'failed').length } as const;
+  const faded = waits && s.proposal?.state === 'REJECTED';
+  const kind = draft ? (faded ? 'faded' : 'nebula') : total > 0 && done === total ? 'bright' : done ? 'dim' : 'dead';
+  return { draft, waits, faded, done, total, proof, kind, failed: proof.filter((p) => p === 'failed').length } as const;
 }
 
+/** What a probe asked, and nobody answered yet. */
+export const asking = (t: Pick<TaskRow, 'questions'>) => t.questions.find((q) => q.answer === null) ?? null;
 export const passed = (t: Pick<TaskRow, 'checks'>): number => t.checks.filter((c) => c.status === 'PASSED').length;
 /** Where a task is, in a few words. */
 export function sentence(t: TaskRow): string {
@@ -37,6 +40,7 @@ export function sentence(t: TaskRow): string {
   if (t.state === 'REJECTED') return 'Burned up';
   if (t.state === 'DELIVERED') return passed(t) === all ? 'Crossed the horizon' : 'Crossed in the dark';
   if (t.spec_drift_flag) return 'Its star changed';
+  if (asking(t)) return 'It asks you something';
   if (t.needs_new_work) return 'You asked for a new launch';
   if (!t.artifact_hash) return 'Still on the ground';
   if (t.state === 'NEEDS_ATTENTION') return 'Waits for your eyes';

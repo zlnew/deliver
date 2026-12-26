@@ -1,6 +1,6 @@
 import type {
   AttentionDetail, AttentionPage, AttentionStatus, Attestation, Decision, NovaLitEvent, Doctor, Grant,
-  GrantMode, Page, Project, SpecDetail, SpecImpact, SpecRow, SpecStatus, SubmittedFile, TaskBundle, TaskRow, TaskState, WholeFile,
+  GrantMode, Listener, Page, Project, ProposalState, SpecDetail, SpecImpact, SpecRow, SpecStatus, SubmittedFile, TaskBundle, TaskRow, TaskState, WholeFile,
 } from './types.ts';
 
 export type ErrorCode =
@@ -126,6 +126,13 @@ export interface Api {
   listEvents(slug: string, o?: EventOptions): Promise<Page<NovaLitEvent>>;
   exportMarkdown(slug: string, o?: ReadOptions): Promise<string>;
 
+  /** Only for a proposed plan. The words stay with it. */
+  decideSpec(slug: string, key: string, rev: number, body: { decision: 'REQUEST_REVISION' | 'REJECT'; comment: string; confirm: true }, o: WriteOptions): Promise<{ state: ProposalState }>;
+  answerTask(slug: string, key: string, body: { answer: string; confirm: true }, o: WriteOptions): Promise<{ task_key: string }>;
+  listListeners(slug: string, o?: ReadOptions): Promise<Listener[]>;
+  /** The server only notes it. The listener has the command, and calls. */
+  callAgain(slug: string, name: string, o: WriteOptions): Promise<{ name: string }>;
+  forgetListener(slug: string, name: string, o: WriteOptions): Promise<{ name: string }>;
 
   /** `since: null` starts now. Returns a function that closes the stream. */
   openEvents(slug: string, since: Position | null, stream: EventStream): () => void;

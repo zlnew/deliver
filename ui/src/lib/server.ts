@@ -2,7 +2,7 @@ import { ApiError, textBudget } from './api.ts';
 import type { Api, ApiContext, ErrorCode, FileOptions, PageOptions, ReadOptions, WriteOptions } from './api.ts';
 import { SseParser } from './sse.ts';
 import type {
-  Attestation, AttentionPage, AttentionRow, NovaLitEvent, Page, PlanToRead, SubmittedFile, TaskBundle,
+  Attestation, AttentionPage, AttentionRow, Listener, NovaLitEvent, Page, PlanToRead, QuestionToAnswer, SubmittedFile, TaskBundle,
 } from './types.ts';
 
 /** The server sends a code and a bare message ("Conflict"). These are the words people read. */
@@ -188,6 +188,7 @@ export function createServerApi(context: ApiContext, { base = '', send = (url, i
     listSpecs: (slug, o) => list(within(slug, 'specs'), 'specs', o),
     getSpec: (slug, key, rev, o) => get(within(slug, 'specs', key), o, { key, query: { rev } }),
     approveSpec: (slug, key, rev, body, o) => post(within(slug, 'specs', key, 'revisions', String(rev), 'approve'), body, o),
+    decideSpec: (slug, key, rev, body, o) => post(within(slug, 'specs', key, 'revisions', String(rev), 'decide'), body, o),
     getSpecImpact: (slug, key, rev, o) => get(within(slug, 'specs', key, 'revisions', String(rev), 'impact'), o, { key }),
 
     listTasks: (slug, o) => list(within(slug, 'tasks'), 'tasks', o, { state: o?.state, spec_key: o?.spec_key }),
@@ -197,10 +198,11 @@ export function createServerApi(context: ApiContext, { base = '', send = (url, i
     getWholeFile,
     cancelTask: (slug, key, body, o) => post(within(slug, 'tasks', key, 'cancel'), body, o),
     acceptTask: (slug, key, body, o) => post(within(slug, 'tasks', key, 'accept'), body, o),
+    answerTask: (slug, key, body, o) => post(within(slug, 'tasks', key, 'answer'), body, o),
 
     listAttention: async (slug, status, o): Promise<AttentionPage> => {
       const { data, meta } = await request(within(slug, 'attention'), { query: { status, limit: o?.limit, cursor: o?.cursor }, signal: o?.signal }, envelope);
-      return { ...(data as { items: AttentionRow[]; plans: PlanToRead[] }), next_cursor: meta?.next_cursor ?? null };
+      return { ...(data as { items: AttentionRow[]; plans: PlanToRead[]; questions: QuestionToAnswer[] }), next_cursor: meta?.next_cursor ?? null };
     },
     getAttention: (slug, key, o) => get(within(slug, 'attention', key), o, { key }),
     resolveAttention: (slug, key, body, o) => post(within(slug, 'attention', key, 'resolve'), body, o),
@@ -211,6 +213,9 @@ export function createServerApi(context: ApiContext, { base = '', send = (url, i
     listEvents: (slug, o) => list(within(slug, 'events'), 'events', o, { order: o?.order, q: o?.q, type: o?.type, event_id: o?.event_id }),
     exportMarkdown: (slug, o) => request(within(slug, 'export', 'markdown'), { signal: o?.signal, key: slug }, (response) => response.text()),
 
+    listListeners: async (slug, o) => (await get<{ listeners: Listener[] }>(within(slug, 'listeners'), o)).listeners,
+    callAgain: (slug, name, o) => post(within(slug, 'listeners', name, 'again'), {}, o),
+    forgetListener: (slug, name, o) => post(within(slug, 'listeners', name), {}, o, 'DELETE'),
 
     openEvents(slug, since, stream) {
       const abort = new AbortController();

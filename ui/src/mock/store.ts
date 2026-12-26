@@ -1,7 +1,7 @@
 import { ApiError } from '../lib/api.ts';
 import type { EventOptions, ResolveBody, ResolveResult } from '../lib/api.ts';
 import type {
-  Attestation, AttentionRow, Check, Criterion, CriterionKind, Decision, NovaLitEvent, Grant, GrantMode, PlanToRead, Project, ProofState, Proven, SpecDetail, SpecImpact, SpecRow, SpecStatus,
+  Attestation, AttentionRow, Check, Criterion, CriterionKind, Decision, NovaLitEvent, Grant, GrantMode, Listener, PlanToRead, Project, ProofState, Proposal, Proven, QuestionToAnswer, SpecDetail, SpecImpact, SpecRow, SpecStatus,
   StopReason, TaskBundle, TaskRow, TaskState,
 } from '../lib/types.ts';
 import type { Scenario } from './controls.svelte.ts';
@@ -22,6 +22,7 @@ export function hashOf(text: string): string {
 }
 
 interface Rev {
+  proposal: Proposal;
   rev: number;
   status: SpecStatus;
   content: string;
@@ -47,6 +48,7 @@ interface MockProject extends Omit<Project, 'stats'> {
   results: Attestation[];
   attention: AttentionRow[];
   grants: Grant[];
+  listeners: Listener[];
   count: Record<string, number>;
   /** Tasks by what they check. Made again after a change. */
   touched: Map<string, Task[]> | null;
@@ -74,7 +76,7 @@ export class Store {
     return new Date(this.clock ?? Date.now()).toISOString();
   }
   add(slug: string, name: string): void {
-    this.projects.push({ slug, name, description: null, archived_at: null, created_at: this.now(), events: [], specs: [], tasks: [], results: [], attention: [], grants: [], count: {}, touched: null });
+    this.projects.push({ slug, name, description: null, archived_at: null, created_at: this.now(), events: [], specs: [], tasks: [], results: [], attention: [], grants: [], listeners: [], count: {}, touched: null });
     this.happen(slug, 'project.created', slug);
   }
   project(slug: string): MockProject {
@@ -120,7 +122,7 @@ export class Store {
     return found;
   }
   /** An agent writes a plan, or the next revision of one. */
-  draft(slug: string, { title, content, by, reqs }: Draft, of?: string): string {
+  draft(slug: string, { title, content, by, reqs }: Draft, of?: string, state: Proposal['state'] = 'PROPOSED', words: string | null = null): string {
     const p = this.project(slug);
     const spec: Spec = of ? this.#spec(slug, of) : { spec_key: this.#key(p, 'SPEC'), title, revs: [] };
     if (!of) p.specs.push(spec);
@@ -128,7 +130,7 @@ export class Store {
     if (last?.status === 'DRAFT') last.status = 'SUPERSEDED';
     spec.title = title;
     spec.revs.push({
-      rev: spec.revs.length + 1, status: 'DRAFT', content, created_at: this.now(), created_by: by, approved_at: null,
+      rev: spec.revs.length + 1, proposal: { state, by: state === 'WRITING' ? null : by, at: state === 'WRITING' ? null : this.now(), words }, status: 'DRAFT', content, created_at: this.now(), created_by: by, approved_at: null,
       reqs: reqs.map((r) => ({
         req_key: this.#key(p, 'REQ'), lineage_id: `${spec.spec_key}/${r.name}`, title: r.title, body: r.body ?? '',
         criteria: r.checks.map((c) => ({ ac_key: this.#key(p, 'AC'), lineage_id: `${spec.spec_key}/${r.name}/${c.name}`, kind: c.kind ?? 'PROOF', description: c.text })),
@@ -154,7 +156,7 @@ export class Store {
     const spec = this.#spec(slug, key);
     const next = spec.revs.find((r) => r.rev === rev);
     if (!next) throw missing(`Spec number ${key}`);
-    if (next.status !== 'DRAFT') throw refused('INVALID_TRANSITION');
+    if (next.status !== 'DRAFT' || next.proposal.state === 'REJECTED') throw refused('INVALID_TRANSITION');
     for (const r of spec.revs) if (r.status === 'APPROVED') r.status = 'SUPERSEDED';
     next.status = 'APPROVED';
     next.approved_at = this.now();
@@ -165,6 +167,55 @@ export class Store {
       this.#ask(slug, t, { code: 'SPEC_DRIFT', detail: `${key} revision ${rev}` });
     }
     return { spec_key: key, rev, status: next.status, drifted_tasks: drifted.map((t) => t.task_key) };
+  }
+  /** The owner sends a proposed plan back, or lets it go. */
+  turn(slug: string, key: string, rev: number, decision: 'REQUEST_REVISION' | 'REJECT', words: string): { state: Proposal['state'] } {
+    const next = this.#spec(slug, key).revs.find((r) => r.rev === rev);
+    if (!words.trim()) throw refused('VALIDATION_ERROR', 'Words are needed.');
+    if (next?.status !== 'DRAFT' || next.proposal.state !== 'PROPOSED') throw refused('INVALID_TRANSITION');
+    next.proposal = { ...next.proposal, state: decision === 'REJECT' ? 'REJECTED' : 'CHANGES', at: this.now(), words };
+    this.happen(slug, decision === 'REJECT' ? 'spec.rejected' : 'spec.revision_requested', key, { comment: words }, 'you');
+    return { state: next.proposal.state };
+  }
+  /** The page only asks for it. The listener has the command, and calls when it is awake. No event tells of that. */
+  callAgain(slug: string, name: string): { name: string } {
+    const l = this.#listener(slug, name);
+    const newest = l.lost.at(-1);
+    l.behind += l.lost.length;
+    l.lost = [];
+    if (l.state !== 'AWAY') {
+      l.state = 'TRYING';
+      setTimeout(() => Object.assign(l, { state: 'LISTENING', behind: 0, heard: newest ? { type: newest.type, about: newest.about, title: newest.title, at: newest.at } : l.heard }), 2500);
+    }
+    return { name };
+  }
+  forget(slug: string, name: string): { name: string } {
+    const p = this.project(slug);
+    if (this.#listener(slug, name).state !== 'AWAY') throw refused('CONFLICT');
+    p.listeners = p.listeners.filter((l) => l.name !== name);
+    return { name };
+  }
+  #listener(slug: string, name: string): Listener {
+    const found = this.project(slug).listeners.find((l) => l.name === name);
+    if (!found) throw missing('This listener');
+    return found;
+  }
+  ask(slug: string, key: string, by: string, text: string): void {
+    this.find(slug, key).questions.push({ text, by, at: this.now(), answer: null, answered_at: null });
+    this.happen(slug, 'task.asked', key, { task_key: key }, by);
+  }
+  answer(slug: string, key: string, answer: string): { task_key: string } {
+    const t = this.find(slug, key);
+    const q = t.questions.find((x) => x.answer === null);
+    if (!answer.trim()) throw refused('VALIDATION_ERROR', 'Words are needed.');
+    if (!q) throw refused('INVALID_TRANSITION');
+    Object.assign(q, { answer, answered_at: this.now() });
+    this.happen(slug, 'task.answered', key, { task_key: key }, 'you');
+    this.#settle(slug, t);
+    return { task_key: key };
+  }
+  questions(slug: string): QuestionToAnswer[] {
+    return this.project(slug).tasks.flatMap((t) => { const q = t.state === 'OPEN' || t.state === 'NEEDS_ATTENTION' ? t.questions.find((x) => x.answer === null) : null; return q ? [{ task_key: t.task_key, title: t.title, text: q.text, by: q.by, at: q.at }] : []; });
   }
   #identity = (c: Criterion, r: { title: string; body: string }): string => JSON.stringify([c.lineage_id, c.kind, c.description, r.title, r.body]);
   #touching(slug: string): Map<string, Task[]> {
@@ -201,7 +252,7 @@ export class Store {
     const counts = spec.revs.find((r) => r.status === 'APPROVED');
     return {
       spec_key: key, title: spec.title, created_at: spec.revs[0]!.created_at, created_by: now.created_by, approved_at: now.approved_at, rev: now.rev, status: now.status,
-      revisions: spec.revs.map((r) => ({ rev: r.rev, status: r.status, approved_at: r.approved_at })), proven,
+      revisions: spec.revs.map((r) => ({ rev: r.rev, status: r.status, approved_at: r.approved_at, proposal: r.status === 'DRAFT' ? r.proposal : null })), proven, proposal: now.status === 'DRAFT' ? now.proposal : null,
       ...(now.status === 'DRAFT' ? { approved: counts ? { rev: counts.rev, proven: this.spec(slug, key, counts.rev).proven } : null } : {}),
       content: now.content, content_hash: hashOf(now.content), approval_note: null, approved_by: now.approved_at ? 'you' : null, reqs,
     };
@@ -215,7 +266,7 @@ export class Store {
   plans(slug: string): PlanToRead[] {
     return this.project(slug).specs.flatMap((s) => {
       const r = s.revs.at(-1)!;
-      return r.status === 'DRAFT' && r.reqs.some((q) => q.criteria.length) ? [{ spec_key: s.spec_key, title: s.title, rev: r.rev, created_by: r.created_by, created_at: r.created_at }] : [];
+      return r.status === 'DRAFT' && r.proposal.state === 'PROPOSED' && r.reqs.some((q) => q.criteria.length) ? [{ spec_key: s.spec_key, title: s.title, rev: r.rev, created_by: r.created_by, created_at: r.created_at }] : [];
     });
   }
 
@@ -230,7 +281,7 @@ export class Store {
     const p = this.project(slug);
     const rev = this.#spec(slug, spec_key).revs.find((r) => r.status === 'APPROVED')!;
     const task: Task = {
-      task_key: this.#key(p, 'TASK'), spec_key, rev: rev.rev, title, description, state: 'OPEN', submitted_by: null, artifact_uri: null, artifact_hash: null, spec_drift_flag: false, spec_drift_rev: null, needs_new_work: false,
+      task_key: this.#key(p, 'TASK'), spec_key, rev: rev.rev, title, description, questions: [], state: 'OPEN', submitted_by: null, artifact_uri: null, artifact_hash: null, spec_drift_flag: false, spec_drift_rev: null, needs_new_work: false,
       acs: rev.reqs.flatMap((r) => r.criteria).filter((c) => names.includes(c.lineage_id.split('/').at(-1)!)), yes: false, file: null, created_at: this.now(), updated_at: this.now(),
     };
     p.tasks.push(task);
@@ -301,7 +352,7 @@ export class Store {
   /** Everything that somebody can send passed: it is complete, or it asks the owner. */
   #settle(slug: string, t: Task): void {
     const checks = this.checks(slug, t);
-    if (t.state !== 'OPEN' || checks.some((c) => c.kind === 'PROOF' && c.status !== 'PASSED')) return;
+    if (t.state !== 'OPEN' || t.questions.some((q) => q.answer === null) || checks.some((c) => c.kind === 'PROOF' && c.status !== 'PASSED')) return;
     const eyes = checks.find((c) => c.kind === 'HUMAN');
     if (!eyes) return void this.#land(slug, t, 'AUTO');
     t.state = 'NEEDS_ATTENTION';
@@ -368,7 +419,7 @@ export class Store {
   accept(slug: string, key: string, comment: string): Omit<ResolveResult, 'attention_key'> {
     const t = this.find(slug, key);
     if (!comment.trim()) throw refused('VALIDATION_ERROR', 'Words are needed.');
-    if (t.state !== 'OPEN' || !t.artifact_hash || t.needs_new_work) throw refused('INVALID_TRANSITION');
+    if (t.state !== 'OPEN' || !t.artifact_hash || t.needs_new_work || t.questions.some((q) => q.answer === null)) throw refused('INVALID_TRANSITION');
     const reasons = this.checks(slug, t).filter((c) => c.status !== 'PASSED').map((c) => ({ code: c.status === 'FAILED' ? 'GATE_FAILED' : 'MISSING_EVIDENCE', detail: c.description, ac_key: c.ac_key }));
     return { task_key: key, task_state: 'DELIVERED', grant_key: this.#land(slug, t, 'HUMAN_OVERRIDE', reasons), grant_mode: 'HUMAN_OVERRIDE' };
   }

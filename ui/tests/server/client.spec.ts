@@ -100,8 +100,6 @@ test('approving a version pauses what followed the old one, and the task can be 
   expect(results[0]?.voided_at).not.toBeNull();
   expect(await api.getFile(slug, 'TASK-002')).toBeNull();
 });
-test('messages can be sent again and a receiver turned off', async ({ api, slug }) => {
-});
 test('a file without a copy still says which file it is', async ({ api, slug }) => {
   expect(await api.getFile(slug, 'TASK-001')).toMatchObject({ artifact_hash: sha256(TEXT), text: null, size_bytes: null });
 });

@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { button, hold, live, main, set, signedIn } from './helpers.ts';
+import { button, live, main, set, signedIn, yes } from './helpers.ts';
 
 /** What comes too late, or in the middle of something. */
 const task = 'expenses/task/TASK-005';
@@ -114,7 +114,7 @@ test('after a drop nothing can be sent before the page was read again', async ({
 for (const [name, act] of [
   ['with the answer still missing', async (page: Page) => {
     await set(page, { writeFault: 'lost-reply' });
-    await hold(page, /ignite cycle 2/i);
+    await yes(page, /ignite cycle 2/i);
     await expect(page.getByRole('alert')).toContainText('No echo came back.');
     await found(page);
     await page.waitForTimeout(300);
@@ -123,7 +123,7 @@ for (const [name, act] of [
   }],
   ['while it is on its way', async (page: Page) => {
     await set(page, { writeFault: 'lost-reply', latency: 1200 });
-    await hold(page, /ignite cycle 2/i);
+    await yes(page, /ignite cycle 2/i);
     await expect(button(page, /ignite cycle 2/i)).toBeDisabled();
     await found(page);
   }],

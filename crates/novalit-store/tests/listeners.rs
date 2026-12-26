@@ -91,7 +91,15 @@ fn ac_111_115_116_117_127_place_lease_loss_and_limit() {
         .unwrap()
     };
     finish(Some(novalit_core::listener::Failure::Exit(7)));
-    assert_eq!(list()["lost"][0]["why"], "exit code 7");
+    let lost = &list()["lost"][0];
+    assert_eq!(lost["why"], "exit code 7");
+    assert_eq!(lost["event_id"], event["event_id"]);
+    assert_eq!(
+        (&lost["about"], &lost["title"]),
+        (&json!("SPEC-002"), &json!("New"))
+    );
+    assert_eq!(list()["heard"]["title"], "New");
+    assert_eq!(list()["limit"], 1);
     assert_eq!(list()["behind"], 1);
     assert_eq!(poll()["stopped"], true);
     assert_eq!(list()["state"], "STOPPED");
@@ -104,13 +112,22 @@ fn ac_111_115_116_117_127_place_lease_loss_and_limit() {
         .unwrap()
     };
     assert_eq!(poll()["stopped"], true);
+    clock.fetch_add(3, Ordering::SeqCst);
     act(Release {
         lease: lease.clone(),
     })
     .unwrap();
     assert!(matches!(act(Renew { lease }), Err(StoreError::Conflict)));
+    // It is away since it was released, not since it started.
+    clock.fetch_add(60, Ordering::SeqCst);
+    assert_eq!(list()["since"], "2023-11-14T22:13:55.000Z");
+    // What will be called again waits. It is not lost any more.
     s.again("one", "phone").unwrap();
     assert_eq!(list()["state"], "AWAY");
+    assert_eq!(
+        (&list()["lost"], &list()["behind"]),
+        (&json!([]), &json!(2))
+    );
     let lease = act(start()).unwrap()["lease"].as_str().unwrap().to_owned();
     let poll = || {
         act(Poll {

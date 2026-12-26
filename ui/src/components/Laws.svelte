@@ -2,7 +2,7 @@
   /** The six laws. What breaks one of them is changed, not the law. */
   const LAWS: [string, string][] = [
     ['Everything begins in the dark', 'Nothing looks finished at the start.'],
-    ['A word gives no light', 'When an agent says “done”, nothing here gets brighter.'],
+    ['A word gives no light', 'When somebody says “done”, nothing here gets brighter.'],
     ['Light gathers', 'Each proof makes the star brighter. The last one makes it a nova.'],
     ['All light is old', 'You always see how it was when the light left. So a page tells you when it is old.'],
     ['The past can not be changed', 'What crossed the horizon stays as it happened. For you too.'],

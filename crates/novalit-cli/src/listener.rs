@@ -440,7 +440,9 @@ mod tests {
             assert_eq!(list()["lost"][0]["why"], "exit code 7");
             assert_eq!(list()["heard"]["about"], "SPEC-002");
             store.again("one", "phone").unwrap();
-            while list()["lost"] != json!([]) {
+            // Asked for again it waits, and it is done when nothing waits any more.
+            assert_eq!(list()["lost"], json!([]));
+            while list()["behind"] != 0 {
                 sleep(Duration::from_millis(10)).await;
             }
         };

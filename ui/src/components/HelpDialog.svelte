@@ -9,12 +9,12 @@
   /** What NovaLit believes, and what its words mean. */
   let { onclose }: { onclose: () => void } = $props();
   const THINGS: [ComponentProps<typeof Sigil>['of'] | 'probe', number, string, string, string][] = [
-    ['star', .42, 'Star', 'a plan', 'Born dark, as a nebula, until you say yes. Every signal feeds it. The last one makes it a nova, and then it stays and shines.'],
+    ['star', .42, 'Star', 'a plan', 'Born dark, as a nebula. You give it your light, shape it again, or let it fade. Every signal feeds it. The last one makes it a nova, and then it stays and shines.'],
     ['planet', 1, 'Planet', 'one thing you asked for', 'It was always there. Light only shows it.'],
     ['probe', 0, 'Probe', 'a task', 'Sent into the dark to bring light back. Each launch is one exact version of the work.'],
     ['signal', 1, 'Signal', 'a proof', 'The only thing that carries light. Some signals only your own eyes can see.'],
     ['horizon', 0, 'Horizon', 'the record', 'What crosses it is the past. Not even you can change it.'],
-    ['beacon', 0, 'Beacon', 'a listener', 'It listens for events in one project.'],
+    ['beacon', 0, 'Beacon', 'your own command', 'It calls out when your sky changes. It does not know who hears it.'],
   ];
   function signOut(): void {
     onclose();

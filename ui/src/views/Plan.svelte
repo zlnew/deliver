@@ -11,7 +11,8 @@
   import Rows from '../components/Rows.svelte';
   import Sign from '../components/Sign.svelte';
   import Vista from '../components/Vista.svelte';
-  import Yes from '../components/Yes.svelte';
+  import Words from '../components/Words.svelte';
+  import Fate from '../components/Fate.svelte';
   import { Seen, movedOn, useAct } from '../lib/act.svelte.ts';
   import { brief } from '../lib/brief.ts';
   import type { Work } from '../lib/brief.ts';
@@ -30,7 +31,7 @@
   const { key, part } = untrack(() => router.route);
   const plan = key!;
   const rev = part && /^\d+$/.test(part) ? Number(part) : null;
-  const NAME = { bright: 'bright', dim: 'rising', dead: 'dark', nebula: 'nebula' };
+  const NAME = { bright: 'bright', dim: 'rising', dead: 'dark', nebula: 'nebula', faded: 'faded' };
   const KIND = { PROOF: 'Signal', HUMAN: 'Your eyes' };
 
   const query = useQuery(() => specQuery(slug, plan, rev));
@@ -90,7 +91,7 @@
   const impact = useQuery(() => (drafted && s?.rev === newest ? impactQuery(slug, plan, s.rev) : null));
   const act = useAct();
   /** All that a yes would be about. A draft can change and keep its number. */
-  const exact = (x: SpecDetail): string => JSON.stringify([x.rev, x.status, x.title, x.content, x.reqs.map((r) => [r.title, r.body, r.criteria.map((c) => [c.kind, c.description])])]);
+  const exact = (x: SpecDetail): string => JSON.stringify([x.rev, x.status, x.proposal?.state, x.title, x.content, x.reqs.map((r) => [r.title, r.body, r.criteria.map((c) => [c.kind, c.description])])]);
   const now = $derived(s && exact(s));
   const seen = new Seen(() => query.current, () => now);
   async function approve(): Promise<void> {
@@ -102,7 +103,25 @@
     });
     if (done) approved();
   }
+  const stage = $derived(drafted ? (s?.proposal?.state ?? 'WRITING') : null);
+  /** Somebody can decide before it was proposed. */
+  let early = $state(false);
+  const open = $derived(stage === 'PROPOSED' || (early && stage !== 'REJECTED'));
+  let window_ = $state<'fate' | 'change' | 'fade' | null>(null);
+  let said = $state('');
+  const stopped = $derived(seen.changed && !act.busy ? 'This star changed while you were writing. Turn back and look again.' : '');
+  async function turn(decision: 'REQUEST_REVISION' | 'REJECT', comment: string): Promise<boolean> {
+    const read = now;
+    const it = s;
+    if (!it || !seen.ready) return false;
+    const done = await act.run((o) => client.api.decideSpec(slug, plan, it.rev, { decision, comment, confirm: true }, o), () => (decision === 'REJECT' ? 'It faded. Your words stay with it.' : 'It gathers again, around your words.'), async () => {
+      if (exact(await client.api.getSpec(slug, plan, it.rev)) !== read) throw movedOn('This star');
+    });
+    if (done) { said = ''; approved(); }
+    return done;
+  }
   function approved(): void {
+    window_ = null;
     seen.again();
     scrollTo(0, 0);
     void focusTitle();
@@ -181,7 +200,7 @@
           <Rows rows={its} id={(t) => t.task_key} first={8} look="tasks">
             {#snippet row(t)}<a class="row" href={href(slug, 'task', t.task_key)}><Sign task={t} /><span class="what"><b><Marked text={t.title} /></b><small>{sentence(t)}</small></span></a>{/snippet}
           </Rows>
-        {:else}<p class="dim">None yet. An agent sends them next.</p>{/if}
+        {:else}<p class="dim">None yet. Nothing was sent out.</p>{/if}
       </Load>
     </section>
   {/if}
@@ -196,7 +215,7 @@
   {#snippet about()}
     {#if s && star}
       <p class="lead">
-        {#if drafted}{s.approved ? 'A star that wants to change. It has not yet.' : 'A nebula, not a star yet.'} Written by <Marked text={s.created_by} />.
+        {#if drafted}<b>{stage === 'REJECTED' ? 'It faded. You gave it no light.' : stage === 'PROPOSED' ? 'It waits for your eyes.' : stage === 'CHANGES' ? 'It gathers again, around your words.' : 'It is still gathering.'}</b> {s.approved ? 'A star that wants to change. It has not yet.' : stage === 'REJECTED' ? 'It never became a star.' : 'A nebula, not a star yet.'} Written by <Marked text={s.created_by} />.
         {:else}<b>A {NAME[star.kind]} star, {star.done} of {many(star.total, 'planet')} lit.</b> {star.kind === 'bright' ? 'Nothing is left to believe.' : star.done ? 'Every signal feeds it.' : 'It waits for the first light.'}{/if}
       </p>
       {#if s.rev !== newest}<p class="gold">This is old light. There is a newer cycle. <a class="link" href={href(slug, 'plan', plan)}>Fly to cycle {newest}</a></p>{/if}
@@ -209,30 +228,32 @@
   {/snippet}
   <Load of={[query.current]}>
     <div class="star big">
+      {#if s!.proposal?.words}<section class="part yours"><h2>What you said <small>{when(s!.proposal.at!)}</small></h2><p><Marked text={s!.proposal.words} /></p></section>{/if}
       <div class="pair">
         {#if drafted}<div>{@render words('h2')}</div><div>{@render planets()}{@render probes()}</div>
         {:else}<div>{@render planets()}</div><div>{@render probes()}</div>{/if}
       </div>
       {#if !drafted}<section class="part plan"><h2>The plan</h2><div class="texts">{@render words('h3')}</div></section>{/if}
       <aside>
-        <Answer {act} onsent={approved} />
+        {#if !window_}<Answer {act} onsent={approved} />{/if}
         {#if drafted && s!.rev === newest}
-          <section class="ask"><h2>{s!.approved ? 'Shall this star change?' : 'Shall this become a star?'}</h2>
-            {#if checks.length}
+          <section class="ask"><h2>{stage === 'REJECTED' ? 'Nothing waits for your eyes' : !open ? 'Still gathering' : s!.approved ? 'Shall this star change?' : 'Shall this become a star?'}</h2>
+            {#if stage === 'REJECTED'}<p class="dim">{s!.approved ? `Cycle ${s!.approved.rev} shines on, untouched.` : 'No probe can fly to it.'} It is not erased: another cycle can still begin here.</p>
+            {:else if !open}<p class="dim">It has not asked for your eyes yet, and it can still change.</p>{#if checks.length}<button class="flat early" onclick={() => (early = true)}>Decide now anyway</button>{/if}
+            {:else if checks.length}
               <p class="dim">Its light has to come from {many(checks.filter((c) => c.kind === 'PROOF').length, 'signal')}{#if checks.some((c) => c.kind === 'HUMAN')}{' and '}{many(checks.filter((c) => c.kind === 'HUMAN').length, 'look')} from your own eyes{/if}.</p>
               {#if impact.current?.data?.affected_tasks.length}
                 <p class="gold">{many(impact.current.data.affected_tasks.length, 'probe')} would lose the way, and you decide where {impact.current.data.affected_tasks.length === 1 ? 'it goes' : 'each goes'}:</p>
                 <Rows rows={impact.current.data.affected_tasks} id={(t) => t.task_key} first={5}>{#snippet row(t)}<a class="link" href={href(slug, 'task', t.task_key)}><Marked text={t.title} /></a>{/snippet}</Rows>
               {/if}
-              <p class="dim">Do you see another star? Tell your agent. Its new nebula takes the place of this one.</p>
               {#if seen.changed && !act.busy}<Moved {seen} what="This star" />
               {/if}
-            {:else}<p class="dim">Nothing here can be shown yet, so it can not become a star. Your agent is still writing.</p>{/if}
+            {:else}<p class="dim">Nothing here can be shown yet, so it can not become a star.</p>{/if}
           </section>
-          {#if checks.length && !(seen.changed && !act.busy)}<div class="deck"><Yes of={now!} press="Ignite cycle {s!.rev}" hold="Hold to ignite cycle {s!.rev}" disabled={!act.ready || !seen.ready || (marking && !old && !before.current?.error)} onyes={approve} /><p>You approve this plan. Nobody can change cycle {s!.rev} after that.</p></div>{/if}
+          {#if open && checks.length && !(seen.changed && !act.busy)}<div class="deck"><button class="primary" disabled={!act.ready || !seen.ready || (marking && !old && !before.current?.error)} onclick={() => (window_ = 'fate')}>Decide its fate</button></div>{/if}
         {/if}
         <details class="part"><summary class="gold">All cycles of this star</summary>
-          <ul class="revs">{#each s!.revisions.toReversed() as r (r.rev)}<li><a class="link" href={href(slug, 'plan', plan, r.rev)} aria-current={r.rev === s!.rev ? 'true' : undefined}>Cycle {r.rev}</a> <small>{r.status === 'DRAFT' ? 'a nebula' : r.approved_at ? `ignited ${when(r.approved_at)}` : 'never born, a newer one came'}</small></li>{/each}</ul>
+          <ul class="revs">{#each s!.revisions.toReversed() as r (r.rev)}<li><a class="link" href={href(slug, 'plan', plan, r.rev)} aria-current={r.rev === s!.rev ? 'true' : undefined}>Cycle {r.rev}</a> <small>{r.status === 'DRAFT' ? (r.proposal?.state === 'REJECTED' ? 'it faded' : r.proposal?.state === 'PROPOSED' ? 'waits for your eyes' : 'still gathering') : r.approved_at ? `ignited ${when(r.approved_at)}` : 'never born, a newer one came'}</small></li>{/each}</ul>
           {#if s!.approved_by}<p><small>Cycle {s!.rev} was ignited by <Marked text={s!.approved_by} />.{#if s!.approval_note} <Marked text={s!.approval_note} />{/if}</small></p>{/if}
         </details>
       </aside>
@@ -240,7 +261,24 @@
   </Load>
 </Page>
 
+{#if window_ && s}
+  {const close = () => { window_ = null; }}
+  {const back = () => { window_ = window_ && !(act.error && !act.unknown) ? 'fate' : null; }}
+  {#if window_ === 'fate'}
+    <Fate {act} title={s.approved ? 'Shall this star change?' : 'Shall this become a star?'} of={now!} press="Ignite cycle {s.rev}" hold="Hold to ignite cycle {s.rev}" note="You approve this plan. Nobody can change cycle {s.rev} after that." ready={act.ready && seen.ready} {stopped} onyes={approve} onclose={close}
+      ways={stage === 'WRITING' || stage === 'CHANGES' ? [] : [{ name: 'Shape it again', text: 'It gathers again, around your words.', go: () => (window_ = 'change') }, { name: 'Let it fade', text: 'It gets no light. It is not erased.', stop: true, go: () => (window_ = 'fade') }]} />
+  {:else if window_ === 'change'}
+    <Words {act} title="What do you see instead?" ask="Your words" bind:words={said} {stopped} send="Shape it again" back="Turn back" onsend={(c) => turn('REQUEST_REVISION', c)} onclose={back}><p>You ask for changes in this plan. It goes back into the dark and gathers again. Your words stay with it.</p></Words>
+  {:else}
+    <Words {act} title="Let it fade?" ask="Why does it get no light?" bind:words={said} {stopped} send="Let it fade" danger back="Turn back" onsend={(c) => turn('REJECT', c)} onclose={back}><p>You reject this plan. {s.approved ? `Cycle ${s.approved.rev} stays as it is, and so do its probes.` : 'It never becomes a star.'} It is not erased: it can still be read, with your words.</p></Words>
+  {/if}
+{/if}
+
 <style>
+  .yours { max-width: 68ch; margin: 0 0 40px; padding-left: 20px; border-left: 1px solid var(--gold); }
+  .yours h2 { font-size: 1.0625rem; }
+  .yours p { margin-top: 6px; font-size: 1.125rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .early { margin: 12px 0 0 -12px; }
   .star { margin-top: 36px; }
   .star p { max-width: 68ch; }
   .pair, .texts { display: grid; gap: 40px; }
@@ -277,7 +315,6 @@
   summary { cursor: pointer; min-height: 32px; padding: 6px 0; }
   .star aside > :global(*) { margin-top: 40px; }
   .ask p { margin-top: 8px; }
-  .deck p { font-size: .875rem; color: var(--dim); }
   .revs a { display: inline-block; padding: 6px 0; }
   .switch { position: relative; display: flex; align-items: center; gap: 12px; min-height: 44px; }
   .switch input { position: absolute; opacity: 0; width: 44px; height: 44px; margin: 0; cursor: pointer; }
@@ -294,7 +331,7 @@
     .star aside { display: contents; }
     .ask { padding-top: 32px; border-top: 1px solid var(--hair); }
     /* The question comes after the plan, but its button is always there. */
-    .star .deck { position: sticky; z-index: 3; bottom: 0; grid-template-columns: 300px 1fr; align-items: center; gap: 24px; margin: 0; padding: 20px 0 24px; }
+    .star .deck { position: sticky; z-index: 3; bottom: 0; grid-template-columns: 300px; align-items: center; gap: 16px; margin: 0; padding: 20px 0 24px; }
     .star .deck::before { content: ""; position: absolute; z-index: -1; inset: 0 calc(-1 * var(--side)); background: linear-gradient(transparent, var(--bg) 24px 75%, transparent); mask-image: linear-gradient(90deg, transparent, #000 var(--side) calc(100% - var(--side)), transparent); }
   }
 </style>

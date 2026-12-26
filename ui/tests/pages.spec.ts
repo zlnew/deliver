@@ -12,17 +12,17 @@ const section = (page: Page, name: string | RegExp) => page.locator('main sectio
 test('the sky: what needs you, then what is on its way and why it is not done, then what is proven', async ({ page }) => {
   await open(page, 'now');
   await expect(heading(page)).toHaveText('5 of 12 planets are lit');
-  await expect(main(page)).toContainText('3 things wait for your eyes.');
-  await expect(page).toHaveTitle('(3) Sky, NovaLit');
-  await expect(menu(page, 'Sky 3 need your eyes')).toBeVisible();
+  await expect(main(page)).toContainText('5 things wait for your eyes.');
+  await expect(page).toHaveTitle('(5) Sky, NovaLit');
+  await expect(menu(page, 'Sky 5 need your eyes')).toBeVisible();
   const needs = section(page, /^Waits for your eyes/).getByRole('listitem');
-  await expect(needs).toHaveText([/Show totals while they load.*you like it.*Look/s, /Take your expenses with you.*A nebula that wants to be a star\. You decide\..*Read/s, /Search as you type.*it was just there.*Look/s]);
+  await expect(needs).toHaveText([/Mark an expense as shared.*It asks: A friend owes 30.*Answer/s, /A warning before the money is gone.*You decide\..*Read/s, /Show totals while they load.*you like it.*Look/s, /Take your expenses with you.*A nebula that wants to be a star\. You decide\..*Read/s, /Search as you type.*it was just there.*Look/s]);
   const way = section(page, /^Out in the dark/);
   // What failed stands first, with the check that failed.
   await expect(way.getByRole('listitem').first()).toContainText(/Make it fast on an old phone.*Eclipsed: The page opens in 0\.5 seconds/s);
   await expect(way).toContainText('Still on the ground');
   await expect(section(page, /^How far the light has come/)).toContainText(/Monthly totals in a blink.*1 of 5 planets lit, 1 eclipsed.*Split a bill with a friend.*0 of 2 planets lit.*bright star.*Every planet lit/s);
-  await needs.first().getByRole('link').click();
+  await needs.nth(2).getByRole('link').click();
   await expect(heading(page)).toHaveText('Show totals while they load');
   await expect(heading(page)).toBeFocused();
 });
@@ -86,7 +86,7 @@ test('what changed since the revision before is marked, and heard, and can be tu
   await page.getByRole('link', { name: 'Cycle 1' }).click();
   await expect(main(page)).toContainText('It stops at 50,000 rows');
   await expect(heading(page)).toBeFocused();
-  await expect(button(page, /ignite/i)).toHaveCount(0);
+  await expect(button(page, 'Decide its fate')).toHaveCount(0);
   await page.getByRole('link', { name: 'Fly to cycle 2' }).click();
   await expect(main(page)).toContainText('20,000');
 });

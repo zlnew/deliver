@@ -6,25 +6,31 @@ use serde_json::{Value, json};
 use ulid::Ulid;
 
 const LEASE_SECONDS: i64 = 15;
+/// The task or the plan that event `e` is about. Null when it is about neither.
+const TITLE: &str = "coalesce(
+    (SELECT title FROM tasks WHERE project_id=e.project_id AND task_key=coalesce(e.payload->>'task_key',e.entity_key)),
+    (SELECT title FROM specs WHERE project_id=e.project_id AND spec_key=coalesce(e.payload->>'spec_key',e.entity_key)))";
 
 impl Store {
     pub fn listeners(&self, slug: &str) -> Result<Value, Error> {
         let mut db = self.read_connection()?;
         let tx = db.transaction()?;
         let project = project_id(&tx, slug)?;
-        let mut stmt = tx.prepare(
+        let mut stmt = tx.prepare(&format!(
             "SELECT json_object(
-             'name',l.name,'events',json(l.events),'since',l.since,
-             'state',CASE WHEN l.expires<=? THEN 'AWAY' WHEN l.stopped THEN 'STOPPED'
+             'name',l.name,'events',json(l.events),'limit',l.hourly_limit,
+             'since',CASE WHEN l.expires<=?1 THEN strftime('%Y-%m-%dT%H:%M:%S.000Z',l.expires,'unixepoch') ELSE l.since END,
+             'state',CASE WHEN l.expires<=?1 THEN 'AWAY' WHEN l.stopped THEN 'STOPPED'
              WHEN l.trying THEN 'TRYING' ELSE 'LISTENING' END,
-             'heard', (SELECT json_object('type',type,'about',entity_key,'at',created_at)
-             FROM events WHERE id=l.heard AND project_id=l.project_id),
+             'heard', (SELECT json_object('type',e.type,'about',e.entity_key,'title',{TITLE},'at',e.created_at)
+             FROM events e WHERE e.id=l.heard AND e.project_id=l.project_id),
              'behind',(SELECT count(*) FROM events WHERE project_id=l.project_id AND id>l.place
-             AND type IN (SELECT value FROM json_each(l.events))),
-             'lost',(SELECT json_group_array(json_object('type',e.type,'about',e.entity_key,'at',p.at,'why',p.why) ORDER BY e.id)
+             AND type IN (SELECT value FROM json_each(l.events)))
+             +(SELECT count(*) FROM lost_pulses WHERE project_id=l.project_id AND name=l.name AND again),
+             'lost',(SELECT json_group_array(json_object('event_id',e.id,'type',e.type,'about',e.entity_key,'title',{TITLE},'at',p.at,'why',p.why) ORDER BY e.id)
              FROM lost_pulses p JOIN events e ON e.id=p.event_id AND e.project_id=p.project_id
-             WHERE p.project_id=l.project_id AND p.name=l.name))
-             FROM listeners l WHERE l.project_id=? ORDER BY name")?;
+             WHERE p.project_id=l.project_id AND p.name=l.name AND NOT p.again))
+             FROM listeners l WHERE l.project_id=?2 ORDER BY name"))?;
         let rows = stmt.query_map(params![(self.clock)().unix_timestamp(), project], |r| {
             r.get::<_, String>(0)
         })?;
@@ -134,7 +140,7 @@ impl Store {
                     db.execute("UPDATE listeners SET trying=1 WHERE project_id=? AND name=?", [&project, name])?;
                 }
                 Action::Release { .. } => {
-                    db.execute("UPDATE listeners SET expires=0,lease=? WHERE project_id=? AND name=?", params![Ulid::generate().to_string(), project, name])?;
+                    db.execute("UPDATE listeners SET expires=?,lease=? WHERE project_id=? AND name=?", params![now, Ulid::generate().to_string(), project, name])?;
                 }
                 Action::Finish { event_id, reason, .. } => {
                     // Replaying a loss never rewinds the normal cursor.
