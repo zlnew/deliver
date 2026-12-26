@@ -10,7 +10,6 @@ export type AttentionStatus = 'OPEN' | 'RESOLVED';
 export type Decision = 'APPROVE' | 'REQUEST_REVISION' | 'REJECT' | 'REPIN_SPEC' | 'CANCEL';
 export type GrantMode = 'AUTO' | 'HUMAN_APPROVED' | 'HUMAN_OVERRIDE';
 export type Source = 'cli' | 'mcp' | 'http' | 'web' | 'system';
-export type OutboxStatus = 'PENDING' | 'DELIVERING' | 'SENT' | 'DEAD';
 
 /** What is known about a requirement or a check. FAILED speaks only about open tasks. */
 export type ProofState = 'PROVEN' | 'FAILED' | 'NO_PROOF';
@@ -231,36 +230,11 @@ export interface NovaLitEvent {
   created_at: string;
 }
 
-export interface Webhook {
-  wh_key: string;
-  url: string;
-  events: string[];
-  secret_ref: string;
-  enabled: boolean;
-  created_at: string;
-}
-export interface OutboxRow {
-  id: string;
-  wh_key: string;
-  event_id: string;
-  event_type: string;
-  /** Null for an event that is about something else. */
-  task_key: string | null;
-  task_title: string | null;
-  status: OutboxStatus;
-  attempts: number;
-  next_attempt_at: string;
-  last_error: string | null;
-  sent_at: string | null;
-  created_at: string;
-}
-
 export interface Doctor {
   schema_version: number;
   /** 'ok', or the list of what is wrong. */
   quick_check: string | string[];
   grant_chain_ok: boolean;
-  outbox: Record<OutboxStatus, number>;
 }
 
 /** What approving a draft would pause now. */

@@ -23,11 +23,12 @@ mod attention;
 mod events;
 mod export;
 mod grants;
+mod listeners;
 mod projects;
 mod specs;
 mod system;
 mod tasks;
-mod webhooks;
+pub(crate) use novalit_core::listener::Action as ListenerAction;
 
 // Share only request shapes with the client, never handler logic.
 pub(crate) use {
@@ -39,26 +40,17 @@ pub(crate) use {
         UpsertRequirement,
     },
     tasks::{AcceptBody, AnswerBody, ArtifactBody, AskBody, AttestBody, CancelBody, PlanTasks},
-    webhooks::{FlushBody, RegisterWebhook},
 };
 
 /// Shared handler state. `Store` is not `Clone`, so it is shared by `Arc`.
 #[derive(Clone)]
 pub struct AppState {
     pub store: Arc<Store>,
-    webhook_signal: Option<Arc<tokio::sync::Notify>>,
 }
 
 impl AppState {
     pub fn new(store: Arc<Store>) -> Self {
-        Self {
-            store,
-            webhook_signal: None,
-        }
-    }
-    pub fn with_webhook_signal(mut self, signal: Arc<tokio::sync::Notify>) -> Self {
-        self.webhook_signal = Some(signal);
-        self
+        Self { store }
     }
 }
 
@@ -123,10 +115,6 @@ pub fn api_router(state: AppState) -> Router {
             "/api/v1/projects/{slug}/reqs/{req_key}/criteria",
             put(specs::set_criteria),
         )
-        // Static segments are registered before the `{task_key}` /
-        // `{wh_key}` / `{grant_key}` parameter routes so a literal
-        // `outbox` / `flush` / `verify` can never be read
-        // as a human key.
         .route(
             "/api/v1/projects/{slug}/tasks",
             get(tasks::list_tasks).post(tasks::plan_tasks),
@@ -182,21 +170,18 @@ pub fn api_router(state: AppState) -> Router {
             "/api/v1/projects/{slug}/export/markdown",
             get(export::export_markdown),
         )
+        .route("/api/v1/projects/{slug}/listeners", get(listeners::list))
         .route(
-            "/api/v1/projects/{slug}/webhooks",
-            get(webhooks::list_webhooks).post(webhooks::register_webhook),
+            "/api/v1/projects/{slug}/listeners/{name}",
+            delete(listeners::forget),
         )
         .route(
-            "/api/v1/projects/{slug}/webhooks/outbox",
-            get(webhooks::list_outbox),
+            "/api/v1/projects/{slug}/listeners/{name}/again",
+            post(listeners::again),
         )
         .route(
-            "/api/v1/projects/{slug}/webhooks/flush",
-            post(webhooks::flush_webhooks),
-        )
-        .route(
-            "/api/v1/projects/{slug}/webhooks/{wh_key}",
-            delete(webhooks::disable_webhook),
+            "/api/v1/projects/{slug}/listeners/{name}/session",
+            post(listeners::session),
         )
         .with_state(state)
 }

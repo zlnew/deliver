@@ -101,7 +101,7 @@ impl Lab {
     fn serve(&self) -> (Process, String) {
         let mut p = Process(
             self.cmd(None)
-                .args(["serve", "--bind", "127.0.0.1:0", "--no-webhooks"])
+                .args(["serve", "--bind", "127.0.0.1:0"])
                 .stderr(Stdio::piped())
                 .spawn()
                 .unwrap(),
@@ -177,11 +177,6 @@ impl Lab {
     }
     fn count(&self, sql: &str) -> i64 {
         self.conn().query_row(sql, [], |r| r.get(0)).unwrap()
-    }
-    fn hook(&self, url: &str) {
-        self.ok(&format!(
-            "webhook add --url {url} --events task.delivered --secret env:JOURNEY_HOOK"
-        ));
     }
 }
 
@@ -336,11 +331,10 @@ fn ac_dlv_014_020_021_crash_reopen() {
     let lab = Lab::new();
     lab.setup("AC-001", 1);
     lab.submit(1);
-    lab.hook("https://127.0.0.1/hook");
     let n = lab.count("SELECT count(*) FROM events");
     let check = |copies: i64| {
         assert_eq!(lab.ok("grant verify --all")["verified"], copies);
-        for table in ["attestations", "delivery_grants", "webhook_outbox"] {
+        for table in ["attestations", "delivery_grants"] {
             assert_eq!(lab.count(&format!("SELECT count(*) FROM {table}")), copies);
         }
         for ty in ["attestation.submitted", "grant.issued", "task.delivered"] {
@@ -349,7 +343,6 @@ fn ac_dlv_014_020_021_crash_reopen() {
                 copies
             );
         }
-        assert_eq!(lab.count("SELECT count(*) FROM webhook_outbox o JOIN events e ON e.id=o.event_id WHERE e.type='task.delivered' AND o.status='PENDING'"),copies);
     };
     // Hold SQLite's writer lock through SIGKILL.
     let (daemon, url) = lab.serve();
@@ -500,114 +493,17 @@ fn ac_dlv_014_end_to_end() {
         assert_eq!(v["data"]["task_state"], "OPEN");
     }
     drop(daemon);
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
-    lab.hook(&format!("https://127.0.0.1:{port}/hook"));
     let last = m.tool(
         "attest_submit",
         json!({"task_key":"TASK-001","ac_key":"AC-003","artifact_hash":H1,"status":"PASS","light":"3 checks passed"}),
     );
     assert_eq!(last["grant_key"], "GRT-001");
     assert_eq!(last["task_state"], "DELIVERED");
-    assert_eq!(
-        lab.count("SELECT count(*) FROM webhook_outbox WHERE status='PENDING' AND attempts=0"),
-        1
-    );
     let grant = lab.ok("grant show GRT-001");
     assert_eq!(grant["mode"], "AUTO");
     assert_eq!(grant["prev_hash"], "GENESIS");
     assert_eq!(grant["artifact_hash"], H1);
     assert_eq!(lab.ok("grant verify --all")["verified"], 1);
-    drain_signed(&lab, port);
-}
-
-fn drain_signed(lab: &Lab, port: u16) {
-    use novalit_server::webhooks::{WebhookConfig, WebhookMode, WebhookWorker};
-    let mut receiver = Process(
-        Command::new("node")
-            .arg("-e")
-            .arg(include_str!("support/receiver.cjs"))
-            .arg(port.to_string())
-            .current_dir(lab.dir.path())
-            .env_clear()
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap(),
-    );
-    let rx = lines(receiver.0.stdout.take().unwrap());
-    let cert: Vec<u8> = serde_json::from_str(&rx.recv_timeout(LIMIT).unwrap()).unwrap();
-    let cfg = WebhookConfig {
-        extra_root_certs_der: vec![cert],
-        secret_lookup: std::sync::Arc::new(|name| {
-            (name == "JOURNEY_HOOK").then(|| "fixture".to_string())
-        }),
-        ..Default::default()
-    };
-    let store = std::sync::Arc::new(Store::open(&lab.db).unwrap());
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap()
-        .block_on(async {
-            tokio::time::timeout(LIMIT, async {
-                let worker = WebhookWorker::spawn(store.clone(), cfg, WebhookMode::Enabled)
-                    .unwrap()
-                    .unwrap();
-                loop {
-                    let rows = store.list_outbox("billing", None, 10, None).unwrap();
-                    if rows["data"]["outbox"][0]["status"] == "SENT" {
-                        break;
-                    }
-                    tokio::time::sleep(Duration::from_millis(20)).await;
-                }
-                worker.shutdown().await.unwrap();
-            })
-            .await
-            .unwrap();
-        });
-    assert_eq!(rx.recv_timeout(LIMIT).unwrap(), "verified");
-    assert_eq!(lab.count("SELECT count(*) FROM webhook_outbox WHERE status='SENT' AND attempts=1 AND sent_at IS NOT NULL AND lease_token IS NULL AND lease_until IS NULL"),1);
-    wait(|| receiver.0.try_wait().unwrap().is_some());
-    assert!(receiver.0.wait().unwrap().success());
-}
-
-#[test]
-fn ac_dlv_021_exhaust_and_retry_enabled_only() {
-    use novalit_core::types::ActorSource;
-    use novalit_store::Audit;
-    let lab = Lab::new();
-    lab.setup("AC-001", 1);
-    for path in ["one", "two"] {
-        lab.hook(&format!("https://127.0.0.1/{path}"));
-    }
-    lab.finish_task(1);
-    // Missing env reference is a deterministic send failure. Flush moves
-    // only the due time forward; the real worker counts each attempt.
-    for _ in 0..6 {
-        lab.ok("webhook flush");
-    }
-    assert_eq!(
-        lab.count("SELECT count(*) FROM webhook_outbox WHERE status='DEAD' AND attempts=6"),
-        2
-    );
-    lab.ok("webhook remove WH-002 --confirm");
-    let db = Store::open(&lab.db).unwrap();
-    let audit = Audit {
-        actor: "operator",
-        source: ActorSource::Cli,
-        key: None,
-    };
-    for (retry, queued) in [(false, 0), (true, 1)] {
-        assert_eq!(
-            db.flush_webhooks(audit, "billing", retry).unwrap().body["data"]["queued"],
-            queued
-        );
-    }
-    assert_eq!(lab.count("SELECT count(*) FROM webhook_outbox o JOIN webhooks h ON h.id=o.webhook_id WHERE h.enabled AND o.status='PENDING' AND attempts=0 AND last_error IS NULL"),1);
-    assert_eq!(lab.count("SELECT count(*) FROM webhook_outbox o JOIN webhooks h ON h.id=o.webhook_id WHERE NOT h.enabled AND o.status='DEAD' AND attempts=6"),1);
 }
 
 #[cfg(unix)]
@@ -1085,6 +981,108 @@ fn ac_064_sent_back_checks() {
         lab.ok("task show TASK-001")["checks"][0]["status"],
         "PASSED"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn ac_109_110_111_113_115_116_117_listener_process() {
+    for remote in [false, true] {
+        let lab = Lab::new();
+        lab.setup("AC-001", 1);
+        let server = remote.then(|| lab.serve());
+        let mode = server.as_ref().map(|(_, url)| url.as_str());
+        let args = [
+            "listen",
+            "--name",
+            "phone",
+            "--on",
+            "task.asked",
+            "--limit",
+            "1",
+            "--",
+            "/bin/sh",
+            "receive",
+        ];
+        assert!(
+            !lab.cmd(mode)
+                .env_remove("NOVALIT_PROJECT")
+                .args(args)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        lab.run(mode, "listen --name phone --on bogus -- true", 2);
+        let file = lab.dir.path().join("received");
+        std::fs::write(
+            lab.dir.path().join("receive"),
+            r#"
+test -z "${NOVALIT_TOKEN+x}" || exit 9
+cat >> received
+if test ! -f started; then touch started; exec sleep 3; fi
+"#,
+        )
+        .unwrap();
+        let start = || {
+            let mut child = Process(
+                lab.cmd(mode)
+                    .env("NOVALIT_TOKEN", "test-only")
+                    .args(args)
+                    .stderr(Stdio::piped())
+                    .spawn()
+                    .unwrap(),
+            );
+            let err = lines(child.0.stderr.take().unwrap());
+            let line = err.recv_timeout(LIMIT).unwrap();
+            assert!(line.contains("Listening"), "{line}");
+            (child, err)
+        };
+        let (first, _) = start();
+        lab.run(mode, "listener forget phone", 6);
+        lab.run(mode, "listen --name phone --on task.asked -- true", 6);
+        let words = "a 'quote' \"here\"\n$(touch wrong) `touch wrong` $HOME";
+        lab.ok("spec create --title Ignore --content ignored");
+        assert!(
+            lab.cmd(None)
+                .args(["task", "ask", "TASK-001", "--question", words])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        wait(|| lab.dir.path().join("started").exists());
+        drop(first); // SIGKILL before the command has returned
+        assert_eq!(lab.ok("listener list")["listeners"][0]["behind"], 1);
+        lab.conn()
+            .execute("UPDATE listeners SET expires=0", [])
+            .unwrap();
+        let (_second, err) = start();
+        assert!(
+            err.recv_timeout(LIMIT)
+                .unwrap()
+                .contains("hourly limit (1)")
+        );
+        let list = lab.json(mode, "listener list", 0);
+        assert!(!list.to_string().contains("receive"));
+        let row = &list["data"]["listeners"][0];
+        assert_eq!(row["state"], "STOPPED");
+        assert_eq!(row["behind"], 0);
+        assert_eq!(row["heard"]["type"], "task.asked");
+        let data = std::fs::read_to_string(file).unwrap();
+        let events: Vec<Value> = data
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0], events[1]);
+        assert_eq!(events[0]["payload"]["comment"], words);
+        assert!(!lab.dir.path().join("wrong").exists());
+        lab.json(mode, "listener retry phone", 0);
+        assert_eq!(
+            lab.ok("listener list")["listeners"][0]["state"],
+            "LISTENING"
+        );
+    }
 }
 
 #[test]

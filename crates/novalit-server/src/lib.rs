@@ -9,7 +9,6 @@ mod client_tests;
 pub mod events;
 pub mod mcp;
 pub mod routes;
-pub mod webhooks;
 pub mod wire;
 
 pub use assets::{UiMode, serve_router};
@@ -20,7 +19,6 @@ pub use events::SseConfig;
 pub async fn serve_http(
     listener: tokio::net::TcpListener,
     router: axum::Router,
-    worker: Option<webhooks::WorkerHandle>,
     shutdown: impl Future<Output = ()>,
 ) -> std::io::Result<()> {
     use axum::{body::Body, http::header, middleware, response::Response};
@@ -57,16 +55,8 @@ pub async fn serve_http(
         result = &mut server => return result,
         _ = shutdown => drop(stop),
     }
-    let drain = async {
-        let (result, _) = tokio::join!(server, async {
-            if let Some(worker) = worker {
-                let _ = worker.shutdown().await;
-            }
-        });
-        result
-    };
     // A client can stop reading or leave a request body unfinished.
-    tokio::time::timeout(Duration::from_millis(2400), drain)
+    tokio::time::timeout(Duration::from_millis(2400), server)
         .await
         .unwrap_or(Ok(()))
 }

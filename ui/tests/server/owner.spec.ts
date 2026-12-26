@@ -105,14 +105,3 @@ test('rejects one and calls another off', async ({ owner: { page, open }, api, s
   await expect(page.locator('main')).toContainText('Adrift, nobody waits for it.');
   expect(await state(api, slug, 'TASK-003')).toBe('CANCELED');
 });
-test('adds a beacon and turns one off', async ({ owner: { page, open }, api, slug }) => {
-  await open('beacons');
-  await page.getByLabel('Address').fill('https://tools.example/novalit');
-  await page.getByLabel('Name of the variable').fill('HOOK_SECRET');
-  await press(page, 'Light this beacon');
-  await expect(page.locator('.beacons > li').filter({ hasText: 'tools.example' })).toContainText('Listening');
-  await press(page, 'Silence it, example.invalid');
-  await press(page, 'Silence it forever');
-  await expect(page.locator('.beacons > li').filter({ hasText: 'example.invalid' })).toContainText('Silent');
-  expect((await api.listWebhooks(slug)).items.map((w) => w.enabled)).toEqual([false, true]);
-});

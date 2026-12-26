@@ -54,7 +54,6 @@ fn ac_dlv_003_valid_shapes() {
     strings::<AttKey>("ATT-001");
     strings::<AtnKey>("ATN-001");
     strings::<GrtKey>("GRT-001");
-    strings::<WhKey>("WH-001");
     assert!("GRT-999".parse::<GrtKey>().unwrap() < "GRT-1000".parse().unwrap());
 
     let id = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
@@ -67,7 +66,6 @@ fn ac_dlv_003_valid_shapes() {
     strings::<AttestationId>(id);
     strings::<AttentionId>(id);
     strings::<GrantId>(id);
-    strings::<WebhookId>(id);
     for s in [
         &id[1..],
         &format!("{id}0"),
@@ -113,7 +111,6 @@ fn ac_dlv_003_valid_shapes() {
     strings::<AttentionDecision>("APPROVE REQUEST_REVISION REJECT REPIN_SPEC CANCEL");
     strings::<GrantMode>("AUTO HUMAN_APPROVED HUMAN_OVERRIDE");
     strings::<ActorSource>("cli mcp http web system");
-    strings::<WebhookStatus>("PENDING DELIVERING SENT DEAD");
 
     let ac: AcKey = "AC-001".parse().unwrap();
     assert!(AcSet::new(vec![]).is_err());

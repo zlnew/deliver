@@ -698,17 +698,8 @@ async fn corpus_run(client: &Client, base: &str, rows: Vec<Row>) -> Vec<Value> {
                     || (segments.len() == 3
                         && matches!(
                             segments[2],
-                            "refs"
-                                | "specs"
-                                | "tasks"
-                                | "attention"
-                                | "grants"
-                                | "events"
-                                | "webhooks"
+                            "refs" | "specs" | "tasks" | "attention" | "grants" | "events"
                         ))
-                    || (segments.len() == 4
-                        && segments[2] == "webhooks"
-                        && segments[3] == "outbox")
                     || (segments.len() == 5 && segments[4] == "attestations"));
             if !is_list {
                 assert_eq!(
@@ -823,7 +814,6 @@ async fn corpus_phases() {
                 .code("UNAUTHORIZED"),
             row("GET", "/doctor", 200).data(json!({
                 "quick_check":"ok","grant_chain_ok":true,
-                "outbox":{"PENDING":0,"DELIVERING":0,"SENT":0,"DEAD":0},
                 "wal":{"journal_mode":"wal"}
             })),
             row("GET", "/projects", 200).data(json!({"projects":[]})),
@@ -1748,7 +1738,7 @@ async fn corpus_phases() {
 
     // =====================================================================
     // REST §§3.5-3.9: tasks, attestations, attention,
-    // grants, events, export, webhooks. Rows are appended before the
+    // grants, events, export. Rows are appended before the
     // first corpus server aborts, so `demo`, SPEC-001 rev1 (APPROVED,
     // AC-001 SPEC / AC-002 DETERMINISTIC) and SPEC-001 rev2 (DRAFT copy)
     // are the starting state. New spec SPEC-003 gets REQ-005 with
@@ -2199,250 +2189,24 @@ async fn corpus_phases() {
     )
     .await;
 
-    // -- webhooks --------------------------------------------------------------
+    // AC-113, AC-114. Only the terminal can supply the command.
     corpus_run(
         &client,
         &base,
         vec![
-            row("POST", "/projects/demo/webhooks", 400)
-                .body(json!({"url":"http://example.invalid/hook","events":["*"],"secret_ref":"env:NOVALIT_TEST_SECRET"}))
+            row("GET", "/projects/demo/webhooks", 404).code("NOT_FOUND"),
+            row("GET", "/projects/demo/webhooks/outbox", 404).code("NOT_FOUND"),
+            row("GET", "/projects/demo/listeners", 200).data(json!({"listeners":[]})),
+            row("GET", "/projects/demo/listeners", 401).no_auth().code("UNAUTHORIZED"),
+            row("POST", "/projects/demo/listeners/phone/session", 400)
+                .body(json!({"action":"start","events":["task.asked"],"limit":30,"command":"invalid"}))
                 .code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/webhooks", 400)
-                .body(json!({"url":"https://example.invalid/hook","events":["*"],"secret_ref":"NOVALIT_TEST_SECRET"}))
-                .code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/webhooks", 400)
-                .body(json!({"url":"https://example.invalid/hook","events":[],"secret_ref":"env:NOVALIT_TEST_SECRET"}))
-                .code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/webhooks", 400)
-                .body(json!({"url":"https://example.invalid/hook","events":["*","*"],"secret_ref":"env:NOVALIT_TEST_SECRET"}))
-                .code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/webhooks", 400)
-                .body(json!({"url":"https://example.invalid/hook","events":["task.delivered","task.delivered"],"secret_ref":"env:NOVALIT_TEST_SECRET"}))
-                .code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/webhooks", 400)
-                .body(json!({"url":"https://example.invalid/hook","events":["bogus.type"],"secret_ref":"env:NOVALIT_TEST_SECRET"}))
-                .code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/webhooks", 400)
-                .body(json!({"events":["*"],"secret_ref":"env:NOVALIT_TEST_SECRET"}))
-                .code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/webhooks", 400)
-                .body(json!({"url":"https://example.invalid/hook","events":["*"],"secret_ref":"env:NOVALIT_TEST_SECRET","extra":1}))
-                .code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/webhooks", 401).no_auth()
-                .body(json!({"url":"https://example.invalid/hook","events":["*"],"secret_ref":"env:NOVALIT_TEST_SECRET"}))
-                .code("UNAUTHORIZED"),
-            row("POST", "/projects/demo/webhooks", 400).ctype("text/plain")
-                .body(json!({"url":"https://example.invalid/hook","events":["*"],"secret_ref":"env:NOVALIT_TEST_SECRET"}))
-                .code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/webhooks?bogus=1", 400)
-                .body(json!({"url":"https://example.invalid/hook","events":["*"],"secret_ref":"env:NOVALIT_TEST_SECRET"}))
-                .code("VALIDATION_ERROR"),
-            row("POST", "/projects/unknown/webhooks", 404)
-                .body(json!({"url":"https://example.invalid/hook","events":["*"],"secret_ref":"env:NOVALIT_TEST_SECRET"}))
-                .code("NOT_FOUND"),
-            row("POST", "/projects/demo/webhooks", 200)
-                .hdr("idempotency-key", "wh-reg-1")
-                .body(json!({"url":"https://example.invalid/hook","events":["*"],"secret_ref":"env:NOVALIT_TEST_SECRET"}))
-                .data(json!({"wh_key":"WH-001","url":"https://example.invalid/hook","events":["*"],"secret_ref":"env:NOVALIT_TEST_SECRET","enabled":true})),
-            row("POST", "/projects/demo/webhooks", 409)
-                .hdr("idempotency-key", "wh-reg-1")
-                .body(json!({"url":"https://example.invalid/other","events":["*"],"secret_ref":"env:NOVALIT_TEST_SECRET"}))
-                .code("IDEMPOTENCY_CONFLICT"),
-            row("GET", "/projects/demo/webhooks", 200)
-                .data(json!({"webhooks":[{"wh_key":"WH-001","enabled":true}]})),
-            row("GET", "/projects/demo/webhooks?bogus=1", 400).code("VALIDATION_ERROR"),
-            row("GET", "/projects/demo/webhooks?limit=0", 400).code("VALIDATION_ERROR"),
-            row("GET", "/projects/demo/webhooks?limit=201", 400).code("VALIDATION_ERROR"),
-            row("GET", "/projects/demo/webhooks?limit=abc", 400).code("VALIDATION_ERROR"),
-            row("GET", "/projects/demo/webhooks/outbox", 200)
-                .data(json!({"outbox":[{"wh_key":"WH-001","status":"PENDING"}]})),
-            row("GET", "/projects/demo/webhooks/outbox?status=PENDING", 200)
-                .data(json!({"outbox":[{"wh_key":"WH-001","status":"PENDING"}]})),
-            row("GET", "/projects/demo/webhooks/outbox?status=BOGUS", 400).code("VALIDATION_ERROR"),
-            row("GET", "/projects/demo/webhooks/outbox?bogus=1", 400).code("VALIDATION_ERROR"),
-            row("GET", "/projects/demo/webhooks/outbox?limit=0", 400).code("VALIDATION_ERROR"),
-            row("GET", "/projects/demo/webhooks/flush", 404).code("NOT_FOUND"),
-            row("POST", "/projects/demo/webhooks/flush", 400)
-                .body(json!({"retry_dead":"yes"})).code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/webhooks/flush", 400)
-                .body(json!({"extra":1})).code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/webhooks/flush?bogus=1", 400)
-                .body(json!({})).code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/webhooks/flush", 400)
-                .ctype("text/plain")
-                .raw("")
-                .code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/webhooks/flush", 401).no_auth()
-                .body(json!({})).code("UNAUTHORIZED"),
-            row("POST", "/projects/demo/webhooks?bogus=1", 400).body(json!({})).code("VALIDATION_ERROR"),
+            row("POST", "/projects/demo/listeners/phone/again", 400)
+                .body(json!({"command":"invalid"})).code("VALIDATION_ERROR"),
+            row("DELETE", "/projects/demo/listeners/phone", 400)
+                .body(json!({"command":"invalid"})).code("VALIDATION_ERROR"),
         ],
-    )
-    .await;
-    // Registered hook exposes exactly the projection keys (secret_ref
-    // name only, never a resolved value or extra field).
-    let (status, _, hooks) = corpus_call(
-        &client,
-        &base,
-        reqwest::Method::GET,
-        "/projects/demo/webhooks?limit=200",
-        None,
-    )
-    .await;
-    assert_eq!(status, 200);
-    let hook_keys: Vec<&str> = hooks["data"]["webhooks"][0]
-        .as_object()
-        .unwrap()
-        .keys()
-        .map(String::as_str)
-        .collect();
-    assert_eq!(
-        hook_keys,
-        vec![
-            "created_at",
-            "enabled",
-            "events",
-            "id",
-            "project",
-            "secret_ref",
-            "url",
-            "wh_key"
-        ]
-    );
-    assert_eq!(
-        hooks["data"]["webhooks"][0]["secret_ref"],
-        "env:NOVALIT_TEST_SECRET"
-    );
-    // Outbox rows expose exactly this key set: no `lease_token`, no
-    // resolved secret, nothing else (exact-key oracle like hooks above).
-    let (status, _, outbox_row) = corpus_call(
-        &client,
-        &base,
-        reqwest::Method::GET,
-        "/projects/demo/webhooks/outbox?limit=200",
-        None,
-    )
-    .await;
-    assert_eq!(status, 200);
-    let outbox_keys: Vec<&str> = outbox_row["data"]["outbox"][0]
-        .as_object()
-        .unwrap()
-        .keys()
-        .map(String::as_str)
-        .collect();
-    assert_eq!(
-        outbox_keys,
-        vec![
-            "attempts",
-            "created_at",
-            "event_id",
-            "event_type",
-            "id",
-            "last_error",
-            "lease_until",
-            "next_attempt_at",
-            "sent_at",
-            "status",
-            "task_key",
-            "task_title",
-            "wh_key"
-        ]
-    );
-    assert!(!outbox_keys.contains(&"lease_token"));
-    // Flush returns exactly {queued:<int>} and replays identically.
-    let (status, _, flushed) = corpus_call(
-        &client,
-        &base,
-        reqwest::Method::POST,
-        "/projects/demo/webhooks/flush",
-        Some(&json!({})),
-    )
-    .await;
-    assert_eq!(status, 200);
-    assert_eq!(
-        flushed["meta"],
-        json!({"project":"demo","next_cursor":null})
-    );
-    let flush_keys: Vec<&str> = flushed["data"]
-        .as_object()
-        .unwrap()
-        .keys()
-        .map(String::as_str)
-        .collect();
-    assert_eq!(flush_keys, vec!["queued"]);
-    assert!(flushed["data"]["queued"].as_u64().is_some_and(|n| n >= 1));
-    let (status, _, flushed_dead) = corpus_call(
-        &client,
-        &base,
-        reqwest::Method::POST,
-        "/projects/demo/webhooks/flush",
-        Some(&json!({"retry_dead":true})),
-    )
-    .await;
-    assert_eq!(status, 200);
-    assert!(
-        flushed_dead["data"]["queued"]
-            .as_u64()
-            .is_some_and(|n| n >= 1)
-    );
-    corpus_run(
-        &client,
-        &base,
-        vec![
-            row("POST", "/projects/demo/webhooks", 200)
-                .body(json!({"url":"https://example.invalid/delivered","events":["task.delivered"],"secret_ref":"env:NOVALIT_TEST_SECRET"}))
-                .data(json!({"wh_key":"WH-002","events":["task.delivered"],"enabled":true})),
-            row("DELETE", "/projects/demo/webhooks/WH-001", 403).code("CONFIRM_REQUIRED"),
-            row("DELETE", "/projects/demo/webhooks/WH-001", 403).body(json!({})).code("CONFIRM_REQUIRED"),
-            row("DELETE", "/projects/demo/webhooks/WH-001", 403).body(json!({"confirm":false})).code("CONFIRM_REQUIRED"),
-            row("DELETE", "/projects/demo/webhooks/WH-001", 400).body(json!({"confirm":true,"extra":1})).code("VALIDATION_ERROR"),
-            row("DELETE", "/projects/demo/webhooks/WH-001", 400).body(json!({"confirm":"true"})).code("VALIDATION_ERROR"),
-            row("DELETE", "/projects/demo/webhooks/WH-999", 404).body(json!({"confirm":true})).code("NOT_FOUND"),
-            row("DELETE", "/projects/demo/webhooks/WH-01", 400).body(json!({"confirm":true})).code("VALIDATION_ERROR"),
-            row("DELETE", "/projects/demo/webhooks/%ff", 400).body(json!({"confirm":true})).code("VALIDATION_ERROR"),
-            row("DELETE", "/projects/demo/webhooks/outbox", 404).body(json!({"confirm":true})).code("NOT_FOUND"),
-            row("DELETE", "/projects/demo/webhooks/WH-001", 401).no_auth().body(json!({"confirm":true})).code("UNAUTHORIZED"),
-            row("DELETE", "/projects/demo/webhooks/WH-001?bogus=1", 400).body(json!({"confirm":true})).code("VALIDATION_ERROR"),
-            row("GET", "/projects/demo/webhooks", 200)
-                .data(json!({"webhooks":[{"wh_key":"WH-001","enabled":true},{"wh_key":"WH-002","enabled":true}]})),
-            row("DELETE", "/projects/demo/webhooks/WH-001", 400)
-                .ctype("text/plain")
-                .raw("")
-                .code("VALIDATION_ERROR"),
-            row("DELETE", "/projects/demo/webhooks/WH-001", 200)
-                .body(json!({"confirm":true}))
-                .data(json!({"wh_key":"WH-001","enabled":false,"secret_ref":"env:NOVALIT_TEST_SECRET"})),
-            row("GET", "/projects/demo/webhooks/outbox?status=PENDING&limit=200", 200)
-                .data(json!({"outbox":[]})),
-            row("GET", "/projects/demo/webhooks/outbox?status=DEAD&limit=200", 200),
-            row("GET", "/projects/demo/webhooks/outbox?status=SENT", 200).data(json!({"outbox":[]})),
-            row("GET", "/projects/demo/webhooks/WH-001", 404).code("NOT_FOUND"),
-        ],
-    )
-    .await;
-    // Every DEAD outbox row belongs to the disabled WH-001.
-    let (status, _, dead_rows) = corpus_call(
-        &client,
-        &base,
-        reqwest::Method::GET,
-        "/projects/demo/webhooks/outbox?status=DEAD&limit=200",
-        None,
-    )
-    .await;
-    assert_eq!(status, 200);
-    let dead = dead_rows["data"]["outbox"].as_array().unwrap();
-    assert!(!dead.is_empty());
-    assert!(
-        dead.iter()
-            .all(|r| r["wh_key"] == "WH-001" && r["status"] == "DEAD")
-    );
-    // Keyed register replay.
-    let req = corpus_req(&client, &base, reqwest::Method::POST, "/projects/demo/webhooks", Some(&json!({"url":"https://example.invalid/hook","events":["*"],"secret_ref":"env:NOVALIT_TEST_SECRET"})))
-        .header("idempotency-key", "wh-reg-1");
-    let replayed = req.send().await.unwrap();
-    assert_eq!(replayed.status().as_u16(), 200);
-    assert_eq!(replayed.headers()["x-idempotent-replay"], "true");
-    let replayed_body: Value = replayed.json().await.unwrap();
-    assert_eq!(replayed_body["data"]["wh_key"], "WH-001");
+    ).await;
 
     // -- drift (422) and REPIN_SPEC ------------------------------------------
     corpus_run(
@@ -2668,15 +2432,6 @@ async fn corpus_phases() {
     )
     .await;
     assert_eq!(grant_keys, vec!["GRT-001", "GRT-002", "GRT-003", "GRT-004"]);
-    let hook_keys = collect_pages(
-        &client,
-        &base,
-        "/projects/demo/webhooks",
-        "webhooks",
-        "wh_key",
-    )
-    .await;
-    assert_eq!(hook_keys, vec!["WH-001", "WH-002"]);
     let event_keys = collect_pages(
         &client,
         &base,
@@ -2701,15 +2456,6 @@ async fn corpus_phases() {
         .map(|e| e["event_id"].as_str().unwrap().to_owned())
         .collect();
     assert_eq!(event_keys, ev_all_ids);
-    let outbox_ids = collect_pages(
-        &client,
-        &base,
-        "/projects/demo/webhooks/outbox",
-        "outbox",
-        "id",
-    )
-    .await;
-    assert!(outbox_ids.len() >= 2);
     // Wrong-binding cursors: minted on tasks, reused elsewhere / filtered.
     let (status, _, tasks_page1) = corpus_call(
         &client,
@@ -2752,7 +2498,7 @@ async fn corpus_phases() {
     )
     .await;
 
-    // -- Cursor binding for attestations, attention, webhooks and outbox: --
+    // -- Cursor binding for attestations, attention: --
     // a cursor minted by another list, the same list under a different
     // filter, or a tampered cursor is a 400; the same list with the same
     // filters is a 200.
@@ -2789,45 +2535,6 @@ async fn corpus_phases() {
         .unwrap()
         .to_owned();
     let atn_tampered = tamper(&atn_cursor);
-    let (status, _, wh_page1) = corpus_call(
-        &client,
-        &base,
-        reqwest::Method::GET,
-        "/projects/demo/webhooks?limit=1",
-        None,
-    )
-    .await;
-    assert_eq!(status, 200);
-    let wh_cursor = wh_page1["meta"]["next_cursor"].as_str().unwrap().to_owned();
-    let wh_tampered = tamper(&wh_cursor);
-    let (status, _, outbox_page1) = corpus_call(
-        &client,
-        &base,
-        reqwest::Method::GET,
-        "/projects/demo/webhooks/outbox?limit=2",
-        None,
-    )
-    .await;
-    assert_eq!(status, 200);
-    let outbox_cursor = outbox_page1["meta"]["next_cursor"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let outbox_tampered = tamper(&outbox_cursor);
-    let (status, _, outbox_dead_page1) = corpus_call(
-        &client,
-        &base,
-        reqwest::Method::GET,
-        "/projects/demo/webhooks/outbox?status=DEAD&limit=1",
-        None,
-    )
-    .await;
-    assert_eq!(status, 200);
-    let outbox_dead_cursor = outbox_dead_page1["meta"]["next_cursor"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let outbox_dead_tampered = tamper(&outbox_dead_cursor);
     corpus_run(
         &client,
         &base,
@@ -2845,22 +2552,6 @@ async fn corpus_phases() {
             row("GET", &format!("/projects/demo/attention?limit=2&cursor={atn_cursor}"), 400).code("VALIDATION_ERROR"),
             row("GET", &format!("/projects/demo/attention?status=RESOLVED&limit=2&cursor={atn_tampered}"), 400).code("VALIDATION_ERROR"),
             row("GET", &format!("/projects/demo/attention?status=RESOLVED&limit=2&cursor={atn_cursor}"), 200),
-            // Webhook list: another list, tampered, valid.
-            row("GET", &format!("/projects/demo/webhooks/outbox?limit=1&cursor={wh_cursor}"), 400).code("VALIDATION_ERROR"),
-            row("GET", &format!("/projects/demo/tasks?limit=1&cursor={wh_cursor}"), 400).code("VALIDATION_ERROR"),
-            row("GET", &format!("/projects/demo/webhooks?limit=1&cursor={wh_tampered}"), 400).code("VALIDATION_ERROR"),
-            row("GET", &format!("/projects/demo/webhooks?limit=1&cursor={wh_cursor}"), 200),
-            // Outbox (unfiltered): another list, a status filter, tampered, valid.
-            row("GET", &format!("/projects/demo/webhooks?limit=2&cursor={outbox_cursor}"), 400).code("VALIDATION_ERROR"),
-            row("GET", &format!("/projects/demo/webhooks/outbox?status=PENDING&limit=2&cursor={outbox_cursor}"), 400).code("VALIDATION_ERROR"),
-            row("GET", &format!("/projects/demo/webhooks/outbox?status=DEAD&limit=2&cursor={outbox_cursor}"), 400).code("VALIDATION_ERROR"),
-            row("GET", &format!("/projects/demo/webhooks/outbox?limit=2&cursor={outbox_tampered}"), 400).code("VALIDATION_ERROR"),
-            row("GET", &format!("/projects/demo/webhooks/outbox?limit=2&cursor={outbox_cursor}"), 200),
-            // Outbox (status filter): changed filter, tampered, valid.
-            row("GET", &format!("/projects/demo/webhooks/outbox?status=PENDING&limit=1&cursor={outbox_dead_cursor}"), 400).code("VALIDATION_ERROR"),
-            row("GET", &format!("/projects/demo/webhooks/outbox?limit=1&cursor={outbox_dead_cursor}"), 400).code("VALIDATION_ERROR"),
-            row("GET", &format!("/projects/demo/webhooks/outbox?status=DEAD&limit=1&cursor={outbox_dead_tampered}"), 400).code("VALIDATION_ERROR"),
-            row("GET", &format!("/projects/demo/webhooks/outbox?status=DEAD&limit=1&cursor={outbox_dead_cursor}"), 200),
         ],
     )
     .await;
@@ -2960,30 +2651,6 @@ async fn corpus_phases() {
     let direct_events = store.list_events("demo", None, Some(200), None).unwrap();
     assert_eq!(ev_all["data"], direct_events["data"]);
     assert_eq!(ev_all["meta"], direct_events["meta"]);
-    let direct_hooks = store.list_webhooks("demo", 200, None).unwrap();
-    let (status, _, http_hooks) = corpus_call(
-        &client,
-        &base,
-        reqwest::Method::GET,
-        "/projects/demo/webhooks?limit=200",
-        None,
-    )
-    .await;
-    assert_eq!(status, 200);
-    assert_eq!(http_hooks["data"], direct_hooks["data"]);
-    assert_eq!(http_hooks["meta"], direct_hooks["meta"]);
-    let direct_outbox = store.list_outbox("demo", None, 200, None).unwrap();
-    let (status, _, http_outbox) = corpus_call(
-        &client,
-        &base,
-        reqwest::Method::GET,
-        "/projects/demo/webhooks/outbox?limit=200",
-        None,
-    )
-    .await;
-    assert_eq!(status, 200);
-    assert_eq!(http_outbox["data"], direct_outbox["data"]);
-    assert_eq!(http_outbox["meta"], direct_outbox["meta"]);
 
     // -- Generic unknown-query table: one valid-shaped request per route --
     // in the 03 \u00a73 inventory, each with `?bogus=1`, must be a 400
@@ -3106,29 +2773,6 @@ async fn corpus_phases() {
             "/projects/demo/export/markdown?bogus=1".to_owned(),
             None,
         ),
-        ("GET", "/projects/demo/webhooks?bogus=1".to_owned(), None),
-        (
-            "POST",
-            "/projects/demo/webhooks?bogus=1".to_owned(),
-            Some(
-                json!({"url":"https://example.invalid/hook","events":["*"],"secret_ref":"env:NOVALIT_TEST_SECRET"}),
-            ),
-        ),
-        (
-            "GET",
-            "/projects/demo/webhooks/outbox?bogus=1".to_owned(),
-            None,
-        ),
-        (
-            "POST",
-            "/projects/demo/webhooks/flush?bogus=1".to_owned(),
-            Some(json!({})),
-        ),
-        (
-            "DELETE",
-            "/projects/demo/webhooks/WH-002?bogus=1".to_owned(),
-            Some(json!({"confirm":false})),
-        ),
     ];
     let bogus_rows: Vec<Row> = bogus_table
         .into_iter()
@@ -3226,19 +2870,8 @@ async fn corpus_phases() {
                 .code("VALIDATION_ERROR"),
             row("GET", "/projects/demo/events?bogus=1", 400).code("VALIDATION_ERROR"),
             row("GET", "/projects/demo/export/markdown?bogus=1", 400).code("VALIDATION_ERROR"),
-            row("GET", "/projects/demo/webhooks?bogus=1", 400).code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/webhooks", 400)
-                .body(json!({}))
-                .code("VALIDATION_ERROR"),
-            row("DELETE", "/projects/demo/webhooks/WH-01", 400)
-                .body(json!({}))
-                .code("VALIDATION_ERROR"),
-            row("GET", "/projects/demo/webhooks/outbox?bogus=1", 400).code("VALIDATION_ERROR"),
-            row("POST", "/projects/demo/webhooks/flush", 400)
-                .body(json!({"retry_dead":"x"}))
-                .code("VALIDATION_ERROR"),
             // Extras that must stay fallback 404s: no GET
-            // single-webhook route, no SSE global stream,
+            // no SSE global stream,
             // no SPA/assets, no invented sub-routes.
             row("GET", "/projects/demo/webhooks/WH-002", 404).code("NOT_FOUND"),
             row("GET", "/events?project=demo", 404).code("NOT_FOUND"),
@@ -3264,8 +2897,6 @@ async fn corpus_phases() {
         "/projects/demo/grants/GRT-001",
         "/projects/demo/events",
         "/projects/demo/export/markdown",
-        "/projects/demo/webhooks",
-        "/projects/demo/webhooks/outbox",
     ] {
         head_error(
             client.head(format!("{base}{p}")).bearer_auth(TOKEN),

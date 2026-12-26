@@ -1,6 +1,6 @@
 # Run a server
 
-You need a server for the web page, for webhooks, or when several agents or
+You need a server for the web page or when several agents or
 computers use the same database. For one agent on one computer the commands and
 `mcp stdio` work without it.
 
@@ -92,6 +92,20 @@ its state, who last changed that state, when and their words. On an approved
 or superseded revision this field is null. Read `questions` on the task for
 the full history, oldest first. An open question blocks completion.
 Answering it leaves any separate review or change of plan for you to decide.
+
+## Listeners over REST
+
+Use the same project prefix. Start the listener in a terminal. Its command
+stays there. The server only stores its place and handles requests.
+
+| Request | Result |
+|---|---|
+| `GET /listeners` | `data.listeners` lists names, event types, state, start time, last event, backlog and losses. |
+| `POST /listeners/{name}/again` | Reset the hourly count and ask the listener to retry lost pulses. |
+| `DELETE /listeners/{name}` | Forget the name, place and losses. A live lease returns a conflict. |
+
+The last two requests need no body. A retry waits for the running listener or
+its next start. See the [listener guide](../skills/novalit/references/events-and-listeners.md).
 
 ## Light for a result
 

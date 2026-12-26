@@ -1,111 +1,31 @@
 //! Cross-boundary regressions for server isolation.
-#[path = "support/hook_tls.rs"]
-mod hook_tls;
-#[path = "support/hook_receiver.rs"]
-#[allow(dead_code)]
-mod receiver;
 #[path = "support/serve.rs"]
 #[allow(dead_code)]
 mod serve;
 
 use axum::{body::Body, http::Request};
-use hmac::{Hmac, KeyInit, Mac};
 use novalit_server::{
     auth::ServerConfig,
     mcp::{Mapping, mcp_http_router},
-    webhooks::*,
 };
-use receiver::{Receiver, Reply};
 use serde_json::{Value, json};
 use serve::{TOKEN, audit, http_client, launch, temp_db};
-use std::{sync::Arc, time::Duration};
-use time::OffsetDateTime;
+use std::time::Duration;
 use tokio::time::timeout;
 use tower::ServiceExt;
 
-use sha2::Sha256;
-
-const SECRET: &str = "isolation-hook-canary";
+const SECRET: &str = "isolation-canary";
 
 /// Env mutation is confined to the re-exec'd ac_dlv_027 child process
 /// (see ISO027_CHILD); never call from the parallel parent tests.
 fn set_env(k: &str, v: &str) {
     unsafe { std::env::set_var(k, v) }
 }
-fn remove_env(k: &str) {
-    unsafe { std::env::remove_var(k) }
-}
 
 fn clean(text: &str) {
     for value in [SECRET, TOKEN] {
         assert!(!text.contains(value), "credential in output");
     }
-}
-
-#[tokio::test]
-async fn ac_dlv_022_signed_or_no_send() {
-    bounded(async {
-        let target = Receiver::start(vec![]).await;
-        let mut source = Receiver::start(vec![
-            Reply::Redirect(307, target.url.clone()),
-            Reply::Status(204),
-        ])
-        .await;
-        let (_dir, _, db) = temp_db();
-        db.create_project(audit(), "one", "One", None).unwrap();
-        let add =
-            |url: &str| db.add_webhook(audit(), "one", url, &["webhook.added"], "env:HOOK_KEY");
-        assert!(add(&source.url.replace("https:", "http:")).is_err());
-        add(&source.url).unwrap();
-        let mut cfg = WebhookConfig {
-            extra_root_certs_der: vec![source.root.clone(), target.root.clone()],
-            secret_lookup: Arc::new(|_| None),
-            ..Default::default()
-        };
-        let client = build_webhook_client(&cfg).unwrap();
-        assert_eq!(
-            flush_and_drain(&db, "one", &client, &cfg, false)
-                .await
-                .unwrap()
-                .failed,
-            1
-        );
-        assert_eq!(source.connections(), 0);
-        cfg.secret_lookup = Arc::new(|key| (key == "HOOK_KEY").then(|| SECRET.into()));
-        let mut delivery = None;
-        for success in [false, true] {
-            let report = flush_and_drain(&db, "one", &client, &cfg, false)
-                .await
-                .unwrap();
-            assert_eq!(
-                (report.sent, report.failed),
-                (usize::from(success), usize::from(!success))
-            );
-            assert_eq!(target.connections(), 0);
-            let hit = source.hits.try_recv().unwrap();
-            hit.assert_webhook_headers(&[TOKEN, SECRET]);
-            clean(std::str::from_utf8(&hit.body).unwrap());
-            let id = &hit.headers["x-novalit-delivery"];
-            assert!(!id.is_empty());
-            assert_eq!(delivery.get_or_insert_with(|| id.clone()), id);
-            let ts = &hit.headers["x-novalit-timestamp"];
-            assert!(
-                OffsetDateTime::now_utc()
-                    .unix_timestamp()
-                    .abs_diff(ts.parse().unwrap())
-                    < 300
-            );
-            let mut mac = Hmac::<Sha256>::new_from_slice(SECRET.as_bytes()).unwrap();
-            mac.update(ts.as_bytes());
-            mac.update(b".");
-            mac.update(&hit.body);
-            assert_eq!(
-                hit.headers["x-novalit-signature"],
-                format!("sha256={}", hex::encode(mac.finalize().into_bytes()))
-            );
-        }
-    })
-    .await
 }
 
 #[cfg(target_os = "linux")]
@@ -174,9 +94,7 @@ const ISO027_CHILD: &str = "NOVALIT_TEST_ISO027_CHILD";
 /// cannot masquerade as a passed case.
 const ISO027_SENTINEL: &str = "ISO027_BODY_COMPLETED";
 
-/// The inert-data case mutates process env (PATH shim dir, live webhook
-/// secret). Rust 2024 process-wide env writes are unsafe alongside the
-/// parallel harness, so — like `webhook_leaks.rs` — the parent test
+/// The child owns the process environment for the PATH shims. The parent
 /// re-execs this binary with only this case selected; the child owns
 /// its private environment and no parallel test thread ever sees a
 /// `set_var`. A panic/timeout in the child cannot strand shimmed env
@@ -339,19 +257,6 @@ async fn ac_dlv_027_body() {
             serde_json::from_str::<Value>(&denied_body).unwrap()["error"]["code"],
             "INVALID_TRANSITION"
         );
-        // Real signed delivery with the canary secret live via env, so
-        // the SECRET searches below are not vacuous: registration stores
-        // only the env:NAME reference, the send resolves it, and the
-        // HMAC over the exact body is verified independently below.
-        let mut receiver = Receiver::start(vec![Reply::Status(204)]).await;
-        db.add_webhook(
-            audit(),
-            "one",
-            &receiver.url,
-            &["task.artifact_submitted"],
-            "env:ISO_HOOK_SECRET",
-        )
-        .unwrap();
         call(
             &api,
             "task_submit_artifact",
@@ -360,32 +265,6 @@ async fn ac_dlv_027_body() {
         .await;
 let result=call(&api,"task_get",json!({"project":"one","task_key":"TASK-001"})).await;
 assert_eq!(result["state"],"OPEN");
-        set_env("ISO_HOOK_SECRET", SECRET);
-        let wcfg = WebhookConfig {
-            extra_root_certs_der: vec![receiver.root.clone()],
-            ..Default::default()
-        };
-        let wclient = build_webhook_client(&wcfg).unwrap();
-        let report = flush_and_drain(&db, "one", &wclient, &wcfg, false).await.unwrap();
-        assert_eq!((report.sent, report.failed), (1, 0));
-        remove_env("ISO_HOOK_SECRET");
-        let hit = receiver.hits.try_recv().unwrap();
-        hit.assert_webhook_headers(&[TOKEN, SECRET]);
-        let payload = std::str::from_utf8(&hit.body).unwrap();
-        clean(payload);
-        assert!(payload.contains("task.artifact_submitted"), "webhook payload");
-        {
-            let ts = &hit.headers["x-novalit-timestamp"];
-            let mut mac = Hmac::<Sha256>::new_from_slice(SECRET.as_bytes()).unwrap();
-            mac.update(ts.as_bytes());
-            mac.update(b".");
-            mac.update(&hit.body);
-            assert_eq!(
-                hit.headers["x-novalit-signature"],
-                format!("sha256={}", hex::encode(mac.finalize().into_bytes())),
-                "env-resolved secret signed the delivery"
-            );
-        }
         for path in ["tasks/TASK-001", "events", "export/markdown"] {
             let res = client
                 .get(format!("{base}/{path}"))
@@ -754,7 +633,7 @@ async fn ac_dlv_018_public_shell_private_transports() {
             assert_eq!(body["error"]["code"], "VALIDATION_ERROR");
         }
         // Every authenticated error class carries the real canary
-        // bearer (and, where noted, the webhook-secret canary) in the
+        // bearer (and, where noted, the secret canary) in the
         // request; bodies AND headers are canary-searched. A mutant
         // echoing Authorization into error.details fails here.
         let hostile = format!("{SECRET} $(touch /inert) <script>alert(1)</script>");

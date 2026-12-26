@@ -892,7 +892,6 @@ fn ac_dlv_015_precedence() {
             "--bind",
             "127.0.0.1:0",
             "--no-ui",
-            "--no-webhooks",
         ],
         &env(&[]),
     );
@@ -975,7 +974,6 @@ fn ac_dlv_015_serve_edges() {
             "serve",
             "--bind",
             "127.0.0.1:0",
-            "--no-webhooks",
         ],
         &env(&[]),
     );
@@ -990,111 +988,6 @@ fn ac_dlv_015_serve_edges() {
     let out = run(&["--version"], &env(&[]));
     assert_eq!(out.code, 0, "version: {out:?}");
     assert!(!out.stdout.is_empty());
-}
-
-/// Differential oracle for `--no-webhooks`: a fresh DB holds a
-/// project + webhook subscription to a closed https loopback port and a
-/// due PENDING outbox row (attempts=0, created through the supported
-/// store API: create_project → add_webhook fan-out → flush). The worker
-/// (default poll interval 1s, first pass at spawn) must claim the row
-/// (attempts=1) in the enabled run within 10s, and must not touch it in
-/// the disabled run after a wait far beyond one poll cycle.
-fn webhook_setup_db(path: &Path, url: &str) -> novalit_store::Store {
-    use novalit_core::types::ActorSource;
-    use novalit_store::{Audit, Store};
-    let audit = Audit {
-        actor: "test-operator",
-        source: ActorSource::Cli,
-        key: None,
-    };
-    let store = Store::open(path).expect("open webhook db");
-    store
-        .create_project(audit, "whproj", "Webhook Proj", None)
-        .expect("create project");
-    store
-        .add_webhook(audit, "whproj", url, &["*"], "env:NOVALIT_TEST_HOOK_SECRET")
-        .expect("add webhook");
-    store
-        .flush_webhooks(audit, "whproj", false)
-        .expect("flush webhooks");
-    store
-}
-
-fn outbox_attempts(store: &novalit_store::Store) -> (usize, i64, bool) {
-    let resp = store
-        .list_outbox("whproj", None, 200, None)
-        .expect("list outbox");
-    let rows = resp["data"]["outbox"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
-    let max_attempts = rows
-        .iter()
-        .filter_map(|r| r["attempts"].as_i64())
-        .max()
-        .unwrap_or(0);
-    let has_pending = rows.iter().any(|r| r["status"] == "PENDING");
-    (rows.len(), max_attempts, has_pending)
-}
-
-#[test]
-fn ac_dlv_015_no_webhooks_differential() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let url = format!("https://127.0.0.1:{}/hook", closed_port());
-    let hook_env = env(&[("NOVALIT_TEST_HOOK_SECRET", "test-secret-0000")]);
-
-    // (a) enabled: the worker claims the due row (attempts >= 1).
-    let db_a = dir.path().join("enabled.db");
-    let store_a = webhook_setup_db(&db_a, &url);
-    let (count, attempts, pending) = outbox_attempts(&store_a);
-    assert!(count >= 1 && pending && attempts == 0, "setup rows ready");
-    let (served, _rx) = start_serve(
-        &[
-            "--db",
-            db_a.to_str().expect("utf8"),
-            "serve",
-            "--bind",
-            "127.0.0.1:0",
-        ],
-        &hook_env,
-    );
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let mut attempts = 0;
-    while Instant::now() < deadline {
-        attempts = outbox_attempts(&store_a).1;
-        if attempts > 0 {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    assert!(
-        attempts > 0,
-        "enabled worker must attempt delivery within 10s"
-    );
-    stop_serve(served, "-TERM");
-    drop(store_a);
-
-    // (b) --no-webhooks: the row is never claimed.
-    let db_b = dir.path().join("disabled.db");
-    let store_b = webhook_setup_db(&db_b, &url);
-    let (count, _, pending) = outbox_attempts(&store_b);
-    assert!(count >= 1 && pending, "setup rows ready (disabled)");
-    let (served, _rx) = start_serve(
-        &[
-            "--db",
-            db_b.to_str().expect("utf8"),
-            "serve",
-            "--bind",
-            "127.0.0.1:0",
-            "--no-webhooks",
-        ],
-        &hook_env,
-    );
-    std::thread::sleep(Duration::from_secs(5));
-    let (_, attempts, pending) = outbox_attempts(&store_b);
-    assert_eq!(attempts, 0, "--no-webhooks must not attempt delivery");
-    assert!(pending, "row must remain PENDING when worker disabled");
-    stop_serve(served, "-TERM");
 }
 
 // ---------------------------------------------------------------------------
@@ -1620,38 +1513,6 @@ fn exercise(mode: &Mode, dir: &Path) -> Value {
         pick(&v["data"], &["verified"]),
     );
 
-    // Webhooks (registration only here; flush paths are separate below).
-    let v = okv(&mode_run(
-        mode,
-        true,
-        false,
-        Some("billing"),
-        &[
-            "webhook",
-            "add",
-            "--url",
-            "https://127.0.0.1:9/hook",
-            "--events",
-            "task.delivered",
-            "--secret",
-            "env:DLV_TEST_HOOK_SECRET",
-        ],
-        &[("DLV_TEST_HOOK_SECRET", "hook-secret-sentinel")],
-    ));
-    s.insert(
-        "webhook_add".into(),
-        pick(&v["data"], &["wh_key", "secret_ref"]),
-    );
-    assert!(
-        !v.to_string().contains("hook-secret-sentinel"),
-        "secret leaked: {v}"
-    );
-    let v = okv(&jp(mode, &["webhook", "list"]));
-    s.insert(
-        "webhook_list".into(),
-        serde_json::json!(keylist(&v["data"], "webhooks", "wh_key")),
-    );
-
     // Events (historical).
     let v = okv(&jp(mode, &["events", "--limit", "1"]));
     s.insert("events_first".into(), serde_json::json!({"count": v["data"]["events"].as_array().map(|a| a.len()), "type": v["data"]["events"][0]["type"]}));
@@ -1869,8 +1730,6 @@ fn expected_exercise_summary() -> Value {
         "grant_show": {"grant_key": "GRT-001", "task_key": "TASK-001", "mode": "AUTO"},
         "grant_verify_all": {"verified": 1},
         "grant_verify_default": {"verified": 1},
-        "webhook_add": {"wh_key": "WH-001", "secret_ref": "env:DLV_TEST_HOOK_SECRET"},
-        "webhook_list": ["WH-001"],
         "events_first": {"count": 1, "type": "project.created"},
         "events_since_last": {"count": 0},
         "export_human": {"starts_header": true, "mentions_spec": true},
@@ -1933,12 +1792,11 @@ const HELP_PATHS: &[&[&str]] = &[
     &["grant", "list"],
     &["grant", "show"],
     &["grant", "verify"],
-    &["webhook"],
-    &["webhook", "add"],
-    &["webhook", "list"],
-    &["webhook", "remove"],
-    &["webhook", "outbox"],
-    &["webhook", "flush"],
+    &["listen"],
+    &["listener"],
+    &["listener", "list"],
+    &["listener", "retry"],
+    &["listener", "forget"],
     &["events"],
     &["export"],
 ];
@@ -2106,8 +1964,6 @@ fn ac_dlv_015_all_verbs() {
     );
     let _ = errv(&out, 1, "INTERNAL_ERROR");
 
-    // Proxy mode against a served daemon (--no-webhooks: flush signal is
-    // covered separately below with the worker enabled).
     let serve_db = dir.path().join("proxy.db");
     let (served, _rx) = start_serve(
         &[
@@ -2119,7 +1975,6 @@ fn ac_dlv_015_all_verbs() {
             "--bind",
             "127.0.0.1:0",
             "--no-ui",
-            "--no-webhooks",
         ],
         &env(&[]),
     );
@@ -2308,197 +2163,6 @@ fn ac_dlv_015_all_verbs() {
         &env(&[]),
     );
     let _ = errv(&out, 2, "VALIDATION_ERROR");
-
-    // Direct webhook flush drains due rows (attempts advance).
-    let flush_db = dir.path().join("flush.db");
-    let fl_mode = Mode::Direct(flush_db.to_str().unwrap().to_string());
-    let hook_url = format!("https://127.0.0.1:{}/hook", closed_port());
-    let hook_env: &[(&str, &str)] = &[("DLV_FLUSH_SECRET", "flush-secret-sentinel")];
-    let _ = okv(&mode_run(
-        &fl_mode,
-        true,
-        false,
-        None,
-        &["project", "create", "flushproj", "--name", "flushproj proj"],
-        hook_env,
-    ));
-    let _ = okv(&mode_run(
-        &fl_mode,
-        true,
-        false,
-        Some("flushproj"),
-        &[
-            "webhook",
-            "add",
-            "--url",
-            &hook_url,
-            "--events",
-            "*",
-            "--secret",
-            "env:DLV_FLUSH_SECRET",
-        ],
-        hook_env,
-    ));
-    let _ = okv(&mode_run(
-        &fl_mode,
-        true,
-        false,
-        Some("flushproj"),
-        &[
-            "spec",
-            "create",
-            "--title",
-            "Flush Ref",
-            "--content",
-            "Body",
-        ],
-        hook_env,
-    ));
-    let v = okv(&mode_run(
-        &fl_mode,
-        true,
-        false,
-        Some("flushproj"),
-        &["webhook", "flush"],
-        hook_env,
-    ));
-    assert!(
-        v["data"]["queued"].as_i64().unwrap_or(0) >= 1,
-        "direct flush queued: {v}"
-    );
-    assert!(
-        !v.to_string().contains("flush-secret-sentinel"),
-        "secret leaked in flush"
-    );
-    let v = okv(&mode_run(
-        &fl_mode,
-        true,
-        false,
-        Some("flushproj"),
-        &["webhook", "outbox"],
-        hook_env,
-    ));
-    let attempts = v["data"]["outbox"]
-        .as_array()
-        .and_then(|rows| rows.iter().filter_map(|r| r["attempts"].as_i64()).max())
-        .unwrap_or(0);
-    assert!(
-        attempts >= 1,
-        "direct flush must attempt delivery, attempts={attempts}: {v}"
-    );
-    let out = mode_run(
-        &fl_mode,
-        true,
-        false,
-        Some("flushproj"),
-        &["webhook", "remove", "WH-001"],
-        hook_env,
-    );
-    let _ = errv(&out, 4, "CONFIRM_REQUIRED");
-    let v = okv(&mode_run(
-        &fl_mode,
-        true,
-        false,
-        Some("flushproj"),
-        &["webhook", "remove", "WH-001", "--confirm"],
-        hook_env,
-    ));
-    assert_eq!(v["data"]["wh_key"], "WH-001");
-
-    // Proxy flush signals the daemon worker (attempts advance after).
-    let psig_db = dir.path().join("proxy-signal.db");
-    let (served, _rx) = start_serve(
-        &[
-            "--db",
-            psig_db.to_str().unwrap(),
-            "--token",
-            TOKEN,
-            "serve",
-            "--bind",
-            "127.0.0.1:0",
-            "--no-ui",
-        ],
-        &env(&[("DLV_FLUSH_SECRET", "flush-secret-sentinel")]),
-    );
-    let authority = served.authority.clone();
-    let pmode = Mode::Proxy(format!("http://{authority}"));
-    let _ = okv(&mode_run(
-        &pmode,
-        true,
-        false,
-        None,
-        &["project", "create", "sigproj", "--name", "sigproj proj"],
-        &[],
-    ));
-    let _ = okv(&mode_run(
-        &pmode,
-        true,
-        false,
-        Some("sigproj"),
-        &[
-            "webhook",
-            "add",
-            "--url",
-            &hook_url,
-            "--events",
-            "*",
-            "--secret",
-            "env:DLV_FLUSH_SECRET",
-        ],
-        &[],
-    ));
-    let _ = okv(&mode_run(
-        &pmode,
-        true,
-        false,
-        Some("sigproj"),
-        &[
-            "spec",
-            "create",
-            "--title",
-            "Signal Ref",
-            "--content",
-            "Body",
-        ],
-        &[],
-    ));
-    let v = okv(&mode_run(
-        &pmode,
-        true,
-        false,
-        Some("sigproj"),
-        &["webhook", "flush"],
-        &[],
-    ));
-    assert!(
-        v["data"]["queued"].as_i64().unwrap_or(0) >= 1,
-        "proxy flush queued: {v}"
-    );
-    let deadline = Instant::now() + Duration::from_secs(15);
-    let mut attempts = 0;
-    while Instant::now() < deadline {
-        let v = okv(&mode_run(
-            &pmode,
-            true,
-            false,
-            Some("sigproj"),
-            &["webhook", "outbox"],
-            &[],
-        ));
-        attempts = v["data"]["outbox"]
-            .as_array()
-            .and_then(|rows| rows.iter().filter_map(|r| r["attempts"].as_i64()).max())
-            .unwrap_or(0);
-        if attempts >= 1 {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(200));
-    }
-    assert!(
-        attempts >= 1,
-        "proxy flush must signal worker, attempts={attempts}"
-    );
-    stop_serve(served, "-TERM");
 }
 
 fn pick(v: &Value, keys: &[&str]) -> Value {
@@ -2641,7 +2305,6 @@ fn rework_exercise(mode: &Mode, dir: &Path, db: &Path) -> Value {
     std::fs::write(&spec_file, b"# Rework spec\n\nRules.\n").expect("spec fixture");
     let spec_s = spec_file.to_str().unwrap();
 
-    let j = |mode: &Mode, args: &[&str]| mode_run(mode, true, false, None, args, &[]);
     let jp = |mode: &Mode, args: &[&str]| mode_run(mode, true, false, Some("rework"), args, &[]);
 
     // idempotency replay/conflict on project create + actor record.
@@ -2681,110 +2344,6 @@ fn rework_exercise(mode: &Mode, dir: &Path, db: &Path) -> Value {
     s.insert(
         "actor_project_created".into(),
         serde_json::json!(store_event_actor(db, "rework", "project.created")),
-    );
-
-    // webhook list paging (3 hooks in `rework`).
-    for i in 1..=3 {
-        let wh = format!("WH-{i:03}");
-        let v = okv(&jp(
-            mode,
-            &[
-                "webhook",
-                "add",
-                "--url",
-                "https://127.0.0.1:9/hook",
-                "--events",
-                "task.delivered",
-                "--secret",
-                "env:DLV_TEST_HOOK_SECRET",
-            ],
-        ));
-        assert_eq!(v["data"]["wh_key"], wh);
-    }
-    let v = okv(&jp(mode, &["webhook", "list", "--limit", "2"]));
-    let wcur = v["meta"]["next_cursor"]
-        .as_str()
-        .expect("webhook cursor")
-        .to_string();
-    let wp1 = keylist(&v["data"], "webhooks", "wh_key");
-    let v = okv(&jp(
-        mode,
-        &["webhook", "list", "--limit", "2", "--cursor", &wcur],
-    ));
-    s.insert(
-        "webhook_list_pages".into(),
-        serde_json::json!({"page1": wp1, "page2": keylist(&v["data"], "webhooks", "wh_key"), "page2_cursor": v["meta"]["next_cursor"]}),
-    );
-
-    // outbox paging + --status in a dedicated project (3 rows).
-    let _ = okv(&j(
-        mode,
-        &["project", "create", "outboxproj", "--name", "Outbox Proj"],
-    ));
-    let op =
-        |mode: &Mode, args: &[&str]| mode_run(mode, true, false, Some("outboxproj"), args, &[]);
-    let _ = okv(&op(
-        mode,
-        &[
-            "webhook",
-            "add",
-            "--url",
-            "https://127.0.0.1:9/hook",
-            "--events",
-            "*",
-            "--secret",
-            "env:DLV_TEST_HOOK_SECRET",
-        ],
-    ));
-    for title in ["one", "two", "three"] {
-        okv(&op(
-            mode,
-            &["spec", "create", "--title", title, "--content", "body"],
-        ));
-    }
-    let v = okv(&op(mode, &["webhook", "outbox", "--limit", "2"]));
-    let ocur = v["meta"]["next_cursor"]
-        .as_str()
-        .expect("outbox cursor")
-        .to_string();
-    let rows1 = v["data"]["outbox"].as_array().expect("outbox rows").clone();
-    let ids1: Vec<String> = rows1
-        .iter()
-        .filter_map(|r| r["id"].as_str().map(str::to_string))
-        .collect();
-    let v = okv(&op(
-        mode,
-        &["webhook", "outbox", "--limit", "2", "--cursor", &ocur],
-    ));
-    let rows2 = v["data"]["outbox"]
-        .as_array()
-        .expect("outbox rows 2")
-        .clone();
-    let ids2: Vec<String> = rows2
-        .iter()
-        .filter_map(|r| r["id"].as_str().map(str::to_string))
-        .collect();
-    let disjoint = ids1.iter().all(|id| !ids2.contains(id));
-    let ascending = ids2
-        .first()
-        .map(|first| ids1.last().is_some_and(|last| first > last))
-        .unwrap_or(false);
-    let v = okv(&op(
-        mode,
-        &["webhook", "outbox", "--status", "PENDING", "--limit", "200"],
-    ));
-    let pending_count = v["data"]["outbox"].as_array().map(|a| a.len());
-    let v = okv(&op(mode, &["webhook", "outbox", "--status", "SENT"]));
-    let sent_count = v["data"]["outbox"].as_array().map(|a| a.len());
-    s.insert(
-        "outbox_pages".into(),
-        serde_json::json!({
-            "page1_count": ids1.len(), "page2_count": ids2.len(),
-            "page1_wh": rows1.iter().filter_map(|r| r["wh_key"].as_str()).collect::<Vec<_>>(),
-            "page1_statuses": rows1.iter().filter_map(|r| r["status"].as_str()).collect::<Vec<_>>(),
-            "disjoint": disjoint, "ascending": ascending,
-            "pending_count": pending_count, "sent_count": sent_count,
-        }),
     );
 
     // Spec/req/ac + idempotency on the approve decision verb.
@@ -3301,9 +2860,7 @@ fn expected_rework_summary() -> Value {
         "idem_replay": {"slug_same": true, "events_before": 1, "events_after": 1},
         "idem_conflict": [6, "IDEMPOTENCY_CONFLICT"],
         "actor_project_created": "w3actor",
-        "webhook_list_pages": {"page1": ["WH-001", "WH-002"], "page2": ["WH-003"], "page2_cursor": null},
-        "outbox_pages": {"page1_count": 2, "page2_count": 2, "page1_wh": ["WH-001", "WH-001"], "page1_statuses": ["PENDING", "PENDING"], "disjoint": true, "ascending": true, "pending_count": 4, "sent_count": 0},
-        "idem_approve": {"events_before": 10, "events_after": 10, "conflict": [6, "IDEMPOTENCY_CONFLICT"]},
+        "idem_approve": {"events_before": 7, "events_after": 7, "conflict": [6, "IDEMPOTENCY_CONFLICT"]},
         "task_filter_state_open": ["TASK-001", "TASK-002", "TASK-003", "TASK-004", "TASK-005"],
         "task_filter_spec": ["TASK-001", "TASK-002", "TASK-003", "TASK-004", "TASK-005"],
         "task_filter_spec_other": [],
@@ -3347,7 +2904,6 @@ fn ac_dlv_015_rework_coverage() {
             "--bind",
             "127.0.0.1:0",
             "--no-ui",
-            "--no-webhooks",
         ],
         &env(&[]),
     );
@@ -3485,7 +3041,6 @@ fn ac_dlv_015_follow_rework() {
             "--bind",
             "127.0.0.1:0",
             "--no-ui",
-            "--no-webhooks",
         ],
         &env(&[]),
     );
@@ -3994,7 +3549,7 @@ fn ac_dlv_016_mcp_process() {
     assert_eq!(before["data"]["status"], "DRAFT");
     stdio_session(&local, exercise_stdio);
     assert_eq!(draft(), before);
-    let (daemon, _) = start_serve(&["serve", "--bind", "127.0.0.1:0", "--no-webhooks"], &local);
+    let (daemon, _) = start_serve(&["serve", "--bind", "127.0.0.1:0"], &local);
     proxy.insert(
         "NOVALIT_SERVER".into(),
         format!("http://{}", daemon.authority),

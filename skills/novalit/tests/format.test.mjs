@@ -19,7 +19,7 @@ test('frontmatter has only a name and a one-line description', () => {
   assert.doesNotMatch(description, /: | #|[<>]|^["'\[{&*!|>%@`]/);
   assert.match(description, /\bUse when\b/);
   assert.doesNotMatch(description, /\b(I|you|your|my|we|our)\b/i, 'third person');
-  for (const word of ['NovaLit', 'novalit CLI', 'MCP', 'task', 'spec', 'evidence', 'approv', 'webhook']) {
+  for (const word of ['NovaLit', 'novalit CLI', 'MCP', 'task', 'spec', 'evidence', 'approv', 'listener']) {
     assert.ok(description.includes(word), 'trigger word ' + word);
   }
 });
@@ -149,7 +149,7 @@ test('every example that asks for confirmation records the owner and quotes the 
 });
 
 test('the references are exactly the planned topics', () => {
-  assert.deepEqual(references, ['cli-reference.md', 'evaluator-flow.md', 'events-and-webhooks.md', 'human-decisions.md',
+  assert.deepEqual(references, ['cli-reference.md', 'evaluator-flow.md', 'events-and-listeners.md', 'human-decisions.md',
     'mcp-reference.md', 'setup-and-operations.md', 'troubleshooting.md', 'worker-flow.md']);
 });
 

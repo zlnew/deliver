@@ -14,7 +14,7 @@
     ['probe', 0, 'Probe', 'a task', 'Sent into the dark to bring light back. Each launch is one exact version of the work.'],
     ['signal', 1, 'Signal', 'a proof', 'The only thing that carries light. Some signals only your own eyes can see.'],
     ['horizon', 0, 'Horizon', 'the record', 'What crosses it is the past. Not even you can change it.'],
-    ['beacon', 0, 'Beacon', 'a webhook', 'It calls out to your other tools when something happens. Each call is a pulse.'],
+    ['beacon', 0, 'Beacon', 'a listener', 'It listens for events in one project.'],
   ];
   function signOut(): void {
     onclose();

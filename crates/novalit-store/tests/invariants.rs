@@ -164,8 +164,8 @@ fn ac_dlv_009_schema() {
         "delivery_grants",
         "events",
         "idempotency_keys",
-        "webhooks",
-        "webhook_outbox",
+        "listeners",
+        "lost_pulses",
         "flows",
         "task_steps",
     ];
@@ -186,13 +186,10 @@ fn ac_dlv_009_schema() {
         "idx_atn_project_status",
         "idx_grants_project_issued",
         "idx_events_project_id",
-        "idx_outbox_due",
         "one_draft",
         "chain_link",
         "expiry",
-        "expired_lease",
         "receipts_page",
-        "hook_page",
         "drift",
         "queue_page",
         "refs_page",
@@ -200,7 +197,6 @@ fn ac_dlv_009_schema() {
         "tasks_page",
         "attention_items_page",
         "delivery_grants_page",
-        "webhooks_page",
         "one_holder",
         "steps_page",
     ];
@@ -999,7 +995,7 @@ fn ac_dlv_005_skipped_revisions() {
     UPDATE tasks SET state='NEEDS_ATTENTION',ambiguity_flag=1,ambiguity_note='unclear' WHERE task_key='TASK-007';
     INSERT INTO attention_items(id,project_id,atn_key,task_id,reasons_json,status,created_at)
     SELECT '00000000000000000000000001',project_id,'ATN-100',id,'[{\"code\":\"AMBIGUITY_FLAGGED\",\"detail\":\"unclear\"}]','OPEN','then' FROM tasks WHERE task_key='TASK-007';
-    INSERT INTO webhooks SELECT 'hook',id,'WH-001','https://example.invalid','[\"*\"]','env:HOOK',1,'then' FROM projects");
+    ");
     let terminal = || {
         let mut stmt=db.prepare("SELECT t.*,tc.criterion_id FROM tasks t JOIN task_criteria tc ON tc.task_id=t.id WHERE t.task_key IN ('TASK-008','TASK-009','TASK-010') ORDER BY t.id").unwrap();
         stmt.query_map([], |r| {
@@ -1086,11 +1082,11 @@ fn ac_dlv_005_skipped_revisions() {
         1
     );
     draft("changed prose");
-    // Interrupt fanout after tasks and attention have been updated.
+    // Interrupt event write after tasks and attention have been updated.
     exec_ok(
         &db,
-        "CREATE TRIGGER fail_approval BEFORE INSERT ON webhook_outbox
-        WHEN (SELECT type FROM events WHERE id=NEW.event_id)='spec.approved'
+        "CREATE TRIGGER fail_approval BEFORE INSERT ON events
+        WHEN NEW.type='spec.approved'
         BEGIN SELECT RAISE(ABORT,'stop'); END",
     );
     assert!(matches!(approve(5, true), Err(StoreError::Sqlite(_))));
@@ -1257,7 +1253,7 @@ fn ac_dlv_005_skipped_revisions() {
     assert_eq!(
         scalar_int(
             &db,
-            "SELECT count(*) FROM webhook_outbox o JOIN events e ON e.id=o.event_id WHERE e.type LIKE 'attention.%'"
+            "SELECT count(*) FROM events e WHERE e.type LIKE 'attention.%'"
         ),
         21
     );
@@ -1305,15 +1301,6 @@ fn fixture(legacy: bool) -> (tempfile::TempDir, Store, Connection) {
     }
     store
         .approve_spec(a, "one", "SPEC-001", 1, true, None)
-        .unwrap();
-    store
-        .add_webhook(
-            a,
-            "one",
-            "https://example.invalid/events",
-            &["grant.issued", "task.delivered"],
-            "env:HOOK",
-        )
         .unwrap();
     let db = Connection::open(path).unwrap();
     (dir, store, db)
@@ -1450,6 +1437,13 @@ fn a3_beta_upgrade() {
         upgrade(version);
     }
 }
+#[test]
+fn listener_upgrade_keeps_light() {
+    // Every schema after beta 4 (4) and before the listeners (7).
+    for version in 5..=6 {
+        upgrade(version);
+    }
+}
 fn upgrade(version: usize) {
     let (dir, s, source) = fixture(true);
     let k = plan(&s, &["AC-002"]);
@@ -1499,7 +1493,7 @@ fn upgrade(version: usize) {
         .unwrap();
     let tables = names(
         &c,
-        "SELECT name FROM main.sqlite_master WHERE type='table' AND name NOT LIKE 'refs_fts%' AND name NOT IN ('schema_migrations','sqlite_sequence') ORDER BY rowid",
+        "SELECT name FROM main.sqlite_master WHERE type='table' AND name NOT LIKE 'refs_fts%' AND name NOT IN ('schema_migrations','sqlite_sequence','webhooks','webhook_outbox') ORDER BY rowid",
     );
     let mut tables = tables;
     if version >= 3 {
@@ -1596,6 +1590,14 @@ fn upgrade(version: usize) {
             .exists()
     );
     let db = Store::open(&path).unwrap();
+    if version >= 6 {
+        assert_eq!(db.light("one", "ATT-001").unwrap().bytes, b"3 tests ran");
+    } else {
+        assert!(matches!(
+            db.light("one", "ATT-001"),
+            Err(StoreError::NotFound)
+        ));
+    }
     for n in 2..=7 {
         assert_eq!(
             db.show_task("one", &format!("TASK-{n:03}")).unwrap()["state"],
@@ -1823,7 +1825,7 @@ fn a3_simultaneous_open_new_file() {
                     let store = Store::open(&path).unwrap();
                     assert_eq!(
                         store.doctor().unwrap()["schema_version"],
-                        novalit_store::migrate::MIGRATIONS.last().unwrap().version
+                        migrate::MIGRATIONS.last().unwrap().version
                     );
                 });
             }
@@ -2193,7 +2195,7 @@ fn ac_dlv_009_reject_late_h1() {
     assert_eq!(
         names(
             &c,
-            "SELECT type FROM events JOIN webhook_outbox o ON o.event_id=events.id WHERE o.status='PENDING' ORDER BY events.id"
+            "SELECT type FROM events WHERE type IN ('grant.issued','task.delivered') ORDER BY events.id"
         ),
         ["grant.issued", "task.delivered"]
     );

@@ -1,4 +1,6 @@
 // Every shell example runs against a throwaway database, starting from the state its section describes.
+import { createServer } from 'node:http';
+import { once } from 'node:events';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { join } from 'node:path';
@@ -15,7 +17,7 @@ const plan = {
     REQUEST_REVISION: 'review', REJECT: 'review', REPIN_SPEC: 'drift', CANCEL: 'drift' },
   'references/setup-and-operations.md': { 'First setup': 'blank', 'Check health': 'delivered', 'Run a server': 'serve', 'Use a server': 'server',
     'Back up and restore': 'delivered', 'Upgrade the schema': 'delivered' },
-  'references/events-and-webhooks.md': { 'Read events': 'delivered', 'Follow events': 'follow', 'Add a webhook': 'project', 'Inspect and retry': 'hook', 'Remove a webhook': 'hook' },
+  'references/events-and-listeners.md': { 'Read events': 'delivered', 'Follow events': 'follow', 'Send with curl': 'address', 'Send to ntfy': 'ntfy' },
 };
 // Examples of the CLI reference: command -> starting state.
 const reference = {
@@ -27,8 +29,8 @@ const reference = {
   'task create':'approved','task list':'planned','task show':'planned',
   'task accept':'failed','task submit':'planned','task cancel':'planned',
   light: 'delivered', attest: 'submitted', 'attest list': 'delivered', 'attention list': 'review', 'attention show': 'review', 'attention resolve': 'review',
-  'grant list': 'delivered', 'grant show': 'delivered', 'grant verify': 'delivered', 'webhook add': 'project', 'webhook list': 'hook',
-  'webhook remove': 'hook', 'webhook outbox': 'hook', 'webhook flush': 'hook', events: 'delivered', export: 'approved',
+  'grant list': 'delivered', 'grant show': 'delivered', 'grant verify': 'delivered', listen: 'listen', 'listener list': 'away',
+  'listener retry': 'away', 'listener forget': 'away', events: 'delivered', export: 'approved',
 };
 
 /** Start a listener on a free port of the test range and wait for its address. */
@@ -52,8 +54,53 @@ async function listen(script, cwd, env) {
   }
   throw Error('no free port or no start: ' + script);
 }
+// Execute the guide verbatim. The two destinations are private loopback receivers.
+async function receive(script, dir, type) {
+  const server = createServer();
+  const body = new Promise(resolve => server.once('request', async (req, res) => {
+    let text = '';
+    for await (const chunk of req) text += chunk;
+    res.end();
+    resolve({ method: req.method, type: req.headers['content-type'], text });
+  }));
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = 'http://127.0.0.1:' + server.address().port + '/example';
+  const child = spawn('bash', ['-c', 'exec ' + script.trim()], {
+    cwd: dir, stdio: ['ignore', 'ignore', 'pipe'],
+    env: { PATH: join(process.cwd(), 'target/debug') + ':' + process.env.PATH, HOME: dir,
+      NOVALIT_DB: join(dir, 'novalit.db'), ADDRESS: address, TOPIC: address },
+  });
+  const stop = once(child, 'exit');
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(Error('listener did not deliver')), 10000);
+  });
+  try {
+    const [line] = await Promise.race([once(child.stderr, 'data'), deadline]);
+    assert.match(String(line), /Listening as/);
+    assert.equal(shell('novalit spec create --title Test --content Event', dir).status, 0);
+    const message = await Promise.race([body, deadline]);
+    assert.equal(message.method, 'POST');
+    assert.equal(message.type, type);
+    assert.equal(JSON.parse(message.text).type, 'spec.drafted');
+  } finally {
+    clearTimeout(timer);
+    child.kill();
+    server.close();
+    await stop;
+  }
+}
+
 
 async function run(script, start, dir, label) {
+  if (start === 'address' || start === 'ntfy') return receive(script, dir, start === 'address' ? 'application/json' : 'text/plain');
+  if (start === 'listen') {
+    const result = shell('timeout 1 ' + script.trim(), dir);
+    assert.equal(result.status, 124);
+    assert.match(result.stderr, /Listening as phone/);
+    return;
+  }
   if (start === 'serve') {
     const server = await listen(script.trim().replaceAll(/\\\n/g, ' '), dir, { NOVALIT_TOKEN: 'test-only' });
     await server.stop();
@@ -76,7 +123,7 @@ async function run(script, start, dir, label) {
   await server?.stop();
   assert.equal(result.status, 0, `${label}\n${script}\n${result.stdout}${result.stderr}`);
 }
-const folder = start => state({ serve: 'project', follow: 'delivered', server: 'planned' }[start] ?? start);
+const folder = start => state({ listen: 'project', address: 'project', ntfy: 'project', serve: 'project', follow: 'delivered', server: 'planned' }[start] ?? start);
 
 // Only the backup example needs a program that is not part of NovaLit or the shell.
 const sqlite = !spawnSync('sqlite3', ['-version']).error;

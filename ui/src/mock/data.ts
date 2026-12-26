@@ -21,8 +21,6 @@ function expenses(store: Store, ago: (minutes: number) => void): void {
   const p = 'expenses';
   store.add(p, 'Expense tracker');
   ago(180);
-  store.hook(p, { url: 'https://tools.example/novalit', events: ['task.delivered'], secret_ref: 'env:TOOLS_SECRET' });
-  store.hook(p, { url: 'https://chat.example/hooks/me', events: ['task.delivered', 'attention.opened'], secret_ref: 'env:CHAT_SECRET' });
   const bank = store.draft(p, {
     title: 'Bring in your bank file', by: 'worker-a',
     content: plan('You type every expense by hand, although your bank already has the list.', ['Drop the file from your bank on the page, and the expenses are there.', 'What you typed yourself before is found and not added twice.'], 'Expenses you typed yourself are never changed.', 'An expense is in there twice. You see both, and can remove one.'),
@@ -112,9 +110,6 @@ function expenses(store: Store, ago: (minutes: number) => void): void {
   ago(6);
   store.launch(p, seek, 'worker-b', '# Search as you type\n\nEach letter makes the list shorter.\n', 'You type, and the list gets shorter.');
 
-  // One beacon did not answer for a while.
-  const { outbox } = store.project(p);
-  for (const m of outbox.filter((x) => x.wh_key === 'WH-002').slice(-2)) Object.assign(m, { status: 'DEAD', attempts: 6, sent_at: null, last_error: 'No answer from chat.example' });
 }
 
 function shop(store: Store, ago: (minutes: number) => void): void {

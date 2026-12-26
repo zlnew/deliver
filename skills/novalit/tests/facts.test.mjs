@@ -56,7 +56,7 @@ test('every novalit command in the skill exists with those flags', () => {
       for (const args of commands(span)) assert.equal(mismatch(args, true), undefined, `${name}: ${span}`);
     }
     const flags = new Set([...help.values()].flatMap(spec => [...spec.flags.keys()]));
-    for (const [flag] of text.matchAll(/(?<![\w-])--[a-z][\w-]*/g)) assert.ok(flags.has(flag), `${name}: ${flag}`);
+    for (const [flag] of text.replace(/^(novalit listen .+? --) .*$/gm, '$1').matchAll(/(?<![\w-])--[a-z][\w-]*/g)) assert.ok(flags.has(flag), `${name}: ${flag}`);
   }
   assert.ok(count >= 50, 'commands checked: ' + count);
 });
@@ -125,7 +125,8 @@ const cases = [
   ['attention resolve', 'CONFLICT', 'revise', resolve + 'APPROVE --confirm'],
   ['attention resolve', 'INVALID_TRANSITION', 'drift', resolve + 'APPROVE --confirm'],
   ['grant verify', 'CONFLICT', 'project', 'novalit grant verify GRT-009'],
-  ['webhook remove', 'CONFIRM_REQUIRED', 'hook', 'novalit webhook remove WH-001'],
+  ['listener retry', 'NOT_FOUND', 'project', 'novalit listener retry absent'],
+  ['listener forget', 'NOT_FOUND', 'project', 'novalit listener forget absent'],
 ];
 const listed = body => [...new Set((body.match(/^Errors: (.*)$/m)?.[1] ?? '').match(/[A-Z]+(?:_[A-Z]+)+|\bCONFLICT\b/g) ?? [])].sort();
 
@@ -270,7 +271,7 @@ test('the MCP page gives the real number of tools', () => {
 });
 
 test('the event table lists exactly the real event types', () => {
-  const rows = [...page('events-and-webhooks.md').matchAll(/^\| `([a-z]+\.[a-z_]+)` \|/gm)].map(match => match[1]);
+  const rows = [...page('events-and-listeners.md').matchAll(/^\| `([a-z]+\.[a-z_]+)` \|/gm)].map(match => match[1]);
   assert.deepEqual(rows.sort(), [...types].sort());
 });
 

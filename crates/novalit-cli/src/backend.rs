@@ -64,8 +64,6 @@ fn list_line(name: &str, row: &Value) -> String {
     let fields: &[&str] = match name {
         "tasks" => &["task_key", "state", "title"],
         "projects" => &["slug", "name"],
-        "webhooks" => &["wh_key", "url"],
-        "outbox" => &["wh_key", "status", "event_id"],
         "attestations" => &["att_key", "status", "ac_key", "attestor"],
         "items" => &["attention_key", "status", "task_key", "task_title"],
         "grants" => &["grant_key", "mode", "task_key"],
@@ -153,8 +151,6 @@ fn humanize(data: &Value) -> String {
             "items",
             "grants",
             "events",
-            "webhooks",
-            "outbox",
             "reqs",
             "criteria",
         ] {

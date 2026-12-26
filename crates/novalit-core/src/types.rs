@@ -102,7 +102,6 @@ id!(TaskId);
 id!(AttestationId);
 id!(AttentionId);
 id!(GrantId);
-id!(WebhookId);
 
 validated_text!(
     Timestamp,
@@ -172,7 +171,6 @@ key!(TaskKey, "TASK");
 key!(AttKey, "ATT");
 key!(AtnKey, "ATN");
 key!(GrtKey, "GRT");
-key!(WhKey, "WH");
 
 macro_rules! vocabulary {
     ($name:ident { $($variant:ident => $wire:literal),+ $(,)? }) => {
@@ -254,13 +252,6 @@ vocabulary!(ActorSource {
     Http => "http",
     Web => "web",
     System => "system",
-});
-
-vocabulary!(WebhookStatus {
-    Pending => "PENDING",
-    Delivering => "DELIVERING",
-    Sent => "SENT",
-    Dead => "DEAD",
 });
 
 /// Nonempty AC selection in key order (schema §4, task planning).

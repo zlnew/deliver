@@ -1,13 +1,13 @@
-Register a webhook
+Forget an absent listener and its place
 
-Usage: novalit webhook add [OPTIONS] --url <URL> --events <EVENTS> --secret <REF>
+Usage: novalit listener forget [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>  Listener name
 
 Options:
       --db <PATH>              SQLite database file path [env: NOVALIT_DB]
-      --url <URL>              HTTPS destination URL
-      --events <EVENTS>        Comma-separated event types or *
       --server <URL>           Route commands via daemon REST API [env: NOVALIT_SERVER]
-      --secret <REF>           Secret reference, e.g. env:VAR
       --token <SECRET>         Bearer token for --server [env: NOVALIT_TOKEN]
       --project <SLUG>         Active project slug [env: NOVALIT_PROJECT]
       --json                   Emit machine-readable JSON envelope on stdout [env: NOVALIT_JSON]

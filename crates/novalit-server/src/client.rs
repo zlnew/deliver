@@ -266,11 +266,10 @@ operations! {
     EventList GET "projects/{slug}/events" ["since", "limit", "cursor"];
     LightGet GET "projects/{slug}/results/{att_key}/light" [];
     ExportMarkdown GET "projects/{slug}/export/markdown" ["spec_key"];
-    WebhookList GET "projects/{slug}/webhooks" ["limit", "cursor"];
-    WebhookAdd POST "projects/{slug}/webhooks" [], required RegisterWebhook;
-    WebhookRemove DELETE "projects/{slug}/webhooks/{wh_key}" [], optional ConfirmBody;
-    WebhookOutbox GET "projects/{slug}/webhooks/outbox" ["status", "limit", "cursor"];
-    WebhookFlush POST "projects/{slug}/webhooks/flush" [], optional FlushBody;
+    ListenerList GET "projects/{slug}/listeners" [];
+    ListenerForget DELETE "projects/{slug}/listeners/{name}" [];
+    ListenerAgain POST "projects/{slug}/listeners/{name}/again" [];
+    ListenerSession POST "projects/{slug}/listeners/{name}/session" [], required ListenerAction;
 }
 
 #[derive(Clone)]
@@ -418,6 +417,10 @@ fn encode_segment(path: &mut String, value: &str) {
 async fn decode(op: Operation, mut response: reqwest::Response) -> Result<Reply, ClientError> {
     const MAX: usize = 8 * 1024 * 1024;
     let status = response.status();
+    // A restarting listener endpoint may return a bare gateway error.
+    if op == Operation::ListenerSession && status.is_server_error() {
+        return Err(Unreachable);
+    }
     let light = status == 200 && op == Operation::LightGet;
     let markdown = status == 200 && op == Operation::ExportMarkdown;
     let expected = if markdown {
@@ -441,7 +444,7 @@ async fn decode(op: Operation, mut response: reqwest::Response) -> Result<Reply,
         .is_some_and(|v| v == "true");
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|e| {
-        if e.is_timeout() {
+        if e.is_timeout() || op == Operation::ListenerSession {
             Unreachable
         } else {
             Protocol

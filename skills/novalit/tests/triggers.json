@@ -8,7 +8,7 @@
   { "query": "Turn this feature request into a spec with acceptance criteria in NovaLit, then create the tasks", "should_trigger": true, "why": "Planning in NovaLit" },
   { "query": "The spec changed after I claimed TASK-009 and now it says SPEC_DRIFT", "should_trigger": true, "why": "Drift needs a repin or a cancel" },
   { "query": "Start the NovaLit server on my machine and check that the database is healthy", "should_trigger": true, "why": "Setup and operations" },
-  { "query": "Send a webhook to our chat bridge every time NovaLit marks a task as delivered", "should_trigger": true, "why": "Webhooks and event types" },
+  { "query": "Send a notification to our chat bridge every time NovaLit marks a task as delivered", "should_trigger": true, "why": "Listeners and event types" },
   { "query": "Commands exit with code 7 since I set NOVALIT_SERVER", "should_trigger": true, "why": "A NovaLit setting and exit code" },
   { "query": "Show me why GRT-002 was granted and whether somebody overrode a failed check", "should_trigger": true, "why": "Reading a grant" },
   { "query": "Which MCP tool do I use to flag that the requirement in SPEC-003 is unclear?", "should_trigger": true, "why": "MCP use of the ambiguity flag" },

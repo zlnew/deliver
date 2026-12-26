@@ -13,7 +13,7 @@ use backend::Backend;
 use novalit_server::auth::ServerConfig;
 use novalit_server::client::{Args as ClientArgs, Operation};
 use novalit_server::routes::AppState;
-use novalit_server::webhooks::{WebhookConfig, WebhookMode, WebhookWorker};
+mod listener;
 use novalit_server::{SseConfig, UiMode, serve_router};
 use serde_json::{Value, json};
 use std::net::SocketAddr;
@@ -238,15 +238,6 @@ fn doctor_human(data: &Value) -> String {
     if let Some(proj) = data.get("first_broken_project").and_then(Value::as_str) {
         lines.push(format!("first_broken_project: {proj}"));
     }
-    if let Some(outbox) = data.get("outbox") {
-        for key in ["PENDING", "DELIVERING", "SENT", "DEAD"] {
-            let v = match outbox.get(key) {
-                Some(Value::Number(n)) => n.to_string(),
-                _ => "0".to_string(),
-            };
-            lines.push(format!("outbox {key}: {v}"));
-        }
-    }
     lines.join("\n")
 }
 
@@ -363,31 +354,14 @@ async fn http_server(
     })
 }
 
-async fn cmd_serve(
-    g: &Globals,
-    http: &args::HttpOptions,
-    no_ui: bool,
-    no_webhooks: bool,
-) -> Result<u8, CliError> {
+async fn cmd_serve(g: &Globals, http: &args::HttpOptions, no_ui: bool) -> Result<u8, CliError> {
     let HttpServer {
         listener,
         config,
         store,
         actual,
     } = http_server(g, http, SocketAddr::from(([127, 0, 0, 1], 7420))).await?;
-    let mode = if no_webhooks {
-        WebhookMode::Disabled
-    } else {
-        WebhookMode::Enabled
-    };
-    let worker = match WebhookWorker::spawn(store.clone(), WebhookConfig::default(), mode) {
-        Ok(w) => w,
-        Err(_) => return Err(CliError::internal("failed to start server")),
-    };
-    let mut state = AppState::new(store);
-    if let Some(handle) = &worker {
-        state = state.with_webhook_signal(handle.notifier());
-    }
+    let state = AppState::new(store);
     let ui = if no_ui {
         UiMode::Disabled
     } else {
@@ -395,7 +369,7 @@ async fn cmd_serve(
     };
     let router = serve_router(config, state, SseConfig::default(), ui);
     emit_stderr(&format!("listening on http://{actual}"));
-    novalit_server::serve_http(listener, router, worker, wait_for_shutdown_signal())
+    novalit_server::serve_http(listener, router, wait_for_shutdown_signal())
         .await
         .map_err(|_| CliError::internal("server error"))?;
     Ok(0)
@@ -477,11 +451,10 @@ async fn run() -> u8 {
         CommandKind::McpStdio => mcp::stdio(&globals).await,
         CommandKind::McpHttp(http) => mcp::http(&globals, http).await,
         CommandKind::Doctor => cmd_doctor(&globals).await,
-        CommandKind::Serve {
-            http,
-            no_ui,
-            no_webhooks,
-        } => cmd_serve(&globals, http, *no_ui, *no_webhooks).await,
+        CommandKind::Serve { http, no_ui } => cmd_serve(&globals, http, *no_ui).await,
+        CommandKind::Listener(cmd) => listener::run(&globals, cmd)
+            .await
+            .map(|o| emit_outcome(&globals, &o)),
         CommandKind::Intent(cmd) => intent::run(&globals, cmd)
             .await
             .map(|o| emit_outcome(&globals, &o)),

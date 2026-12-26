@@ -23,7 +23,7 @@ const SAYS: Record<ErrorCode, string> = {
 /** What a number such as TASK-002 is the number of. */
 const KEYS: Record<string, string> = {
   TASK: 'Task number', SPEC: 'Spec number', REQ: 'Requirement number', AC: 'Check number', ATT: 'Result number',
-  ATN: 'Question number', GRT: 'Record number', WH: 'Webhook number',
+  ATN: 'Question number', GRT: 'Record number',
 };
 const keyLabel = (key: string): string => KEYS[key.split('-')[0] ?? ''] ?? 'Number';
 /** What a proxy answers while the server behind it is stopped. */
@@ -211,11 +211,6 @@ export function createServerApi(context: ApiContext, { base = '', send = (url, i
     listEvents: (slug, o) => list(within(slug, 'events'), 'events', o, { order: o?.order, q: o?.q, type: o?.type, event_id: o?.event_id }),
     exportMarkdown: (slug, o) => request(within(slug, 'export', 'markdown'), { signal: o?.signal, key: slug }, (response) => response.text()),
 
-    listWebhooks: (slug, o) => list(within(slug, 'webhooks'), 'webhooks', o),
-    listOutbox: (slug, o) => list(within(slug, 'webhooks', 'outbox'), 'outbox', o, { status: o?.status }),
-    addWebhook: (slug, body, o) => post(within(slug, 'webhooks'), body, o),
-    flushWebhooks: (slug, body, o) => post(within(slug, 'webhooks', 'flush'), body, o),
-    disableWebhook: (slug, key, body, o) => post(within(slug, 'webhooks', key), body, o, 'DELETE'),
 
     openEvents(slug, since, stream) {
       const abort = new AbortController();

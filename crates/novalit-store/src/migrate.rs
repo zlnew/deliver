@@ -43,6 +43,10 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 6,
         sql: include_str!("../migrations/0006_light.sql"),
     },
+    Migration {
+        version: 7,
+        sql: include_str!("../migrations/0007_listeners.sql"),
+    },
 ];
 
 /// Lowercase SHA-256 hex of the migration SQL bytes (via novalit-core).

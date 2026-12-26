@@ -10,7 +10,7 @@ Angle brackets mark a key you must give, square brackets something you may leave
 - [Specs, requirements and criteria](#specs-requirements-and-criteria)
 - [Tasks](#tasks)
 - [Evidence and decisions](#evidence-and-decisions)
-- [Webhooks, events and export](#webhooks-events-and-export)
+- [Listeners, events and export](#listeners-events-and-export)
 
 ## For every command
 
@@ -51,7 +51,7 @@ novalit init --json
 
 `novalit doctor`
 
-Schema version, integrity check, grant chain and outbox counts.
+Schema version, integrity check, grant chain.
 
 ```sh
 novalit doctor --json
@@ -59,7 +59,7 @@ novalit doctor --json
 
 ### novalit serve
 
-`novalit serve [--bind ADDR] [--no-ui] [--no-webhooks] [--public-host HOST]`
+`novalit serve [--bind ADDR] [--no-ui] [--public-host HOST]`
 
 REST API and web page. Runs until stopped. Default address: `127.0.0.1:7420`. `--public-host` can be repeated.
 
@@ -485,59 +485,50 @@ Errors: `CONFLICT` there is no such grant, or the chain is broken at `error.deta
 novalit grant verify --all --json
 ```
 
-## Webhooks, events and export
+## Listeners, events and export
 
-### novalit webhook add
+### novalit listen
 
-`novalit webhook add --url URL --events TYPE,TYPE --secret env:NAME`
+`novalit listen --name NAME --on TYPE,TYPE [--limit N] -- COMMAND ARGS...`
 
-`https` only. `--events` takes event types or `*`.
+Give a project. Runs until stopped. Reads only new events on first start. The default limit is 30 events in one hour. See [events and listeners](events-and-listeners.md).
 
 ```sh
-novalit webhook add --url https://hooks.example.com/novalit --events task.delivered --secret env:HOOK_SECRET --json
+novalit listen --project example --name phone --on spec.proposed,task.asked -- cat
 ```
 
-### novalit webhook list
+### novalit listener list
 
-`novalit webhook list [--limit N] [--cursor C]`
+`novalit listener list`
 
-Webhooks of the project, with `enabled`.
+Shows this project's listeners, their state, last event, backlog and lost pulses.
 
 ```sh
-novalit webhook list --json
+novalit listener list --json
 ```
 
-### novalit webhook remove
+### novalit listener retry
 
-`novalit webhook remove <WH> --confirm`
+`novalit listener retry <NAME>`
 
-For a person to decide. Turns the webhook off.
+Ask the listener to resume and send lost pulses. It can do this on its next start.
 
-Errors: `CONFIRM_REQUIRED`.
+Errors: NOT_FOUND if the name is unknown.
 
 ```sh
-# Owner said: "Remove webhook WH-001."
-novalit webhook remove WH-001 --actor owner-1 --confirm --json
+novalit listener retry phone --json
 ```
 
-### novalit webhook outbox
+### novalit listener forget
 
-`novalit webhook outbox [--status STATUS] [--limit N] [--cursor C]`
+`novalit listener forget <NAME>`
 
-Status: `PENDING`, `DELIVERING`, `SENT` or `DEAD`.
+Deletes an absent listener, its place and lost pulses. A running listener refuses this.
 
-```sh
-novalit webhook outbox --status DEAD --json
-```
-
-### novalit webhook flush
-
-`novalit webhook flush [--retry-dead]`
-
-Sends waiting rows now.
+Errors: NOT_FOUND if the name is unknown.
 
 ```sh
-novalit webhook flush --json
+novalit listener forget phone --json
 ```
 
 ### novalit events

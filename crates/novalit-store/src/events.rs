@@ -1,4 +1,4 @@
-//! Append an event and fan out only to matching, enabled project hooks.
+//! Append a project event.
 use crate::{StoreError as Error, Write, write::IdTable};
 use rusqlite::params;
 use serde_json::Value;
@@ -34,13 +34,18 @@ pub(crate) const TYPES: &[&str] = &[
     "webhook.flushed",
 ];
 
+// Historical webhook events remain searchable after their sender is removed.
+pub(crate) fn active(kind: &str) -> bool {
+    TYPES.contains(&kind) && !kind.starts_with("webhook.")
+}
+
 impl Write<'_> {
     fn next_event(&self) -> Result<String, Error> {
         self.next_id(IdTable::Events)
     }
 
     pub fn event(&self, kind: &str, entity: &str, payload: &Value) -> Result<String, Error> {
-        if !TYPES.contains(&kind) || entity.is_empty() || !payload.is_object() {
+        if !active(kind) || entity.is_empty() || !payload.is_object() {
             return Err(Error::Validation);
         }
         let id = self.next_event()?;
@@ -58,19 +63,6 @@ impl Write<'_> {
                 self.now
             ],
         )?;
-        let mut hooks = self.db.prepare_cached(
-            "SELECT id FROM webhooks
-            WHERE project_id=? AND enabled=1 AND EXISTS
-            (SELECT 1 FROM json_each(events_json) WHERE value IN ('*',?))",
-        )?;
-        let mut insert = self.db.prepare_cached(
-            "INSERT INTO webhook_outbox
-             (id,webhook_id,event_id,status,next_attempt_at,created_at)
-             VALUES(?,?,?,'PENDING',?4,?4)",
-        )?;
-        for hook in hooks.query_map([self.project_id.as_str(), kind], |r| r.get::<_, String>(0))? {
-            insert.execute(params![self.next_id(IdTable::Outbox)?, hook?, id, self.now])?;
-        }
         Ok(id)
     }
 }

@@ -24,7 +24,7 @@ Do: compare the call with the [CLI reference](cli-reference.md) or the [MCP refe
 - No project: set `--project`.
 - A hash that is not 64 lowercase hex characters.
 - A receipt for a `HUMAN` criterion, or for one that is not pinned to the task.
-- A webhook secret without `env:` in front of the variable name.
+- An unknown event name for a listener.
 - `init`, `serve`, `mcp http` or the flag `--db` while `NOVALIT_SERVER` is set.
 - In MCP, `null` for an optional argument. Leave it out.
 

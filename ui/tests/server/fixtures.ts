@@ -24,7 +24,6 @@ export function follow(api: Api, slug: string, since: Position | null) {
 async function seed({ call }: NovaLit, slug: string): Promise<void> {
   const at = `/projects/${slug}`;
   await call('POST', '/projects', { slug, name: 'Payments' });
-  await call('POST', `${at}/webhooks`, { url: 'https://example.invalid/hook', events: ['*'], secret_ref: 'env:NOVALIT_TEST_SECRET' });
   await call('POST', `${at}/specs`, { title: 'Invoice export', content: '## Why\n- People can export invoices.' });
   await call('POST', `${at}/specs/SPEC-001/revisions/1/reqs`, { title: 'Export all rows', body: 'Nothing is left out.' });
   await call('PUT', `${at}/reqs/REQ-001/criteria`, { mode: 'append', criteria: [{ kind: 'PROOF', description: 'All rows are exported' }, { kind: 'HUMAN', description: 'You opened the file, and it reads well' }] });

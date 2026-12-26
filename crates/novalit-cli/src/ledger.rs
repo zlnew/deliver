@@ -1,5 +1,5 @@
 //! Ledger verbs (the CLI contract sections 4.7-4.8): attention,
-//! grants, webhooks, events/follow and Markdown export.
+//! grants, events/follow and Markdown export.
 use crate::args::{
     CliError, Globals, confirm_arg, cursor_arg, flag_arg, get_req_str, get_str, limit_arg, opt_arg,
     pos_arg, query_limit, query_push, req_arg,
@@ -12,14 +12,13 @@ use crate::backend::{
 use clap::{ArgMatches, Command};
 use novalit_core::types::{AttentionDecision, GrtKey};
 use novalit_server::client::{Operation, Reply};
-use novalit_server::webhooks::{WebhookConfig, build_webhook_client, drain};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write as IoWrite};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::str::FromStr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 #[derive(Debug, Clone)]
 pub enum Cmd {
@@ -49,27 +48,6 @@ pub enum Cmd {
     },
     GrantVerify {
         grant: Option<String>,
-    },
-    WebhookAdd {
-        url: String,
-        events: String,
-        secret: String,
-    },
-    WebhookList {
-        limit: Option<u16>,
-        cursor: Option<String>,
-    },
-    WebhookRemove {
-        key: String,
-        confirm: bool,
-    },
-    WebhookOutbox {
-        status: Option<String>,
-        limit: Option<u16>,
-        cursor: Option<String>,
-    },
-    WebhookFlush {
-        retry_dead: bool,
     },
     Events {
         since: Option<String>,
@@ -158,62 +136,6 @@ pub fn grant_command() -> Command {
         )
 }
 
-pub fn webhook_command() -> Command {
-    Command::new("webhook")
-        .about("Manage webhooks and the outbox")
-        .subcommand_required(true)
-        .subcommand(
-            Command::new("add")
-                .about("Register a webhook")
-                .arg(req_arg("url", "url", "URL", "HTTPS destination URL"))
-                .arg(req_arg(
-                    "events",
-                    "events",
-                    "EVENTS",
-                    "Comma-separated event types or *",
-                ))
-                .arg(req_arg(
-                    "secret",
-                    "secret",
-                    "REF",
-                    "Secret reference, e.g. env:VAR",
-                )),
-        )
-        .subcommand(
-            Command::new("list")
-                .about("List webhooks")
-                .arg(limit_arg())
-                .arg(cursor_arg()),
-        )
-        .subcommand(
-            Command::new("remove")
-                .about("Disable a webhook")
-                .arg(pos_arg("wh_key", "WH-XXX", "Webhook key"))
-                .arg(confirm_arg()),
-        )
-        .subcommand(
-            Command::new("outbox")
-                .about("Inspect the webhook outbox")
-                .arg(opt_arg(
-                    "status",
-                    "status",
-                    "STATUS",
-                    "PENDING, DELIVERING, SENT or DEAD",
-                ))
-                .arg(limit_arg())
-                .arg(cursor_arg()),
-        )
-        .subcommand(
-            Command::new("flush")
-                .about("Flush pending webhook deliveries")
-                .arg(flag_arg(
-                    "retry-dead",
-                    "retry-dead",
-                    "Also requeue DEAD deliveries",
-                )),
-        )
-}
-
 pub fn events_command() -> Command {
     Command::new("events")
         .about("List or follow audit events")
@@ -273,27 +195,6 @@ pub fn parse(name: &str, m: &ArgMatches) -> Result<Cmd, CliError> {
         },
         ("grant", Some(("verify", s))) => Cmd::GrantVerify {
             grant: get_str(s, "grant_key"),
-        },
-        ("webhook", Some(("add", s))) => Cmd::WebhookAdd {
-            url: get_req_str(s, "url")?,
-            events: get_req_str(s, "events")?,
-            secret: get_req_str(s, "secret")?,
-        },
-        ("webhook", Some(("list", s))) => Cmd::WebhookList {
-            limit: s.get_one::<u16>("limit").copied(),
-            cursor: get_str(s, "cursor"),
-        },
-        ("webhook", Some(("remove", s))) => Cmd::WebhookRemove {
-            key: get_req_str(s, "wh_key")?,
-            confirm: s.get_flag("confirm"),
-        },
-        ("webhook", Some(("outbox", s))) => Cmd::WebhookOutbox {
-            status: get_str(s, "status"),
-            limit: s.get_one::<u16>("limit").copied(),
-            cursor: get_str(s, "cursor"),
-        },
-        ("webhook", Some(("flush", s))) => Cmd::WebhookFlush {
-            retry_dead: s.get_flag("retry-dead"),
         },
         ("events", _) => Cmd::Events {
             since: get_str(m, "since"),
@@ -946,137 +847,6 @@ pub async fn run(g: &Globals, cmd: &Cmd, broken: &mut Option<GrtKey>) -> Result<
                             Err(CliError::conflict())
                         }
                     }
-                }
-            }
-        }
-        Cmd::WebhookAdd {
-            url,
-            events,
-            secret,
-        } => {
-            let slug = require_project(g)?;
-            let event_list = split_csv(events);
-            match select_backend(g)? {
-                Backend::Proxy(client) => {
-                    let body = json!({"url": url, "events": event_list, "secret_ref": secret});
-                    let args = client_args(g, true, &[("slug", slug)], Vec::new(), Some(body));
-                    proxy_outcome(&client, Operation::WebhookAdd, args).await
-                }
-                Backend::Direct(_) => {
-                    let resp = direct_call(g, |s| {
-                        let refs: Vec<&str> = event_list.iter().map(String::as_str).collect();
-                        s.add_webhook(audit(g), &slug, url, &refs, secret)
-                    })?;
-                    Ok(outcome_from_response(&resp))
-                }
-            }
-        }
-        Cmd::WebhookList { limit, cursor } => {
-            let slug = require_project(g)?;
-            match select_backend(g)? {
-                Backend::Proxy(client) => {
-                    let mut q = Vec::new();
-                    query_limit(&mut q, limit);
-                    query_push(&mut q, "cursor", cursor);
-                    let args = client_args(g, false, &[("slug", slug)], q, None);
-                    proxy_outcome(&client, Operation::WebhookList, args).await
-                }
-                Backend::Direct(_) => {
-                    let env = direct_call(g, |s| {
-                        s.list_webhooks(&slug, limit.unwrap_or(50), cursor.as_deref())
-                    })?;
-                    outcome_from_list(env)
-                }
-            }
-        }
-        Cmd::WebhookRemove { key, confirm } => {
-            let slug = require_project(g)?;
-            match select_backend(g)? {
-                Backend::Proxy(client) => {
-                    let args = client_args(
-                        g,
-                        true,
-                        &[("slug", slug.clone()), ("wh_key", key.clone())],
-                        Vec::new(),
-                        Some(json!({"confirm": confirm})),
-                    );
-                    proxy_outcome(&client, Operation::WebhookRemove, args).await
-                }
-                Backend::Direct(_) => {
-                    let resp =
-                        direct_call(g, |s| s.remove_webhook(audit(g), &slug, key, *confirm))?;
-                    Ok(outcome_from_response(&resp))
-                }
-            }
-        }
-        Cmd::WebhookOutbox {
-            status,
-            limit,
-            cursor,
-        } => {
-            let slug = require_project(g)?;
-            match select_backend(g)? {
-                Backend::Proxy(client) => {
-                    let mut q = Vec::new();
-                    query_push(&mut q, "status", status);
-                    query_limit(&mut q, limit);
-                    query_push(&mut q, "cursor", cursor);
-                    let args = client_args(g, false, &[("slug", slug)], q, None);
-                    proxy_outcome(&client, Operation::WebhookOutbox, args).await
-                }
-                Backend::Direct(_) => {
-                    let env = direct_call(g, |s| {
-                        s.list_outbox(
-                            &slug,
-                            status.as_deref(),
-                            limit.unwrap_or(50),
-                            cursor.as_deref(),
-                        )
-                    })?;
-                    outcome_from_list(env)
-                }
-            }
-        }
-        Cmd::WebhookFlush { retry_dead } => {
-            let slug = require_project(g)?;
-            match select_backend(g)? {
-                Backend::Proxy(client) => {
-                    // The daemon route flushes and signals its worker.
-                    let args = client_args(
-                        g,
-                        true,
-                        &[("slug", slug)],
-                        Vec::new(),
-                        Some(json!({"retry_dead": retry_dead})),
-                    );
-                    proxy_outcome(&client, Operation::WebhookFlush, args).await
-                }
-                Backend::Direct(path) => {
-                    let resp = direct_call(g, |s| s.flush_webhooks(audit(g), &slug, *retry_dead))?;
-                    let queued = resp.body["data"]["queued"].clone();
-                    // Direct flush also drains due rows in-process.
-                    let store = Arc::new(crate::backend::open_store(&path)?);
-                    let cfg = WebhookConfig::default();
-                    let client = build_webhook_client(&cfg)
-                        .map_err(|_| CliError::internal("internal error"))?;
-                    let batch_size = cfg.batch_size.max(1);
-                    loop {
-                        let report = drain(&store, &slug, &client, &cfg, || {
-                            i64::try_from(
-                                SystemTime::now()
-                                    .duration_since(UNIX_EPOCH)
-                                    .map(|d| d.as_secs())
-                                    .unwrap_or(0),
-                            )
-                            .unwrap_or(i64::MAX)
-                        })
-                        .await
-                        .map_err(|e| CliError::from_store(&e))?;
-                        if report.sent + report.failed + report.skipped < batch_size {
-                            break;
-                        }
-                    }
-                    Ok(Outcome::new(json!({"queued": queued}), Some(slug), None))
                 }
             }
         }

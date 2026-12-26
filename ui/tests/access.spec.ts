@@ -140,7 +140,7 @@ test('the mark around the focused control is thick and bright enough, all the wa
     expect.soft(mark.ratio, mark.name).toBeGreaterThanOrEqual(3);
   }
   // The project, the help, four pages and the form. The way past the menu comes before the first of them.
-  expect([...seen]).toEqual(expect.arrayContaining(['Fly to the page', 'Galaxy, your project', 'What the light means', 'Sky', 'Stars', 'Horizon', 'Beacons', 'Light this beacon']));
+  expect([...seen]).toEqual(expect.arrayContaining(['Fly to the page', 'Galaxy, your project', 'What the light means', 'Sky', 'Stars', 'Horizon', 'Beacons']));
 });
 
 for (const [width, height] of SIZES) test(`the keyboard alone reaches every page, the project and the help at ${width}`, async ({ page }) => {

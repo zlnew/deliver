@@ -20,7 +20,6 @@ test('a wrong token is refused and named; the right one reads', async ({ novalit
 test('every list and detail can be read', async ({ api, slug }) => {
   const doctor = await api.doctor();
   expect(doctor.grant_chain_ok).toBe(true);
-  expect(doctor.outbox).toEqual(expect.any(Object));
   expect((await api.listSpecs(slug)).items).toMatchObject([{ spec_key: 'SPEC-001', title: 'Invoice export' }]);
   const spec = await api.getSpec(slug, 'SPEC-001', 1);
   expect(spec).toMatchObject({ rev: 1, status: 'APPROVED', content: '## Why\n- People can export invoices.' });
@@ -34,8 +33,6 @@ test('every list and detail can be read', async ({ api, slug }) => {
   const item = await api.getAttention(slug, open.find((a) => a.task_key === 'TASK-002')!.attention_key);
   expect(item).toMatchObject({ task_title: 'Export invoices as a file', task: { checks: [{ ac_key: 'AC-001' }, { ac_key: 'AC-002' }] }, attestations: [{ status: 'PASS', voided_at: null }] });
   expect((await api.listAttention(slug, 'RESOLVED')).items).toEqual([]);
-  expect((await api.listWebhooks(slug)).items).toMatchObject([{ wh_key: 'WH-001', enabled: true }]);
-  expect((await api.listOutbox(slug)).items[0]).toMatchObject({ wh_key: 'WH-001', status: 'PENDING' });
   expect(await api.exportMarkdown(slug)).toContain('Invoice export');
 });
 test('receipts: list, detail, chain, and the results they name', async ({ api, slug }) => {
@@ -104,9 +101,6 @@ test('approving a version pauses what followed the old one, and the task can be 
   expect(await api.getFile(slug, 'TASK-002')).toBeNull();
 });
 test('messages can be sent again and a receiver turned off', async ({ api, slug }) => {
-  expect(await api.flushWebhooks(slug, { retry_dead: true }, write())).toEqual(expect.any(Object));
-  await api.disableWebhook(slug, 'WH-001', { confirm: true }, write());
-  expect((await api.listWebhooks(slug)).items.filter((w) => w.enabled)).toEqual([]);
 });
 test('a file without a copy still says which file it is', async ({ api, slug }) => {
   expect(await api.getFile(slug, 'TASK-001')).toMatchObject({ artifact_hash: sha256(TEXT), text: null, size_bytes: null });

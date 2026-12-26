@@ -4,10 +4,14 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-**Breaking change. A new PASS needs light.** Add `--light PATH` or pipe the output to `--light -`. Old results keep their proof. A FAIL, a human approval and acceptance without proof still work without light.
+### Breaking changes
+
+- Webhooks, the outbox, built-in signatures and `serve --no-webhooks` are gone. Upgrading drops subscriptions and queued deliveries. Old events stay readable. [Switch to a listener](docs/upgrade.md#replace-webhooks) before upgrading.
+- **A new PASS needs light.** Add `--light PATH` or pipe the output to `--light -`. Old results keep their proof. A FAIL, a human approval and acceptance without proof still work without light.
 
 ### Added
 
+- Run `novalit listen` for one project and send each chosen event to a command. It remembers its place, retries failures and stops at the hourly limit. Use `novalit listener list`, `retry` and `forget` to manage it.
 - Save one text or picture with a result. Read it with `novalit light ATT-001`, REST or MCP. MCP shows only the type and size of a picture.
 - Propose a draft, request changes or reject it. Direct approval still works. Editing a proposal takes it off the waiting list.
 - Ask and answer one question at a time on a task. Work can continue while the question holds completion open.

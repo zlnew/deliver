@@ -1,10 +1,9 @@
-Flush pending webhook deliveries
+Show listeners and lost pulses
 
-Usage: novalit webhook flush [OPTIONS]
+Usage: novalit listener list [OPTIONS]
 
 Options:
       --db <PATH>              SQLite database file path [env: NOVALIT_DB]
-      --retry-dead             Also requeue DEAD deliveries
       --server <URL>           Route commands via daemon REST API [env: NOVALIT_SERVER]
       --token <SECRET>         Bearer token for --server [env: NOVALIT_TOKEN]
       --project <SLUG>         Active project slug [env: NOVALIT_PROJECT]
