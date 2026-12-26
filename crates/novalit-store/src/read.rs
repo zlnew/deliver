@@ -30,7 +30,7 @@ FROM questions q WHERE q.task_id=t.id),'id',t.id,'project',p.slug,'task_key',t.t
 
 const ATT_OBJECT: &str = "json_patch(json_object('id',a.id,'project',p.slug,'att_key',a.att_key,\
 'task_key',t.task_key,'ac_key',c.ac_key,'artifact_hash',a.artifact_hash,'status',a.status,\
-'summary',a.evidence_summary,'evidence_uri',a.evidence_uri,\
+'light',json((SELECT info FROM light_metadata WHERE result_id=a.id)),'summary',a.evidence_summary,'evidence_uri',a.evidence_uri,\
 'attestor',a.attestor,'source',a.source,'voided_at',a.voided_at,'void_reason',a.void_reason,\
 'created_at',a.created_at),json_object('score',a.score))";
 
@@ -736,7 +736,7 @@ impl Store {
 }
 
 fn checks(db: &Connection, id: &str) -> Result<Value, Error> {
-    let mut stmt=db.prepare_cached(&format!("SELECT c.ac_key,c.public_kind,c.description,a.att_key,a.status,a.attestor,a.attestor=t.submitted_by,a.evidence_summary,a.evidence_uri,a.created_at,{}
+    let mut stmt=db.prepare_cached(&format!("SELECT c.ac_key,c.public_kind,c.description,a.att_key,a.status,a.attestor,a.attestor=t.submitted_by,a.evidence_summary,a.evidence_uri,a.created_at,{},(SELECT info FROM light_metadata WHERE result_id=a.id)
  FROM current_tasks t JOIN task_criteria tc ON tc.task_id=t.id
  JOIN current_criteria c ON c.id=tc.criterion_id AND c.project_id=t.project_id
  LEFT JOIN attestations a ON a.task_id=t.id AND a.project_id=t.project_id AND a.criterion_id=c.id AND a.voided_at IS NULL AND a.artifact_hash=t.artifact_hash AND c.public_kind='PROOF' AND NOT t.needs_new_work
@@ -753,11 +753,40 @@ fn checks(db: &Connection, id: &str) -> Result<Value, Error> {
             status.as_deref() == Some("PASS")
         };
         let result = if status.is_some() {
-            json!({"att_key":r.get::<_,String>(3)?,"attestor":r.get::<_,String>(5)?,"by_worker":r.get::<_,Option<bool>>(6)?.unwrap_or(false),"summary":r.get::<_,Option<String>>(7)?,"uri":r.get::<_,Option<String>>(8)?,"created_at":r.get::<_,String>(9)?})
+            json!({"light":r.get::<_,Option<String>>(11)?.map(parse_json).transpose()?,"att_key":r.get::<_,String>(3)?,"attestor":r.get::<_,String>(5)?,"by_worker":r.get::<_,Option<bool>>(6)?.unwrap_or(false),"summary":r.get::<_,Option<String>>(7)?,"uri":r.get::<_,Option<String>>(8)?,"created_at":r.get::<_,String>(9)?})
         } else {
             Value::Null
         };
         checks.push(json!({"ac_key":r.get::<_,String>(0)?,"description":r.get::<_,String>(2)?,"kind":kind,"status":if passed{"PASSED"}else if status.is_some(){"FAILED"}else{"MISSING"},"result":result}));
     }
     Ok(json!(checks))
+}
+
+impl Store {
+    pub fn light(&self, slug: &str, key: &str) -> Result<novalit_core::light::Light, Error> {
+        key.parse::<novalit_core::types::AttKey>()
+            .map_err(|_| Error::Validation)?;
+        let db = self.read_connection()?;
+        let (bytes, kind, digest, size): (Vec<u8>, String, String, i64) = db
+            .query_row(
+                "SELECT l.content,l.kind,l.sha256,l.size_bytes FROM result_light l
+             JOIN attestations a ON a.id=l.result_id JOIN projects p ON p.id=a.project_id
+             WHERE p.slug=? AND a.att_key=?",
+                params![slug, key],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()?
+            .ok_or(Error::NotFound)?;
+        if size != bytes.len() as i64
+            || novalit_core::canonical::sha256_hex(&bytes).to_string() != digest
+        {
+            return Err(Error::DamagedLight);
+        }
+        let light =
+            novalit_core::light::Light::from_bytes(bytes).map_err(|_| Error::DamagedLight)?;
+        if light.kind != kind {
+            return Err(Error::DamagedLight);
+        }
+        Ok(light)
+    }
 }

@@ -18,8 +18,11 @@ Keep it simple.
   Address of the file: billing://artifacts/load.txt
   Fingerprint of the file: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
   - Import works: Failed. No longer counts: the file changed (result number ATT-001)
+    Light (SHA-256): c16c34cf709a6c6e68acf29a0427fef7c5f1a9a0e6d7170113b335c54826e1a7
   - Import works: Passed. No longer counts: the check ran again (result number ATT-002)
+    Light (SHA-256): c16c34cf709a6c6e68acf29a0427fef7c5f1a9a0e6d7170113b335c54826e1a7
   - Import works: Passed (result number ATT-003)
+    Light (SHA-256): c16c34cf709a6c6e68acf29a0427fef7c5f1a9a0e6d7170113b335c54826e1a7
 - Check: Open (task number TASK-002)
   Follows “Import”, version 1.
   Checks it has to pass: AC-001

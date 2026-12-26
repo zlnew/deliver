@@ -21,8 +21,11 @@ Invoices can be exported as a file.
   Address of the file: billing://artifacts/invoice-export.txt
   Fingerprint of the file: c21d48ab226a5992eec1e78ce0be68f5c3e20d622fe79c70d9aa116a6f693a88
   - All rows are exported: Failed. No longer counts: the file changed (result number ATT-001)
+    Light (SHA-256): c16c34cf709a6c6e68acf29a0427fef7c5f1a9a0e6d7170113b335c54826e1a7
   - All rows are exported: Passed (result number ATT-002)
+    Light (SHA-256): c16c34cf709a6c6e68acf29a0427fef7c5f1a9a0e6d7170113b335c54826e1a7
   - The file is easy to read: Passed, score 0.95 of 1 (result number ATT-003)
+    Light (SHA-256): c16c34cf709a6c6e68acf29a0427fef7c5f1a9a0e6d7170113b335c54826e1a7
 
 ## Receipts
 

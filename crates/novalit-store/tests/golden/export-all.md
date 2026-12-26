@@ -30,15 +30,20 @@ Beta intent.
   Address of the file: urn:build:alpha
   Fingerprint of the file: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   - alpha spec gate: Passed (result number ATT-001)
+    Light (SHA-256): c16c34cf709a6c6e68acf29a0427fef7c5f1a9a0e6d7170113b335c54826e1a7
   - alpha test gate: Passed (result number ATT-002)
+    Light (SHA-256): c16c34cf709a6c6e68acf29a0427fef7c5f1a9a0e6d7170113b335c54826e1a7
 - Alpha review: Needs review (task number TASK-002)
   Follows “Alpha”, version 1.
   Checks it has to pass: AC-001, AC-002, AC-003
   Address of the file: urn:build:review
   Fingerprint of the file: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
   - alpha spec gate: Passed. No longer counts: the check ran again (result number ATT-003)
+    Light (SHA-256): c16c34cf709a6c6e68acf29a0427fef7c5f1a9a0e6d7170113b335c54826e1a7
   - alpha spec gate: Passed (result number ATT-004)
+    Light (SHA-256): c16c34cf709a6c6e68acf29a0427fef7c5f1a9a0e6d7170113b335c54826e1a7
   - alpha test gate: Passed (result number ATT-005)
+    Light (SHA-256): c16c34cf709a6c6e68acf29a0427fef7c5f1a9a0e6d7170113b335c54826e1a7
 - Alpha followup: Open (task number TASK-003)
   Follows “Alpha”, version 1.
   Checks it has to pass: AC-002
@@ -48,6 +53,7 @@ Beta intent.
   Address of the file: urn:build:gamma
   Fingerprint of the file: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
   - beta test gate: Passed (result number ATT-006)
+    Light (SHA-256): c16c34cf709a6c6e68acf29a0427fef7c5f1a9a0e6d7170113b335c54826e1a7
 - Beta followup: Open (task number TASK-005)
   Follows “Beta”, version 1.
   Checks it has to pass: AC-004
