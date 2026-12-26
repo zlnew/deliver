@@ -33,6 +33,18 @@ export const FULL = [
 ] as const;
 export const main = (page: Page) => page.locator('main');
 export const button = (page: Page, name: string | RegExp) => page.getByRole('button', { name });
+/** The one button of a decision. All choices come after it. */
+export const FATE = /^(Decide its fate|Say what you see)$/;
+/** Opens the window with all that can be decided. */
+export async function choose(page: Page): Promise<void> {
+  await button(page, FATE).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+}
+/** The yes of a decision, from the page: the button, and then the hold. */
+export async function yes(page: Page, name: string | RegExp): Promise<void> {
+  await choose(page);
+  await hold(page, name);
+}
 /** Presses as long as a yes needs. */
 export async function hold(page: Page, name: string | RegExp): Promise<void> {
   const at = button(page, name);

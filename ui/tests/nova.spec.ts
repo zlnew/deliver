@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { heading, hold, live, main, menu, set, signedIn } from './helpers.ts';
+import { heading, live, main, menu, set, signedIn, yes } from './helpers.ts';
 
 /** A star that gets its last light goes nova: once, and only when somebody is there to see it. */
 const nova = (page: Page) => page.locator('.nova');
@@ -15,6 +15,7 @@ const novas = (page: Page) => page.evaluate(() => (window as unknown as { novas:
 /** The last two proofs of "Split a bill with a friend". */
 const prove = (page: Page, checks = [0, 1]) => page.evaluate((all) => {
   const { store } = window.mock;
+  if (store.questions('expenses').length) store.answer('expenses', 'TASK-007', 'They stay open.');
   store.launch('expenses', 'TASK-007', 'worker-a', 'x');
   for (const check of all) store.show('expenses', 'TASK-007', check, true, 'test script', 'Fine.');
 }, checks);
@@ -50,7 +51,7 @@ test('your own yes can be the last light', async ({ page }) => {
   await live(page);
   await watch(page);
   await main(page).getByRole('link', { name: /Search as you type/ }).first().click();
-  await hold(page, 'Hold to give it light');
+  await yes(page, 'Hold to give it light');
   await expect(nova(page)).toContainText(`${WORDS}Find any expense in a second`);
   await expect(page.locator('.toast')).toBeEmpty();
   expect(await novas(page)).toBe(1);

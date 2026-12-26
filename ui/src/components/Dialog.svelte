@@ -63,7 +63,7 @@
 
 <style>
   /* Not a box over the page. The page goes dark, and at the edge of the dark is the first light. */
-  dialog { width: min(34rem, 100vw); max-width: none; max-height: 88dvh; overflow: auto; overscroll-behavior: contain; padding: 0; color: inherit; border: 0; background: none; scrollbar-width: none; }
+  dialog { width: min(34rem, 100vw); max-width: none; max-height: 88dvh; overflow: auto; overscroll-behavior: contain; padding: 0; color: var(--ink); font-size: 1rem; border: 0; background: none; scrollbar-width: none; }
   dialog::backdrop { background: radial-gradient(90vw 40vh at 78% -6%, rgba(236, 232, 222, .1), transparent 70%), rgba(6, 6, 5, .975); opacity: var(--shown, 1); }
   .sky { width: 100vw; height: 100dvh; max-height: none; background: radial-gradient(80vw 46vh at 84% -8%, rgba(255, 226, 160, .13), transparent 70%), #070706; }
   .body { padding: 32px 30px; }

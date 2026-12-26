@@ -18,7 +18,8 @@ function tagsFor(event: NovaLitEvent): string[] {
     task: ['tasks', 'specs', 'attention'], attestation: ['tasks', 'specs', 'attention'], attention: ['attention', 'tasks'],
     grant: ['grants', 'specs', 'tasks'], spec: ['specs', 'attention', 'tasks'], project: ['project'],
   };
-  return [...own, ...(lists[area ?? ''] ?? [])];
+  // Any event can wait for a listener.
+  return ['listeners', ...own, ...(lists[area ?? ''] ?? [])];
 }
 
 /**

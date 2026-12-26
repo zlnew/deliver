@@ -19,6 +19,7 @@
   const KINDS = [
     ['nebula', 'Nebulas', 'Something could be born here. You decide.'], ['dim', 'Rising stars', 'Some light has come. Not all of it.'],
     ['dead', 'Dark stars', 'They wait for the first light.'], ['bright', 'Bright stars', 'Every planet is lit. Nothing is left to believe.'],
+    ['faded', 'Faded', 'You gave them no light. They are not erased.'],
   ] as const;
   const all = $derived((specs.current?.data ?? []).map((s) => ({ s, ...starOf(s) })));
   /** All stars together, as one. */
@@ -40,13 +41,13 @@
           <Rows {rows} id={(x) => x.s.spec_key} first={6} look="tasks two">
             {#snippet row(x)}
               <a class="row" href={href(slug, 'plan', x.s.spec_key)}><Star proof={x.proof} draft={x.draft} />
-                <span class="what"><b><Marked text={x.s.title} /></b><small>{#if x.draft}{toRead.has(x.s.spec_key) ? 'Waits for your eyes' : 'Still being written'}, {many(x.total, 'planet')} so far{:else}{x.done} of {many(x.total, 'planet')} lit{#if x.failed}, <span class="bad">{x.failed} eclipsed</span>{/if}{#if x.waits && toRead.has(x.s.spec_key)}. Cycle {x.s.rev} waits for your eyes{/if}{/if}</small></span></a>
+                <span class="what"><b><Marked text={x.s.title} /></b><small>{#if x.faded && x.draft}<Marked text={x.s.proposal?.words ?? ''} />{:else if x.draft}{toRead.has(x.s.spec_key) ? 'Waits for your eyes' : x.s.proposal?.state === 'CHANGES' ? 'Gathers again, around your words' : 'Still gathering'}, {many(x.total, 'planet')} so far{:else}{x.done} of {many(x.total, 'planet')} lit{#if x.failed}, <span class="bad">{x.failed} eclipsed</span>{/if}{#if x.waits && toRead.has(x.s.spec_key)}. Cycle {x.s.rev} waits for your eyes{/if}{/if}</small></span></a>
             {/snippet}
           </Rows>
         </section>
       {/if}
     {/each}
-    {#if !hit.length}<p class="calm">{find ? `No star is called “${find}”.` : 'No stars yet. Tell an agent what you want, and a nebula appears.'}</p>{/if}
+    {#if !hit.length}<p class="calm">{find ? `No star is called “${find}”.` : 'No stars yet. Everything begins in the dark.'}</p>{/if}
   </Load>
 </Page>
 

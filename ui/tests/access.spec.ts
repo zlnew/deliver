@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { FAST, FULL, PAGES, galaxy, heading, help, drift, live, menu, set, signedIn } from './helpers.ts';
+import { FAST, FULL, PAGES, choose, galaxy, heading, help, drift, live, menu, set, signedIn } from './helpers.ts';
 
 /** Keyboard, screen reader, large text and small screens. */
 const SIZES = [[390, 844], [1280, 800]] as const;
@@ -74,8 +74,13 @@ test.describe('with axe', () => {
       expect.soft(await violations(page), view).toEqual([]);
     }
     await visit(page, 'task/TASK-004', 'Show totals while they load', 'expenses');
-    await page.getByRole('button', { name: 'Let it burn up' }).click();
+    await choose(page);
+    expect.soft(await violations(page), 'all choices').toEqual([]);
+    await page.getByRole('button', { name: /^Let it burn up/ }).click();
+    await expect(page.getByRole('dialog', { name: 'Let it burn up?' })).toBeVisible();
     expect.soft(await violations(page), 'dialog').toEqual([]);
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog', { name: 'Do you see it?' })).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(dialog(page)).toHaveCount(0);
     await drift(page);

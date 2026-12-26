@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { FULL, PAGES, button, heading, live, menu, signedIn } from './helpers.ts';
+import { FULL, PAGES, choose, heading, live, menu, signedIn } from './helpers.ts';
 
 /** The whole app runs under the policy that the server sends, moving parts and dialogs included. */
 test('nothing in the app breaks the strict policy', async ({ page }) => {
@@ -25,8 +25,7 @@ test('nothing in the app breaks the strict policy', async ({ page }) => {
   await page.locator('.map li a').first().focus();
   await expect(page.locator('.map .tip')).toBeVisible();
   await page.evaluate(() => { location.hash = '#/expenses/task/TASK-004'; });
-  await button(page, 'Let it burn up').click();
-  await expect(page.getByRole('dialog')).toBeVisible();
+  await choose(page);
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.keyboard.press('?');

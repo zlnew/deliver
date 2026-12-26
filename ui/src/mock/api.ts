@@ -92,6 +92,11 @@ export function createMockApi(store: Store, controls: Controls, context: ApiCont
     listSpecs: (slug, o) => read(() => page(store.specs(slug), (s) => s.spec_key, o), o),
     getSpec: (slug, key, rev, o) => read(() => store.spec(slug, key, rev), o),
     approveSpec: (slug, key, rev, _body, o) => write(() => store.approve(slug, key, rev), o),
+    decideSpec: (slug, key, rev, body, o) => write(() => store.turn(slug, key, rev, body.decision, body.comment), o),
+    answerTask: (slug, key, body, o) => write(() => store.answer(slug, key, body.answer), o),
+    listListeners: (slug, o) => read(() => structuredClone(store.project(slug).listeners), o),
+    callAgain: (slug, name, o) => write(() => store.callAgain(slug, name), o),
+    forgetListener: (slug, name, o) => write(() => store.forget(slug, name), o),
     getSpecImpact: (slug, key, rev, o) => read(() => store.impact(slug, key, rev), o),
 
     listTasks: (slug, o) => read(() => page(store.tasks(slug, o?.state, o?.spec_key), (t) => t.task_key, o), o),
@@ -115,7 +120,7 @@ export function createMockApi(store: Store, controls: Controls, context: ApiCont
     cancelTask: (slug, key, body, o) => write(() => store.cancel(slug, key, body.reason), o),
     acceptTask: (slug, key, body, o) => write(() => store.accept(slug, key, body.comment), o),
 
-    listAttention: (slug, status, o) => read(() => ({ ...page(store.project(slug).attention.filter((a) => a.status === status), (a) => a.attention_key, o), plans: o?.cursor || status !== 'OPEN' ? [] : store.plans(slug) }), o),
+    listAttention: (slug, status, o) => read(() => ({ ...page(store.project(slug).attention.filter((a) => a.status === status), (a) => a.attention_key, o), plans: o?.cursor || status !== 'OPEN' ? [] : store.plans(slug), questions: o?.cursor || status !== 'OPEN' ? [] : store.questions(slug) }), o),
     getAttention: (slug, key, o) => read(() => {
       const item = store.item(slug, key);
       return { ...item, task: store.row(slug, store.find(slug, item.task_key)), attestations: store.results(slug, item.task_key) };

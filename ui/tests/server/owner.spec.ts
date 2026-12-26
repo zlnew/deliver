@@ -27,7 +27,7 @@ const test = base.extend<{ owner: Owner }>({
 const press = (page: Page, name: string) => page.getByRole('button', { name, exact: true }).click();
 const write = async (page: Page, words: string, send: string): Promise<void> => {
   await page.getByRole('dialog').getByRole('textbox').fill(words);
-  await page.getByRole('dialog').getByRole('button', { name: send }).click();
+  await page.getByRole('dialog').getByRole('button', { name: send, exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
 };
 const state = async (api: Api, slug: string, key: string) => (await api.getTask(slug, key)).state;
@@ -45,6 +45,7 @@ test('approves the changed plan, and moves the task that stopped to it', async (
   await open('plan/SPEC-001');
   await expect(page.locator('ins')).toContainText([/sorted/, /The newest comes first\./]);
   await expect(page.locator('aside')).toContainText('3 probes would lose the way');
+  await press(page, 'Decide its fate');
   await press(page, 'Ignite cycle 2');
   await expect(page.locator('.toast')).toHaveText('The star changed. 3 probes wait for you to decide.');
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /^Sky/ }).click();
@@ -56,6 +57,7 @@ test('approves the changed plan, and moves the task that stopped to it', async (
 test('reads the work and says yes', async ({ owner: { page, open }, api, slug }) => {
   await open('task/TASK-002');
   await expect(page.locator('main')).toContainText(/What came back.*exactly this spectrum.*rows: 42/s);
+  await press(page, 'Say what you see');
   await press(page, 'I see it, give it light');
   await expect.poll(() => state(api, slug, 'TASK-002')).toBe('DELIVERED');
   const { grant } = await api.getTask(slug, 'TASK-002');
@@ -72,7 +74,8 @@ test('reads the work and says yes', async ({ owner: { page, open }, api, slug })
 });
 test('asks for a new version, which comes in while the page is open', async ({ owner: { page, open }, novalit, api, slug }) => {
   await open('task/TASK-002');
-  await press(page, 'Still dark, launch again');
+  await press(page, 'Say what you see');
+  await page.getByRole('button', { name: /^Launch it again/ }).click();
   await write(page, 'Sort it by date.', 'Launch again');
   await expect(page.locator('main')).toContainText(/You asked for a new launch\..*Sort it by date\./s);
   await newWork(novalit, slug);
@@ -95,7 +98,8 @@ test('a new launch that comes in while the owner reads is not landed unseen', as
 });
 test('rejects one and calls another off', async ({ owner: { page, open }, api, slug }) => {
   await open('task/TASK-002');
-  await press(page, 'Let it burn up');
+  await press(page, 'Say what you see');
+  await page.getByRole('button', { name: /^Let it burn up/ }).click();
   await write(page, '', 'Let it burn up');
   await expect(page.locator('main')).toContainText('Burned up.');
   expect(await state(api, slug, 'TASK-002')).toBe('REJECTED');
@@ -104,4 +108,57 @@ test('rejects one and calls another off', async ({ owner: { page, open }, api, s
   await write(page, 'Not needed.', 'Let it drift');
   await expect(page.locator('main')).toContainText('Adrift, nobody waits for it.');
   expect(await state(api, slug, 'TASK-003')).toBe('CANCELED');
+});
+test('AC-119 sends a proposed star back, and rejects it when it is proposed again, only with the keyboard', async ({ owner: { page, open }, novalit, api, slug }) => {
+  const at = `/projects/${slug}/specs/SPEC-001/revisions/2`;
+  const decide = async (way: string, words: string): Promise<void> => {
+    await page.getByRole('button', { name: 'Decide its fate' }).press('Enter');
+    await page.getByRole('button', { name: new RegExp(`^${way}`) }).press('Enter');
+    await expect(page.getByRole('dialog').getByRole('textbox')).toBeVisible();
+    await page.getByRole('dialog').getByRole('textbox').focus();
+    await page.keyboard.type(words);
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+  };
+  await open('plan/SPEC-001');
+  await decide('Shape it again', 'The oldest first, please.');
+  await expect(page.locator('main')).toContainText(/It gathers again, around your words\..*What you said.*The oldest first, please\./s);
+  expect((await api.getSpec(slug, 'SPEC-001', 2)).proposal).toMatchObject({ state: 'CHANGES', by: 'you', words: 'The oldest first, please.' });
+  await expect(page.getByRole('button', { name: 'Decide its fate' })).toHaveCount(0);
+  // Written again and proposed again. The page hears of it.
+  await novalit.call('POST', `${at}/propose`, {});
+  await page.getByRole('button', { name: 'Look again' }).press('Enter');
+  await decide('Let it fade', 'No, leave it.');
+  await expect(page.locator('main')).toContainText(/It faded\. You gave it no light\..*What you said.*No, leave it\..*Cycle 1 shines on, untouched\./s);
+  expect((await api.getSpec(slug, 'SPEC-001', 2)).proposal).toMatchObject({ state: 'REJECTED', words: 'No, leave it.' });
+  expect((await api.getSpec(slug, 'SPEC-001', 1)).status).toBe('APPROVED');
+});
+test('a changed proposal is a draft again: what was read can not be decided any more', async ({ owner: { page, open }, novalit, api, slug }) => {
+  await open('plan/SPEC-001');
+  await press(page, 'Decide its fate');
+  await page.getByRole('button', { name: /^Let it fade/ }).click();
+  await page.getByRole('dialog').getByRole('textbox').fill('No.');
+  await novalit.call('POST', `/projects/${slug}/specs/SPEC-001/revisions/2/reqs`, { title: 'One more', body: 'It came late.' });
+  await expect(page.getByRole('dialog').getByRole('alert')).toContainText('This star changed while you were writing.');
+  await press(page, 'Turn back');
+  await page.keyboard.press('Escape');
+  await press(page, 'Look again');
+  await expect(page.locator('aside')).toContainText('It has not asked for your eyes yet');
+  expect((await api.getSpec(slug, 'SPEC-001', 2)).proposal).toMatchObject({ state: 'WRITING' });
+});
+test('AC-119 answers a question, only with the keyboard, and the task goes on to be complete', async ({ owner: { page, open }, novalit, api, slug }) => {
+  await novalit.call('POST', `/projects/${slug}/tasks/TASK-003/ask`, { question: 'With the year in the name?' });
+  await handIn(novalit.call, slug, 'TASK-003');
+  expect(await state(api, slug, 'TASK-003')).toBe('OPEN');
+  await open('now');
+  const row = page.locator('main section.needs').getByRole('link', { name: /Name the file/ });
+  await expect(row).toContainText('It asks: With the year in the name?');
+  await row.press('Enter');
+  await page.getByLabel('Your answer').focus();
+  await page.keyboard.type('Yes, first.');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('main')).toContainText(/Crossed the horizon\..*What it asked you.*With the year in the name\?.*writer.*Yes, first\./s);
+  expect(await api.getTask(slug, 'TASK-003')).toMatchObject({ state: 'DELIVERED', questions: [{ answer: 'Yes, first.' }] });
 });

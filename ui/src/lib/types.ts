@@ -1,4 +1,48 @@
 /** Wire types. Names and enums follow the REST contract. */
+/** Where a draft is on its way to the owner. */
+export type ProposalState = 'WRITING' | 'PROPOSED' | 'CHANGES' | 'REJECTED';
+export interface Proposal {
+  state: ProposalState;
+  /** Null as long as nobody proposed it. */
+  by: string | null;
+  at: string | null;
+  /** What the owner wrote. */
+  words: string | null;
+}
+/** Somebody asks the owner one thing about a task. */
+export interface Question {
+  text: string;
+  by: string;
+  at: string;
+  answer: string | null;
+  answered_at: string | null;
+}
+export interface QuestionToAnswer {
+  task_key: string;
+  title: string;
+  text: string;
+  by: string;
+  at: string;
+}
+export interface Pulse {
+  type: string;
+  about: string;
+  /** Null when the event is about no star and no probe. */
+  title: string | null;
+  at: string;
+}
+export interface Listener {
+  name: string;
+  events: string[];
+  state: 'LISTENING' | 'TRYING' | 'AWAY' | 'STOPPED';
+  /** Since when it runs, or since when it does not. */
+  since: string;
+  /** So many pulses in one hour make it stop. */
+  limit: number;
+  heard: Pulse | null;
+  behind: number;
+  lost: (Pulse & { event_id: string; why: string })[];
+}
 export type SpecStatus = 'DRAFT' | 'APPROVED' | 'SUPERSEDED';
 /** Somebody sends a result, or only the owner can say yes. */
 export type CriterionKind = 'PROOF' | 'HUMAN';
@@ -55,6 +99,8 @@ export interface RevisionSummary {
   rev: number;
   status: SpecStatus;
   approved_at: string | null;
+  /** Null when it is no draft any more. */
+  proposal: Proposal | null;
 }
 interface SpecBase {
   spec_key: string;
@@ -64,6 +110,7 @@ interface SpecBase {
   approved_at: string | null;
   rev: number;
   status: SpecStatus;
+  proposal: Proposal | null;
   /** Every revision, oldest first. */
   revisions: RevisionSummary[];
   proven: Proven;
@@ -109,6 +156,8 @@ export interface Check {
   } | null;
 }
 export interface TaskRow {
+  /** Oldest first. Only the last one can be open. */
+  questions: Question[];
   task_key: string;
   spec_key: string;
   rev: number;
@@ -244,9 +293,10 @@ export interface SpecImpact {
   affected_tasks: { task_key: string; title: string; state: TaskState; rev: number }[];
 }
 
-/** The first page of `GET attention` also has the plans that wait to be read. */
+/** The first page of `GET attention` also has the plans that wait to be read, and the open questions. */
 export interface AttentionPage extends Page<AttentionRow> {
   plans: PlanToRead[];
+  questions: QuestionToAnswer[];
 }
 export interface Page<T> {
   items: T[];

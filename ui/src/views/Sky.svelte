@@ -11,14 +11,14 @@
   import { useQuery } from '../lib/query.svelte.ts';
   import { openTasksQuery, specsQuery, waitingQuery } from '../lib/resources.ts';
   import { href } from '../lib/router.svelte.ts';
-  import { many, sentence, starOf } from '../lib/words.ts';
+  import { asking, many, sentence, starOf } from '../lib/words.ts';
 
   let { slug }: { slug: string } = $props();
   const specs = useQuery(() => specsQuery(slug));
   const open = useQuery(() => openTasksQuery(slug));
   const waiting = useQuery(() => waitingQuery(slug));
 
-  const stars = $derived((specs.current?.data ?? []).map((s) => ({ s, ...starOf(s) })));
+  const stars = $derived((specs.current?.data ?? []).map((s) => ({ s, ...starOf(s) })).filter((x) => x.kind !== 'faded'));
   const tasks = $derived(open.current?.data ?? []);
   const loaded = $derived([specs, open, waiting].every((q) => q.current?.data !== undefined));
   const real = $derived(stars.filter((x) => !x.draft));
@@ -29,13 +29,14 @@
    *  plan changed. The oldest first. */
   const needs = $derived.by(() => {
     const byKey = new Map(tasks.map((t) => [t.task_key, t]));
-    const { items = [], plans = [] } = waiting.current?.data ?? {};
+    const { items = [], plans = [], questions = [] } = waiting.current?.data ?? {};
     return [
       ...items.map((a) => {
         const drift = a.reasons.some((r) => r.code === 'SPEC_DRIFT');
         const eyes = byKey.get(a.task_key)?.checks.filter((c) => c.kind === 'HUMAN') ?? [];
         return { key: a.attention_key, plan: byKey.get(a.task_key)?.spec_key, to: href(slug, 'task', a.task_key), star: null, title: a.task_title, since: a.created_at, act: drift ? 'Decide' : 'Look', text: drift ? 'Its star changed. Send it to the changed star, or let it drift.' : eyes.map((c) => c.description).join(' ') };
       }),
+      ...questions.map((q) => ({ key: `ask/${q.task_key}`, plan: byKey.get(q.task_key)?.spec_key, to: href(slug, 'task', q.task_key), star: null, title: q.title, since: q.at, act: 'Answer', text: `It asks: ${q.text}` })),
       ...plans.map((p) => {
         const star = stars.find((x) => x.s.spec_key === p.spec_key);
         return { key: p.spec_key, plan: p.spec_key, to: href(slug, 'plan', p.spec_key), star: star ?? null, title: p.title, since: p.created_at, act: 'Read', text: star && !star.draft ? 'This star wants to change. You decide.' : 'A nebula that wants to be a star. You decide.' };
@@ -43,7 +44,7 @@
     ].sort((a, b) => a.since.localeCompare(b.since));
   });
   /** What went wrong stands first. */
-  const flying = $derived(tasks.filter((t) => t.state === 'OPEN').map((t) => ({ t, bad: t.checks.some((c) => c.status === 'FAILED') })).sort((a, b) => Number(b.bad) - Number(a.bad) || b.t.updated_at.localeCompare(a.t.updated_at)).map((x) => x.t));
+  const flying = $derived(tasks.filter((t) => t.state === 'OPEN' && !asking(t)).map((t) => ({ t, bad: t.checks.some((c) => c.status === 'FAILED') })).sort((a, b) => Number(b.bad) - Number(a.bad) || b.t.updated_at.localeCompare(a.t.updated_at)).map((x) => x.t));
 
   /** What is not all lit yet. What failed stands first, then the newest. */
   const rising = $derived(real.filter((x) => x.kind !== 'bright').sort((a, b) => b.failed - a.failed || (b.s.approved_at ?? '').localeCompare(a.s.approved_at ?? '')));
@@ -59,7 +60,7 @@
         const calls = rank.has(x.s.spec_key);
         return {
           body: x.draft ? { key: x.s.spec_key, kind: 'nebula', calls } : { key: x.s.spec_key, kind: 'star', share: x.done / Math.max(1, x.total), planets: x.proof.slice(0, 6), calls },
-          title: x.s.title, text: x.draft ? 'A nebula, not a star yet' : x.kind === 'bright' ? `Bright. All ${many(x.total, 'planet')} lit` : `${x.kind === 'dim' ? 'Rising' : 'Dark'}. ${x.done} of ${many(x.total, 'planet')} lit`, to: href(slug, 'plan', x.s.spec_key),
+          title: x.s.title, text: x.draft ? (calls ? 'A nebula. It waits for your eyes' : 'A nebula, still gathering') : x.kind === 'bright' ? `Bright. All ${many(x.total, 'planet')} lit` : `${x.kind === 'dim' ? 'Rising' : 'Dark'}. ${x.done} of ${many(x.total, 'planet')} lit`, to: href(slug, 'plan', x.s.spec_key),
         };
       });
   });
@@ -77,7 +78,7 @@
 {/snippet}
 
 {#if empty}
-  <Page title="Before the first star" lead="Tell an agent what you want. It writes a plan, and here a nebula appears.">{@render map()}</Page>
+  <Page title="Before the first star" lead="Everything begins in the dark. When a plan is written, a nebula appears here.">{@render map()}</Page>
 {:else}
   <Page title={!loaded ? 'Sky' : total ? `${lit.toLocaleString()} of ${total.toLocaleString()} ${total === 1 ? 'planet is' : 'planets are'} lit` : 'No planet yet'}>
     {#snippet about()}

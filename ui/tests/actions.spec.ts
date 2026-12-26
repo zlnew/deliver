@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { button, drift, heading, hold, live, main, says, set, signedIn } from './helpers.ts';
+import { FATE, button, choose, drift, heading, hold, live, main, says, set, signedIn, yes } from './helpers.ts';
 
 /** Everything that the owner can do: it works, it is refused, no answer comes, and something changed first. */
 const open = async (page: Page, hash: string): Promise<void> => {
@@ -21,18 +21,18 @@ for (const [width, height] of [[390, 844], [1280, 800]] as const) {
 
     test('approve a plan: hold, and it is a star', async ({ page }) => {
       await open(page, 'plan/SPEC-004');
-      await expect(button(page, PLAN)).toBeInViewport();
-      await hold(page, PLAN);
+      await expect(button(page, FATE)).toBeInViewport();
+      await yes(page, PLAN);
       await expect(says(page)).toHaveText('A star is born. It is dark until the first signal.');
       expect(await plan(page)).toBe('APPROVED');
       await expect(main(page)).toContainText('A dark star, 0 of 3 planets lit.');
       await expect(heading(page)).toBeFocused();
-      await expect(button(page, PLAN)).toHaveCount(0);
+      await expect(button(page, FATE)).toHaveCount(0);
     });
     test('say yes to a task: hold, and it landed', async ({ page }) => {
       await open(page, 'task/TASK-004');
-      await expect(button(page, YES)).toBeInViewport();
-      await hold(page, YES);
+      await expect(button(page, FATE)).toBeInViewport();
+      await yes(page, YES);
       await expect(says(page)).toHaveText('You saw it, and it crossed the horizon.');
       expect(await task(page, 'TASK-004')).toMatchObject({ state: 'DELIVERED', mode: 'HUMAN_APPROVED' });
       await expect(main(page)).toContainText(/A yes from you.*Crossed with all its light and a yes from you/s);
@@ -40,7 +40,8 @@ for (const [width, height] of [[390, 844], [1280, 800]] as const) {
     });
     test('ask for a new version: only with words, which the page then shows', async ({ page }) => {
       await open(page, 'task/TASK-004');
-      await button(page, 'Still dark, launch again').click();
+      await choose(page);
+      await button(page, /^Launch it again/).click();
       await dialog(page).getByRole('button', { name: 'Launch again' }).click();
       await expect(dialog(page).getByRole('alert')).toHaveText('Silence says nothing. Write a few words.');
       const field = page.getByLabel('The next launch starts from exactly these words');
@@ -69,8 +70,9 @@ for (const [width, height] of [[390, 844], [1280, 800]] as const) {
     });
     test('reject, and call off', async ({ page }) => {
       await open(page, 'task/TASK-004');
-      await button(page, 'Let it burn up').click();
-      await dialog(page).getByRole('button', { name: 'Let it burn up' }).click();
+      await choose(page);
+      await button(page, /^Let it burn up/).click();
+      await dialog(page).getByRole('button', { name: 'Let it burn up', exact: true }).click();
       await expect(says(page)).toHaveText('It burned up. It never counts.');
       expect(await task(page, 'TASK-004')).toMatchObject({ state: 'REJECTED' });
       await expect(aside(page).getByRole('button')).toHaveCount(0);
@@ -124,10 +126,10 @@ async function drift_(page: Page): Promise<void> {
 
 /** Where each action is, and how it is done, up to its last button. */
 const ACTIONS: [name: string, at: string, act: (page: Page) => Promise<void>, done: string][] = [
-  ['approve a plan', 'plan/SPEC-004', (page) => hold(page, PLAN), 'spec.approved'],
-  ['say yes', 'task/TASK-004', (page) => hold(page, YES), 'attention.resolved'],
-  ['ask for a new version', 'task/TASK-004', async (page) => { await button(page, /^Still dark/).click(); await page.getByRole('textbox').fill('Calmer.'); await dialog(page).getByRole('button', { name: 'Launch again' }).click(); }, 'attention.resolved'],
-  ['reject', 'task/TASK-004', async (page) => { await button(page, 'Let it burn up').click(); await dialog(page).getByRole('button', { name: 'Let it burn up' }).click(); }, 'attention.resolved'],
+  ['approve a plan', 'plan/SPEC-004', (page) => yes(page, PLAN), 'spec.approved'],
+  ['say yes', 'task/TASK-004', (page) => yes(page, YES), 'attention.resolved'],
+  ['ask for a new version', 'task/TASK-004', async (page) => { await choose(page); await button(page, /^Launch it again/).click(); await page.getByRole('textbox').fill('Calmer.'); await dialog(page).getByRole('button', { name: 'Launch again' }).click(); }, 'attention.resolved'],
+  ['reject', 'task/TASK-004', async (page) => { await choose(page); await button(page, /^Let it burn up/).click(); await dialog(page).getByRole('button', { name: 'Let it burn up', exact: true }).click(); }, 'attention.resolved'],
   ['land without proof', 'task/TASK-005', async (page) => { await button(page, 'Let it cross in the dark').click(); await page.getByRole('textbox').fill('I saw it.'); await dialog(page).getByRole('button', { name: 'Let it cross in the dark' }).click(); }, 'none'],
   ['call off', 'task/TASK-005', async (page) => { await button(page, 'Let it drift').click(); await page.getByRole('textbox').fill('Late.'); await dialog(page).getByRole('button', { name: 'Let it drift' }).click(); }, 'task.canceled'],
   ['check all records', 'records', (page) => button(page, 'Look for cracks').click(), 'none'],
@@ -184,17 +186,17 @@ test('a draft that changes while somebody reads can not be approved unseen', asy
   // The same revision, with another text.
   await page.evaluate(() => { const s = window.mock.store; s.project('expenses').specs[3]!.revs[1]!.content += '\n- And it costs money.'; s.happen('expenses', 'spec.updated', 'SPEC-004'); });
   await expect(aside(page).getByRole('alert')).toContainText('This star changed while you were reading.');
-  await expect(button(page, PLAN)).toHaveCount(0);
+  await expect(button(page, FATE)).toHaveCount(0);
   await button(page, 'Look again').click();
   await expect(main(page)).toContainText('And it costs money.');
-  await hold(page, PLAN);
+  await yes(page, PLAN);
   await expect(says(page)).toContainText('A star is born.');
 });
 test('a draft that changed a moment ago, before the page heard of it, is not approved either', async ({ page }) => {
   await open(page, 'plan/SPEC-004');
   await page.evaluate(() => { window.mock.store.project('expenses').specs[3]!.revs[1]!.content += '\n- And it costs money.'; });
-  await hold(page, PLAN);
-  await expect(aside(page)).toContainText('This star changed while you were reading.');
+  await yes(page, PLAN);
+  await expect(dialog(page)).toContainText('This star changed while you were reading.');
   expect(await plan(page)).toBe('DRAFT');
   await expect(main(page)).toContainText('And it costs money.');
 });
@@ -269,20 +271,22 @@ test('a copy that is not the work can not get a yes, but can be sent back', asyn
   await live(page);
   await page.evaluate(() => { window.mock.store.find('expenses', 'TASK-004').file!.text = 'Something else'; location.hash = '#/expenses/task/TASK-004'; });
   await expect(main(page)).toContainText('This is not the work that was handed in.');
+  await choose(page);
   await expect(button(page, YES)).toBeDisabled();
-  await expect(button(page, 'Still dark, launch again')).toBeEnabled();
+  await expect(button(page, /^Launch it again/)).toBeEnabled();
 });
 test('approving a changed plan says first which tasks stop', async ({ page }) => {
   await open(page, 'plan/SPEC-002');
   await page.evaluate(() => { window.mock.store.draft('expenses', { title: 'Monthly totals in a blink', by: 'worker-b', content: 'Less', reqs: [{ name: 'fast', title: 'The page is fast', checks: [{ name: 'speed', text: 'The page opens in 1 second.' }] }] }, 'SPEC-002'); });
   await expect(aside(page)).toContainText(/3 probes would lose the way.*Show totals while they load/s);
   await button(page, 'Look again').click();
-  await hold(page, PLAN);
+  await yes(page, PLAN);
   await expect(says(page)).toHaveText('The star changed. 3 probes wait for you to decide.');
 });
 
 test('a short press does nothing by itself; a second one confirms', async ({ page }) => {
   await open(page, 'task/TASK-004');
+  await choose(page);
   await button(page, YES).click();
   await expect(button(page, 'Press again to give your light')).toBeVisible();
   expect(await task(page, 'TASK-004')).toMatchObject({ state: 'NEEDS_ATTENTION' });
@@ -291,6 +295,7 @@ test('a short press does nothing by itself; a second one confirms', async ({ pag
 });
 test('letting go too early is not a yes', async ({ page }) => {
   await open(page, 'plan/SPEC-004');
+  await choose(page);
   await button(page, PLAN).hover();
   await page.mouse.down();
   await page.waitForTimeout(300);
@@ -301,12 +306,14 @@ test('letting go too early is not a yes', async ({ page }) => {
 });
 test('the keyboard says yes with one press', async ({ page }) => {
   await open(page, 'plan/SPEC-004');
+  await button(page, FATE).press('Enter');
   await button(page, PLAN).press('Enter');
   await expect(says(page)).toContainText('A star is born.');
 });
 test('with less motion one press is enough, and the button says so', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await open(page, 'plan/SPEC-004');
+  await choose(page);
   await button(page, 'Ignite cycle 2').click();
   await expect(says(page)).toContainText('A star is born.');
 });
@@ -314,6 +321,7 @@ test.describe('by touch', () => {
   test.use({ hasTouch: true, isMobile: true });
   test('two taps say yes, and a dialog works', async ({ page }) => {
     await open(page, 'task/TASK-004');
+    await button(page, FATE).tap();
     await button(page, YES).tap();
     await button(page, 'Press again to give your light').tap();
     await expect(says(page)).toHaveText('You saw it, and it crossed the horizon.');
@@ -327,7 +335,12 @@ test.describe('by touch', () => {
 test('without a connection nothing can be sent', async ({ page }) => {
   await open(page, 'task/TASK-004');
   await set(page, { offline: true });
-  for (const name of [YES, 'Still dark, launch again', 'Let it burn up', 'Let it drift']) await expect(button(page, name)).toBeDisabled();
+  await expect(button(page, FATE)).toBeDisabled();
+  await set(page, { offline: false });
+  await live(page);
+  await choose(page);
+  await set(page, { offline: true });
+  for (const name of [YES, /^Launch it again/, /^Let it burn up/, /^Let it drift/]) await expect(button(page, name)).toBeDisabled();
   await set(page, { offline: false });
   await live(page);
   await expect(button(page, YES)).toBeEnabled();

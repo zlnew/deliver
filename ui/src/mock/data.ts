@@ -81,7 +81,13 @@ function expenses(store: Store, ago: (minutes: number) => void): void {
   });
   ago(28);
   store.approve(p, bill, 1);
-  store.plan(p, bill, 'Mark an expense as shared', 'A switch on each expense, and a field for the friend.', ['half', 'names']);
+  const mark = store.plan(p, bill, 'Mark an expense as shared', 'A switch on each expense, and a field for the friend.', ['half', 'names']);
+  ago(60 * 26);
+  store.ask(p, phone, 'worker-c', 'The pictures are the heavy part. May I load them only after somebody scrolls to them?');
+  ago(60 * 25);
+  store.answer(p, phone, 'Yes, but keep the first one. Without it the page looks broken.');
+  ago(14);
+  store.ask(p, mark, 'worker-c', 'A friend owes 30 and pays back 25. Is the debt gone, or do the last 5 stay open?');
 
   ago(25);
   const take = (rows: string, more: string, extra: boolean): Draft => ({
@@ -110,6 +116,21 @@ function expenses(store: Store, ago: (minutes: number) => void): void {
   ago(6);
   store.launch(p, seek, 'worker-b', '# Search as you type\n\nEach letter makes the list shorter.\n', 'You type, and the list gets shorter.');
 
+  ago(60 * 30);
+  store.draft(p, { title: 'Share your month with everybody', by: 'worker-b', content: plan('Some apps have a public page for your month.', ['A page with your totals that anybody can open.'], 'Nothing is shared before you say so.', 'Somebody sees what you did not want to show.'), reqs: [{ name: 'page', title: 'Anybody can open the page', checks: [{ name: 'open', text: 'The page opens without signing in.' }] }] }, undefined, 'REJECTED', 'No. My spending is nobody’s business. Do not come back with another way to share it.');
+  ago(35);
+  store.draft(p, { title: 'Keep a photo of every receipt', by: 'worker-a', content: plan('Paper fades, and the shop asks for it after a year.', ['Take a photo, and it stays with the expense.'], 'Expenses without a photo look as today.', 'The photos fill your disk.'), reqs: [{ name: 'photo', title: 'The photo stays with the expense', checks: [{ name: 'year', text: 'A photo from a year ago opens with its expense.' }] }] }, undefined, 'CHANGES', 'Good idea, but the photos stay on my own computer. No cloud.');
+  ago(11);
+  store.draft(p, { title: 'A warning before the money is gone', by: 'worker-b', content: plan('You see that a month was too expensive when it is over.', ['Say how much you want to spend in a month.', 'At 80 percent the page tells you.'], 'It never stops you from adding an expense.', 'The warning comes too often, and you stop reading it.'), reqs: [{ name: 'eighty', title: 'The warning comes in time', checks: [{ name: 'at', text: 'At 80 of 100 the warning is there. At 79 it is not.' }] }, { name: 'once', title: 'It comes only once', checks: [{ name: 'one', text: 'Ten more expenses in the same month give no second warning.' }] }, rest] });
+  ago(2);
+  store.draft(p, { title: 'Expenses in another currency', by: 'worker-c', content: plan('A coffee in Prague is not 95 euro.', ['Choose the currency of an expense.'], 'Old expenses stay in euro.', 'A rate is wrong for one day.'), reqs: [{ name: 'rate', title: 'The rate is that of the day', checks: [{ name: 'day', text: 'Three known days give three known rates.' }] }] }, undefined, 'WRITING');
+
+  const at = (minutes: number): string => new Date(Date.now() - minutes * MIN).toISOString();
+  store.project(p).listeners = [
+    { name: 'phone', events: ['spec.proposed', 'task.asked', 'attention.opened'], state: 'LISTENING', since: at(60 * 50), limit: 30, heard: { type: 'attention.opened', about: 'SPEC-001', title: 'Search as you type', at: at(6) }, behind: 0, lost: [] },
+    { name: 'chat', events: ['task.delivered', 'spec.proven'], state: 'TRYING', since: at(60 * 20), limit: 30, heard: { type: 'task.delivered', about: 'SPEC-001', title: 'Skip what is already there', at: at(138) }, behind: 1, lost: [{ type: 'spec.proven', event_id: 'EVT-000001', about: 'SPEC-001', title: 'Bring in your bank file', at: at(137), why: 'exit code 1' }] },
+    { name: 'workshop', events: ['spec.approved'], state: 'AWAY', since: at(60 * 9), limit: 30, heard: { type: 'spec.approved', about: 'SPEC-001', title: 'Monthly totals in a blink', at: at(60 * 10) }, behind: 2, lost: [] },
+  ];
 }
 
 function shop(store: Store, ago: (minutes: number) => void): void {
@@ -160,6 +181,7 @@ function shop(store: Store, ago: (minutes: number) => void): void {
     } else if (i % 5 === 1) store.show(p, task, 0, false, 'test script', `${name()}: not equal.`);
     else if (i % 5 === 2 || i % 5 === 4) pass(0);
   }
+  store.project(p).listeners = [{ name: 'workshop', events: ['spec.approved', 'task.rejected'], state: 'STOPPED', since: new Date(Date.now() - 20 * MIN).toISOString(), limit: 30, heard: { type: 'spec.approved', about: 'SPEC-001', title: 'Repair the invoice', at: new Date(Date.now() - 20 * MIN).toISOString() }, behind: 12, lost: [] }];
   // One plan changed and stopped its tasks. Another has a new draft, and still counts as it was.
   for (const [i, approved] of [[160, true], [165, false]] as const) {
     ago(5);

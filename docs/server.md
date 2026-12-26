@@ -100,7 +100,7 @@ stays there. The server only stores its place and handles requests.
 
 | Request | Result |
 |---|---|
-| `GET /listeners` | `data.listeners` lists names, event types, state, start time, last event, backlog and losses. |
+| `GET /listeners` | `data.listeners` lists names, event types, state, start time (or since when it is away), hourly limit, last event, backlog and losses. An event has the title of its task or plan. A lost pulse that will be tried again counts as backlog. |
 | `POST /listeners/{name}/again` | Reset the hourly count and ask the listener to retry lost pulses. |
 | `DELETE /listeners/{name}` | Forget the name, place and losses. A live lease returns a conflict. |
 

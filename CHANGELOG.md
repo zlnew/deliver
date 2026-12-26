@@ -16,6 +16,9 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Propose a draft, request changes or reject it. Direct approval still works. Editing a proposal takes it off the waiting list.
 - Ask and answer one question at a time on a task. Work can continue while the question holds completion open.
 - The CLI, REST and MCP show proposals and open questions in the attention list. Decision and answer events include the person's words. Each approved revision gets one `spec.proven` event when all requirements are proven.
+- Decide on the page: one button on a proposed star or on work that waits for you, and then all choices. Approve, send back or reject a star with your words, and answer a question on its task.
+- The Beacons page shows each listener of the project: its events, what it last heard, what waits and what was lost. Let it call again, or put out one that does not run. The page never shows a command.
+- `listener list` and REST also give the hourly limit, the title of the task or plan, and the id of a lost event. An absent listener says since when it is away. A lost pulse that will be tried again counts as backlog.
 - Schema 5 adds two append-only tables. The first open saves a backup before upgrading.
 
 ### Fixed

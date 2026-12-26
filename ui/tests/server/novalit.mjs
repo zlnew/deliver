@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { request as forward } from 'node:http';
 import { createServer } from 'node:http';
@@ -78,10 +78,41 @@ export async function startNovaLit(port) {
       file.close();
     }
   }
+  const listeners = [];
+  /** A real `novalit listen`. Its command writes each event to a file, one on a line. */
+  async function listen(slug, name, events) {
+    const file = join(dir, `${slug}-${name}.jsonl`);
+    const process_ = spawn(BIN, ['--server', base, '--project', slug, 'listen', '--name', name, '--on', events.join(','), '--', process.execPath, '-e', "require('fs').appendFileSync(process.argv[1], require('fs').readFileSync(0))", file], { env, stdio: ['ignore', 'ignore', 'pipe'] });
+    listeners.push(process_);
+    await new Promise((done, failed) => {
+      let said = '';
+      process_.stderr.on('data', (part) => { said += part; if (said.includes('Listening as')) done(); });
+      process_.once('exit', () => failed(new Error(`novalit listen ended: ${said}`)));
+    });
+    return {
+      heard: () => (existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : []),
+      stop: async () => {
+        const ended = new Promise((done) => process_.once('exit', done));
+        process_.kill('SIGTERM');
+        await ended;
+      },
+    };
+  }
+  /** A pulse that a listener lost. It would take twelve minutes of real tries, so this says over the same line that they failed. */
+  async function lose(slug, name, events, happen) {
+    const say = (body) => call('POST', `/projects/${slug}/listeners/${name}/session`, body);
+    const { lease } = await say({ action: 'start', events, limit: 30 });
+    await happen();
+    const { event } = await say({ action: 'poll', lease });
+    await say({ action: 'finish', lease, event_id: event.event_id, reason: { exit: 1 } });
+    await say({ action: 'release', lease });
+    return event;
+  }
   await start();
   return {
-    base, token, call, start, stop, breakCopy,
+    base, token, call, start, stop, breakCopy, listen, lose,
     remove: async () => {
+      for (const l of listeners) if (l.exitCode === null) l.kill('SIGKILL');
       await stop();
       await rm(dir, { recursive: true, force: true });
     },
