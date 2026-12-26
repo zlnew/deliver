@@ -120,9 +120,10 @@ impl Store {
                 | Action::Finish { lease, .. }
                 | Action::Release { lease } => lease,
             };
+            // Expiry permits takeover. Only a new lease or deletion displaces the owner.
             let owned = db.execute(
-                "UPDATE listeners SET expires=? WHERE project_id=? AND name=? AND lease=? AND expires>?",
-                params![until, project, name, lease, now],
+                "UPDATE listeners SET expires=? WHERE project_id=? AND name=? AND lease=?",
+                params![until, project, name, lease],
             )?;
             if owned == 0 {
                 return Err(Error::Conflict);
@@ -133,7 +134,7 @@ impl Store {
                     db.execute("UPDATE listeners SET trying=1 WHERE project_id=? AND name=?", [&project, name])?;
                 }
                 Action::Release { .. } => {
-                    db.execute("UPDATE listeners SET expires=0 WHERE project_id=? AND name=?", [&project, name])?;
+                    db.execute("UPDATE listeners SET expires=0,lease=? WHERE project_id=? AND name=?", params![Ulid::generate().to_string(), project, name])?;
                 }
                 Action::Finish { event_id, reason, .. } => {
                     // Replaying a loss never rewinds the normal cursor.
@@ -144,7 +145,12 @@ impl Store {
                         params![event_id, now, project, name],
                     )?;
                     if changed == 0 {
-                        return Err(Error::Conflict);
+                        // A committed Finish can lose its reply. Never count it twice.
+                        let acknowledged: bool = db.query_row(
+                            "SELECT pending IS NULL AND heard IS ? FROM listeners WHERE project_id=? AND name=?",
+                            params![event_id, project, name], |row| row.get(0),
+                        )?;
+                        return if acknowledged { Ok(json!({})) } else { Err(Error::Conflict) };
                     }
                     if let Some(why) = reason {
                         db.execute(

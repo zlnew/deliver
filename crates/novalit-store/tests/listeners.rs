@@ -104,7 +104,11 @@ fn ac_111_115_116_117_127_place_lease_loss_and_limit() {
         .unwrap()
     };
     assert_eq!(poll()["stopped"], true);
-    act(Release { lease }).unwrap();
+    act(Release {
+        lease: lease.clone(),
+    })
+    .unwrap();
+    assert!(matches!(act(Renew { lease }), Err(StoreError::Conflict)));
     s.again("one", "phone").unwrap();
     assert_eq!(list()["state"], "AWAY");
     let lease = act(start()).unwrap()["lease"].as_str().unwrap().to_owned();
@@ -243,4 +247,62 @@ fn ac_116_117_lease_renewal_and_rolling_hour() {
     clock.fetch_add(3601, Ordering::SeqCst);
     let lease = start().unwrap()["lease"].as_str().unwrap().to_owned();
     assert_eq!(send(Poll { lease }).unwrap()["stopped"], true);
+}
+
+#[test]
+fn ac_111_116_sleep_preserves_ownership_until_replaced_or_forgotten() {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = Arc::new(AtomicI64::new(1700000000));
+    let c = clock.clone();
+    let s = Store::open(dir.path().join("sleep.db"))
+        .unwrap()
+        .with_clock(move || {
+            time::OffsetDateTime::from_unix_timestamp(c.load(Ordering::SeqCst)).unwrap()
+        });
+    s.create_project(A, "one", "One", None).unwrap();
+    let act = |a| s.listen("one", "phone", &a);
+    let start = || {
+        act(Start {
+            events: vec!["spec.drafted".into()],
+            limit: 2,
+        })
+    };
+    let lease = start().unwrap()["lease"].as_str().unwrap().to_owned();
+    s.create_spec(A, "one", "First", "body").unwrap();
+    let poll = || {
+        act(Poll {
+            lease: lease.clone(),
+        })
+        .unwrap()["event"]
+            .clone()
+    };
+    let finish = |event: &serde_json::Value| Finish {
+        lease: lease.clone(),
+        event_id: event["event_id"].as_str().unwrap().into(),
+        reason: None,
+    };
+    let first = poll();
+    clock.fetch_add(18, Ordering::SeqCst);
+    act(finish(&first)).unwrap();
+    assert!(matches!(start(), Err(StoreError::Conflict)));
+    // The reply was lost after commit. A second acknowledgement costs no extra call.
+    act(finish(&first)).unwrap();
+    s.create_spec(A, "one", "Second", "body").unwrap();
+    let second = poll();
+    assert_eq!(second["entity_key"], "SPEC-002");
+    clock.fetch_add(18, Ordering::SeqCst);
+    let replacement = start().unwrap()["lease"].as_str().unwrap().to_owned();
+    assert!(matches!(act(finish(&second)), Err(StoreError::Conflict)));
+    act(Finish {
+        lease: replacement.clone(),
+        event_id: second["event_id"].as_str().unwrap().into(),
+        reason: None,
+    })
+    .unwrap();
+    clock.fetch_add(18, Ordering::SeqCst);
+    s.forget_listener("one", "phone").unwrap();
+    assert!(matches!(
+        act(Renew { lease: replacement }),
+        Err(StoreError::Conflict)
+    ));
 }

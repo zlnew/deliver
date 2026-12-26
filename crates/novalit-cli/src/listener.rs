@@ -110,27 +110,58 @@ struct Session<'a> {
     project: String,
     name: &'a str,
     endpoint: Endpoint,
+    reconnect_delay: Duration,
+    sending: tokio::sync::Mutex<()>,
 }
 
 impl Session<'_> {
     async fn send(&self, action: Action) -> Result<Value, CliError> {
-        match &self.endpoint {
-            Endpoint::Local(s) => s
-                .listen(&self.project, self.name, &action)
-                .map_err(|e| CliError::from_store(&e)),
-            Endpoint::Remote(c) => {
-                let args = client_args(
-                    self.g,
-                    false,
-                    &[("slug", self.project.clone()), ("name", self.name.into())],
-                    vec![],
-                    Some(json!(action)),
-                );
-                Ok(proxy_outcome(c, Operation::ListenerSession, args)
-                    .await?
-                    .data)
+        // Renew and the event loop share one retry sequence during an outage.
+        let _sending = self.sending.lock().await;
+        let running = !matches!(action, Action::Start { .. } | Action::Release { .. });
+        let mut delay = self.reconnect_delay;
+        let mut disconnected = false;
+        let result = loop {
+            match &self.endpoint {
+                Endpoint::Local(s) => match s.listen(&self.project, self.name, &action) {
+                    Err(novalit_store::StoreError::Busy) if running => {}
+                    r => break r.map_err(|e| CliError::from_store(&e)),
+                },
+                Endpoint::Remote(c) => {
+                    let args = client_args(
+                        self.g,
+                        false,
+                        &[("slug", self.project.clone()), ("name", self.name.into())],
+                        vec![],
+                        Some(json!(action)),
+                    );
+                    match proxy_outcome(c, Operation::ListenerSession, args).await {
+                        Err(e) if running && e.code == "DAEMON_UNREACHABLE" => {}
+                        r => break r.map(|out| out.data),
+                    }
+                }
+            };
+            if !disconnected {
+                crate::emit_stderr("Listener connection lost. Retrying.");
+                disconnected = true;
             }
+            sleep(delay).await;
+            delay = (delay * 2).min(Duration::from_secs(30));
+        };
+        if disconnected && result.is_ok() {
+            crate::emit_stderr("Listener connection restored.");
         }
+        result.map_err(|mut e| {
+            match e.code {
+                "CONFLICT" if running => {
+                    e.message = "This listener was taken over or forgotten.".into()
+                }
+                "NOT_FOUND" => e.message = "The project no longer exists.".into(),
+                "UNAUTHORIZED" => e.message = "The server refused access. Check your token.".into(),
+                _ => {}
+            }
+            e
+        })
     }
 
     // Keep the lease alive even while a child runs or waits for a retry.
@@ -184,6 +215,11 @@ impl Session<'_> {
                 })
                 .await?;
                 sleep(Duration::from_secs(*delay)).await;
+                // The machine may have slept through the retry and a takeover.
+                self.send(Action::Renew {
+                    lease: lease.into(),
+                })
+                .await?;
                 reason = invoke(argv, input.as_bytes(), TIMEOUT).await.err();
             }
             self.send(Action::Finish {
@@ -246,6 +282,8 @@ pub async fn run(g: &Globals, cmd: &Cmd) -> Result<Outcome, CliError> {
                 project,
                 name,
                 endpoint,
+                reconnect_delay: Duration::from_secs(1),
+                sending: Default::default(),
             };
             let started = session
                 .send(Action::Start {
@@ -372,6 +410,8 @@ mod tests {
             project: "one".into(),
             name: "phone",
             endpoint: Endpoint::Local(open_store(&db).unwrap()),
+            reconnect_delay: Duration::ZERO,
+            sending: Default::default(),
         };
         let result = session
             .send(Action::Start {
@@ -418,6 +458,117 @@ mod tests {
             [
                 "SPEC-001", "SPEC-001", "SPEC-001", "SPEC-001", "SPEC-001", "SPEC-002", "SPEC-001"
             ]
+        );
+    }
+
+    #[tokio::test]
+    async fn ac_109_111_server_outage_retries_finish_without_repeating_command() {
+        use axum::{Json, Router, http::StatusCode, response::IntoResponse};
+        use novalit_server::client::ClientConfig;
+        use std::sync::{Arc, Mutex};
+        let dir = tempfile::tempdir().unwrap();
+        let calls = dir.path().join("calls");
+        let args = crate::args::build_cli()
+            .try_get_matches_from(["novalit", "listener", "list"])
+            .unwrap();
+        let (g, _) = crate::args::resolve(&args).unwrap();
+        let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = Client::new(ClientConfig {
+            base_url: format!("http://{}", socket.local_addr().unwrap()),
+            ..Default::default()
+        })
+        .unwrap();
+        let session = Session {
+            g: &g,
+            project: "one".into(),
+            name: "phone",
+            endpoint: Endpoint::Remote(client),
+            reconnect_delay: Duration::ZERO,
+            sending: Default::default(),
+        };
+        let history = Arc::new(Mutex::new(Vec::new()));
+        let requests = history.clone();
+        let app = Router::new().fallback(move |Json(body): Json<Value>| {
+            let requests = requests.clone();
+            async move {
+                let refused = match body["lease"].as_str() {
+                    Some("denied") => Some((StatusCode::UNAUTHORIZED, "UNAUTHORIZED")),
+                    Some("gone") => Some((StatusCode::NOT_FOUND, "NOT_FOUND")),
+                    _ => None,
+                };
+                if let Some((status, code)) = refused {
+                    return (
+                        status,
+                        Json(json!({"ok":false,"error":{"code":code,"message":"error"}})),
+                    )
+                        .into_response();
+                }
+                let mut requests = requests.lock().unwrap();
+                requests.push(body);
+                let data = match requests.len() {
+                    1 => json!({"event":{"event_id":"first"}}),
+                    2 => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+                    3 => json!({}),
+                    _ => return (
+                        StatusCode::CONFLICT,
+                        Json(json!({"ok":false,"error":{"code":"CONFLICT","message":"conflict"}})),
+                    )
+                        .into_response(),
+                };
+                Json(json!({"ok":true,"data":data,"meta":{"project":"one","next_cursor":null}}))
+                    .into_response()
+            }
+        });
+        // Drop the connection at startup, then during the running session.
+        let server = tokio::spawn(async move {
+            drop(socket.accept().await.unwrap());
+            drop(socket.accept().await.unwrap());
+            axum::serve(socket, app).await.unwrap()
+        });
+        let start = session.send(Action::Start {
+            events: vec!["spec.drafted".into()],
+            limit: 30,
+        });
+        let err = timeout(Duration::from_secs(2), start)
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(err.code, "DAEMON_UNREACHABLE");
+        let argv = [
+            "sh".into(),
+            "-c".into(),
+            r#"cat >> "$1""#.into(),
+            "sh".into(),
+            calls.to_str().unwrap().into(),
+        ];
+        let err = timeout(Duration::from_secs(3), session.pump("ours", &argv, 30, &[]))
+            .await
+            .unwrap()
+            .unwrap_err();
+        for (lease, code, message) in [
+            ("denied", "UNAUTHORIZED", "refused access"),
+            ("gone", "NOT_FOUND", "project no longer exists"),
+        ] {
+            let renew = session.send(Action::Renew {
+                lease: lease.into(),
+            });
+            let failure = timeout(Duration::from_secs(2), renew)
+                .await
+                .unwrap()
+                .unwrap_err();
+            assert_eq!(failure.code, code);
+            assert!(failure.message.contains(message));
+        }
+        server.abort();
+        assert_eq!(err.code, "CONFLICT");
+        assert!(err.message.contains("taken over"));
+        let requests = history.lock().unwrap();
+        assert_eq!(requests.len(), 4);
+        assert_eq!(requests[1]["action"], "finish");
+        assert_eq!(requests[1], requests[2]);
+        assert_eq!(
+            std::fs::read_to_string(calls).unwrap(),
+            "{\"event_id\":\"first\"}\n"
         );
     }
 }

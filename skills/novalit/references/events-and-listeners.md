@@ -66,7 +66,7 @@ The last three types are for old records only. You can still read them.
 
 ## Run a listener
 
-Choose one project, a name and the events to hear. Use letters from A to Z, digits, periods, underscores and hyphens in the name. Run the listener in its own terminal, locally or with `--server`. The first start skips history. Only one process can hold that name in this project. A killed process frees its place after about 15 seconds.
+Choose one project, a name and the events to hear. Use letters from A to Z, digits, periods, underscores and hyphens in the name. Run the listener in its own terminal, locally or with `--server`. The first start skips history. Only one process can hold that name in this project. A killed process frees its place after about 15 seconds. After sleep or a server restart, a running listener reconnects and sends any waiting result unless someone took over or forgot its name.
 
 Everything after `--` runs directly. The command receives one JSON object on standard input, including `event_id`, `project`, `type`, `entity_key`, `actor`, `source`, `payload` and `created_at`. Treat the text as data. The command runs without `NOVALIT_TOKEN`. NovaLit discards its output. Keep secrets out of arguments. A crash can repeat an event, so use its id to avoid doing work twice.
 
@@ -90,6 +90,6 @@ novalit listen --project example --name phone --on spec.drafted -- curl -fsS -H 
 
 A failed command or a timeout after 60 seconds holds later events back. The listener tries again after 5 seconds, 30 seconds, 2 minutes and 10 minutes. Then it records the loss and moves on.
 
-Use `novalit listener list`. LISTENING waits for events, TRYING retries one, AWAY has no live process. STOPPED means the hourly limit was reached. The default is 30 events. Set a different positive number with `--limit`. Restarting keeps the count.
+Use `novalit listener list`. LISTENING waits for events, TRYING retries one, AWAY means the lease expired. STOPPED means the hourly limit was reached. The default is 30 events. Set a different positive number with `--limit`. Restarting keeps the count.
 
 Check for a loop before running `novalit listener retry phone`. It clears the count and asks the running listener or its next start to retry losses with its own command. Use `novalit listener forget phone` only when it is away and you want to discard its place and losses.
