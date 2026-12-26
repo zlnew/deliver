@@ -116,7 +116,7 @@
     {const task = $derived(t!)}
     <div class="split">
       <div>
-        <section class="part"><h2>What has to come to light</h2><Checks {task} yes={task.grant?.approved_by} /></section>
+        <section class="part"><h2>What has to come to light</h2><Checks {slug} {task} yes={task.grant?.approved_by} /></section>
         {#if query.current!.data!.words && task.state !== 'CANCELED'}<section class="part"><h2>What you said</h2><p class="said"><Marked text={query.current!.data!.words} /></p></section>{/if}
         {#if answered.length}<section class="part"><h2>What it asked you</h2>
           {#each answered as q (q.at)}<div class="qa"><p class="said"><Marked text={q.text} /></p><small><Marked text={q.by} />, {when(q.at)}</small><p class="said mine"><Marked text={q.answer!} /></p><small>You, {when(q.answered_at!)}</small></div>{/each}</section>{/if}

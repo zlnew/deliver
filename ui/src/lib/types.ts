@@ -137,6 +137,8 @@ export interface PlanToRead {
 }
 
 export type Light = { kind: 'text' | 'image/png' | 'image/jpeg' | 'image/webp'; sha256: string; size_bytes: number };
+/** What was seen: a text, or a picture as a `data:` address. */
+export type Shown = { text: string } | { picture: string };
 
 /** One check of a task, about its current version only. */
 export interface Check {

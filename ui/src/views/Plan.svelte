@@ -140,7 +140,7 @@
 {#snippet proof(c: Criterion, requirement: string)}
   {const all = $derived(works.get(same(c, requirement)) ?? [])}
   {#snippet one({ t, c: check }: Work)}
-    <small>{#if check.result}{#if check.status === 'FAILED'}Eclipsed:{' '}{/if}<Result result={check.result} hash={t.artifact_hash} />, {#if check.status !== 'PASSED' && t.state === 'DELIVERED'}and it crossed in the dark, without this signal:{:else}for{/if}{:else if check.status === 'PASSED'}Somebody saw it and said yes to{:else if t.state === 'DELIVERED'}Crossed in the dark, without this signal:{:else}{missing(t, check)}:{/if}
+    <small>{#if check.result}{#if check.status === 'FAILED'}Eclipsed:{' '}{/if}<Result {slug} {check} hash={t.artifact_hash} />, {#if check.status !== 'PASSED' && t.state === 'DELIVERED'}and it crossed in the dark, without this signal:{:else}for{/if}{:else if check.status === 'PASSED'}Somebody saw it and said yes to{:else if t.state === 'DELIVERED'}Crossed in the dark, without this signal:{:else}{missing(t, check)}:{/if}
       <a class="link" href={href(slug, 'task', t.task_key)}><Marked text={t.title} /></a>{#if check.status === 'PASSED' && t.state !== 'DELIVERED'}, still out there{/if}</small>
   {/snippet}
   {#if !missions.current?.data}{:else if !all.length}<small>No probe is out for it</small>

@@ -1,6 +1,6 @@
 import type {
   AttentionDetail, AttentionPage, AttentionStatus, Attestation, Decision, NovaLitEvent, Doctor, Grant,
-  GrantMode, Listener, Page, Project, ProposalState, SpecDetail, SpecImpact, SpecRow, SpecStatus, SubmittedFile, TaskBundle, TaskRow, TaskState, WholeFile,
+  GrantMode, Listener, Page, Project, ProposalState, Shown, SpecDetail, SpecImpact, SpecRow, SpecStatus, SubmittedFile, TaskBundle, TaskRow, TaskState, WholeFile,
 } from './types.ts';
 
 export type ErrorCode =
@@ -111,6 +111,8 @@ export interface Api {
   getFile(slug: string, taskKey: string, o?: FileOptions): Promise<SubmittedFile | null>;
   /** All of the text of that version. Fails with ARTIFACT_HASH_MISMATCH when the task has another now. */
   getWholeFile(slug: string, taskKey: string, artifactHash: string, o?: ReadOptions): Promise<WholeFile>;
+  /** The light of one result. Asked for only when somebody opens it. */
+  getLight(slug: string, attKey: string, o?: ReadOptions): Promise<Shown>;
   cancelTask(slug: string, key: string, body: { reason: string; confirm: true }, o: WriteOptions): Promise<{ task_key: string; state: TaskState }>;
 
   /** Makes a task complete although something is missing or failed. */

@@ -18,11 +18,13 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The CLI, REST and MCP show proposals and open questions in the attention list. Decision and answer events include the person's words. Each approved revision gets one `spec.proven` event when all requirements are proven.
 - Decide on the page: one button on a proposed star or on work that waits for you, and then all choices. Approve, send back or reject a star with your words, and answer a question on its task.
 - The Beacons page shows each listener of the project: its events, what it last heard, what waits and what was lost. Let it call again, or put out one that does not run. The page never shows a command.
+- See what somebody saw: from a result on a task or a plan, a window shows the saved text or picture, the words, who saw it, when, and the version. It is loaded only when you open it. Text is never run, and hidden characters are marked.
 - `listener list` and REST also give the hourly limit, the title of the task or plan, and the id of a lost event. An absent listener says since when it is away. A lost pulse that will be tried again counts as backlog.
 - Schema 5 adds two append-only tables. The first open saves a backup before upgrading.
 
 ### Fixed
 
+- A lost pulse on the Beacons page says how the last try ended, such as `exit code 7`. It no longer says that nobody answered.
 - Looking up questions uses the task index. Rejection and drift events omit an absent comment.
 - The web server and MCP over HTTP stop within three seconds on Ctrl+C or SIGTERM, even with open streams.
 - After you send work back, its checks show `MISSING` until new work and new results arrive. The old results stay in the history.
