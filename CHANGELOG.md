@@ -4,8 +4,11 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+**Breaking change. A new PASS needs light.** Add `--light PATH` or pipe the output to `--light -`. Old results keep their proof. A FAIL, a human approval and acceptance without proof still work without light.
+
 ### Added
 
+- Save one text or picture with a result. Read it with `novalit light ATT-001`, REST or MCP. MCP shows only the type and size of a picture.
 - Propose a draft, request changes or reject it. Direct approval still works. Editing a proposal takes it off the waiting list.
 - Ask and answer one question at a time on a task. Work can continue while the question holds completion open.
 - The CLI, REST and MCP show proposals and open questions in the attention list. Decision and answer events include the person's words. Each approved revision gets one `spec.proven` event when all requirements are proven.
@@ -13,6 +16,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Looking up questions uses the task index. Rejection and drift events omit an absent comment.
 - The web server and MCP over HTTP stop within three seconds on Ctrl+C or SIGTERM, even with open streams.
 - After you send work back, its checks show `MISSING` until new work and new results arrive. The old results stay in the history.
 - With `--server`, accepting work that only needs approval now tells you to approve it instead.

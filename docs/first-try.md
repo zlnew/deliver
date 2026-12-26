@@ -53,11 +53,11 @@ state: OPEN
 
 ## Add the missing proof
 
-Report that the check passed for that exact version. NovaLit checks the report.
+Send the output of the check as light. A PASS needs it. Check for secrets first because the copy stays with this result.
 It cannot tell whether you really ran the test.
 
 ```bash
-novalit attest TASK-001 --criterion AC-001 --artifact-hash "$first" --status PASS
+printf '%s\n' "$((2 + 3))" | novalit attest TASK-001 --criterion AC-001 --artifact-hash "$first" --status PASS --light -
 ```
 
 ```text

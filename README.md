@@ -48,10 +48,14 @@ state: OPEN
 AC-001 MISSING 2 + 3 shows 5
 ```
 
-Now somebody runs the check and sends the result for this exact file:
+Now somebody checks the sum and sends the output for this exact file.
+Every new PASS needs light. Send what you saw, as text up to 256 KB or one
+PNG, JPEG or WebP picture up to 512 KB. Check for secrets first. The copy
+cannot be removed later. Use `--light PATH` for a file or `--light -` for a pipe.
+Read it again with `novalit light ATT-001`. A FAIL can come without light.
 
 ```bash
-novalit attest TASK-001 --criterion AC-001 --artifact-hash "$hash" --status PASS --attestor tester
+printf '%s\n' "$((2 + 3))" | novalit attest TASK-001 --criterion AC-001 --artifact-hash "$hash" --status PASS --light - --attestor tester
 novalit task show TASK-001
 novalit spec show SPEC-001
 ```

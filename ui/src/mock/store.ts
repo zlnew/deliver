@@ -257,7 +257,7 @@ export class Store {
       const r = results.findLast((x) => x.ac_key === ac_key);
       return {
         ac_key, kind, description, status: kind === 'HUMAN' ? (t.yes ? 'PASSED' : 'MISSING') : !r ? 'MISSING' : r.status === 'PASS' ? 'PASSED' : 'FAILED',
-        result: r && kind === 'PROOF' ? { att_key: r.att_key, attestor: r.attestor, by_worker: r.attestor === t.submitted_by, summary: r.summary, uri: r.evidence_uri, created_at: r.created_at } : null,
+        result: r && kind === 'PROOF' ? { att_key: r.att_key, light: r.light, attestor: r.attestor, by_worker: r.attestor === t.submitted_by, summary: r.summary, uri: r.evidence_uri, created_at: r.created_at } : null,
       };
     });
   }
@@ -298,7 +298,9 @@ export class Store {
     const att_key = this.#key(p, 'ATT');
     const list = this.#byTask.get(`${slug}/${key}`) ?? [];
     this.#byTask.set(`${slug}/${key}`, list);
-    list.push({ id: `id-${att_key}`, att_key, task_key: key, ac_key, artifact_hash: t.artifact_hash!, status: ok ? 'PASS' : 'FAIL', score: null, summary, evidence_uri, attestor, source: 'cli', voided_at: null, void_reason: null, created_at: this.now() });
+    const output = summary || (ok ? '1 test passed' : '1 test failed');
+    const light = { kind: 'text' as const, sha256: hashOf(output), size_bytes: new TextEncoder().encode(output).length };
+    list.push({ light, id: `id-${att_key}`, att_key, task_key: key, ac_key, artifact_hash: t.artifact_hash!, status: ok ? 'PASS' : 'FAIL', score: null, summary, evidence_uri, attestor, source: 'cli', voided_at: null, void_reason: null, created_at: this.now() });
     t.updated_at = this.now();
     this.happen(slug, 'attestation.submitted', att_key, { task_key: key }, attestor);
     this.#settle(slug, t);
