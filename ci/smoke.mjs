@@ -2,7 +2,7 @@
 import {execFileSync,spawn} from 'node:child_process';
 import {randomBytes} from 'node:crypto';
 import {once} from 'node:events';
-import {mkdtempSync,readFileSync,rmSync,copyFileSync,chmodSync} from 'node:fs';
+import {mkdtempSync,writeFileSync,readFileSync,rmSync,copyFileSync,chmodSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {createInterface} from 'node:readline';
@@ -45,7 +45,8 @@ async function smoke(dir) {
   project('task','create','--spec','SPEC-001','--rev','1','--title','Synthetic','--criteria','AC-001');
   const hash = digest('synthetic');
   project('task','submit','TASK-001','--artifact-uri','file:///synthetic','--artifact-hash',hash);
-  project('attest','TASK-001','--criterion','AC-001','--artifact-hash',hash,'--status','PASS','--summary','Synthetic');
+  writeFileSync(join(dir,'check.log'),'1 assertion passed');
+  project('attest','TASK-001','--criterion','AC-001','--artifact-hash',hash,'--status','PASS','--light','check.log','--summary','Synthetic');
   const verify = () => check(project('grant','verify','--all').verified === 1,'chain verify failed');
   verify();
 

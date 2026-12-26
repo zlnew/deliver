@@ -28,7 +28,7 @@ const reference = {
   'spec show': 'approved', 'spec approve': 'draft', 'req add': 'draft', 'req remove': 'draft', 'req list': 'draft', 'ac add': 'draft', 'ac list': 'draft',
   'task create':'approved','task list':'planned','task show':'planned',
   'task accept':'failed','task submit':'planned','task cancel':'planned',
-  attest: 'submitted', 'attest list': 'delivered', 'attention list': 'review', 'attention show': 'review', 'attention resolve': 'review',
+  light: 'delivered', attest: 'submitted', 'attest list': 'delivered', 'attention list': 'review', 'attention show': 'review', 'attention resolve': 'review',
   'grant list': 'delivered', 'grant show': 'delivered', 'grant verify': 'delivered', listen: 'listen', 'listener list': 'away',
   'listener retry': 'away', 'listener forget': 'away', events: 'delivered', export: 'approved',
 };

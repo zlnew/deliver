@@ -4,6 +4,7 @@
 pub mod canonical;
 pub mod cursor;
 pub mod grant;
+pub mod light;
 pub mod listener;
 pub mod policy;
 pub mod proof;

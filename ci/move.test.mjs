@@ -94,7 +94,8 @@ test('AC-049 install preserves every row, the chain, the token and the original 
   seed('spec','approve','SPEC-001','--rev','1','--confirm');
   for (const title of ['Total','Open']) seed('task','create','--spec','SPEC-001','--rev','1','--title',title,'--criteria','AC-001');
   seed('task','submit','TASK-001','--artifact-uri','urn:shop','--artifact-hash','a'.repeat(64));
-  seed('attest','TASK-001','--criterion','AC-001','--artifact-hash','a'.repeat(64),'--status','PASS');
+  writeFileSync(join(home,'check.log'),'2 + 3 = 5');
+  seed('attest','TASK-001','--criterion','AC-001','--artifact-hash','a'.repeat(64),'--status','PASS','--light',join(home,'check.log'));
   const chain = seed('grant','verify');
   const before = rows(old);
   assert.ok(before.events.length && before.attestations.length && before.delivery_grants.length && before.tasks.some(r => r.title === 'Open' && r.state !== 'DELIVERED'));

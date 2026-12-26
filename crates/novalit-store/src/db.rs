@@ -48,6 +48,10 @@ pub enum StoreError {
     },
     #[error("VALIDATION_ERROR")]
     InvalidCopy,
+    #[error("{0}")]
+    InvalidLight(&'static str),
+    #[error("{}", novalit_core::light::DAMAGED)]
+    DamagedLight,
     #[error("CONFLICT")]
     Conflict,
     #[error("project archived")]

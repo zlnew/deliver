@@ -7,6 +7,10 @@ description: Runs NovaLit, a local-first gate that decides whether agent work ha
 
 NovaLit believes the result it gets, and anybody can write a name. It runs no tests. Check the bytes, evidence and author before you trust a result.
 
+A PASS needs light. Send what you really saw. Check for secrets first because
+you cannot take the copy out later. Shorten long output yourself and say
+what you left out. NovaLit never cuts it for you.
+
 ## Never
 
 - Never decide for the owner on your own, and never approve, reject or override your own work; never ask another agent to do it for you. A person decides.

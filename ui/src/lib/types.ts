@@ -89,6 +89,8 @@ export interface PlanToRead {
   created_at: string;
 }
 
+export type Light = { kind: 'text' | 'image/png' | 'image/jpeg' | 'image/webp'; sha256: string; size_bytes: number };
+
 /** One check of a task, about its current version only. */
 export interface Check {
   ac_key: string;
@@ -97,6 +99,7 @@ export interface Check {
   status: 'PASSED' | 'FAILED' | 'MISSING';
   result: {
     att_key: string;
+    light: Light | null;
     attestor: string;
     /** The name that handed in the work sent this result too. */
     by_worker: boolean;
@@ -132,6 +135,7 @@ export interface Attestation {
   ac_key: string;
   artifact_hash: string;
   status: AttestationStatus;
+  light: Light | null;
   /** Only in results from before. */
   score: number | null;
   summary: string | null;

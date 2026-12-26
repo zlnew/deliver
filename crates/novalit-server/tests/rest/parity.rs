@@ -285,7 +285,7 @@ async fn script(a: Store, b: &Store, c: Client) {
         task(T, artifact.clone()),
         a.submit_artifact(audit, P, T, &artifact)
     );
-    let receipt = json!({"ac_key":"AC-001","artifact_hash":HASH,"status":"PASS"});
+    let receipt = json!({"ac_key":"AC-001","artifact_hash":HASH,"status":"PASS","light":{"text":"3 checks passed"}});
     let result = step!(
         AttestSubmit,
         task(T, receipt.clone()),

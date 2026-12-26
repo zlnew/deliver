@@ -83,7 +83,7 @@ fn bind(s: &Store, slug: &str, k: &str, uri: &str, h: &str) {
     .unwrap();
 }
 fn attest(s: &Store, slug: &str, k: &str, ac: &str, h: &str, summary: Option<&str>) -> Value {
-    let mut body = json!({"ac_key": ac, "artifact_hash": h, "status": "PASS"});
+    let mut body = json!({"ac_key": ac, "artifact_hash": h, "status": "PASS","light":{"text":"3 checks passed"}});
     if let Some(text) = summary {
         body["summary"] = json!(text);
     }
@@ -395,6 +395,7 @@ const ATT_KEYS: &[&str] = &[
     "attestor",
     "created_at",
     "evidence_uri",
+    "light",
     "id",
     "project",
     "source",
@@ -1061,4 +1062,86 @@ fn proof_page_cost() {
     if !cfg!(debug_assertions) {
         assert!(elapsed < Duration::from_millis(100));
     }
+}
+
+#[test]
+fn ac_133_pass_needs_light_even_with_a_uri() {
+    let (_dir, s, db, _) = fixture();
+    let key = planned(
+        &s,
+        "one",
+        "SPEC-001",
+        1,
+        json!({"title":"Review","ac_keys":["AC-001"]}),
+    );
+    bind(&s, "one", &key, "urn:build", H1);
+    let mut body = json!({"ac_key":"AC-001","artifact_hash":H1,"status":"PASS","evidence_uri":"file:///missing"});
+    let before = scalar_int(&db, "SELECT count(*) FROM attestations");
+    for input in [None, Some(""), Some(" \n\t")] {
+        if let Some(text) = input {
+            body["light"] = json!({"text":text});
+        }
+        let err = s
+            .attest(AUDIT, "one", &key, &body)
+            .err()
+            .expect("PASS without light");
+        assert!(err.to_string().contains("light"));
+    }
+    assert_eq!(scalar_int(&db, "SELECT count(*) FROM attestations"), before);
+    body.as_object_mut().unwrap().remove("light");
+    body["status"] = json!("FAIL");
+    assert_eq!(
+        s.attest(AUDIT, "one", &key, &body).unwrap().body["data"]["task_state"],
+        "OPEN"
+    );
+}
+
+#[test]
+fn ac_131_light_is_immutable_and_checked_even_for_old_results() {
+    let (_dir, s, _, path) = fixture();
+    let db = Connection::open(path).unwrap();
+    let old = s.light("one", "ATT-003").unwrap();
+    assert_eq!(old.bytes, b"3 checks passed");
+    assert!(s.light("two", "ATT-003").is_err());
+    let task = s.show_task("one", "TASK-001").unwrap();
+    let info = &task["checks"][0]["result"]["light"];
+    assert_eq!(info["kind"], "text");
+    assert_eq!(info["size_bytes"], old.bytes.len());
+    assert_eq!(
+        info["sha256"],
+        novalit_core::canonical::sha256_hex(&old.bytes).to_string()
+    );
+    assert!(!task.to_string().contains("3 checks passed"));
+    assert_eq!(
+        scalar_int(
+            &db,
+            "SELECT count(*) FROM events WHERE payload LIKE '%3 checks passed%'"
+        ),
+        0
+    );
+    assert!(db.execute("DELETE FROM result_light", []).is_err());
+    let damage = "UPDATE result_light SET content=zeroblob(size_bytes)";
+    assert!(db.execute(damage, []).is_err());
+    db.execute("DROP TRIGGER result_light_no_UPDATE", [])
+        .unwrap();
+    db.execute(damage, []).unwrap();
+    assert!(
+        s.light("one", "ATT-003")
+            .unwrap_err()
+            .to_string()
+            .contains("damaged")
+    );
+}
+
+#[test]
+fn questions_use_the_task_index() {
+    let (_dir, _, db, _) = fixture();
+    let plan: String = db
+        .query_row(
+            "EXPLAIN QUERY PLAN SELECT * FROM questions WHERE task_id='t' ORDER BY id",
+            [],
+            |r| r.get(3),
+        )
+        .unwrap();
+    assert!(plan.contains("questions_by_task"), "{plan}");
 }

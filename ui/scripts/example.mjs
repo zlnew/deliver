@@ -65,7 +65,7 @@ export async function fill(call, slug, sha256) {
       let hash;
       for (const [i, what] of past.entries()) {
         if (what === 'work') await call('POST', `${task}/artifact`, { artifact_uri: 'example://work', artifact_hash: hash = sha256(`${name} ${i}`), summary: name });
-        else await call('POST', `${task}/attestations`, { ac_key: checks[what[0] - 1], artifact_hash: hash, status: what[1], attestor: what[2], summary: what[3] });
+        else await call('POST', `${task}/attestations`, { ac_key: checks[what[0] - 1], artifact_hash: hash, status: what[1], attestor: what[2], summary: what[3], light: { text: `${name}: ${what[3]}` } });
       }
     }
   }

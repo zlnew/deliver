@@ -139,6 +139,8 @@ fn ac_dlv_009_schema() {
 
     // --- hand-written object lists from 05 sections 4-5 ---
     let expected_tables = [
+        "light_metadata",
+        "result_light",
         "spec_decisions",
         "task_questions",
         "revision_proposals",
@@ -168,6 +170,7 @@ fn ac_dlv_009_schema() {
         "task_steps",
     ];
     let expected_indexes = [
+        "questions_by_task",
         "events_submissions",
         "idx_refs_project_created",
         "idx_specs_project_key",
@@ -198,6 +201,8 @@ fn ac_dlv_009_schema() {
         "steps_page",
     ];
     let expected_triggers = [
+        "result_light_no_UPDATE",
+        "result_light_no_DELETE",
         "spec_decisions_no_UPDATE",
         "spec_decisions_no_DELETE",
         "task_questions_no_UPDATE",
@@ -1241,7 +1246,7 @@ fn ac_dlv_005_skipped_revisions() {
     assert_eq!(
         scalar_int(
             &db,
-            "SELECT count(*) FROM events WHERE type='attention.resolved' AND entity_key='ATN-100' AND json_extract(payload,'$.override')=0 AND json_extract(payload,'$.decision')='REPIN_SPEC'"
+            "SELECT count(*) FROM events WHERE type='attention.resolved' AND entity_key='ATN-100' AND json_extract(payload,'$.override')=0 AND json_extract(payload,'$.decision')='REPIN_SPEC' AND json_type(payload,'$.comment') IS NULL"
         ),
         1
     );
@@ -1335,7 +1340,8 @@ fn receipt(
     status: &str,
     score: Option<f64>,
 ) -> Result<Value, StoreError> {
-    let mut body = json!({"ac_key":ac,"artifact_hash":h,"status":status});
+    let mut body =
+        json!({"ac_key":ac,"artifact_hash":h,"status":status,"light":{"text":"3 tests ran"}});
     if let Some(score) = score {
         body["score"] = json!(score);
     }
@@ -1428,6 +1434,13 @@ fn a3_first_starts() {
 #[test]
 fn a3_beta_upgrade() {
     for version in 1..=4 {
+        upgrade(version);
+    }
+}
+#[test]
+fn listener_upgrade_keeps_light() {
+    // Every schema after beta 4 (4) and before the listeners (7).
+    for version in 5..=6 {
         upgrade(version);
     }
 }
@@ -1577,6 +1590,14 @@ fn upgrade(version: usize) {
             .exists()
     );
     let db = Store::open(&path).unwrap();
+    if version >= 6 {
+        assert_eq!(db.light("one", "ATT-001").unwrap().bytes, b"3 tests ran");
+    } else {
+        assert!(matches!(
+            db.light("one", "ATT-001"),
+            Err(StoreError::NotFound)
+        ));
+    }
     for n in 2..=7 {
         assert_eq!(
             db.show_task("one", &format!("TASK-{n:03}")).unwrap()["state"],

@@ -224,7 +224,7 @@ async fn run_export(
             let args = client_args(g, false, &[("slug", slug.to_string())], q, None);
             match client.call(Operation::ExportMarkdown, args).await {
                 Ok(Reply::Markdown(text)) => text,
-                Ok(Reply::Json { .. }) => {
+                Ok(Reply::Json { .. } | Reply::Light(_)) => {
                     return Err(CliError::internal("invalid daemon response"));
                 }
                 Err(e) => return Err(CliError::from_client(&e)),
@@ -813,7 +813,7 @@ pub async fn run(g: &Globals, cmd: &Cmd, broken: &mut Option<GrtKey>) -> Result<
                             meta["project"].as_str().map(str::to_owned),
                             meta["next_cursor"].as_str().map(str::to_owned),
                         )),
-                        Ok(Reply::Markdown(_)) => {
+                        Ok(Reply::Markdown(_) | Reply::Light(_)) => {
                             Err(CliError::internal("invalid daemon response"))
                         }
                         Err(e) => {

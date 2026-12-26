@@ -97,6 +97,7 @@ impl Store {
                 "summary",
                 "evidence_uri",
                 "attestor",
+                "light",
             ],
         )?;
         let hash = hash(body)?;
@@ -152,6 +153,22 @@ impl Write<'_> {
         let attestor = body["attestor"].as_str().unwrap_or(self.audit.actor);
         let summary = body["summary"].as_str();
         let uri = body["evidence_uri"].as_str();
+        let light = body
+            .get("light")
+            .map(novalit_core::light::Light::from_body)
+            .transpose()
+            .map_err(Error::InvalidLight)?;
+        let blank = light
+            .as_ref()
+            .and_then(|l| l.text())
+            .is_some_and(|s| s.trim().is_empty());
+        if blank || (status == "PASS" && light.is_none()) {
+            return Err(Error::InvalidLight(if status == "PASS" {
+                novalit_core::light::MISSING
+            } else {
+                "Leave out light or send more than spaces."
+            }));
+        }
         let criterion: String = self.db.query_row(
             "SELECT id FROM criteria WHERE project_id=? AND ac_key=?",
             params![self.project_id, ac],
@@ -159,12 +176,13 @@ impl Write<'_> {
         )?;
         self.void_receipts(task, key, Some(&criterion), "SUPERSEDED")?;
         let att = self.allocate("ATT")?;
+        let id = self.next_id(IdTable::Attestations)?;
         self.db.execute(
             "INSERT INTO attestations(id,project_id,att_key,task_id,criterion_id,artifact_hash,
              status,evidence_summary,evidence_uri,attestor,source,created_at)
              VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
             params![
-                self.next_id(IdTable::Attestations)?,
+                id,
                 self.project_id,
                 att,
                 task.id,
@@ -178,6 +196,11 @@ impl Write<'_> {
                 self.now
             ],
         )?;
+        if let Some(light) = light {
+            let digest = novalit_core::canonical::sha256_hex(&light.bytes).to_string();
+            self.db.execute("INSERT INTO result_light(result_id,kind,sha256,size_bytes,content,created_at) VALUES(?,?,?,?,?,?)",
+                params![id,light.kind,digest,light.bytes.len() as i64,light.bytes,self.now])?;
+        }
         self.event(
             "attestation.submitted",
             &att,

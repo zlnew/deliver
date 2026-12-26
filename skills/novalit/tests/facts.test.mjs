@@ -29,7 +29,7 @@ test('the parsers see the whole surface', () => {
   assert.equal(codes.length, 11);
   assert.equal(http.size, 10);
   assert.equal(types.length, 27);
-  assert.equal(tools.length, 19);
+  assert.equal(tools.length, 20);
   assert.ok([...help.values()].filter(spec => spec.leaf).length >= 35);
 });
 
@@ -87,7 +87,7 @@ test('the CLI reference covers every command, argument and default', () => {
 const X = '0'.repeat(64);
 const hash = '"$(cat report.sha256)"';
 const submit = `novalit task submit TASK-001 --artifact-uri report.md --artifact-hash ${hash}`;
-const attest = `novalit attest TASK-001 --criterion AC-001 --artifact-hash ${hash} --status PASS`;
+const attest = `novalit attest TASK-001 --criterion AC-001 --artifact-hash ${hash} --status PASS --light check.log`;
 const resolve = 'novalit attention resolve ATN-001 --decision ';
 // Specific errors per command: [command, code, state, script]. Codes every command shares are proved below.
 const cases = [
@@ -118,7 +118,7 @@ const cases = [
   ['task submit','INVALID_TRANSITION','review',submit],
   ['task cancel', 'CONFIRM_REQUIRED', 'planned', 'novalit task cancel TASK-001 --reason r'],
   ['task cancel', 'INVALID_TRANSITION', 'delivered', 'novalit task cancel TASK-001 --reason r --confirm'],
-  ['attest', 'ARTIFACT_HASH_MISMATCH', 'submitted', `novalit attest TASK-001 --criterion AC-001 --artifact-hash ${X} --status PASS`],
+  ['attest', 'ARTIFACT_HASH_MISMATCH', 'submitted', `novalit attest TASK-001 --criterion AC-001 --artifact-hash ${X} --status PASS --light check.log`],
   ['attest', 'INVALID_TRANSITION', 'planned', attest],
   ['attest', 'INVALID_TRANSITION', 'delivered', attest],
   ['attention resolve', 'CONFIRM_REQUIRED', 'review', resolve + 'APPROVE'],
@@ -191,7 +191,7 @@ const report = sha('Report\n');
 const from = { project_list:'project',spec_draft:'project',req_upsert:'draft',req_remove:'draft',criteria_set:'draft',
   spec_propose:'draft', spec_decide:'proposed', task_ask:'planned', task_answer:'asked',
   spec_approve: 'draft', spec_get: 'approved', task_plan: 'approved', task_list: 'planned', task_get: 'planned',
-  task_accept:'failed', task_submit_artifact:'planned', attest_submit:'submitted',
+  task_accept:'failed', task_submit_artifact:'planned', attest_submit:'submitted', light_get:'delivered',
   attention_list: 'review', attention_resolve: 'review' };
 // Tool errors a CLI case cannot stand for: [tool, code, state, changed arguments].
 const refusals = [

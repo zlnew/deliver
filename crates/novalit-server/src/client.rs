@@ -61,11 +61,19 @@ pub enum Reply {
         replayed: bool,
     },
     Markdown(String),
+    Light(novalit_core::light::Light),
 }
 impl Reply {
     pub fn envelope(&self) -> Value {
         match self {
             Self::Json { data, meta, .. } => json!({"ok":true,"data":data,"meta":meta}),
+            Self::Light(light) => {
+                let mut data = json!({"kind":light.kind,"size_bytes":light.bytes.len()});
+                if let Some(text) = light.text() {
+                    data["text"] = json!(text);
+                }
+                json!({"ok":true,"data":data,"meta":{"project":null,"next_cursor":null}})
+            }
             Self::Markdown(text) => {
                 json!({"ok":true,"data":{"markdown":text},"meta":{"project":null,"next_cursor":null}})
             }
@@ -143,6 +151,12 @@ impl ClientError {
     }
 
     pub fn replacement_message(&self) -> Option<String> {
+        use novalit_core::light::{DAMAGED, INVALID, MISSING};
+        if let Self::Api { message, .. } = self
+            && [MISSING, INVALID, DAMAGED].contains(&message.as_str())
+        {
+            return Some(message.clone());
+        }
         if self.code() != "INVALID_TRANSITION" {
             return None;
         }
@@ -250,6 +264,7 @@ operations! {
     GrantGet GET "projects/{slug}/grants/{grant_key}" [];
     GrantVerify POST "projects/{slug}/grants/verify" [], optional VerifyBody;
     EventList GET "projects/{slug}/events" ["since", "limit", "cursor"];
+    LightGet GET "projects/{slug}/results/{att_key}/light" [];
     ExportMarkdown GET "projects/{slug}/export/markdown" ["spec_key"];
     ListenerList GET "projects/{slug}/listeners" [];
     ListenerForget DELETE "projects/{slug}/listeners/{name}" [];
@@ -406,6 +421,7 @@ async fn decode(op: Operation, mut response: reqwest::Response) -> Result<Reply,
     if op == Operation::ListenerSession && status.is_server_error() {
         return Err(Unreachable);
     }
+    let light = status == 200 && op == Operation::LightGet;
     let markdown = status == 200 && op == Operation::ExportMarkdown;
     let expected = if markdown {
         "text/markdown"
@@ -416,11 +432,12 @@ async fn decode(op: Operation, mut response: reqwest::Response) -> Result<Reply,
         .map_err(|_| Protocol)?
         .and_then(|s| s.split(';').next())
         .ok_or(Protocol)?;
-    if !mime.trim().eq_ignore_ascii_case(expected)
+    if (!light && !mime.trim().eq_ignore_ascii_case(expected))
         || response.content_length().is_some_and(|n| n > MAX as u64)
     {
         return Err(Protocol);
     }
+    let mime = mime.trim().to_owned();
     let replayed = response
         .headers()
         .get("x-idempotent-replay")
@@ -437,6 +454,13 @@ async fn decode(op: Operation, mut response: reqwest::Response) -> Result<Reply,
             return Err(Protocol);
         }
         bytes.extend_from_slice(&chunk);
+    }
+    if light {
+        let copy = novalit_core::light::Light::from_bytes(bytes).map_err(|_| Protocol)?;
+        if copy.mime().split(';').next() != Some(mime.as_str()) {
+            return Err(Protocol);
+        }
+        return Ok(Reply::Light(copy));
     }
     if markdown {
         return String::from_utf8(bytes)

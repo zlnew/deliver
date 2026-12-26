@@ -241,11 +241,11 @@ impl Write<'_> {
         self.set_task_state(&task.id, to)?;
         match to {
             TaskState::Rejected => {
-                self.event(
-                    "task.rejected",
-                    &key,
-                    &json!({"task_key":key,"comment":req.comment}),
-                )?;
+                let mut payload = json!({"task_key":key});
+                if let Some(comment) = req.comment {
+                    payload["comment"] = json!(comment);
+                }
+                self.event("task.rejected", &key, &payload)?;
             }
             TaskState::Canceled => self.canceled_event(&key, req.comment)?,
             _ => {}

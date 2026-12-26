@@ -106,3 +106,19 @@ stays there. The server only stores its place and handles requests.
 
 The last two requests need no body. A retry waits for the running listener or
 its next start. See the [listener guide](../skills/novalit/references/events-and-listeners.md).
+
+## Light for a result
+
+When you POST to `/api/v1/projects/{slug}/tasks/{task_key}/attestations`,
+include `"light":{"text":"2 + 3 = 5"}` or `"light":{"picture_base64":"…"}`
+with the other fields. A PASS needs one. A FAIL can omit it. Use UTF-8 text
+without NUL up to 262,144 bytes or a PNG, JPEG or WebP picture up to 524,288
+bytes before Base64 encoding. The whole request must fit in 1 MB. Check
+for secrets first. NovaLit keeps the copy unchanged. It never opens
+`evidence_uri`.
+
+Results and check results show `light` with `kind`, `sha256` and `size_bytes`,
+or `null` when there is no copy. Download the original bytes with
+`GET /api/v1/projects/{slug}/results/{att_key}/light` using the same login.
+Old result keys still work after a new submission. Exports include the
+SHA-256 hash. Events never contain the copy.

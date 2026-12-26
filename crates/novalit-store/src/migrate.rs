@@ -41,7 +41,11 @@ pub const MIGRATIONS: &[Migration] = &[
     },
     Migration {
         version: 6,
-        sql: include_str!("../migrations/0006_listeners.sql"),
+        sql: include_str!("../migrations/0006_light.sql"),
+    },
+    Migration {
+        version: 7,
+        sql: include_str!("../migrations/0007_listeners.sql"),
     },
 ];
 

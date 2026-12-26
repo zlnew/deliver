@@ -271,14 +271,14 @@ async fn novalit_fixtures(client: &reqwest::Client, base: &str) {
     let (s, b) = post_json(
         client,
         &format!("{api}/tasks/TASK-001/attestations"),
-        json!({"ac_key":"AC-001","artifact_hash":HASH_A,"status":"PASS"}),
+        json!({"ac_key":"AC-001","artifact_hash":HASH_A,"status":"PASS","light":{"text":"3 checks passed"}}),
     )
     .await;
     assert_eq!(s, 200, "{b}");
     let (s, b) = post_json(
         client,
         &format!("{api}/tasks/TASK-001/attestations"),
-        json!({"ac_key":"AC-002","artifact_hash":HASH_A,"status":"PASS"}),
+        json!({"ac_key":"AC-002","artifact_hash":HASH_A,"status":"PASS","light":{"text":"3 checks passed"}}),
     )
     .await;
     assert_eq!(s, 200, "{b}");

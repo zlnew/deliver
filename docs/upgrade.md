@@ -159,6 +159,13 @@ the new database too.
 
 ## Upgrade
 
+Update scripts and agents before sending new results. Every new PASS needs
+light. Use `--light PATH` or pipe output to `--light -`. MCP accepts text in
+`light`. REST accepts `{"light":{"text":"5"}}` or a picture in
+`light.picture_base64`. Check for secrets first. Each copy stays in the
+database and its backups. Earlier results and their proof stay as they were.
+A FAIL can still come without light.
+
 1. Stop the server and every agent that uses the database.
 2. Back up the database. This needs the `sqlite3` program. Set `NOVALIT_DB` to
    your database file; the usual place is in [install](install.md#check-it).

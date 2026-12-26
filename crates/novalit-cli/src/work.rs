@@ -55,12 +55,17 @@ pub enum Cmd {
         reason: String,
         confirm: bool,
     },
+    Light {
+        att: String,
+        out: Option<String>,
+    },
     Attest {
         task: String,
         criterion: String,
         artifact_hash: String,
         status: String,
         summary: Option<String>,
+        light: Option<String>,
         evidence_uri: Option<String>,
         attestor: Option<String>,
     },
@@ -194,6 +199,12 @@ pub fn attest_command() -> Command {
             "URI",
             "Evidence URI",
         ))
+        .arg(opt_arg(
+            "light",
+            "light",
+            "PATH",
+            "Required for PASS. Use a text or picture file, or - for stdin",
+        ))
         .arg(opt_arg("attestor", "attestor", "NAME", "Attestor name"))
         .subcommand(
             Command::new("list")
@@ -269,6 +280,10 @@ pub fn parse(name: &str, m: &ArgMatches) -> Result<Cmd, CliError> {
             limit: s.get_one::<u16>("limit").copied(),
             cursor: get_str(s, "cursor"),
         },
+        ("light", None) => Cmd::Light {
+            att: get_req_str(m, "att_key")?,
+            out: get_str(m, "out"),
+        },
         ("attest", None) => {
             let task = get_str(m, "task_key")
                 .filter(|v| !v.is_empty())
@@ -279,6 +294,7 @@ pub fn parse(name: &str, m: &ArgMatches) -> Result<Cmd, CliError> {
                 artifact_hash: get_req_str(m, "artifact-hash")?,
                 status: get_req_str(m, "status")?,
                 summary: get_str(m, "summary"),
+                light: get_str(m, "light"),
                 evidence_uri: get_str(m, "evidence-uri"),
                 attestor: get_str(m, "attestor"),
             }
@@ -312,6 +328,74 @@ fn shaped(resp_outcome: Outcome, f: fn(Value) -> Value) -> Outcome {
     );
     fresh.silent = out.silent;
     fresh
+}
+
+fn read_light(path: &str) -> Result<novalit_core::light::Light, CliError> {
+    use novalit_core::light::{Light, PICTURE_LIMIT};
+    use std::io::Read;
+    let error = || CliError::validation("Cannot read light. Use a file or - for stdin.");
+    let input: Box<dyn Read> = if path == "-" {
+        Box::new(std::io::stdin())
+    } else {
+        Box::new(open_text_file(path).map_err(|_| error())?)
+    };
+    let mut bytes = Vec::new();
+    input
+        .take(PICTURE_LIMIT as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| error())?;
+    Light::from_bytes(bytes).map_err(CliError::validation)
+}
+
+fn terminal_text(text: &str) -> String {
+    let mut safe = String::new();
+    for c in text.chars() {
+        if (c.is_control() && !matches!(c, '\n' | '\t'))
+            || matches!(c,'\u{061c}'|'\u{200e}'|'\u{200f}'|'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
+        {
+            safe.extend(c.escape_default());
+        } else {
+            safe.push(c);
+        }
+    }
+    safe
+}
+
+fn write_light(copy: novalit_core::light::Light, out: Option<&str>) -> Result<(), CliError> {
+    use std::io::{IsTerminal, Write};
+    let error = |_| CliError::internal("Could not write the light.");
+    if let Some(path) = out {
+        let mut options = std::fs::File::options();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(path).map_err(|_| {
+            CliError::validation("Choose a new file for --out. NovaLit will not overwrite a file.")
+        })?;
+        return file.write_all(&copy.bytes).map_err(error);
+    }
+    let text = copy
+        .text()
+        .ok_or_else(|| CliError::validation("This is a picture. Save it with --out FILE."))?;
+    let mut stdout = std::io::stdout().lock();
+    if stdout.is_terminal() {
+        stdout
+            .write_all(terminal_text(text).as_bytes())
+            .map_err(error)
+    } else {
+        stdout.write_all(&copy.bytes).map_err(error)
+    }
+}
+
+#[test]
+fn ac_139_controls_cannot_change_the_terminal() {
+    assert_eq!(
+        terminal_text("é\x1b[2J\r\u{9b}\u{202e}\n"),
+        "é\\u{1b}[2J\\r\\u{9b}\\u{202e}\n"
+    );
 }
 
 fn open_text_file(path: impl AsRef<std::path::Path>) -> Result<std::fs::File, CliError> {
@@ -579,6 +663,7 @@ pub async fn run(g: &Globals, cmd: &Cmd) -> Result<Outcome, CliError> {
             artifact_hash,
             status,
             summary,
+            light,
             evidence_uri,
             attestor,
         } => {
@@ -589,6 +674,9 @@ pub async fn run(g: &Globals, cmd: &Cmd) -> Result<Outcome, CliError> {
             });
             if let Some(v) = summary {
                 body["summary"] = json!(v);
+            }
+            if let Some(path) = light {
+                body["light"] = read_light(path)?.body();
             }
             if let Some(v) = evidence_uri {
                 body["evidence_uri"] = json!(v);
@@ -613,6 +701,27 @@ pub async fn run(g: &Globals, cmd: &Cmd) -> Result<Outcome, CliError> {
                 }
             };
             Ok(shaped(outcome, shape_attest_data))
+        }
+        Cmd::Light { att, out } => {
+            let copy = match select_backend(g)? {
+                Backend::Direct(_) => direct_call(g, |s| s.light(&slug, att))?,
+                Backend::Proxy(client) => {
+                    let args = client_args(
+                        g,
+                        false,
+                        &[("slug", slug), ("att_key", att.clone())],
+                        vec![],
+                        None,
+                    );
+                    match client.call(Operation::LightGet, args).await {
+                        Ok(novalit_server::client::Reply::Light(copy)) => copy,
+                        Err(e) => return Err(CliError::from_client(&e)),
+                        _ => return Err(CliError::internal("invalid daemon response")),
+                    }
+                }
+            };
+            write_light(copy, out.as_deref())?;
+            Ok(Outcome::silent())
         }
         Cmd::AttestList {
             task,
