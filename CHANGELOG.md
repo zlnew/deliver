@@ -4,8 +4,13 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Breaking changes
+
+- Webhooks, the outbox, built-in signatures and `serve --no-webhooks` are gone. Upgrading drops subscriptions and queued deliveries. Old events stay readable. [Switch to a listener](docs/upgrade.md#replace-webhooks) before upgrading.
+
 ### Added
 
+- Run `novalit listen` for one project and send each chosen event to a command. It remembers its place, retries failures and stops at the hourly limit. Use `novalit listener list`, `retry` and `forget` to manage it.
 - Propose a draft, request changes or reject it. Direct approval still works. Editing a proposal takes it off the waiting list.
 - Ask and answer one question at a time on a task. Work can continue while the question holds completion open.
 - The CLI, REST and MCP show proposals and open questions in the attention list. Decision and answer events include the person's words. Each approved revision gets one `spec.proven` event when all requirements are proven.

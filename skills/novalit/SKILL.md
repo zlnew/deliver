@@ -1,6 +1,6 @@
 ---
 name: novalit
-description: Runs NovaLit, a local-first gate that decides whether agent work has enough evidence to count as done, through the novalit CLI or its MCP tools. Covers planning specs, requirements, acceptance criteria and tasks; submitting an artifact with its SHA-256; recording evidence; preparing approval or rejection for a person in the attention queue; and running the server, database, events and webhooks. Use when a request names NovaLit, a key such as TASK-012, SPEC-003, AC-004, ATN-001 or GRT-001, a NOVALIT_ environment variable or a NovaLit error code, or asks to submit, attest, approve or unblock work that a spec and a delivery gate control. Not for deploying, shipping or sending something in general, and not for other task trackers.
+description: Runs NovaLit, a local-first gate that decides whether agent work has enough evidence to count as done, through the novalit CLI or its MCP tools. Covers planning specs, requirements, acceptance criteria and tasks; submitting an artifact with its SHA-256; recording evidence; preparing approval or rejection for a person in the attention queue; and running the server, database, events and listeners. Use when a request names NovaLit, a key such as TASK-012, SPEC-003, AC-004, ATN-001 or GRT-001, a NOVALIT_ environment variable or a NovaLit error code, or asks to submit, attest, approve or unblock work that a spec and a delivery gate control. Not for deploying, shipping or sending something in general, and not for other task trackers.
 ---
 
 # NovaLit
@@ -32,7 +32,7 @@ If a rule blocks you, stop and tell the person what you need.
 
 If `novalit` or its MCP tools are missing, or a tool must be connected, point the person to `install.sh` in the NovaLit repository.
 
-On the web page a plan is a star, a requirement a planet, a task a probe, a submission a launch, a result a signal, the list of grants the horizon and a webhook a beacon. Dark means no proof yet, eclipsed means failed, lit means proven. A person may use these words; in commands and in your answers use spec, requirement, task and result.
+On the web page a plan is a star, a requirement a planet, a task a probe, a submission a launch, a result a signal, the list of grants the horizon and a listener a beacon. Dark means no proof yet, eclipsed means failed, lit means proven. A person may use these words; in commands and in your answers use spec, requirement, task and result.
 
 ## Choose your role
 
@@ -57,7 +57,7 @@ Take one role per task. Read its file before you act; the short steps here are o
 
 **Planner**, you turn a request into a spec and tasks. The next two sections are all you need.
 
-**Operator**, you set up or run NovaLit. Read [setup and operations](references/setup-and-operations.md). For events, notifications and webhooks read [events and webhooks](references/events-and-webhooks.md).
+**Operator**, you set up or run NovaLit. Read [setup and operations](references/setup-and-operations.md). For events, notifications and listeners read [events and listeners](references/events-and-listeners.md).
 
 For the arguments of one command or tool, look it up in the [CLI reference](references/cli-reference.md) or the [MCP reference](references/mcp-reference.md).
 

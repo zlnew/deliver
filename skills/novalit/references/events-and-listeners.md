@@ -1,16 +1,16 @@
-# Events and webhooks
+# Events and listeners
 
-Every write adds an event. Events are never changed or deleted. Webhooks send chosen events to another system.
+Project events stay in order. Remembering a listener's place adds no event.
 
 ## Contents
 
 - [Read events](#read-events)
 - [Follow events](#follow-events)
 - [Event types](#event-types)
-- [Add a webhook](#add-a-webhook)
-- [What the receiver gets](#what-the-receiver-gets)
+- [Run a listener](#run-a-listener)
+- [Send with curl](#send-with-curl)
+- [Send to ntfy](#send-to-ntfy)
 - [Inspect and retry](#inspect-and-retry)
-- [Remove a webhook](#remove-a-webhook)
 
 ## Read events
 
@@ -62,56 +62,34 @@ When a person gives words with a decision or answer, the payload includes them i
 | `webhook.removed` | A webhook was turned off |
 | `webhook.flushed` | Somebody asked for sending now |
 
-## Add a webhook
+The last three types are for old records only. You can still read them.
 
-This sends project data to another system, so the person must agree to the address and the events.
+## Run a listener
+
+Choose one project, a name and the events to hear. Use letters from A to Z, digits, periods, underscores and hyphens in the name. Run the listener in its own terminal, locally or with `--server`. The first start skips history. Only one process can hold that name in this project. A killed process frees its place after about 15 seconds.
+
+Everything after `--` runs directly. The command receives one JSON object on standard input, including `event_id`, `project`, `type`, `entity_key`, `actor`, `source`, `payload` and `created_at`. Treat the text as data. The command runs without `NOVALIT_TOKEN`. NovaLit discards its output. Keep secrets out of arguments. A crash can repeat an event, so use its id to avoid doing work twice.
+
+## Send with curl
+
+Get permission before sending project data. Set `ADDRESS` to the receiver URL. To sign a request, replace curl with a script that signs the exact input bytes and sends them with the signature your receiver expects.
 
 ```sh
-novalit webhook add --url https://hooks.example.com/novalit \
-  --events task.delivered,attention.opened --secret env:HOOK_SECRET --json
+novalit listen --project example --name messages --on spec.drafted -- curl -fsS -H 'Content-Type: application/json' --data-binary @- "$ADDRESS"
 ```
 
-- The address must be `https`, without a query, a fragment or a login in it.
-- `--events` is a list of the types above, or `*` for all.
-- `--secret` is written `env:NAME`, as in `--secret env:HOOK_SECRET`. A bare name is refused with `VALIDATION_ERROR` (exit 2). Never put the secret itself there. The variable must be set in the process that sends: the server, or your shell for `webhook flush`.
+## Send to ntfy
 
-## What the receiver gets
+Set `TOPIC` to your private topic URL, including the topic name. This posts the event as a text message.
 
-A POST with a JSON body and these headers:
-
-| Header | Content |
-|---|---|
-| `X-NovaLit-Event` | The event type |
-| `X-NovaLit-Delivery` | The id of this delivery |
-| `X-NovaLit-Timestamp` | The time of sending |
-| `X-NovaLit-Signature` | `sha256=` and the HMAC-SHA256 of timestamp, a dot, and the raw body, made with the secret |
-
-The receiver must check the signature on the raw bytes, ignore a delivery it has seen, and accept any order: an event can arrive twice or late.
+```sh
+novalit listen --project example --name phone --on spec.drafted -- curl -fsS -H 'Content-Type: text/plain' --data-binary @- "$TOPIC"
+```
 
 ## Inspect and retry
 
-```sh
-novalit webhook outbox --status DEAD --json
-novalit webhook flush --retry-dead --json
-```
+A failed command or a timeout after 60 seconds holds later events back. The listener tries again after 5 seconds, 30 seconds, 2 minutes and 10 minutes. Then it records the loss and moves on.
 
-| Outbox status | Meaning |
-|---|---|
-| `PENDING` | Waiting, or waiting for the next try |
-| `DELIVERING` | Being sent now |
-| `SENT` | The receiver answered with success |
-| `DEAD` | Six tries failed, or the webhook was removed |
+Use `novalit listener list`. LISTENING waits for events, TRYING retries one, AWAY has no live process. STOPPED means the hourly limit was reached. The default is 30 events. Set a different positive number with `--limit`. Restarting keeps the count.
 
-After a failure NovaLit waits 5 seconds, 30 seconds, 2 minutes, 10 minutes and 1 hour. After the sixth failure the row is `DEAD`. `last_error` does not say why, so check the address, the certificate and that the secret variable is set. Then flush.
-
-`webhook flush` sends waiting rows now; `--retry-dead` includes the dead ones. Nothing is sent by itself when no server runs.
-
-## Remove a webhook
-
-The person decides this. Removing turns the webhook off for good and marks its waiting rows as `DEAD`.
-
-```sh
-novalit webhook list --json
-# Owner said: "Remove webhook WH-001."
-novalit webhook remove WH-001 --actor owner-1 --confirm --json
-```
+Check for a loop before running `novalit listener retry phone`. It clears the count and asks the running listener or its next start to retry losses with its own command. Use `novalit listener forget phone` only when it is away and you want to discard its place and losses.

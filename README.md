@@ -87,7 +87,7 @@ means that no proof is there yet:
 | Probe | A task for an agent | `task` |
 | Signal | A result that was sent as proof | `attest` |
 | Horizon | The records of complete tasks. NovaLit can see if one was changed | `grant` |
-| Beacon | A message to your other tools | `webhook` |
+| Beacon | A listener for project events | `listen` |
 
 ## Who it is for
 
@@ -103,7 +103,7 @@ means that no proof is there yet:
   same name did the work.
 - **It runs no test.** You, an agent or a script runs it and sends the result.
 - **It ends at "complete".** Merging and releasing are yours. A
-  [webhook](skills/novalit/references/events-and-webhooks.md) can tell your tools.
+  [listener](skills/novalit/references/events-and-listeners.md) can tell your tools.
 - **It is a beta.** Commands and data can still change, so back up your database.
   One person has used it so far. Nobody has measured yet how often it catches a
   "done" that was not true.

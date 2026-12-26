@@ -131,6 +131,10 @@ export function mismatch(args, partial = false) {
   let spec = help.get('');
   const flags = [];
   for (let i = 0; i < args.length; i++) {
+    if (path.join(' ') === 'listen' && args[i] === '--') {
+      rest.push(...args.slice(i + 1));
+      break;
+    }
     const [name, inline] = args[i].split(/=(.*)/s);
     if (args[i].startsWith('-') && args[i] !== '-') {
       flags.push(name);
@@ -210,7 +214,7 @@ const recipes = {
   revise: ['review', 'novalit attention resolve ATN-001 --decision REQUEST_REVISION --comment "Add totals" --confirm'],
   drift: ['planned', 'novalit spec draft-rev SPEC-001 --content "Refunds close after 14 days."; novalit spec approve SPEC-001 --rev 2 --confirm'],
   drafted: ['approved', 'novalit spec draft-rev SPEC-001 --content "Refunds close after 14 days."'],
-  hook: ['project', 'novalit webhook add --url https://hooks.example.com/novalit --events task.delivered --secret env:HOOK_SECRET'],
+  away: ['project', 'timeout 1 novalit listen --name phone --on spec.drafted -- cat || test $? = 124'],
   archived: ['project', 'novalit project archive example --confirm'],
 };
 // Under target/: ignored by Git and never the system temporary folder.

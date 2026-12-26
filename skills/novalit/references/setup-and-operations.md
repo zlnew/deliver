@@ -46,7 +46,7 @@ novalit doctor --json
 novalit grant verify --all --json
 ```
 
-Good: `quick_check` is `ok`, `grant_chain_ok` is `true`, and `outbox.DEAD` is 0. If one of the first two is bad, stop all writes, keep the file as it is and tell the person. Do not try to repair it.
+Good: `quick_check` is `ok` and `grant_chain_ok` is `true`. If either is bad, stop all writes, keep the file as it is and tell the person. Do not try to repair it.
 
 ## Run a server
 
@@ -57,7 +57,7 @@ novalit serve --bind 127.0.0.1:7420
 ```
 
 - The web page is at the same address. `--no-ui` turns it off.
-- The server also sends webhooks. `--no-webhooks` turns that off.
+- Start each listener separately. The server never runs its command.
 - Any address other than loopback needs a token, and so does `--public-host`. Without a token, every program on this machine can use the server. The person sets `NOVALIT_TOKEN` in the environment of the server.
 - Ask the person before you start a server that others can reach.
 

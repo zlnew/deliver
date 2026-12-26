@@ -6,6 +6,12 @@ it after that. So make a backup first.
 Do you come from Deliver? Read the next part. Do you already have NovaLit? Go to
 [Upgrade](#upgrade).
 
+## Replace webhooks
+
+Before upgrading, back up the database, record the subscriptions you need and finish pending deliveries. The upgrade drops the webhook and outbox tables. It keeps old events. Remove `--no-webhooks` from startup scripts.
+
+Run a [listener](../skills/novalit/references/events-and-listeners.md) for each project and destination. Start it before new work arrives. The first start skips history. To keep sending unattended, run that same command under a process supervisor. A listener can catch up after downtime. The server no longer sends or signs anything. For signed requests, use a script that reads the JSON bytes once, signs them with your receiver's key and sends those same bytes and the signature. Keep the key outside the command line.
+
 ## From Deliver to NovaLit
 
 Up to 0.2.0-beta.3 NovaLit was called Deliver. The old names do not work any
@@ -95,8 +101,6 @@ Look for `quick_check: ok` and `grant_chain_ok: true`, and for your projects.
   and remove the server `deliver`.
 - **Agents with the skill:** add the [new one](install.md#add-the-agent-skill), and
   delete the old folder `deliver` in each skill folder. Else an agent has both.
-- **Webhooks:** receivers must read the new headers, or they refuse every message.
-  The way the signature is made did not change.
 - **Scripts:** use the names below.
 
 Then start the server again with `novalit serve`. For the service:
@@ -132,11 +136,6 @@ The address is the same as before.
 | Setting | `DELIVER_PUBLIC_HOST` | `NOVALIT_PUBLIC_HOST` |
 | Setting of the install scripts | `DELIVER_VERSION` | `NOVALIT_VERSION` |
 | Setting of the install scripts | `DELIVER_RELEASE_BASE` | `NOVALIT_RELEASE_BASE` |
-| Webhook header | `X-Deliver-Event` | `X-NovaLit-Event` |
-| Webhook header | `X-Deliver-Delivery` | `X-NovaLit-Delivery` |
-| Webhook header | `X-Deliver-Timestamp` | `X-NovaLit-Timestamp` |
-| Webhook header | `X-Deliver-Signature` | `X-NovaLit-Signature` |
-| Webhook user agent | `deliver-webhook/<version>` | `novalit-webhook/<version>` |
 | API header | `X-Deliver-Actor` | `X-NovaLit-Actor` |
 | API header | `X-Deliver-Source` | `X-NovaLit-Source` |
 | API header | `X-Deliver-Artifact-Hash` | `X-NovaLit-Artifact-Hash` |
