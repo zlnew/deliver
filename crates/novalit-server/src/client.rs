@@ -251,11 +251,10 @@ operations! {
     GrantVerify POST "projects/{slug}/grants/verify" [], optional VerifyBody;
     EventList GET "projects/{slug}/events" ["since", "limit", "cursor"];
     ExportMarkdown GET "projects/{slug}/export/markdown" ["spec_key"];
-    WebhookList GET "projects/{slug}/webhooks" ["limit", "cursor"];
-    WebhookAdd POST "projects/{slug}/webhooks" [], required RegisterWebhook;
-    WebhookRemove DELETE "projects/{slug}/webhooks/{wh_key}" [], optional ConfirmBody;
-    WebhookOutbox GET "projects/{slug}/webhooks/outbox" ["status", "limit", "cursor"];
-    WebhookFlush POST "projects/{slug}/webhooks/flush" [], optional FlushBody;
+    ListenerList GET "projects/{slug}/listeners" [];
+    ListenerForget DELETE "projects/{slug}/listeners/{name}" [];
+    ListenerAgain POST "projects/{slug}/listeners/{name}/again" [];
+    ListenerSession POST "projects/{slug}/listeners/{name}/session" [], required ListenerAction;
 }
 
 #[derive(Clone)]

@@ -273,13 +273,10 @@ pub enum CommandKind {
     Doctor,
     McpStdio,
     McpHttp(HttpOptions),
-    Serve {
-        http: HttpOptions,
-        no_ui: bool,
-        no_webhooks: bool,
-    },
+    Serve { http: HttpOptions, no_ui: bool },
     Intent(crate::intent::Cmd),
     Work(crate::work::Cmd),
+    Listener(crate::listener::Cmd),
     Ledger(crate::ledger::Cmd),
 }
 
@@ -364,12 +361,6 @@ pub fn build_cli() -> Command {
                         .action(ArgAction::SetTrue)
                         .help("Disable the embedded web UI"),
                 )
-                .arg(
-                    Arg::new("no-webhooks")
-                        .long("no-webhooks")
-                        .action(ArgAction::SetTrue)
-                        .help("Disable the background webhook worker"),
-                )
                 .arg(public_host_arg()),
         )
         .subcommand(
@@ -400,7 +391,8 @@ pub fn build_cli() -> Command {
         .subcommand(crate::work::attest_command())
         .subcommand(crate::ledger::attention_command())
         .subcommand(crate::ledger::grant_command())
-        .subcommand(crate::ledger::webhook_command())
+        .subcommand(crate::listener::listen_command())
+        .subcommand(crate::listener::manage_command())
         .subcommand(crate::ledger::events_command())
         .subcommand(crate::ledger::export_command())
 }
@@ -495,11 +487,11 @@ pub fn resolve(matches: &ArgMatches) -> Result<(Globals, CommandKind), CliError>
         "serve" => CommandKind::Serve {
             http: http_options(sub)?,
             no_ui: sub.get_flag("no-ui"),
-            no_webhooks: sub.get_flag("no-webhooks"),
         },
         "project" | "spec" | "req" | "ac" => CommandKind::Intent(crate::intent::parse(name, sub)?),
         "task" | "attest" => CommandKind::Work(crate::work::parse(name, sub)?),
-        "attention" | "grant" | "webhook" | "events" | "export" => {
+        "listen" | "listener" => CommandKind::Listener(crate::listener::parse(name, sub)?),
+        "attention" | "grant" | "events" | "export" => {
             CommandKind::Ledger(crate::ledger::parse(name, sub)?)
         }
         _ => return Err(CliError::validation("unknown subcommand")),

@@ -50,7 +50,7 @@ async function smoke(dir) {
   verify();
 
   const token = randomBytes(24).toString('hex');
-  const child = spawn(exe,[...args,'serve','--bind','127.0.0.1:0','--no-webhooks'],
+  const child = spawn(exe,[...args,'serve','--bind','127.0.0.1:0'],
     {...options,env:{...env,NOVALIT_TOKEN:token}});
   const closed = once(child,'close');
   let committed;

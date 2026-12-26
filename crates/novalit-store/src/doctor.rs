@@ -13,7 +13,6 @@ impl Store {
 
     /// Schema version, quick check, WAL/page stats, grant-chain verdict
     /// (all projects; first broken grant key + its project when broken)
-    /// and total outbox counts by status.
     pub fn doctor(&self) -> Result<Value, Error> {
         let mut db = self.read_connection()?;
         let quick: Vec<String> = {
@@ -39,29 +38,18 @@ impl Store {
         let wal_bytes: u64 = self.path().map_or(0, |path| {
             std::fs::metadata(format!("{}-wal", path.display())).map_or(0, |m| m.len())
         });
-        let (schema_version, outbox, slugs) = {
+        let (schema_version, slugs) = {
             let tx = db.transaction()?;
             let schema_version: i64 = tx.query_row(
                 "SELECT coalesce(max(version),0) FROM schema_migrations",
                 [],
                 |r| r.get(0),
             )?;
-            let mut outbox = json!({"PENDING": 0, "DELIVERING": 0, "SENT": 0, "DEAD": 0});
-            {
-                let mut stmt =
-                    tx.prepare("SELECT status,count(*) FROM webhook_outbox GROUP BY status")?;
-                let mut rows = stmt.query([])?;
-                while let Some(row) = rows.next()? {
-                    let status: String = row.get(0)?;
-                    let count: i64 = row.get(1)?;
-                    outbox[status] = json!(count);
-                }
-            }
             let slugs: Vec<String> = tx
                 .prepare("SELECT slug FROM projects ORDER BY slug")?
                 .query_map([], |r| r.get::<_, String>(0))?
                 .collect::<Result<_, _>>()?;
-            (schema_version, outbox, slugs)
+            (schema_version, slugs)
         };
         drop(db);
         let mut result = json!({
@@ -76,7 +64,6 @@ impl Store {
                 "wal_bytes": wal_bytes,
             },
             "grant_chain_ok": true,
-            "outbox": outbox,
         });
         for slug in &slugs {
             match self.verify_grants(slug, None)? {

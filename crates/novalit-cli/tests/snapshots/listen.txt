@@ -1,14 +1,16 @@
-Disable a webhook
+Run a command for each chosen project event
 
-Usage: novalit webhook remove [OPTIONS] <WH-XXX>
+Usage: novalit listen [OPTIONS] --name <NAME> --on <EVENTS> -- <command>...
 
 Arguments:
-  <WH-XXX>  Webhook key
+  <command>...  Command and arguments. Reads one JSON event from stdin
 
 Options:
-      --confirm                Confirm the action
       --db <PATH>              SQLite database file path [env: NOVALIT_DB]
+      --name <NAME>            Listener name in this project
+      --on <EVENTS>            Event names separated by commas
       --server <URL>           Route commands via daemon REST API [env: NOVALIT_SERVER]
+      --limit <limit>          Stop after this many events in one hour [default: 30]
       --token <SECRET>         Bearer token for --server [env: NOVALIT_TOKEN]
       --project <SLUG>         Active project slug [env: NOVALIT_PROJECT]
       --json                   Emit machine-readable JSON envelope on stdout [env: NOVALIT_JSON]

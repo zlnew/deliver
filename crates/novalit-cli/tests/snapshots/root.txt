@@ -15,7 +15,8 @@ Commands:
   attest     Submit or list task attestations
   attention  Manage the attention queue
   grant      Manage delivery grants
-  webhook    Manage webhooks and the outbox
+  listen     Run a command for each chosen project event
+  listener   Manage this project's listeners
   events     List or follow audit events
   export     Export project data
   help       Print this message or the help of the given subcommand(s)

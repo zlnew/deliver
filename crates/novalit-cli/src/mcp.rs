@@ -38,13 +38,8 @@ pub async fn http(g: &Globals, options: &crate::args::HttpOptions) -> Result<u8,
     let mapping = Mapping::new(server.store, g.project.as_deref(), "");
     let router = mcp_http_router(mapping, server.config);
     crate::emit_stderr(&format!("listening on http://{}", server.actual));
-    novalit_server::serve_http(
-        server.listener,
-        router,
-        None,
-        crate::wait_for_shutdown_signal(),
-    )
-    .await
-    .map_err(|_| CliError::internal("server error"))?;
+    novalit_server::serve_http(server.listener, router, crate::wait_for_shutdown_signal())
+        .await
+        .map_err(|_| CliError::internal("server error"))?;
     Ok(0)
 }

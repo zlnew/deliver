@@ -19,6 +19,11 @@ const ATTENTION: &str = "/api/v1/projects/{slug}/attention";
 const GRANTS: &str = "/api/v1/projects/{slug}/grants";
 const EVENTS: &str = "/api/v1/projects/{slug}/events";
 
+pub(crate) const EVENT_SELECT: &str = "SELECT e.id,json_object('event_id',e.id,'project',p.slug,
+            'type',e.type,'entity_key',e.entity_key,'actor',e.actor,'source',e.source,
+            'payload',json(e.payload),'created_at',e.created_at)
+            FROM events e JOIN projects p ON p.id=e.project_id ";
+
 const TASK_OBJECT: &str = "json_object('questions',(SELECT json_group_array(json_object(\
 'text',q.text,'by',q.actor,'at',q.at,'answer',q.answer,'answered_at',q.answered_at) ORDER BY q.id) \
 FROM questions q WHERE q.task_id=t.id),'id',t.id,'project',p.slug,'task_key',t.task_key,\
@@ -97,7 +102,7 @@ fn finish_page(
               "meta": {"project": slug, "next_cursor": next}}))
 }
 
-fn project_id(db: &Connection, slug: &str) -> Result<String, Error> {
+pub(crate) fn project_id(db: &Connection, slug: &str) -> Result<String, Error> {
     db.query_row("SELECT id FROM projects WHERE slug=?", [slug], |r| r.get(0))
         .optional()?
         .ok_or(Error::NotFound)
@@ -682,12 +687,7 @@ impl Store {
                 return Err(Error::Validation);
             }
         }
-        let mut sql = String::from(
-            "SELECT e.id,json_object('event_id',e.id,'project',p.slug,
-            'type',e.type,'entity_key',e.entity_key,'actor',e.actor,'source',e.source,
-            'payload',json(e.payload),'created_at',e.created_at)
-            FROM events e JOIN projects p ON p.id=e.project_id ",
-        );
+        let mut sql = String::from(EVENT_SELECT);
         if q.is_some() {
             sql.push_str("LEFT JOIN tasks t ON t.project_id=e.project_id AND t.task_key=e.entity_key
                 LEFT JOIN specs s ON s.project_id=e.project_id AND s.spec_key=e.entity_key

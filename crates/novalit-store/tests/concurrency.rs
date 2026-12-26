@@ -84,7 +84,7 @@ fn state(c: &Connection) -> Value {
         c,
         "SELECT json_array(
     (SELECT sum(next_val) FROM project_counters),
-    (SELECT count(*) FROM events),(SELECT count(*) FROM webhook_outbox),
+    (SELECT count(*) FROM events),
     (SELECT count(*) FROM idempotency_keys))",
     ))
     .unwrap()
@@ -204,7 +204,7 @@ fn processes() {
             }
         }
         drop(lock);
-        assert_eq!(state(&c), json!([4, 5, 0, 0]));
+        assert_eq!(state(&c), json!([4, 5, 0]));
         assert_eq!(
             scalar(
                 &c,
@@ -217,14 +217,7 @@ fn processes() {
 
 fn atomic() {
     let (_dir, db, c) = fixture();
-    c.execute_batch("INSERT INTO webhooks
-    SELECT slug||k,id,k,'https://example.invalid',filter,'env:DUMMY',enabled,created_at
-    FROM projects CROSS JOIN (
-        SELECT 'WH-001' k,'[\"*\"]' filter,1 enabled UNION ALL
-        SELECT 'WH-002','[\"task.created\"]',1 UNION ALL
-        SELECT 'WH-003','[\"task.ready\"]',1 UNION ALL
-        SELECT 'WH-004','[\"*\"]',0
-    );
+    c.execute_batch("
     INSERT INTO events SELECT '70000000000000000000000000',id,'project.created',slug,'alice','cli','{}',created_at FROM projects WHERE slug='two'").unwrap();
     let err = db.write(request(), |w| {
         assert!(matches!(mutate(&db, request()), Err(StoreError::Busy)));
@@ -233,7 +226,7 @@ fn atomic() {
         Err(StoreError::Conflict)
     });
     assert!(matches!(err, Err(StoreError::Conflict)));
-    assert_eq!(state(&c), json!([null, 3, 0, 0]));
+    assert_eq!(state(&c), json!([null, 3, 0]));
     let first = mutate(&db, request()).unwrap();
     assert_eq!(first.status, 200);
     assert!(!first.replayed);
@@ -251,13 +244,6 @@ fn atomic() {
     assert_eq!(
         scalar(&c, "SELECT max(id) FROM events"),
         "70000000000000000000000001"
-    );
-    assert_eq!(
-        scalar(
-            &c,
-            "SELECT group_concat(webhook_id ORDER BY webhook_id) FROM webhook_outbox WHERE status='PENDING' AND attempts=0 AND event_id='70000000000000000000000001'"
-        ),
-        "oneWH-001,oneWH-002"
     );
     for i in 0..4 {
         let mut r = request();
@@ -277,7 +263,7 @@ fn atomic() {
         r.audit.key = Some(invalid);
         assert!(matches!(mutate(&db, r), Err(StoreError::Validation)));
     }
-    assert_eq!(state(&c), json!([2, 4, 2, 1]));
+    assert_eq!(state(&c), json!([2, 4, 1]));
     let mut r = request();
     r.slug = "two";
     r.path["slug"] = json!("two");
@@ -304,7 +290,7 @@ fn atomic() {
         .unwrap()
         .replayed
     );
-    assert_eq!(state(&c), json!([6, 7, 8, 4]));
+    assert_eq!(state(&c), json!([6, 7, 4]));
 }
 
 fn expiry() {
@@ -325,7 +311,7 @@ fn expiry() {
     let fresh = mutate(&db, request()).unwrap();
     assert!(!fresh.replayed);
     assert_eq!(fresh.body["data"]["key"], "TASK-002");
-    assert_eq!(state(&c), json!([3, 4, 0, 6]));
+    assert_eq!(state(&c), json!([3, 4, 6]));
     let db = db.with_clock(move || epoch);
     let last = scalar(&c, "SELECT max(id) FROM events");
     mutate(
@@ -423,386 +409,8 @@ fn projects() {
     ));
 }
 
-#[test]
-fn ac_dlv_021_lease_race() {
-    if let Ok(role) = env::var("NOVALIT_TEST_DRAIN") {
-        assert!(matches!(role.as_str(), "left" | "right"));
-        assert!(
-            env::current_dir()
-                .unwrap()
-                .starts_with(env::temp_dir().canonicalize().unwrap())
-        );
-        assert!(std::path::Path::new("test.db").is_file());
-        let db = at(Store::open("test.db").unwrap(), 60);
-        fs::write(&role, "ready").unwrap();
-        let claim = db.claim_delivery("one").unwrap().unwrap();
-        fs::write(format!("{role}.id"), claim.id).unwrap();
-        return;
-    }
-    for step in [offline as fn(), registration, retries, expiry_race, disable] {
-        let (tx, rx) = mpsc::channel();
-        let guard = thread::spawn(move || tx.send(std::panic::catch_unwind(step)).unwrap());
-        if let Err(e) = rx
-            .recv_timeout(Duration::from_secs(20))
-            .expect("delivery watchdog")
-        {
-            std::panic::resume_unwind(e);
-        }
-        guard.join().unwrap();
-    }
-}
-
-fn offline() {
-    let (_dir, db, c) = fixture();
-    let db = db.with_clock(|| OffsetDateTime::UNIX_EPOCH);
-    db.add_webhook(CLI, "two", DEST, &["project.archived"], "env:DUMMY")
-        .unwrap();
-    db.archive_project(CLI, "two", true).unwrap();
-    let claim = db.claim_delivery("two").unwrap().unwrap();
-    assert_eq!(claim.event["type"], "project.archived");
-    db.complete_delivery("two", &claim.id, &claim.lease_token, true)
-        .unwrap();
-    assert!(matches!(
-        db.flush_webhooks(CLI, "two", false),
-        Err(StoreError::Archived)
-    ));
-    c.execute_batch(
-        "INSERT INTO webhooks
-        SELECT 'hook',id,'WH-001','https://example.invalid','[\"*\"]','env:DUMMY',1,created_at
-        FROM projects WHERE slug='one'",
-    )
-    .unwrap();
-    mutate(&db, request()).unwrap();
-    assert_eq!(
-        scalar(
-            &c,
-            "SELECT substr(id,1,10) FROM webhook_outbox WHERE status='PENDING'"
-        ),
-        "0000000000"
-    );
-}
-
 fn at(db: Store, seconds: i64) -> Store {
     db.with_clock(move || OffsetDateTime::from_unix_timestamp(seconds).unwrap())
-}
-
-const DEST: &str = "https://example.invalid:8443/events";
-fn hook(db: &Store) {
-    db.add_webhook(CLI, "one", DEST, &["task.created"], "env:DUMMY")
-        .unwrap();
-}
-fn enqueue(db: &Store) {
-    mutate(
-        db,
-        Request {
-            audit: CLI,
-            ..request()
-        },
-    )
-    .unwrap();
-}
-
-fn registration() {
-    let (_dir, db, c) = fixture();
-    let db = at(db, 1);
-    let before = state(&c);
-    let reject = |url: &str, events: &[&str], secret: &str| {
-        assert!(matches!(
-            db.add_webhook(CLI, "one", url, events, secret),
-            Err(StoreError::Validation)
-        ));
-    };
-    for url in [
-        "http://a",
-        "ftp://a",
-        "https:///a",
-        "https://:443",
-        "https://u:p@host",
-        "https://@a",
-        "https://a\\@b",
-        "https://a:65536",
-        "https://a\nb",
-        "https://a?token=bad",
-    ] {
-        reject(url, &["*"], "env:DUMMY");
-    }
-    for secret in [
-        "literal",
-        "ENV:ABC",
-        "env:",
-        "env:2BAD",
-        "env:BAD-KEY",
-        "env:X=bad",
-        "env:A\n",
-    ] {
-        reject(DEST, &["*"], secret);
-    }
-    for events in [
-        &[][..],
-        &["task.unknown"],
-        &["*", "task.created"],
-        &["task.created", "task.created"],
-    ] {
-        reject(DEST, events, "env:DUMMY");
-    }
-    assert_eq!(state(&c), before);
-    hook(&db);
-    let db = at(db, 0);
-    let audit = Audit {
-        key: Some("add"),
-        ..CLI
-    };
-    let add = || {
-        db.add_webhook(audit, "one", "https://[::1]:443/", &["*"], "env:_Hook1")
-            .unwrap()
-    };
-    assert_eq!(add().body["data"]["wh_key"], "WH-002");
-    assert!(add().replayed);
-    let page = db.list_webhooks("one", 1, None).unwrap();
-    assert_eq!(page["data"]["webhooks"][0]["wh_key"], "WH-001");
-    let token = page["meta"]["next_cursor"].as_str().unwrap();
-    let next = db.list_webhooks("one", 1, Some(token)).unwrap();
-    assert_eq!(next["data"]["webhooks"][0]["secret_ref"], "env:_Hook1");
-    assert!(matches!(
-        db.list_webhooks("two", 1, Some(token)),
-        Err(StoreError::Validation)
-    ));
-    enqueue(&db);
-    let pending = db.list_outbox("one", Some("PENDING"), 1, None).unwrap();
-    assert_eq!(pending["data"]["outbox"][0]["wh_key"], "WH-002");
-    let token = pending["meta"]["next_cursor"].as_str().unwrap();
-    assert!(matches!(
-        db.list_outbox("one", Some("SENT"), 1, Some(token)),
-        Err(StoreError::Validation)
-    ));
-    assert!(matches!(
-        db.list_outbox("one", Some("bogus"), 1, None),
-        Err(StoreError::Validation)
-    ));
-    let next = db
-        .list_outbox("one", Some("PENDING"), 2, Some(token))
-        .unwrap();
-    assert_eq!(next["data"]["outbox"].as_array().unwrap().len(), 2);
-    assert!(next["meta"]["next_cursor"].is_null());
-    assert!(db.claim_delivery("two").unwrap().is_none());
-    let claim = db.claim_delivery("one").unwrap().unwrap();
-    assert_eq!(claim.id, pending["data"]["outbox"][0]["id"]);
-    assert_eq!(claim.event["type"], "webhook.added");
-    assert_eq!(claim.event["entity_key"], "WH-002");
-    assert_eq!(claim.secret_ref, "env:_Hook1");
-    assert!(
-        !db.list_outbox("one", None, 10, None)
-            .unwrap()
-            .to_string()
-            .contains(&claim.lease_token)
-    );
-    assert!(matches!(
-        db.complete_delivery("two", &claim.id, &claim.lease_token, true),
-        Err(StoreError::Conflict)
-    ));
-    db.complete_delivery("one", &claim.id, &claim.lease_token, true)
-        .unwrap();
-    assert_eq!(
-        scalar(&c, "SELECT sent_at FROM webhook_outbox WHERE status='SENT'"),
-        "1970-01-01T00:00:00.000Z"
-    );
-}
-
-fn retries() {
-    let (_dir, db, c) = fixture();
-    let mut db = at(db, 0);
-    hook(&db);
-    enqueue(&db);
-    for (now, due) in [
-        (0, "00:00:05"),
-        (5, "00:00:35"),
-        (35, "00:02:35"),
-        (155, "00:12:35"),
-        (755, "01:12:35"),
-    ] {
-        db = at(db, now);
-        let claim = db.claim_delivery("one").unwrap().unwrap();
-        assert_eq!(claim.url, DEST);
-        db.complete_delivery("one", &claim.id, &claim.lease_token, false)
-            .unwrap();
-        assert_eq!(
-            scalar(
-                &c,
-                "SELECT next_attempt_at FROM webhook_outbox WHERE status='PENDING' AND lease_token IS NULL AND lease_until IS NULL"
-            ),
-            format!("1970-01-01T{due}.000Z")
-        );
-        assert!(db.claim_delivery("one").unwrap().is_none());
-    }
-    db = at(db, 4355);
-    let claim = db.claim_delivery("one").unwrap().unwrap();
-    db.complete_delivery("one", &claim.id, &claim.lease_token, false)
-        .unwrap();
-    assert_eq!(
-        scalar(&c, "SELECT status FROM webhook_outbox WHERE attempts=6"),
-        "DEAD"
-    );
-    assert_eq!(
-        db.flush_webhooks(CLI, "one", false).unwrap().body["data"],
-        json!({"queued":0})
-    );
-    assert_eq!(
-        db.flush_webhooks(CLI, "one", true).unwrap().body["data"],
-        json!({"queued":1})
-    );
-    assert_eq!(
-        scalar(&c, "SELECT status FROM webhook_outbox WHERE attempts=0"),
-        "PENDING"
-    );
-    let claim = db.claim_delivery("one").unwrap().unwrap();
-    db.complete_delivery("one", &claim.id, &claim.lease_token, false)
-        .unwrap();
-    assert_eq!(
-        db.flush_webhooks(CLI, "one", false).unwrap().body["data"],
-        json!({"queued":1})
-    );
-    assert_eq!(db.claim_delivery("one").unwrap().unwrap().attempts, 2);
-}
-
-fn expiry_race() {
-    let (dir, db, mut c) = fixture();
-    let mut db = at(db, 0);
-    hook(&db);
-    enqueue(&db);
-    enqueue(&db);
-    let first = db.claim_delivery("one").unwrap().unwrap();
-    assert_eq!(first.event["entity_key"], "TASK-001");
-    assert_eq!(
-        scalar(
-            &c,
-            "SELECT lease_until FROM webhook_outbox WHERE status='DELIVERING'"
-        ),
-        "1970-01-01T00:01:00.000Z"
-    );
-    db = at(db, 60);
-    assert!(matches!(
-        db.complete_delivery("one", &first.id, &first.lease_token, true),
-        Err(StoreError::Conflict)
-    ));
-    let lock = c
-        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-        .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let roles = ["left", "right"];
-    let mut workers = roles.map(|role| {
-        Worker(
-            Command::new(env::current_exe().unwrap())
-                .env_clear()
-                .env("TMPDIR", env::temp_dir())
-                .env("NOVALIT_TEST_DRAIN", role)
-                .current_dir(dir.path())
-                .args(["--exact", "ac_dlv_021_lease_race"])
-                .spawn()
-                .unwrap(),
-        )
-    });
-    while !roles.iter().all(|role| dir.path().join(role).exists()) {
-        assert!(Instant::now() < deadline, "startup timeout");
-        thread::sleep(Duration::from_millis(5));
-    }
-    drop(lock);
-    for worker in &mut workers {
-        loop {
-            if let Some(status) = worker.0.try_wait().unwrap() {
-                assert!(status.success());
-                break;
-            }
-            assert!(Instant::now() < deadline, "claim timeout");
-            thread::sleep(Duration::from_millis(5));
-        }
-    }
-    let ids = roles.map(|r| fs::read_to_string(dir.path().join(format!("{r}.id"))).unwrap());
-    assert_ne!(ids[0], ids[1]);
-    assert!(ids.contains(&first.id));
-    assert!(db.claim_delivery("one").unwrap().is_none());
-    let token = scalar(
-        &c,
-        "SELECT lease_token FROM webhook_outbox WHERE attempts=2",
-    );
-    assert_ne!(first.lease_token, token);
-    assert!(matches!(
-        db.complete_delivery("one", &first.id, &first.lease_token, true),
-        Err(StoreError::Conflict)
-    ));
-    assert_eq!(
-        scalar(
-            &c,
-            "SELECT lease_token FROM webhook_outbox WHERE attempts=2"
-        ),
-        token
-    );
-    let other = scalar(
-        &c,
-        "SELECT lease_token FROM webhook_outbox WHERE attempts=1",
-    );
-    db.complete_delivery(
-        "one",
-        ids.iter().find(|id| **id != first.id).unwrap(),
-        &other,
-        true,
-    )
-    .unwrap();
-    for now in [120, 180, 240, 300] {
-        db = at(db, now);
-        assert_eq!(db.claim_delivery("one").unwrap().unwrap().id, first.id);
-    }
-    assert!(at(db, 360).claim_delivery("one").unwrap().is_none());
-    assert_eq!(
-        scalar(&c, "SELECT status FROM webhook_outbox WHERE attempts=6"),
-        "DEAD"
-    );
-}
-
-fn disable() {
-    let (_dir, db, c) = fixture();
-    let db = at(db, 0);
-    hook(&db);
-    for _ in 0..3 {
-        enqueue(&db);
-    }
-    let claim = db.claim_delivery("one").unwrap().unwrap();
-    db.claim_delivery("one").unwrap().unwrap();
-    assert!(matches!(
-        db.remove_webhook(CLI, "one", "WH-001", false),
-        Err(StoreError::ConfirmRequired)
-    ));
-    assert!(matches!(
-        db.remove_webhook(CLI, "two", "WH-001", true),
-        Err(StoreError::NotFound)
-    ));
-    assert_eq!(
-        db.remove_webhook(CLI, "one", "WH-001", true).unwrap().body["data"]["enabled"],
-        false
-    );
-    assert_eq!(
-        scalar(&c, "SELECT status FROM webhook_outbox WHERE attempts=0"),
-        "DEAD"
-    );
-    db.complete_delivery("one", &claim.id, &claim.lease_token, false)
-        .unwrap();
-    enqueue(&db);
-    let db = at(db, 60);
-    assert!(db.claim_delivery("one").unwrap().is_none());
-    assert_eq!(
-        db.flush_webhooks(CLI, "one", true).unwrap().body["data"],
-        json!({"queued":0})
-    );
-    assert_eq!(
-        scalar(&c, "SELECT group_concat(status) FROM webhook_outbox"),
-        "DEAD,DEAD,DEAD"
-    );
-    assert_eq!(
-        scalar(
-            &c,
-            "SELECT group_concat(type ORDER BY id) FROM events WHERE type LIKE 'webhook.%'"
-        ),
-        "webhook.added,webhook.removed,webhook.flushed"
-    );
 }
 
 fn planned(acs: &[&str]) -> Value {
@@ -853,14 +461,6 @@ fn review_fixture() -> (tempfile::TempDir, Store, Connection) {
     .unwrap();
     db.approve_spec(CLI, "one", "SPEC-001", 1, true, None)
         .unwrap();
-    db.add_webhook(
-        CLI,
-        "one",
-        DEST,
-        &["attention.resolved", "grant.issued", "task.delivered"],
-        "env:DUMMY",
-    )
-    .unwrap();
     (dir, db, c)
 }
 
@@ -1008,17 +608,11 @@ fn check_delivery(c: &Connection, mode: &str, reasons: Value) {
     assert_eq!(grant.prev_hash, "GENESIS");
     assert_eq!(grant.approved_by.as_deref(), Some(CLI.actor));
     assert_eq!(json!(grant.override_reasons), reasons);
-    assert_eq!(
-        scalar(c, "SELECT json_array(count(*)) FROM webhook_outbox"),
-        "[3]"
-    );
     for kind in ["task.delivered", "grant.issued", "attention.resolved"] {
         let payload: String = c
-            .query_row(
-                "SELECT payload FROM events JOIN webhook_outbox ON event_id=events.id WHERE type=?",
-                [kind],
-                |r| r.get(0),
-            )
+            .query_row("SELECT payload FROM events WHERE type=?", [kind], |r| {
+                r.get(0)
+            })
             .unwrap();
         let expected = if kind == "attention.resolved" {
             json!({"task_key":"TASK-001","attention_key":ATN,"decision":"APPROVE"})

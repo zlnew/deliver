@@ -7,7 +7,6 @@ Options:
       --db <PATH>                  SQLite database file path [env: NOVALIT_DB]
       --no-ui                      Disable the embedded web UI
       --server <URL>               Route commands via daemon REST API [env: NOVALIT_SERVER]
-      --no-webhooks                Disable the background webhook worker
       --token <SECRET>             Bearer token for --server [env: NOVALIT_TOKEN]
       --project <SLUG>             Active project slug [env: NOVALIT_PROJECT]
       --json                       Emit machine-readable JSON envelope on stdout [env: NOVALIT_JSON]

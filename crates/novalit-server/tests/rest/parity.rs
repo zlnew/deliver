@@ -237,16 +237,6 @@ async fn script(a: Store, b: &Store, c: Client) {
         a.show_task(P, T).map(page),
         "NOT_FOUND"
     );
-    let url = "https://example.invalid/hook";
-    let secret = "env:NOVALIT_TEST_SECRET";
-    step!(
-        WebhookAdd,
-        scoped(
-            &[],
-            Some(json!({"url":url,"events":["task.delivered"],"secret_ref":secret}))
-        ),
-        a.add_webhook(audit, P, url, &["task.delivered"], secret)
-    );
     step!(
         SpecCreate,
         scoped(
@@ -312,11 +302,6 @@ async fn script(a: Store, b: &Store, c: Client) {
         task(second, json!({"comment":"reviewed","confirm":true})),
         a.accept_task(audit, P, second, "reviewed", true)
     );
-    step!(
-        WebhookFlush,
-        scoped(&[], Some(json!({}))),
-        a.flush_webhooks(audit, P, false)
-    );
 
     // Each side must consume its own opaque cursor, not the other DB's id.
     let (mut left, mut right) = (None, None);
@@ -375,16 +360,4 @@ async fn script(a: Store, b: &Store, c: Client) {
         list_attention(None, None, None)
     );
     snapshot!(EventList, scoped(&[], None), list_events(None, None, None));
-    snapshot!(WebhookList, scoped(&[], None), list_webhooks(50, None));
-    snapshot!(
-        WebhookOutbox,
-        scoped(&[], None),
-        list_outbox(None, 50, None)
-    );
-    assert!(
-        !a.list_outbox(P, None, 50, None).unwrap()["data"]["outbox"]
-            .as_array()
-            .unwrap()
-            .is_empty()
-    );
 }

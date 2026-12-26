@@ -212,39 +212,6 @@ fn a5_preview_matches_approval_without_writes() {
     );
 }
 
-#[test]
-fn a6_outbox_event_and_task() {
-    let (_dir, s, _, _) = fixture();
-    s.add_webhook(
-        AUDIT,
-        "one",
-        "https://example.invalid:8443/events",
-        &["spec.drafted", "grant.issued", "task.created"],
-        "env:DUMMY",
-    )
-    .unwrap();
-    s.create_spec(AUDIT, "one", "New", "content").unwrap();
-    let task = claimed(
-        &s,
-        "one",
-        "SPEC-002",
-        1,
-        json!({"title":"New task","ac_keys":["AC-004"]}),
-    );
-    bind(&s, "one", &task, "urn:build:test", H1);
-    attest(&s, "one", &task, "AC-004", H1, None);
-    let page = s.list_outbox("one", None, 50, None).unwrap();
-    let rows = &page["data"]["outbox"];
-    assert_eq!(rows[0]["event_type"], "spec.drafted");
-    assert_eq!(rows[0].get("task_key"), Some(&Value::Null));
-    assert_eq!(rows[0].get("task_title"), Some(&Value::Null));
-    for (i, kind) in [(1, "task.created"), (2, "grant.issued")] {
-        assert_eq!(rows[i]["event_type"], kind);
-        assert_eq!(rows[i]["task_key"], task);
-        assert_eq!(rows[i]["task_title"], "New task");
-    }
-}
-
 fn fixture() -> (tempfile::TempDir, Store, Connection, std::path::PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("projections.db");
@@ -485,21 +452,9 @@ const EVENT_KEYS: &[&str] = &[
 
 /// TASK-016 gaps: a HUMAN_OVERRIDE grant exercises the decoded
 /// `override_reasons_json` array path (read.rs `json(...)` wrapper and
-/// report override reason branch), and seeded outbox rows exercise
-/// doctor's per-status counts and `wal_bytes`.
-fn override_and_outbox_projections() {
+/// report override reason branch).
+fn override_projections() {
     let (_dir, s, c, _path) = fixture();
-    // Webhook registered before the probe tasks: only `task.created`
-    // events enqueue outbox rows, keeping the row count exact.
-    s.add_webhook(
-        AUDIT,
-        "one",
-        "https://example.invalid:8443/events",
-        &["task.created"],
-        "env:DUMMY",
-    )
-    .unwrap();
-
     // TASK-006: medium risk, complete fresh PASS -> OPEN attention whose
     // sole stop reason is LOW_RISK_REQUIRED.
     let t6 = claimed(
@@ -562,82 +517,8 @@ fn override_and_outbox_projections() {
         assert!(md.contains("No result"));
     }
 
-    // Outbox: seed distinct per-status counts so swapping any two in
-    // doctor still fails: PENDING=3, DELIVERING=2, SENT=1, DEAD=0.
-    // TASK-006's `task.created` row is claimed and left DELIVERING; a
-    // second task's row is claimed and completed (SENT); a third task's
-    // row is claimed and left DELIVERING; three further tasks' rows stay
-    // PENDING. Claims take the oldest PENDING row, so order matters.
-    let delivering = s.claim_delivery("one").unwrap().unwrap();
-    assert_eq!(delivering.event["type"], "task.created");
-    assert_eq!(delivering.event["entity_key"], "TASK-006");
-    let t7 = claimed(
-        &s,
-        "one",
-        "SPEC-001",
-        1,
-        json!({"title": "Alpha outbox sent", "ac_keys": ["AC-001"]}),
-    );
-    assert_eq!(t7, "TASK-007");
-    let sent = s.claim_delivery("one").unwrap().unwrap();
-    assert_eq!(sent.event["entity_key"], "TASK-007");
-    s.complete_delivery("one", &sent.id, &sent.lease_token, true)
-        .unwrap();
-    let t8 = claimed(
-        &s,
-        "one",
-        "SPEC-001",
-        1,
-        json!({"title": "Alpha outbox delivering", "ac_keys": ["AC-001"]}),
-    );
-    assert_eq!(t8, "TASK-008");
-    let t9 = claimed(
-        &s,
-        "one",
-        "SPEC-001",
-        1,
-        json!({"title": "Alpha outbox pending one", "ac_keys": ["AC-001"]}),
-    );
-    assert_eq!(t9, "TASK-009");
-    let t10 = claimed(
-        &s,
-        "one",
-        "SPEC-001",
-        1,
-        json!({"title": "Alpha outbox pending two", "ac_keys": ["AC-001"]}),
-    );
-    assert_eq!(t10, "TASK-010");
-    // Oldest PENDING is TASK-008's row; leave it DELIVERING (second one).
-    let delivering2 = s.claim_delivery("one").unwrap().unwrap();
-    assert_eq!(delivering2.event["entity_key"], "TASK-008");
-    let t11 = claimed(
-        &s,
-        "one",
-        "SPEC-001",
-        1,
-        json!({"title": "Alpha outbox pending three", "ac_keys": ["AC-001"]}),
-    );
-    assert_eq!(t11, "TASK-011");
-    drop(delivering);
-    drop(delivering2);
-
-    // Raw SQL oracle and doctor must agree on the exact literal counts.
-    for (status, expected) in [("PENDING", 3), ("DELIVERING", 2), ("SENT", 1), ("DEAD", 0)] {
-        assert_eq!(
-            scalar_int(
-                &c,
-                &format!("SELECT count(*) FROM webhook_outbox WHERE status='{status}'"),
-            ),
-            expected,
-            "raw outbox count {status}"
-        );
-    }
     let doctor = s.doctor().unwrap();
     assert_eq!(doctor["grant_chain_ok"], true);
-    assert_eq!(
-        doctor["outbox"],
-        json!({"PENDING": 3, "DELIVERING": 2, "SENT": 1, "DEAD": 0})
-    );
     let wal_bytes = doctor["wal"]["wal_bytes"].as_u64().unwrap();
     assert!(wal_bytes > 0, "wal_bytes after writes: {wal_bytes}");
 }
@@ -685,7 +566,6 @@ fn inner() {
             "attestations": scalar_int(&c, "SELECT count(*) FROM attestations"),
             "grants": scalar_int(&c, "SELECT count(*) FROM delivery_grants"),
             "attention": scalar_int(&c, "SELECT count(*) FROM attention_items"),
-            "outbox": scalar_int(&c, "SELECT count(*) FROM webhook_outbox"),
             "idem": scalar_int(&c, "SELECT count(*) FROM idempotency_keys"),
         })
     };
@@ -1041,21 +921,14 @@ fn inner() {
     let doctor = s.doctor().unwrap();
     assert_eq!(
         key_set(&doctor),
-        keys(&[
-            "grant_chain_ok",
-            "outbox",
-            "quick_check",
-            "schema_version",
-            "wal"
-        ])
+        keys(&["grant_chain_ok", "quick_check", "schema_version", "wal"])
     );
-    assert_eq!(doctor["schema_version"], 5);
+    assert_eq!(
+        doctor["schema_version"],
+        novalit_store::migrate::MIGRATIONS.last().unwrap().version
+    );
     assert_eq!(doctor["quick_check"], "ok");
     assert_eq!(doctor["grant_chain_ok"], true);
-    assert_eq!(
-        doctor["outbox"],
-        json!({"PENDING": 0, "DELIVERING": 0, "SENT": 0, "DEAD": 0})
-    );
     assert_eq!(
         key_set(&doctor["wal"]),
         keys(&[
@@ -1102,8 +975,8 @@ fn inner() {
     assert_eq!(original.doctor().unwrap()["grant_chain_ok"], true);
     assert_eq!(original.verify_grants("one", None).unwrap(), Ok(2));
 
-    // Override decoding + doctor outbox counts on their own fixture.
-    override_and_outbox_projections();
+    // Override decoding on their own fixture.
+    override_projections();
 }
 
 #[test]
