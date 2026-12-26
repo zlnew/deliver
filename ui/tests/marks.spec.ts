@@ -7,7 +7,7 @@ import { live, signedIn } from './helpers.ts';
 const TURNS = 'Hidden character that changes the reading direction';
 const HIDDEN = 'Hidden character';
 const LETTER = 'The letter “\u0430” is from another alphabet: Cyrillic';
-const text = (page: Page) => page.locator('main p').filter({ hasText: 'The address asks for' });
+const text = (page: Page) => page.locator('main p').filter({ hasText: 'You looked for a galaxy called' });
 async function open(page: Page, name: string): Promise<void> {
   await signedIn(page, `${encodeURIComponent(name)}/now`);
   await expect(text(page)).toBeVisible();
@@ -57,6 +57,6 @@ test('a long word of two alphabets never makes the page wider than a phone', asy
 test('an ordinary name has no marks', async ({ page }) => {
   await open(page, 'plain name');
   await expect(text(page).getByRole('img')).toHaveCount(0);
-  await page.getByRole('link', { name: 'Open Payments' }).click();
+  await page.getByRole('link', { name: 'Fly to Payments' }).click();
   await live(page);
 });

@@ -34,7 +34,7 @@ test('the check of the release accepts the build', () => {
 
 for (const [what, change, isNew] of [
   ['index.html', PAGE_ONLY, async (page: Page) => (await page.locator('html').getAttribute('data-release')) === '2'],
-  ['manifest.webmanifest', MANIFEST_ONLY, async (page: Page) => (JSON.parse(await text(page, '/manifest.webmanifest')) as { name: string }).name === 'Deliver 2'],
+  ['manifest.webmanifest', MANIFEST_ONLY, async (page: Page) => (JSON.parse(await text(page, '/manifest.webmanifest')) as { name: string }).name === 'NovaLit 2'],
 ] as const) test(`a release that changes only ${what} is there on the next load, and only its cache stays`, async ({ site, context }, info) => {
   test.setTimeout(60_000);
   // 1. Build 1, loaded twice. Then build 2 at the same address.
@@ -139,7 +139,7 @@ test('two open tabs of the old UI go on until they are closed, with what is type
   await installed(next);
   await site.stop();
   await next.reload();
-  await expect(next.getByRole('heading', { name: 'You are offline' })).toBeVisible();
+  await expect(next.getByRole('heading', { name: 'You are out of reach' })).toBeVisible();
 });
 
 test('tabs of the old UI go on too when the saved files were deleted under them', async ({ site, page, context }, info) => {
@@ -184,7 +184,7 @@ test('tabs of the old UI go on too when the saved files were deleted under them'
   expect(await waitingWorker(next)).toBe(false);
   await site.stop();
   await next.reload();
-  await expect(next.getByRole('heading', { name: 'You are offline' })).toBeVisible();
+  await expect(next.getByRole('heading', { name: 'You are out of reach' })).toBeVisible();
 });
 
 const update = (page: Page) => page.getByRole('region', { name: 'New version' });
@@ -202,7 +202,7 @@ test('an open tab goes on with its version, keeps what is open, and changes when
   await page.evaluate(() => Object.assign(window, { untouched: true }));
   await page.keyboard.press('?');
   await upgrade(site, info.outputPath('build-2'));
-  await expect(update(page)).toContainText('A new version of Deliver is ready.');
+  await expect(update(page)).toContainText('A new dawn is ready. There is a newer NovaLit.');
   // Both are there while the new one waits, and nothing was loaded again.
   expect(await waitingWorker(page)).toBe(true);
   expect(await cacheNames(page)).toHaveLength(2);
@@ -210,7 +210,7 @@ test('an open tab goes on with its version, keeps what is open, and changes when
   await expect(page.getByRole('dialog')).toBeVisible();
   expect(await page.evaluate(() => 'untouched' in window)).toBe(true);
   await page.keyboard.press('Escape');
-  await update(page).getByRole('button', { name: 'Load the new version' }).click();
+  await update(page).getByRole('button', { name: 'Let it dawn' }).click();
   await expect.poll(() => released(page).catch(() => null)).toBe('2');
   await expect.poll(() => cacheNames(page)).not.toContain(old);
   await expect(update(page)).toHaveCount(0);
@@ -233,14 +233,14 @@ test('another tab that loads the new version does not touch the open one', async
   await expect(update(page)).toBeVisible();
   // The new one is in use now, and there is nothing left to wait for.
   expect(await waitingWorker(page)).toBe(false);
-  await update(page).getByRole('button', { name: 'Load the new version' }).click();
+  await update(page).getByRole('button', { name: 'Let it dawn' }).click();
   await expect.poll(() => released(page).catch(() => null)).toBe('2');
 });
 
 test('the message about a new version can be closed, and the next load has the new version', async ({ site, page }, info) => {
   await visit(page, `${site.url}${START}`);
   await upgrade(site, info.outputPath('build-2'));
-  await update(page).getByRole('button', { name: 'Close this message' }).click();
+  await update(page).getByRole('button', { name: 'Let this message fade' }).click();
   await expect(update(page)).toHaveCount(0);
   await page.reload();
   expect(await released(page)).toBe('2');
@@ -253,11 +253,11 @@ test('a start without a connection while a new version waits: only the offline p
   await expect(update(page)).toBeVisible();
   await site.stop();
   await page.reload();
-  await expect(page.getByRole('heading', { name: 'You are offline' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'You are out of reach' })).toBeVisible();
   await page.waitForTimeout(500);
   await expect(update(page)).toHaveCount(0);
   await site.start();
-  await page.getByRole('button', { name: 'Reconnect' }).click();
+  await page.getByRole('button', { name: 'Reach out again' }).click();
   await healthy(page);
   await expect(update(page)).toBeVisible();
 });
@@ -343,7 +343,7 @@ test('an answer from the server is not kept, and no other cache is read', async 
   expect(await released(page)).toBe('2');
   expect(await kept(page, cache, '/')).toBe(before);
   await site.stop();
-  expect(JSON.parse(await text(page, '/manifest.webmanifest'))).toMatchObject({ name: 'Deliver' });
+  expect(JSON.parse(await text(page, '/manifest.webmanifest'))).toMatchObject({ name: 'NovaLit' });
   await page.reload();
   expect(await released(page)).toBeNull();
 });
@@ -352,7 +352,7 @@ test('an address with a query still starts without a connection', async ({ site,
   await visit(page, `${site.url}${START}`);
   await site.stop();
   await page.goto(`${site.url}?from=home`);
-  await expect(page.getByRole('heading', { name: 'You are offline' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'You are out of reach' })).toBeVisible();
 });
 
 test('the browser finds nothing that stops an installation', async ({ site, page, context }) => {

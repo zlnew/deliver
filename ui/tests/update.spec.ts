@@ -10,12 +10,12 @@ const found = (page: Page) => page.evaluate(() => { window.mock.updates.ready = 
 test('a new version is said and announced once, and can be closed', async ({ page }) => {
   await signedIn(page, 'billing/plans');
   await live(page);
-  const spoken = page.locator('p[aria-live]').filter({ hasText: 'A new version of Deliver is ready.' });
+  const spoken = page.locator('p[aria-live]').filter({ hasText: 'A new version of NovaLit is ready.' });
   await expect(spoken).toHaveCount(0);
   await found(page);
-  await expect(message(page)).toContainText('You can go on as before. Finish what you are writing first: it is lost when the new version loads.');
+  await expect(message(page)).toContainText('There is a newer NovaLit. Finish what you are writing first: it does not come along.');
   await expect(spoken).toHaveCount(1);
-  await message(page).getByRole('button', { name: 'Close this message' }).click();
+  await message(page).getByRole('button', { name: 'Let this message fade' }).click();
   await expect(message(page)).toHaveCount(0);
 });
 
@@ -38,8 +38,8 @@ test('closing the message about the connection does not bring the new version fo
   await expect(message(page)).toBeVisible();
   await set(page, { offline: true });
   const connection = page.getByRole('region', { name: 'Connection' });
-  await expect(connection).toContainText('You are offline.');
-  await connection.getByRole('button', { name: 'Close this message' }).click();
+  await expect(connection).toContainText('You are out of reach.');
+  await connection.getByRole('button', { name: 'Let this message fade' }).click();
   await expect(connection).toHaveCount(0);
   await page.waitForTimeout(500);
   await expect(message(page)).toHaveCount(0);
@@ -50,7 +50,7 @@ test('closing the message about the connection does not bring the new version fo
     window.mock.controls.gate = (window as unknown as { released: () => Promise<void> }).released();
     window.mock.controls.offline = false;
   });
-  await expect(page.getByRole('banner')).toContainText('Updating…', { timeout: 10_000 });
+  await expect(page.getByRole('banner')).toContainText('Light arriving…', { timeout: 10_000 });
   await page.waitForTimeout(300);
   await expect(message(page)).toHaveCount(0);
   await page.evaluate(() => { window.mock.controls.gate = null; });
@@ -77,7 +77,7 @@ test('a new version is not offered over a page that is out of date, also when th
   const connection = page.getByRole('region', { name: 'Connection' });
   await expect(connection).toBeVisible();
   await found(page);
-  await connection.getByRole('button', { name: 'Close this message' }).click();
+  await connection.getByRole('button', { name: 'Let this message fade' }).click();
   await expect(connection).toHaveCount(0);
   await page.waitForTimeout(300);
   await expect(message(page)).toHaveCount(0);
@@ -95,7 +95,7 @@ for (const [width, height, size] of [[360, 740, '100%'], [390, 844, '200%'], [12
   await expect(message(page)).toBeVisible();
   await page.waitForTimeout(300);
   expect(await place()).toEqual(before);
-  const load = message(page).getByRole('button', { name: 'Load the new version' });
+  const load = message(page).getByRole('button', { name: 'Let it dawn' });
   await expect(load).toBeInViewport({ ratio: 1 });
   expect((await load.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   // Also with very large text, where the message is short.

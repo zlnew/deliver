@@ -123,7 +123,7 @@ const edit = (files, path, from, to) => {
 };
 /** What a release changed. The list of files stays the same for the first two. */
 export const PAGE_ONLY = (files) => edit(files, 'index.html', '<html lang="en">', '<html lang="en" data-release="2">');
-export const MANIFEST_ONLY = (files) => edit(files, 'manifest.webmanifest', '"name": "Deliver"', '"name": "Deliver 2"');
+export const MANIFEST_ONLY = (files) => edit(files, 'manifest.webmanifest', '"name": "NovaLit"', '"name": "NovaLit 2"');
 export const NEW_CODE = (files) => {
   const old = Object.keys(files).find((path) => /^assets\/main-.+\.js$/.test(path));
   const name = 'assets/main-RELEASE2.js';

@@ -25,7 +25,7 @@ test('nothing in the app breaks the strict policy', async ({ page }) => {
   await page.locator('.map li a').first().focus();
   await expect(page.locator('.map .tip')).toBeVisible();
   await page.evaluate(() => { location.hash = '#/expenses/task/TASK-004'; });
-  await button(page, 'Reject it').click();
+  await button(page, 'Let it burn up').click();
   await expect(page.getByRole('dialog')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);

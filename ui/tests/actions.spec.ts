@@ -12,8 +12,8 @@ const plan = (page: Page) => page.evaluate(() => window.mock.store.spec('expense
 const decisions = (page: Page) => page.evaluate(() => window.mock.store.events('expenses').filter((e) => e.actor === 'you').map((e) => e.type));
 const aside = (page: Page) => page.locator('aside');
 const dialog = (page: Page) => page.getByRole('dialog');
-const PLAN = /approve revision 2/;
-const YES = /^(Hold to say yes|Yes, I see it)$/;
+const PLAN = /ignite cycle 2/i;
+const YES = /^(Hold to give it light|I see it, give it light)$/;
 
 for (const [width, height] of [[390, 844], [1280, 800]] as const) {
   test.describe(`at ${width}`, () => {
@@ -23,9 +23,9 @@ for (const [width, height] of [[390, 844], [1280, 800]] as const) {
       await open(page, 'plan/SPEC-004');
       await expect(button(page, PLAN)).toBeInViewport();
       await hold(page, PLAN);
-      await expect(says(page)).toHaveText('A new star. It is dark until the first proof.');
+      await expect(says(page)).toHaveText('A star is born. It is dark until the first signal.');
       expect(await plan(page)).toBe('APPROVED');
-      await expect(main(page)).toContainText('A dead star, 0 of 3 planets lit.');
+      await expect(main(page)).toContainText('A dark star, 0 of 3 planets lit.');
       await expect(heading(page)).toBeFocused();
       await expect(button(page, PLAN)).toHaveCount(0);
     });
@@ -33,55 +33,55 @@ for (const [width, height] of [[390, 844], [1280, 800]] as const) {
       await open(page, 'task/TASK-004');
       await expect(button(page, YES)).toBeInViewport();
       await hold(page, YES);
-      await expect(says(page)).toHaveText('You saw it, and it landed.');
+      await expect(says(page)).toHaveText('You saw it, and it crossed the horizon.');
       expect(await task(page, 'TASK-004')).toMatchObject({ state: 'DELIVERED', mode: 'HUMAN_APPROVED' });
-      await expect(main(page)).toContainText(/A yes from you.*Landed with proof and a yes from you/s);
+      await expect(main(page)).toContainText(/A yes from you.*Crossed with all its light and a yes from you/s);
       await expect(heading(page)).toBeFocused();
     });
     test('ask for a new version: only with words, which the page then shows', async ({ page }) => {
       await open(page, 'task/TASK-004');
-      await button(page, 'No, ask for a new version').click();
-      await button(page, 'Send my no').click();
-      await expect(dialog(page).getByRole('alert')).toHaveText('Write a few words first.');
-      const field = page.getByLabel('The agent reads exactly this');
+      await button(page, 'Still dark, launch again').click();
+      await dialog(page).getByRole('button', { name: 'Launch again' }).click();
+      await expect(dialog(page).getByRole('alert')).toHaveText('Silence says nothing. Write a few words.');
+      const field = page.getByLabel('The next launch starts from exactly these words');
       await expect(field).toBeFocused();
       await field.fill('The numbers jump. Keep them still.');
-      await button(page, 'Send my no').click();
+      await dialog(page).getByRole('button', { name: 'Launch again' }).click();
       await expect(dialog(page)).toHaveCount(0);
-      await expect(main(page)).toContainText(/You asked for a new version\..*What you wrote.*The numbers jump/s);
+      await expect(main(page)).toContainText(/You asked for a new launch\..*What you said.*The numbers jump/s);
       expect(await task(page, 'TASK-004')).toMatchObject({ state: 'OPEN', needs: true });
       // Without new work there is nothing to trust either.
-      await expect(button(page, 'Land without proof')).toHaveCount(0);
+      await expect(button(page, 'Let it cross in the dark')).toHaveCount(0);
     });
-    test('land without proof: says what is missing, only with words', async ({ page }) => {
+    test('let it cross without proof: says what is missing, only with words', async ({ page }) => {
       await open(page, 'task/TASK-005');
-      await button(page, 'Land without proof').click();
-      await expect(dialog(page)).toContainText(/The page opens in 0\.5 seconds.*The proof failed.*nothing else\. Nothing was shown.*This is launch \w{64}/s);
-      await dialog(page).getByRole('button', { name: 'Land without proof' }).click();
-      await expect(dialog(page).getByRole('alert')).toHaveText('Write a few words first.');
+      await button(page, 'Let it cross in the dark').click();
+      await expect(dialog(page)).toContainText(/The page opens in 0\.5 seconds.*Eclipsed.*nothing else\. Never shown.*This is launch \w{64}/s);
+      await dialog(page).getByRole('button', { name: 'Let it cross in the dark' }).click();
+      await expect(dialog(page).getByRole('alert')).toHaveText('Silence says nothing. Write a few words.');
       await page.getByLabel('Why do you trust it?').fill('I tried it on my own phone.');
-      await dialog(page).getByRole('button', { name: 'Land without proof' }).click();
-      await expect(says(page)).toHaveText('Landed, on your word.');
+      await dialog(page).getByRole('button', { name: 'Let it cross in the dark' }).click();
+      await expect(says(page)).toHaveText('It crossed in the dark, on your word.');
       expect(await task(page, 'TASK-005')).toMatchObject({ state: 'DELIVERED', mode: 'HUMAN_OVERRIDE' });
-      await expect(main(page)).toContainText(/Trust is not light.*Eclipsed.*Landed on your word, without proof/s);
-      await page.getByRole('link', { name: /^Record GRT-/ }).click();
-      await expect(main(page).locator('details[open]')).toContainText(/What was missing.*The proof failed: The page opens.*No proof: The work does/s);
+      await expect(main(page)).toContainText(/Trust is not light.*Eclipsed.*Crossed on your word, in the dark/s);
+      await page.getByRole('link', { name: /^See it there, GRT-/ }).click();
+      await expect(main(page).locator('details[open]')).toContainText(/What stayed dark.*Eclipsed: The page opens.*No signal: The work does/s);
     });
     test('reject, and call off', async ({ page }) => {
       await open(page, 'task/TASK-004');
-      await button(page, 'Reject it').click();
-      await dialog(page).getByRole('button', { name: 'Reject it' }).click();
-      await expect(says(page)).toHaveText('Rejected. It never counts.');
+      await button(page, 'Let it burn up').click();
+      await dialog(page).getByRole('button', { name: 'Let it burn up' }).click();
+      await expect(says(page)).toHaveText('It burned up. It never counts.');
       expect(await task(page, 'TASK-004')).toMatchObject({ state: 'REJECTED' });
       await expect(aside(page).getByRole('button')).toHaveCount(0);
       await page.evaluate(() => { location.hash = '#/expenses/task/TASK-005'; });
-      await button(page, 'Call it off').click();
-      await dialog(page).getByRole('button', { name: 'Call it off' }).click();
+      await button(page, 'Let it drift').click();
+      await dialog(page).getByRole('button', { name: 'Let it drift' }).click();
       await expect(dialog(page).getByRole('alert')).toBeVisible();
       await page.getByLabel('Why?').fill('Nobody has that phone.');
-      await dialog(page).getByRole('button', { name: 'Call it off' }).click();
+      await dialog(page).getByRole('button', { name: 'Let it drift' }).click();
       await expect(heading(page)).toBeFocused();
-      await expect(main(page)).toContainText('Called off.');
+      await expect(main(page)).toContainText('Adrift, nobody waits for it.');
       expect(await task(page, 'TASK-005')).toMatchObject({ state: 'CANCELED' });
     });
     test('move a task to the changed plan', async ({ page }) => {
@@ -92,31 +92,31 @@ for (const [width, height] of [[390, 844], [1280, 800]] as const) {
       await expect(aside(page).getByRole('checkbox', { checked: true })).toHaveCount(2);
       await expect(aside(page).locator('ins').filter({ hasText: 'feels calm' })).toBeVisible();
       await aside(page).getByRole('checkbox', { checked: true }).first().uncheck();
-      await expect(aside(page)).toContainText('Choose at least 2 checks');
-      await expect(button(page, 'Move it to revision 2')).toBeDisabled();
+      await expect(aside(page)).toContainText('Choose at least 2, as many as it had.');
+      await expect(button(page, 'Send it to cycle 2')).toBeDisabled();
       await checks.first().check();
-      await button(page, 'Move it to revision 2').click();
-      await expect(says(page)).toHaveText('Moved to revision 2. It needs a new launch.');
+      await button(page, 'Send it to cycle 2').click();
+      await expect(says(page)).toHaveText('It flies to cycle 2. It needs a new launch.');
       expect(await task(page, 'TASK-004')).toMatchObject({ state: 'OPEN', rev: 2 });
-      await expect(main(page)).toContainText('Not launched yet.');
+      await expect(main(page)).toContainText('Still on the ground.');
       await expect(main(page)).toContainText('The old and the new totals are equal');
     });
     test('check all records: no crack, and then a crack in one that somebody changed', async ({ page }) => {
       await open(page, 'records');
-      await button(page, 'Check all records').click();
-      await expect(main(page).getByRole('status')).toContainText('No crack. All 3 landings are as they happened.');
+      await button(page, 'Look for cracks').click();
+      await expect(main(page).getByRole('status')).toContainText('No crack. All 4 crossings are as they happened.');
       await page.evaluate(() => { window.mock.store.project('expenses').grants[1]!.artifact_hash = 'f'.repeat(64); });
-      await button(page, 'Check all records').click();
-      await expect(main(page).getByRole('alert')).toContainText('There is a crack. GRT-002 was changed after it landed.');
+      await button(page, 'Look for cracks').click();
+      await expect(main(page).getByRole('alert')).toContainText('There is a crack. GRT-002 was changed after it crossed.');
       await expect(main(page).locator('summary').filter({ hasText: 'This one was changed' })).toHaveCount(1);
       await expect(main(page)).not.toContainText('No crack');
     });
     test('beacons: add one, send the lost ones again, turn one off for good', async ({ page }) => {
       await open(page, 'beacons');
-      await button(page, 'Send the lost ones again').click();
+      await button(page, 'Send them out again').click();
       await expect(says(page)).toHaveText('2 pulses on the way again.');
-      await expect(button(page, 'Send the lost ones again')).toHaveCount(0);
-      const add = button(page, 'Add this beacon');
+      await expect(button(page, 'Send them out again')).toHaveCount(0);
+      const add = button(page, 'Light this beacon');
       await add.click();
       await expect(page.getByLabel('Address')).toBeFocused();
       await expect(main(page).getByRole('alert').first()).toHaveText('Write the whole address, beginning with https://');
@@ -126,18 +126,18 @@ for (const [width, height] of [[390, 844], [1280, 800]] as const) {
       await expect(main(page).getByRole('alert')).toContainText(['has to begin with https://', 'Never the secret itself.']);
       await page.getByLabel('Address').fill('https://new.example/hook');
       await page.getByLabel('Name of the variable').fill('NEW_SECRET');
-      await page.getByRole('checkbox', { name: 'Somebody wrote a plan' }).check();
+      await page.getByRole('checkbox', { name: 'A nebula appears' }).check();
       await add.click();
       const hook = page.locator('.beacons > li').filter({ hasText: 'new.example' });
-      await expect(hook).toContainText(/Listening.*A mission landed, or somebody wrote a plan.*NEW_SECRET/s);
+      await expect(hook).toContainText(/Listening.*Something crosses the horizon, or a nebula appears.*NEW_SECRET/s);
       expect(await page.evaluate(() => window.mock.store.project('expenses').hooks.at(-1)!.secret_ref)).toBe('env:NEW_SECRET');
-      await button(page, 'Turn off new.example').click();
-      await expect(dialog(page)).toContainText('It can not be turned on again.');
-      await button(page, 'Keep it').click();
-      await expect(button(page, 'Turn off new.example')).toBeFocused();
+      await button(page, 'Silence it, new.example').click();
+      await expect(dialog(page)).toContainText('It never calls again.');
+      await button(page, 'Let it call').click();
+      await expect(button(page, 'Silence it, new.example')).toBeFocused();
       await page.keyboard.press('Enter');
-      await button(page, 'Turn it off for good').click();
-      await expect(hook).toContainText(/Silent.*Turned off for good/s);
+      await button(page, 'Silence it forever').click();
+      await expect(hook).toContainText(/Silent.*Silent forever/s);
       await expect(dialog(page)).toHaveCount(0);
     });
   });
@@ -155,14 +155,14 @@ async function drift_(page: Page): Promise<void> {
 const ACTIONS: [name: string, at: string, act: (page: Page) => Promise<void>, done: string][] = [
   ['approve a plan', 'plan/SPEC-004', (page) => hold(page, PLAN), 'spec.approved'],
   ['say yes', 'task/TASK-004', (page) => hold(page, YES), 'attention.resolved'],
-  ['ask for a new version', 'task/TASK-004', async (page) => { await button(page, /^No,/).click(); await page.getByRole('textbox').fill('Calmer.'); await button(page, 'Send my no').click(); }, 'attention.resolved'],
-  ['reject', 'task/TASK-004', async (page) => { await button(page, 'Reject it').click(); await dialog(page).getByRole('button', { name: 'Reject it' }).click(); }, 'attention.resolved'],
-  ['land without proof', 'task/TASK-005', async (page) => { await button(page, 'Land without proof').click(); await page.getByRole('textbox').fill('I saw it.'); await dialog(page).getByRole('button', { name: 'Land without proof' }).click(); }, 'none'],
-  ['call off', 'task/TASK-005', async (page) => { await button(page, 'Call it off').click(); await page.getByRole('textbox').fill('Late.'); await dialog(page).getByRole('button', { name: 'Call it off' }).click(); }, 'task.canceled'],
-  ['send again', 'beacons', (page) => button(page, 'Send the lost ones again').click(), 'webhook.flushed'],
-  ['turn off', 'beacons', async (page) => { await button(page, 'Turn off chat.example').click(); await button(page, 'Turn it off for good').click(); }, 'webhook.removed'],
-  ['add a beacon', 'beacons', async (page) => { await page.getByLabel('Address').fill('https://a.example/b'); await page.getByLabel('Name of the variable').fill('S'); await button(page, 'Add this beacon').click(); }, 'webhook.added'],
-  ['check all records', 'records', (page) => button(page, 'Check all records').click(), 'none'],
+  ['ask for a new version', 'task/TASK-004', async (page) => { await button(page, /^Still dark/).click(); await page.getByRole('textbox').fill('Calmer.'); await dialog(page).getByRole('button', { name: 'Launch again' }).click(); }, 'attention.resolved'],
+  ['reject', 'task/TASK-004', async (page) => { await button(page, 'Let it burn up').click(); await dialog(page).getByRole('button', { name: 'Let it burn up' }).click(); }, 'attention.resolved'],
+  ['land without proof', 'task/TASK-005', async (page) => { await button(page, 'Let it cross in the dark').click(); await page.getByRole('textbox').fill('I saw it.'); await dialog(page).getByRole('button', { name: 'Let it cross in the dark' }).click(); }, 'none'],
+  ['call off', 'task/TASK-005', async (page) => { await button(page, 'Let it drift').click(); await page.getByRole('textbox').fill('Late.'); await dialog(page).getByRole('button', { name: 'Let it drift' }).click(); }, 'task.canceled'],
+  ['send again', 'beacons', (page) => button(page, 'Send them out again').click(), 'webhook.flushed'],
+  ['turn off', 'beacons', async (page) => { await button(page, 'Silence it, chat.example').click(); await button(page, 'Silence it forever').click(); }, 'webhook.removed'],
+  ['add a beacon', 'beacons', async (page) => { await page.getByLabel('Address').fill('https://a.example/b'); await page.getByLabel('Name of the variable').fill('S'); await button(page, 'Light this beacon').click(); }, 'webhook.added'],
+  ['check all records', 'records', (page) => button(page, 'Look for cracks').click(), 'none'],
 ];
 for (const [name, at, act, done] of ACTIONS) {
   test(`${name}: refused, it says why and nothing happened`, async ({ page }) => {
@@ -170,7 +170,7 @@ for (const [name, at, act, done] of ACTIONS) {
     const before = await decisions(page);
     await set(page, { writeFault: 'conflict' });
     await act(page);
-    const alert = page.getByRole('alert').filter({ hasText: 'This was not done. Somebody changed this first. You see how it is now.' });
+    const alert = page.getByRole('alert').filter({ hasText: 'It did not happen. Somebody changed this first. You see how it is now.' });
     await expect(alert).toHaveCount(1);
     await expect(alert).toBeInViewport();
     expect(await decisions(page)).toEqual(before);
@@ -185,7 +185,7 @@ for (const [name, at, act, done] of ACTIONS) {
     const records = await landed();
     await set(page, { writeFault: 'lost-reply' });
     await act(page);
-    const alert = page.getByRole('alert').filter({ hasText: 'No answer came back. Nobody knows if this was saved.' });
+    const alert = page.getByRole('alert').filter({ hasText: 'No echo came back. Nobody knows if it arrived.' });
     await expect(alert).toHaveCount(1);
     await expect(alert).toBeInViewport();
     await alert.getByRole('button', { name: 'Send it again' }).click();
@@ -200,14 +200,14 @@ for (const [name, at, act, done] of ACTIONS) {
 test('move to the changed plan: refused, and no answer', async ({ page }) => {
   await drift_(page);
   await set(page, { writeFault: 'conflict' });
-  await button(page, 'Move it to revision 2').click();
-  await expect(aside(page).getByRole('alert')).toContainText('This was not done.');
+  await button(page, 'Send it to cycle 2').click();
+  await expect(aside(page).getByRole('alert')).toContainText('It did not happen.');
   expect(await task(page, 'TASK-004')).toMatchObject({ rev: 1 });
   await live(page);
   await set(page, { writeFault: 'lost-request' });
-  await button(page, 'Move it to revision 2').click();
+  await button(page, 'Send it to cycle 2').click();
   await button(page, 'Send it again').click();
-  await expect(says(page)).toContainText('Moved to revision 2.');
+  await expect(says(page)).toContainText('It flies to cycle 2.');
   expect(await task(page, 'TASK-004')).toMatchObject({ rev: 2 });
 });
 
@@ -215,84 +215,84 @@ test('a draft that changes while somebody reads can not be approved unseen', asy
   await open(page, 'plan/SPEC-004');
   // The same revision, with another text.
   await page.evaluate(() => { const s = window.mock.store; s.project('expenses').specs[3]!.revs[1]!.content += '\n- And it costs money.'; s.happen('expenses', 'spec.updated', 'SPEC-004'); });
-  await expect(aside(page).getByRole('alert')).toContainText('This plan changed while you were reading.');
+  await expect(aside(page).getByRole('alert')).toContainText('This star changed while you were reading.');
   await expect(button(page, PLAN)).toHaveCount(0);
   await button(page, 'Look again').click();
   await expect(main(page)).toContainText('And it costs money.');
   await hold(page, PLAN);
-  await expect(says(page)).toContainText('A new star.');
+  await expect(says(page)).toContainText('A star is born.');
 });
 test('a draft that changed a moment ago, before the page heard of it, is not approved either', async ({ page }) => {
   await open(page, 'plan/SPEC-004');
   await page.evaluate(() => { window.mock.store.project('expenses').specs[3]!.revs[1]!.content += '\n- And it costs money.'; });
   await hold(page, PLAN);
-  await expect(aside(page)).toContainText('This plan changed while you were reading.');
+  await expect(aside(page)).toContainText('This star changed while you were reading.');
   expect(await plan(page)).toBe('DRAFT');
   await expect(main(page)).toContainText('And it costs money.');
 });
 test('a new launch while somebody writes why they trust the old one', async ({ page }) => {
   await open(page, 'task/TASK-005');
-  await button(page, 'Land without proof').click();
+  await button(page, 'Let it cross in the dark').click();
   await page.getByRole('textbox').fill('I saw it.');
   await page.evaluate(() => window.mock.store.launch('expenses', 'TASK-005', 'worker-c', 'Something else'));
-  await expect(dialog(page).getByRole('alert')).toContainText('This task changed while you were writing.');
-  await expect(dialog(page).getByRole('button', { name: 'Land without proof' })).toBeDisabled();
-  await button(page, 'Back').click();
-  await expect(aside(page).getByRole('alert')).toContainText('This task changed while you were reading.');
+  await expect(dialog(page).getByRole('alert')).toContainText('This probe moved while you were writing.');
+  await expect(dialog(page).getByRole('button', { name: 'Let it cross in the dark' })).toBeDisabled();
+  await button(page, 'Turn back').click();
+  await expect(aside(page).getByRole('alert')).toContainText('This probe changed while you were reading.');
   await button(page, 'Look again').click();
-  await button(page, 'Land without proof').click();
+  await button(page, 'Let it cross in the dark').click();
   // The words are still there.
   await expect(page.getByRole('textbox')).toHaveValue('I saw it.');
 });
 test('a new launch a moment ago, before the page heard of it, does not land unseen', async ({ page }) => {
   await open(page, 'task/TASK-005');
-  await button(page, 'Land without proof').click();
+  await button(page, 'Let it cross in the dark').click();
   await page.getByRole('textbox').fill('I saw it.');
   await page.evaluate(() => { window.mock.store.find('expenses', 'TASK-005').artifact_hash = 'e'.repeat(64); });
-  await dialog(page).getByRole('button', { name: 'Land without proof' }).click();
-  await expect(aside(page)).toContainText('This task changed while you were reading.');
+  await dialog(page).getByRole('button', { name: 'Let it cross in the dark' }).click();
+  await expect(aside(page)).toContainText('This probe changed while you were reading.');
   expect(await task(page, 'TASK-005')).toMatchObject({ state: 'OPEN' });
 });
 test('a proof that fails while somebody writes why they trust the work, or a moment ago', async ({ page }) => {
   await open(page, 'task/TASK-005');
-  await button(page, 'Land without proof').click();
+  await button(page, 'Let it cross in the dark').click();
   await page.getByRole('textbox').fill('I saw it.');
   // The same work, another result.
   await page.evaluate(() => window.mock.store.show('expenses', 'TASK-005', 1, false, 'checker', 'It loses a file'));
-  await expect(dialog(page).getByRole('alert')).toContainText('This task changed while you were writing.');
-  await expect(dialog(page).getByRole('button', { name: 'Land without proof' })).toBeDisabled();
-  await button(page, 'Back').click();
+  await expect(dialog(page).getByRole('alert')).toContainText('This probe moved while you were writing.');
+  await expect(dialog(page).getByRole('button', { name: 'Let it cross in the dark' })).toBeDisabled();
+  await button(page, 'Turn back').click();
   await button(page, 'Look again').click();
-  await button(page, 'Land without proof').click();
+  await button(page, 'Let it cross in the dark').click();
   // Before the page heard of it.
   await page.evaluate(() => { const { store } = window.mock; const happen = store.happen; store.happen = () => null as never; store.show('expenses', 'TASK-005', 1, true, 'checker', 'Fine again'); store.happen = happen; });
-  await dialog(page).getByRole('button', { name: 'Land without proof' }).click();
-  await expect(aside(page)).toContainText('This task changed while you were reading.');
+  await dialog(page).getByRole('button', { name: 'Let it cross in the dark' }).click();
+  await expect(aside(page)).toContainText('This probe changed while you were reading.');
   expect(await task(page, 'TASK-005')).toMatchObject({ state: 'OPEN' });
 });
 test('the plan changes once more while somebody chooses the checks', async ({ page }) => {
   await drift_(page);
-  await expect(button(page, 'Move it to revision 2')).toBeEnabled();
+  await expect(button(page, 'Send it to cycle 2')).toBeEnabled();
   await page.evaluate(() => {
     const { store } = window.mock;
     const old = store.spec('expenses', 'SPEC-002');
     store.draft('expenses', { title: old.title, by: 'worker-b', content: old.content, reqs: old.reqs.map((r) => ({ name: r.lineage_id.split('/')[1]!, title: r.title, body: r.body, checks: r.criteria.map((c) => ({ name: c.lineage_id.split('/')[2]!, kind: c.kind, text: `${c.description} at night` })) })) }, 'SPEC-002');
     store.approve('expenses', 'SPEC-002', 3);
   });
-  await expect(aside(page).getByRole('alert')).toContainText('This task changed while you were reading.');
-  await expect(aside(page).getByRole('button', { name: /^Move it/ })).toHaveCount(0);
+  await expect(aside(page).getByRole('alert')).toContainText('This probe changed while you were reading.');
+  await expect(aside(page).getByRole('button', { name: /^Send it to/ })).toHaveCount(0);
   await button(page, 'Look again').click();
-  await button(page, 'Move it to revision 3').click();
-  await expect(says(page)).toContainText('Moved to revision 3.');
+  await button(page, 'Send it to cycle 3').click();
+  await expect(says(page)).toContainText('It flies to cycle 3.');
 });
 test('a plan says that a proof failed', async ({ page }) => {
   await open(page, 'plan/SPEC-002');
-  await expect(main(page)).toContainText('The proof failed: Opens in 0.9 seconds on the old phone.');
+  await expect(main(page)).toContainText(/The page is fast.*Eclipsed: Opens in 0\.9 seconds on the old phone\./s);
 });
 test('somebody else said yes first: the page shows it, and nothing is left to press', async ({ page }) => {
   await open(page, 'task/TASK-004');
   await page.evaluate(() => { window.mock.store.decide('expenses', 'ATN-001', { decision: 'APPROVE', confirm: true }); window.mock.store.project('expenses').grants.at(-1)!.approved_by = 'le\u0430'; });
-  await expect(main(page)).toContainText(/Landed\..*A yes from le\u0430.*Landed with proof and a yes from le\u0430/s);
+  await expect(main(page)).toContainText(/Crossed the horizon\..*A yes from le\u0430.*Crossed with all its light and a yes from le\u0430/s);
   await expect(main(page).getByRole('img', { name: /another alphabet/ })).toHaveCount(2);
   await expect(aside(page).getByRole('button')).toHaveCount(0);
 });
@@ -302,24 +302,24 @@ test('a copy that is not the work can not get a yes, but can be sent back', asyn
   await page.evaluate(() => { window.mock.store.find('expenses', 'TASK-004').file!.text = 'Something else'; location.hash = '#/expenses/task/TASK-004'; });
   await expect(main(page)).toContainText('This is not the work that was handed in.');
   await expect(button(page, YES)).toBeDisabled();
-  await expect(button(page, 'No, ask for a new version')).toBeEnabled();
+  await expect(button(page, 'Still dark, launch again')).toBeEnabled();
 });
 test('approving a changed plan says first which tasks stop', async ({ page }) => {
   await open(page, 'plan/SPEC-002');
   await page.evaluate(() => { window.mock.store.draft('expenses', { title: 'Monthly totals in a blink', by: 'worker-b', content: 'Less', reqs: [{ name: 'fast', title: 'The page is fast', checks: [{ name: 'speed', text: 'The page opens in 1 second.' }] }] }, 'SPEC-002'); });
-  await expect(aside(page)).toContainText(/3 tasks would stop.*Show totals while they load/s);
+  await expect(aside(page)).toContainText(/3 probes would lose the way.*Show totals while they load/s);
   await button(page, 'Look again').click();
   await hold(page, PLAN);
-  await expect(says(page)).toHaveText('The changed plan counts now. 3 tasks wait for you to decide.');
+  await expect(says(page)).toHaveText('The star changed. 3 probes wait for you to decide.');
 });
 
 test('a short press does nothing by itself; a second one confirms', async ({ page }) => {
   await open(page, 'task/TASK-004');
   await button(page, YES).click();
-  await expect(button(page, 'Press again to confirm')).toBeVisible();
+  await expect(button(page, 'Press again to give your light')).toBeVisible();
   expect(await task(page, 'TASK-004')).toMatchObject({ state: 'NEEDS_ATTENTION' });
-  await button(page, 'Press again to confirm').click();
-  await expect(says(page)).toHaveText('You saw it, and it landed.');
+  await button(page, 'Press again to give your light').click();
+  await expect(says(page)).toHaveText('You saw it, and it crossed the horizon.');
 });
 test('letting go too early is not a yes', async ({ page }) => {
   await open(page, 'plan/SPEC-004');
@@ -334,32 +334,32 @@ test('letting go too early is not a yes', async ({ page }) => {
 test('the keyboard says yes with one press', async ({ page }) => {
   await open(page, 'plan/SPEC-004');
   await button(page, PLAN).press('Enter');
-  await expect(says(page)).toContainText('A new star.');
+  await expect(says(page)).toContainText('A star is born.');
 });
 test('with less motion one press is enough, and the button says so', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await open(page, 'plan/SPEC-004');
-  await button(page, 'Approve revision 2').click();
-  await expect(says(page)).toContainText('A new star.');
+  await button(page, 'Ignite cycle 2').click();
+  await expect(says(page)).toContainText('A star is born.');
 });
 test.describe('by touch', () => {
   test.use({ hasTouch: true, isMobile: true });
   test('two taps say yes, and a dialog works', async ({ page }) => {
     await open(page, 'task/TASK-004');
     await button(page, YES).tap();
-    await button(page, 'Press again to confirm').tap();
-    await expect(says(page)).toHaveText('You saw it, and it landed.');
+    await button(page, 'Press again to give your light').tap();
+    await expect(says(page)).toHaveText('You saw it, and it crossed the horizon.');
     await page.evaluate(() => { location.hash = '#/expenses/task/TASK-005'; });
-    await button(page, 'Call it off').tap();
+    await button(page, 'Let it drift').tap();
     await page.getByRole('textbox').fill('Late.');
-    await dialog(page).getByRole('button', { name: 'Call it off' }).tap();
-    await expect(says(page)).toHaveText('Called off.');
+    await dialog(page).getByRole('button', { name: 'Let it drift' }).tap();
+    await expect(says(page)).toHaveText('It drifts now.');
   });
 });
 test('without a connection nothing can be sent', async ({ page }) => {
   await open(page, 'task/TASK-004');
   await set(page, { offline: true });
-  for (const name of [YES, 'No, ask for a new version', 'Reject it', 'Call it off']) await expect(button(page, name)).toBeDisabled();
+  for (const name of [YES, 'Still dark, launch again', 'Let it burn up', 'Let it drift']) await expect(button(page, name)).toBeDisabled();
   await set(page, { offline: false });
   await live(page);
   await expect(button(page, YES)).toBeEnabled();

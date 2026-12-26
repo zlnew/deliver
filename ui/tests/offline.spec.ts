@@ -6,10 +6,10 @@ const START = '#/billing/plans';
 const TOKEN = 'offline-test-token-0000';
 const word = (page: Page) => page.getByRole('banner').locator('.word');
 const galaxy = (page: Page) => page.getByRole('combobox', { name: 'Galaxy, your project' });
-const offline = (page: Page) => page.getByRole('heading', { name: 'You are offline', level: 1 });
+const offline = (page: Page) => page.getByRole('heading', { name: 'You are out of reach', level: 1 });
 async function signIn(page: Page): Promise<void> {
-  await page.getByLabel('Access token').fill(TOKEN);
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByLabel('Your key, the access token').fill(TOKEN);
+  await page.getByRole('button', { name: 'Open the sky' }).click();
 }
 /** Where a text is kept on this device. */
 const placesOf = (page: Page, text: string): Promise<string[]> => page.evaluate(async (wanted) => {
@@ -33,8 +33,8 @@ for (const what of ['stopped', 'gateway'] as const) test(`a cold start without t
   await page.close();
   await cold.goto(`${site.url}${START}`);
   await expect(offline(cold)).toBeVisible();
-  await expect(cold.locator('main')).toContainText('Deliver cannot be reached. Check your connection, then try again.');
-  await expect(cold.locator('main').getByRole('button')).toHaveText(['Reconnect']);
+  await expect(cold.locator('main')).toContainText('No light comes through. Check your connection, then reach out again.');
+  await expect(cold.locator('main').getByRole('button')).toHaveText(['Reach out again']);
   // Nothing of the projects was kept, so there is nothing to show.
   await expect(cold.getByText('Quiet harbour')).toHaveCount(0);
   expect(await placesOf(cold, 'Quiet harbour')).toEqual([]);
@@ -42,7 +42,7 @@ for (const what of ['stopped', 'gateway'] as const) test(`a cold start without t
     await context.setOffline(false);
     await site.start();
   } else site.mode = 'on';
-  await cold.getByRole('button', { name: 'Reconnect' }).click();
+  await cold.getByRole('button', { name: 'Reach out again' }).click();
   await healthy(cold);
   await expect(galaxy(cold).locator('option:checked')).toHaveText('Quiet harbour');
 });
@@ -62,7 +62,7 @@ test('a server that begins to ask for a token: the page signs out, and only publ
   await healthy(page);
   site.token = TOKEN;
   site.drop();
-  await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Open the sky' })).toBeVisible();
   await expect(page.getByText('Payments')).toHaveCount(0);
   const paths = await cachedPaths(page);
   expect(paths).toContain('/');
@@ -100,9 +100,9 @@ test('the page is not healthy before the stream is open and everything was read 
   // The projects are there, and the server took the request for the stream, but sent no header yet.
   await expect(galaxy(page)).toBeVisible();
   await expect.poll(() => site.count('GET', '/api/v1/events')).toBe(1);
-  await expect(word(page)).toHaveText('Updating…');
+  await expect(word(page)).toHaveText('Light arriving…');
   await page.waitForTimeout(500);
-  await expect(word(page)).toHaveText('Updating…');
+  await expect(word(page)).toHaveText('Light arriving…');
   // It opens. The fresh answer is late.
   const before = site.count('GET', '/api/v1/projects');
   site.gate = new Promise((done) => { answer = done; });
@@ -112,7 +112,7 @@ test('the page is not healthy before the stream is open and everything was read 
   await expect.poll(() => site.count('GET', '/api/v1/projects')).toBe(before + 1);
   await page.waitForTimeout(500);
   await expect(page.locator('.app')).not.toHaveAttribute('data-connection', 'healthy');
-  await expect(word(page)).toHaveText('Updating…');
+  await expect(word(page)).toHaveText('Light arriving…');
   answer();
   site.gate = null;
   await healthy(page);
@@ -125,12 +125,12 @@ test('a change that arrives while the newest data loads is not lost', async ({ s
   await healthy(page);
   site.stream = 'down';
   site.drop();
-  await expect(word(page)).toHaveText('Offline');
+  await expect(word(page)).toHaveText('Out of reach');
   let release = (): void => {};
   site.gate = new Promise((done) => { release = done; });
   site.stream = 'on';
-  await page.getByRole('button', { name: 'Reconnect' }).click();
-  await expect(word(page)).toHaveText('Updating…');
+  await page.getByRole('button', { name: 'Reach out again' }).click();
+  await expect(word(page)).toHaveText('Light arriving…');
   await expect.poll(() => site.open()).toEqual(['billing']);
   site.projects['billing'] = 'Money';
   site.push('billing', 'evt-200');
@@ -147,13 +147,13 @@ test('a server that takes requests and never answers: the page says so while it 
   await healthy(page);
   site.mode = 'silent';
   await page.goto(`${site.url}?again${START}`);
-  await expect(page.getByRole('heading', { name: 'The server does not answer yet' })).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole('heading', { name: 'It is very quiet' })).toBeVisible({ timeout: 10_000 });
   await expect(page.locator('main').getByRole('button')).toHaveCount(0);
   // The request ends without an answer, as it does after 30 seconds.
   await site.stop();
   await expect(offline(page)).toBeVisible();
   site.mode = 'on';
   await site.start();
-  await page.getByRole('button', { name: 'Reconnect' }).click();
+  await page.getByRole('button', { name: 'Reach out again' }).click();
   await healthy(page);
 });
