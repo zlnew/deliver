@@ -74,15 +74,13 @@
   }
 
   const add = useAct();
-  let url = $state('');
-  let secret = $state('');
-  let events = $state<string[]>(['task.delivered']);
+  let form = $state<HTMLFormElement>();
   let wrong = $state<{ url?: string; secret?: string; events?: string }>({});
   const id = $props.id();
-  function checkUrl(): string {
+  function checkUrl(url: string): string {
     let to: URL;
     try {
-      to = new URL(url.trim());
+      to = new URL(url);
     } catch {
       return 'Write the whole address, beginning with https://';
     }
@@ -90,20 +88,21 @@
   }
   async function submit(e: SubmitEvent): Promise<void> {
     e.preventDefault();
-    const form = e.currentTarget as HTMLFormElement;
-    const address = checkUrl();
-    const name = /^[A-Za-z_][A-Za-z0-9_]*$/.test(secret.trim()) ? '' : 'Write the name of the variable, such as HOOK_SECRET. Never the secret itself.';
+    const said = new FormData(form);
+    const [url, secret] = ['url', 'secret'].map((name) => String(said.get(name)).trim()) as [string, string];
+    const events = said.getAll('event').map(String);
+    const address = checkUrl(url);
+    const name = /^[A-Za-z_][A-Za-z0-9_]*$/.test(secret) ? '' : 'Write the name of the variable, such as HOOK_SECRET. Never the secret itself.';
     wrong = { ...(address ? { url: address } : {}), ...(name ? { secret: name } : {}), ...(events.length ? {} : { events: 'Choose at least one.' }) };
     if (address || name || !events.length) {
-      form.querySelectorAll<HTMLElement>(address ? '[name=url]' : name ? '[name=secret]' : '[type=checkbox]')[0]?.focus();
+      form!.querySelector<HTMLElement>(`[name=${address ? 'url' : name ? 'secret' : 'event'}]`)?.focus();
       return;
     }
-    const body = { url: url.trim(), events: events.includes('*') ? ['*'] : [...events], secret_ref: `env:${secret.trim()}` };
+    const body = { url, events: events.includes('*') ? ['*'] : events, secret_ref: `env:${secret}` };
     if (await add.run((o) => client.api.addWebhook(slug, body, o), () => 'A new beacon. The next pulse goes there too.')) added();
   }
   function added(): void {
-    url = secret = '';
-    events = ['task.delivered'];
+    form?.reset();
     void focusTitle();
   }
   const shown = $derived([...(hooks.current?.data ?? [])].sort((a, b) => Number(b.enabled) - Number(a.enabled)));
@@ -143,12 +142,12 @@
     {/if}
     <section class="add"><h2>{hooks.current!.data!.length ? 'Another beacon' : 'It is quiet out here'}</h2>
       {#if !hooks.current!.data!.length}<p class="dim">Nobody hears you yet. Light the first beacon:</p>{/if}
-      <form onsubmit={submit} novalidate>
-        <div><label for="{id}-url">Address</label><input id="{id}-url" name="url" type="url" autocomplete="off" placeholder="https://your-tool.example/hook" bind:value={url} readonly={add.busy || add.unknown} aria-invalid={!!wrong.url} aria-describedby={wrong.url ? `${id}-url-wrong` : undefined} />{#if wrong.url}<p class="bad" id="{id}-url-wrong" role="alert">{wrong.url}</p>{/if}</div>
+      <form bind:this={form} onsubmit={submit} novalidate>
+        <div><label for="{id}-url">Address</label><input id="{id}-url" name="url" type="url" autocomplete="off" placeholder="https://your-tool.example/hook" readonly={add.busy || add.unknown} aria-invalid={!!wrong.url} aria-describedby={wrong.url ? `${id}-url-wrong` : undefined} />{#if wrong.url}<p class="bad" id="{id}-url-wrong" role="alert">{wrong.url}</p>{/if}</div>
         <fieldset disabled={add.busy || add.unknown}><legend>Send a pulse when</legend>
-          {#each EVENTS as [event, name] (event)}<label class="tick"><input type="checkbox" value={event} bind:group={events} />{upper(name)}</label>{/each}
+          {#each EVENTS as [event, name] (event)}<label class="tick"><input type="checkbox" name="event" value={event} defaultChecked={event === 'task.delivered'} />{upper(name)}</label>{/each}
           {#if wrong.events}<p class="bad" role="alert">{wrong.events}</p>{/if}</fieldset>
-        <div><label for="{id}-secret">Name of the variable with the secret</label><input id="{id}-secret" name="secret" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="HOOK_SECRET" bind:value={secret} readonly={add.busy || add.unknown} aria-invalid={!!wrong.secret} aria-describedby="{id}-secret-help" />
+        <div><label for="{id}-secret">Name of the variable with the secret</label><input id="{id}-secret" name="secret" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="HOOK_SECRET" readonly={add.busy || add.unknown} aria-invalid={!!wrong.secret} aria-describedby="{id}-secret-help" />
           <small id="{id}-secret-help">{#if wrong.secret}<span class="bad" role="alert">{wrong.secret}</span>{:else}Each pulse is signed with it. Set it where NovaLit runs. The secret itself never comes here.{/if}</small></div>
         <Answer act={add} onsent={added} />
         <div class="acts"><button class="primary" disabled={!add.ready}>{add.busy ? 'Lighting it…' : 'Light this beacon'}</button></div>
@@ -177,9 +176,8 @@
   .add { margin-top: 28px; padding-top: 24px; }
   form { display: grid; gap: 20px; max-width: 34rem; margin-top: 16px; }
   form label:not(.tick), legend { display: block; margin-bottom: 6px; padding: 0; font-weight: 540; }
-  fieldset { margin: 0; padding: 0; border: 0; }
   .tick { display: flex; align-items: center; gap: 12px; min-height: 44px; }
-  .tick input { width: 20px; height: 20px; margin: 0; accent-color: var(--gold); }
+  .tick input { width: 20px; height: 20px; margin: 0; }
   form small { display: block; margin-top: 6px; }
   @media (min-width: 680px) { .facts { grid-template-columns: 1fr 1.3fr 1fr; gap: 12px 24px; } }
   @media (min-width: 900px) { .facts { column-gap: 40px; } }

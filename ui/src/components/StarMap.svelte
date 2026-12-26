@@ -14,8 +14,8 @@
 </script>
 
 <script lang="ts">
-  import { prefersReducedMotion } from 'svelte/motion';
-  import { MIDDLE, SMALL } from '../lib/hole.ts';
+  import { calm, tiny } from '../lib/media.svelte.ts';
+  import { MIDDLE } from '../lib/hole.ts';
   import type { SkyMap, Spot } from '../lib/map.ts';
   import { many } from '../lib/words.ts';
   import Icon from './Icon.svelte';
@@ -29,16 +29,14 @@
   } = $props();
 
   let canvas = $state.raw<HTMLCanvasElement>();
-  let width = $state(0);
   let map = $state.raw<SkyMap | null>(null);
   let failed = $state(false);
   let spot = $state.raw<Spot | null>(null);
   let finger = $state(false);
 
-  const small = $derived(width < SMALL);
   const shown = $derived.by(() => {
-    let calls = small ? 3 : 4;
-    return things.slice(0, small ? 14 : 36).map((t) => (t.body.calls && calls-- <= 0 ? { ...t, body: { ...t.body, calls: false } } : t));
+    let calls = tiny.current ? 3 : 4;
+    return things.slice(0, tiny.current ? 14 : 36).map((t) => (t.body.calls && calls-- <= 0 ? { ...t, body: { ...t.body, calls: false } } : t));
   });
   const more = $derived(things.length - shown.length);
   /** What can be opened: for a mouse, a finger, and the keyboard. */
@@ -64,7 +62,7 @@
       spot = null;
     };
   });
-  $effect(() => map?.hold({ still: time.still, calm: prefersReducedMotion.current }));
+  $effect(() => map?.hold({ still: time.still, calm: calm.current }));
   $effect(() => map?.show({ bodies: shown.map((t) => t.body) }));
 
   // The words stand under what they are about, and never outside the map.
@@ -74,6 +72,7 @@
     if (!tip || !spot || !said) return;
     const half = tip.offsetWidth / 2 + 8;
     const high = tip.offsetHeight;
+    const width = canvas!.clientWidth;
     place = { x: Math.max(half, Math.min(width - half, spot.x)), y: spot.y + 20 + high > canvas!.clientHeight ? Math.max(0, spot.y - high - 18) : spot.y + 20 };
   });
 
@@ -102,7 +101,7 @@
 
 {#if !failed}
   <div class="map">
-    <div class="space" style:--light={0.06 + 0.2 * (1 - Math.exp(-bright / 5))} bind:clientWidth={width}>
+    <div class="space" style:--light={0.06 + 0.2 * (1 - Math.exp(-bright / 5))}>
       <canvas bind:this={canvas} aria-hidden="true"></canvas>
       {#if said}<p class="tip" aria-hidden="true" bind:this={tip} style:left="{place.x}px" style:top="{place.y}px"><b><Marked text={said.title} /></b><span>{said.text}</span>{#if finger && said.to && !focused}<span>Press again to fly there</span>{/if}</p>{/if}
       {#if map && links.length}
@@ -116,7 +115,7 @@
     </div>
     <div class="under">
       {#if more && rest}<a class="gold" href={rest}>{many(more, 'more star')}</a>{/if}
-      {#if map && !prefersReducedMotion.current}<button class="flat" onclick={() => (time.still = !time.still)} aria-label={time.still ? 'Let time run' : 'Stop time'}><Icon name={time.still ? 'run' : 'stop'} size={18} /></button>{/if}
+      {#if map && !calm.current}<button class="flat" onclick={() => (time.still = !time.still)} aria-label={time.still ? 'Let time run' : 'Stop time'}><Icon name={time.still ? 'run' : 'stop'} size={18} /></button>{/if}
     </div>
   </div>
 {/if}

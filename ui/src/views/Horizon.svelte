@@ -100,8 +100,7 @@
   :global(.chain) { margin: 24px 0 0 6px; border-left: 1px solid transparent; border-image: linear-gradient(rgba(255, 226, 160, .5), rgba(236, 232, 222, .06)) 1; }
   :global(.chain > li) { position: relative; padding-left: 14px; }
   :global(.chain > li:not(.more))::before { content: ""; position: absolute; left: -4px; top: 30px; width: 7px; height: 7px; border-radius: 50%; background: var(--lit); box-shadow: 0 0 9px 1px rgba(255, 226, 160, .5); }
-  summary { display: grid; gap: 2px 32px; padding: 12px; border-radius: 16px; cursor: pointer; list-style: none; }
-  summary::-webkit-details-marker { display: none; }
+  summary { display: grid; gap: 2px 32px; padding: 12px; border-radius: 16px; cursor: pointer; }
   .facts { padding: 6px 12px 22px; max-width: 62ch; }
   @media (hover: hover) { summary:hover { background: rgba(236, 232, 222, .06); } }
   @media (min-width: 680px) { summary { grid-template-columns: minmax(0, 1fr) 10rem; align-items: center; } }

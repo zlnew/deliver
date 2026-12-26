@@ -1,6 +1,5 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { SvelteMap } from 'svelte/reactivity';
   import Answer from '../components/Answer.svelte';
   import Diff from '../components/Diff.svelte';
   import Light from '../components/Light.svelte';
@@ -66,7 +65,7 @@
 
   /** Every task that has a check, also from another revision, when the words are the same. */
   const works = $derived.by(() => {
-    const out = new SvelteMap<string, { t: TaskRow; c: Check }[]>();
+    const out = new Map<string, { t: TaskRow; c: Check }[]>();
     const { tasks = [], checks: known } = missions.current?.data ?? {};
     for (const t of tasks) {
       if (t.state === 'CANCELED' || t.state === 'REJECTED') continue;
@@ -176,7 +175,7 @@
 
 {#snippet words(tag: 'h2' | 'h3')}
   {#each text as section, i (i)}
-    <section class="part">{#if section.head.some((p) => p.text)}<svelte:element this={tag} class="head"><Diff parts={section.head} /></svelte:element>{/if}
+    <section class="part">{#if section.head.some((p) => p.text)}{#if tag === 'h2'}<h2 class="head"><Diff parts={section.head} /></h2>{:else}<h3 class="head"><Diff parts={section.head} /></h3>{/if}{/if}
       <ul>{#each section.lines as l, j (j)}<li class={{ dot: l.dot }}><Diff parts={l.parts} /></li>{/each}</ul></section>
   {/each}
 {/snippet}
@@ -216,7 +215,7 @@
     {/if}
   {/snippet}
   <Load of={[query.current]}>
-    <div class="star">
+    <div class="star big">
       <div class="pair">
         {#if drafted}<div>{@render words('h2')}</div><div>{@render planets()}{@render probes()}</div>
         {:else}<div>{@render planets()}</div><div>{@render probes()}</div>{/if}
@@ -249,7 +248,6 @@
 </Page>
 
 <style>
-  .lead b { color: var(--ink); font-weight: 560; }
   .star { margin-top: 36px; }
   .star p { max-width: 68ch; }
   .pair, .texts { display: grid; gap: 40px; }
@@ -265,12 +263,8 @@
   .part.plan { margin-top: 48px; padding-top: 32px; border-top: 1px solid var(--hair); }
   .texts { gap: 28px; margin-top: 20px; }
   /* One planet is one line, like everything in the sky. */
-  .planet > summary { display: flex; align-items: center; gap: 18px; min-height: 0; margin: 0 -12px; padding: 10px 12px; border-radius: 16px; list-style: none; transition: background 160ms; }
-  .planet > summary::-webkit-details-marker { display: none; }
+  .planet > summary { display: flex; align-items: center; gap: 18px; min-height: 0; margin: 0 -12px; padding: 10px 12px; border-radius: 16px; transition: background 160ms; }
   .planet > summary > .ball { width: 18px; height: 18px; margin: 0 3px; }
-  .star .what { gap: 3px; }
-  .star .what b { font-size: 1.125rem; font-weight: 560; line-height: 1.35; }
-  .star .what small { font-size: 1rem; line-height: 1.45; }
   .planet .what small { -webkit-line-clamp: 4; line-clamp: 4; }
   .word.proven { color: var(--gold); }
   .word.failed { color: var(--red); }

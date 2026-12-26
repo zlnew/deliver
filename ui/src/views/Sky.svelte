@@ -85,7 +85,7 @@
     {/snippet}
     <Load of={[specs.current, open.current, waiting.current]}>
       {@render map()}
-      <div class="beside">
+      <div class="beside big">
         {#if needs.length}
           <section class="part needs"><h2>Waits for your eyes{#if needs.length > 5}<span class="count">{needs.length.toLocaleString()}</span>{/if}</h2>
             <Rows rows={needs} id={(n) => n.key} first={5} look="tasks">
@@ -124,11 +124,7 @@
 {/if}
 
 <style>
-  .lead b { color: var(--ink); font-weight: 560; }
   .part h2 { font-size: 1.25rem; }
-  .what { gap: 3px; }
-  .what b { font-size: 1.125rem; font-weight: 560; line-height: 1.35; }
-  .what small { font-size: 1rem; line-height: 1.45; }
   .needs { margin-top: 12px; max-width: 48rem; }
   .needs .what small { -webkit-line-clamp: 3; line-clamp: 3; }
   .act { display: inline-flex; align-items: center; gap: 8px; color: var(--ink); font-weight: 560; }

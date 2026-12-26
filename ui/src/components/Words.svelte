@@ -38,7 +38,7 @@
   {@render children?.()}
   <form onsubmit={submit} novalidate>
     <label for="{id}-words">{ask}</label>
-    <textarea id="{id}-words" maxlength="2000" bind:this={field} bind:value={words} oninput={() => (empty = false)} readonly={act.busy || act.unknown} aria-invalid={empty} aria-describedby={empty ? `${id}-empty` : undefined}></textarea>
+    <textarea id="{id}-words" maxlength="2000" bind:this={field} value={words} oninput={(e) => { words = e.currentTarget.value; empty = false; }} readonly={act.busy || act.unknown} aria-invalid={empty} aria-describedby={empty ? `${id}-empty` : undefined}></textarea>
     {#if empty}<p class="bad" id="{id}-empty" role="alert">Silence says nothing. Write a few words.</p>{/if}
     {#if stopped}<p class="gold" role="alert">{stopped}</p>{/if}
     <Answer {act} onsent={onclose} />

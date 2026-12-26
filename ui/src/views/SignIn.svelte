@@ -5,7 +5,6 @@
   import { client } from '../lib/client.ts';
   import { session } from '../lib/session.svelte.ts';
 
-  let token = $state('');
   let busy = $state<'door' | 'token' | null>(null);
   let problem = $state('');
   let failed = $state<'door' | 'token'>('token');
@@ -26,8 +25,9 @@
   async function unlock(e: SubmitEvent): Promise<void> {
     e.preventDefault();
     failed = 'token';
-    if (!token.trim()) problem = 'The sky opens only with a key.';
-    else if (await enter('token', token.trim())) return;
+    const token = field.value.trim();
+    if (!token) problem = 'The sky opens only with a key.';
+    else if (await enter('token', token)) return;
     field.focus();
   }
 </script>
@@ -40,7 +40,7 @@
   {/if}
   <form onsubmit={unlock} novalidate>
     <h2><label for="token">Your key, the access token</label></h2>
-    <input id="token" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" bind:this={field} bind:value={token} aria-invalid={problem !== '' && failed === 'token'} aria-describedby="token-note" />
+    <input id="token" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" bind:this={field} aria-invalid={problem !== '' && failed === 'token'} aria-describedby="token-note" />
     <p class="dim" id="token-note">It lives in this tab only. Close the tab, and the sky closes.</p>
     {#if failed === 'token' && problem}<p role="alert" class="bad">{problem}</p>{/if}
     <button class={{ primary: !client.extras }} disabled={busy !== null}>{busy === 'token' ? 'Trying the key…' : 'Open the sky'}</button>

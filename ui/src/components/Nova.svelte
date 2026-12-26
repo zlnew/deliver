@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { fade } from 'svelte/transition';
-  import { prefersReducedMotion } from 'svelte/motion';
+  import { fade } from '../lib/motion.ts';
+  import { calm } from '../lib/media.svelte.ts';
   import { light } from '../lib/light.svelte.ts';
   import Marked from './Marked.svelte';
 
@@ -15,8 +15,8 @@
 <div class="nova" role="status">
   {#if light.nova}
     {#key light.nova}
-      {#if !prefersReducedMotion.current}<i class="flash"></i>{/if}
-      <div class="words" in:fade={{ duration: 500, delay: prefersReducedMotion.current ? 0 : 350 }} out:fade={{ duration: 700 }}>
+      {#if !calm.current}<i class="flash"></i>{/if}
+      <div class="words" in:fade={{ duration: 500, delay: calm.current ? 0 : 350 }} out:fade={{ duration: 700 }}>
         <i class="star"></i>
         <b>A star went nova</b><span><Marked text={light.nova.title} /></span><small>Every planet is lit. Nothing is left to believe.</small>
       </div>
@@ -26,9 +26,8 @@
 
 <style>
   .nova { position: fixed; z-index: 12; inset: 0; display: grid; place-items: center; overflow: hidden; pointer-events: none; }
-  .words { position: relative; }
   .flash { position: absolute; left: calc(50% - 50vmax); top: calc(50% - 50vmax); width: 100vmax; height: 100vmax; background: radial-gradient(closest-side, #fffaf0, rgba(255, 236, 190, .8) 12%, rgba(255, 226, 160, .34) 34%, transparent 70%); opacity: 0; will-change: transform, opacity; animation: flash 1.8s ease-out both; }
-  .words { display: grid; justify-items: center; gap: 4px; padding: 110px 90px; max-width: 100vw; text-align: center; overflow-wrap: anywhere; background: radial-gradient(closest-side, rgba(9, 9, 8, .97) 62%, rgba(9, 9, 8, .7) 80%, transparent); }
+  .words { position: relative; display: grid; justify-items: center; gap: 4px; padding: 110px 90px; max-width: 100vw; text-align: center; overflow-wrap: anywhere; background: radial-gradient(closest-side, rgba(9, 9, 8, .97) 62%, rgba(9, 9, 8, .7) 80%, transparent); }
   .words b { font-size: clamp(1.75rem, 1.5rem + 1.4vw, 2.5rem); font-weight: 560; letter-spacing: -.025em; }
   .words span { color: var(--lit); font-size: 1.125rem; font-weight: 540; }
   .words small { font-size: 1rem; }

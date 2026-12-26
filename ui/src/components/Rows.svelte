@@ -1,7 +1,6 @@
 <script lang="ts" generics="T">
   import { tick } from 'svelte';
   import type { Snippet } from 'svelte';
-  import { SvelteSet } from 'svelte/reactivity';
   import { focusTitle } from '../lib/ui.svelte.ts';
 
   /** A long list starts short and grows when somebody asks. When it changes, the row that somebody is on
@@ -10,7 +9,8 @@
   const STEP = 20;
   let extra = $state(0);
   let on = $state<string | null>(null);
-  const opened = new SvelteSet<string>();
+  /** Replaced as a whole when it changes. */
+  let opened = $state.raw(new Set<string>());
   const shown = $derived(rows.filter((r, i) => i < first + extra || id(r) === on || opened.has(id(r))));
   const rest = $derived(rows.length - shown.length);
 
@@ -34,8 +34,8 @@
   }
   function toggle(e: Event): void {
     if (nested(e)) return;
-    if ((e.target as HTMLDetailsElement).open) opened.add(rowOf(e)!.dataset['row']!);
-    else opened.delete(rowOf(e)!.dataset['row']!);
+    const row = rowOf(e)!.dataset['row']!;
+    opened = new Set((e.target as HTMLDetailsElement).open ? [...opened, row] : [...opened].filter((r) => r !== row));
   }
   $effect(() => {
     void shown;

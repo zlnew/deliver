@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { prefersReducedMotion } from 'svelte/motion';
+  import { calm } from '../lib/media.svelte.ts';
   /** Hold to say yes. A finger or a mouse has to stay for a moment, or press twice. A keyboard and a screen
    *  reader press once, because there a press is on purpose already. */
   let { of, press, hold, disabled, onyes }: {
@@ -30,7 +30,7 @@
   }
   function down(e: PointerEvent): void {
     swallow = false;
-    if (prefersReducedMotion.current || e.button || disabled) return;
+    if (calm.current || e.button || disabled) return;
     clearTimeout(timer);
     holding = true;
     timer = setTimeout(() => {
@@ -41,7 +41,7 @@
   }
   function click(e: MouseEvent): void {
     if (swallow) swallow = false;
-    else if (e.detail === 0 || prefersReducedMotion.current || armed) yes();
+    else if (e.detail === 0 || calm.current || armed) yes();
     else {
       armed = true;
       timer = setTimeout(() => (armed = false), ARMED_MS);
@@ -59,7 +59,7 @@
 <svelte:window onpointerup={stop} onpointercancel={stop} onblur={stop} />
 <button class={['primary', { holding }]} {disabled} onpointerdown={down} onclick={click} oncontextmenu={(e) => e.preventDefault()}>
   <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><circle class="go" cx="12" cy="12" r="9" pathLength="1" /><circle class="core" cx="12" cy="12" r="3" /></svg>
-  <span>{armed ? 'Press again to give your light' : prefersReducedMotion.current ? press : hold}</span>
+  <span>{armed ? 'Press again to give your light' : calm.current ? press : hold}</span>
 </button>
 
 <style>

@@ -5,7 +5,7 @@
 </script>
 
 {#if total > 12 || value}
-  <div><Icon name="find" /><input type="search" aria-label="Look among {what}" placeholder="Look among {total.toLocaleString()} {what}" autocomplete="off" bind:value /></div>
+  <div><Icon name="find" /><input type="search" aria-label="Look among {what}" placeholder="Look among {total.toLocaleString()} {what}" autocomplete="off" oninput={(e) => (value = e.currentTarget.value)} /></div>
 {/if}
 
 <style>

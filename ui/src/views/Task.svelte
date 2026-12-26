@@ -193,7 +193,6 @@
 {/if}
 
 <style>
-  .lead b { color: var(--ink); font-weight: 560; }
   .said { white-space: pre-wrap; overflow-wrap: anywhere; }
   .gap { margin-bottom: 16px; }
   .part :global(.launches li:not(.more)) { padding: 9px 0; }
@@ -201,10 +200,9 @@
   .quiet { display: flex; flex-wrap: wrap; margin-top: 22px; }
   .quiet button:first-child { margin-left: -12px; }
   form { display: grid; gap: 12px; margin-top: 14px; }
-  fieldset { margin: 0; padding: 0; border: 0; }
   legend { padding: 0; font-weight: 560; }
   .tick { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 10px; min-height: 44px; padding: 8px 0; overflow-wrap: anywhere; }
-  .tick input { width: 20px; height: 20px; margin: 2px 0 0; accent-color: var(--gold); }
+  .tick input { width: 20px; height: 20px; margin: 2px 0 0; }
   del { color: #e0938c; }
   ul { margin: 0 0 14px; }
 </style>

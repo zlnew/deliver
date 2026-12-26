@@ -205,7 +205,7 @@
   main :global(.calm) { margin-top: 24px; max-width: 62ch; color: var(--dim); }
   .over { position: fixed; z-index: 7; inset: auto 0 calc(84px + env(safe-area-inset-bottom)); padding: 0 12px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; justify-items: center; pointer-events: none; }
   .toast { position: fixed; z-index: 9; inset: auto 0 calc(92px + env(safe-area-inset-bottom)); display: grid; justify-items: center; padding: 0 20px; pointer-events: none; }
-  .toast p { padding: 10px 16px; border-radius: 8px; background: radial-gradient(closest-side, var(--bg) 70%, transparent); color: var(--lit); font-size: 1rem; font-weight: 540; padding: 22px 48px !important; text-align: center; }
+  .toast p { background: radial-gradient(closest-side, var(--bg) 70%, transparent); color: var(--lit); font-size: 1rem; font-weight: 540; padding: 22px 48px !important; text-align: center; }
   @media (min-width: 900px) {
     .toast { inset: 72px 0 auto; }
     main { padding-top: 64px; }

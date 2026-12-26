@@ -3,12 +3,12 @@
   import Dialog from './Dialog.svelte';
   import Laws from './Laws.svelte';
   import Sigil from './Sigil.svelte';
-  import type { Sigil as Kind } from './Sigil.svelte';
+  import type { ComponentProps } from 'svelte';
   import Sign from './Sign.svelte';
 
   /** What NovaLit believes, and what its words mean. */
   let { onclose }: { onclose: () => void } = $props();
-  const THINGS: [Kind | 'probe', number, string, string, string][] = [
+  const THINGS: [ComponentProps<typeof Sigil>['of'] | 'probe', number, string, string, string][] = [
     ['star', .42, 'Star', 'a plan', 'Born dark, as a nebula, until you say yes. Every signal feeds it. The last one makes it a nova, and then it stays and shines.'],
     ['planet', 1, 'Planet', 'one thing you asked for', 'It was always there. Light only shows it.'],
     ['probe', 0, 'Probe', 'a task', 'Sent into the dark to bring light back. Each launch is one exact version of the work.'],

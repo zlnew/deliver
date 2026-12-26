@@ -2,8 +2,7 @@
 
 :root {
   color-scheme: dark;
-  --bg: #090908; --ink: #ece8de; --dim: #a49f94; --gold: #d4b85e; --hover: #e0cb80; --on: #100f0c; --red: #d96b62; --lit: #e3cf98;
-  --panel: #1a1915; --window: #121210;
+  --bg: #090908; --ink: #ece8de; --dim: #a49f94; --gold: #d4b85e; --on: #100f0c; --red: #d96b62; --lit: #e3cf98;
   --hair: rgba(236, 232, 222, .09); --edge: rgba(242, 236, 222, .2); --veil: rgba(236, 232, 222, .07);
   --side: 20px; --head: 60px;
   --ease: cubic-bezier(.2, .8, .2, 1);
@@ -14,7 +13,7 @@
 * { box-sizing: border-box; min-width: 0; }
 html { background: var(--bg); -webkit-text-size-adjust: 100%; scroll-padding: 80px 0 170px; }
 body {
-  margin: 0; min-height: 100vh; min-height: 100dvh; color: var(--ink); font: 400 1rem/1.5 Archivo, system-ui, sans-serif; font-variant-numeric: tabular-nums;
+  margin: 0; min-height: 100dvh; color: var(--ink); font: 400 1rem/1.5 Archivo, system-ui, sans-serif; font-variant-numeric: tabular-nums;
   text-rendering: geometricPrecision; -webkit-font-smoothing: antialiased; overflow-wrap: break-word; overflow-x: clip;
 }
 
@@ -57,7 +56,7 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 }
 
 label { cursor: pointer; }
-input:not([type=checkbox], [type=range]) {
+textarea, input:not([type=checkbox]) {
   width: 100%; min-height: 46px; padding: 8px 2px; border: 0; border-bottom: 1px solid var(--edge); border-radius: 0; background: none;
   color: inherit; font: inherit; font-size: max(1rem, 16px);
 }
@@ -66,13 +65,21 @@ input::placeholder { color: var(--dim); opacity: 1; }
 pre { margin: 12px 0 0; padding: 14px 18px; border-radius: 14px; background: rgba(236, 232, 222, .05); overflow-x: auto; }
 code { font-family: var(--mono); font-size: .8125rem; color: #d9d3c5; }
 
-textarea { width: 100%; min-height: 88px; padding: 10px 2px; border: 0; border-bottom: 1px solid var(--edge); border-radius: 0; background: none; color: inherit; font: inherit; font-size: max(1rem, 16px); resize: vertical; }
+textarea { min-height: 88px; padding-block: 10px; resize: vertical; }
 .stop { color: var(--red); }
+fieldset { margin: 0; padding: 0; border: 0; }
+summary:has(.what) { list-style: none; }
+summary:has(.what)::-webkit-details-marker { display: none; }
 
 /* Lists: a sign, a title, and one line about it. */
 .mono { font-family: var(--mono); font-size: .8125rem; color: var(--dim); overflow-wrap: anywhere; }
 .what { flex: 1; display: grid; gap: 1px; }
 .what > b, .what > small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+/* In the sky, and on the page of a star, they are larger. */
+.big .what { gap: 3px; }
+.big .what b { font-size: 1.125rem; font-weight: 560; line-height: 1.35; }
+.big .what small { font-size: 1rem; line-height: 1.45; }
+.lead b { color: var(--ink); font-weight: 560; }
 .tasks { display: grid; gap: 4px; margin: 0 -12px; }
 .tasks a.row { display: flex; align-items: center; gap: 16px; padding: 10px 12px; border-radius: 16px; transition: background 160ms; }
 .more { display: flex; align-items: center; gap: 14px; padding: 10px 12px; }

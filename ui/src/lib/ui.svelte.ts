@@ -1,8 +1,4 @@
 import { tick } from 'svelte';
-import { MediaQuery } from 'svelte/reactivity';
-
-/** From here on the menu is at the top. The same number is in the styles. */
-export const wide = new MediaQuery('(min-width: 900px)');
 
 /** Moves the focus to the title of the page, without scrolling. */
 export async function focusTitle(): Promise<void> {

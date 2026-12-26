@@ -1,18 +1,14 @@
-// Keeps the files of the app on the device, so that it starts without a connection. The build writes
-// the three values below: scripts/manifest.mjs. The rules are in the REST contract §6.9.
-const CACHE = "deliver-shell-83d17d7aecd2f1ea";
-const PRECACHE = ["/","/assets/archivo-X4N5P223.woff2","/assets/chunk-FQN7A6GG.js","/assets/main-E2LMWT22.js","/assets/main-KP57GHUJ.css","/assets/map-JZAL4VX7.js","/favicon.ico","/favicon.svg","/icons/192.png","/icons/512-maskable.png","/icons/512.png","/icons/apple-touch.png","/manifest.webmanifest"];
+// What this does and why: ui/README.md, "Without a connection".
+const CACHE = "deliver-shell-0b12f12d72b3be1e";
+const PRECACHE = ["/","/assets/archivo-X4N5P223.woff2","/assets/chunk-FDAIMOV5.js","/assets/main-F2IZPOIZ.js","/assets/main-F2ZZFAUF.css","/assets/map-ATOQHWZL.js","/favicon.ico","/favicon.svg","/icons/192.png","/icons/512-maskable.png","/icons/512.png","/icons/apple-touch.png","/manifest.webmanifest"];
 const NETWORK_FIRST = ["/","/favicon.ico","/favicon.svg","/icons/192.png","/icons/512-maskable.png","/icons/512.png","/icons/apple-touch.png","/manifest.webmanifest"];
 const WAIT_MS = 3000;
-// What a proxy answers while the server behind it is stopped.
 const NO_SERVER = [502, 503, 504];
 
-// The only place that writes: all files or none.
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(PRECACHE.map((url) => new Request(url, { cache: "no-cache" })))));
 });
 
-// Runs once no page uses the worker before it, or after a page handed over.
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches.keys()
@@ -21,12 +17,6 @@ self.addEventListener("activate", (event) => {
   );
 });
 
-// A tab of the old UI loads itself again as soon as another worker answers for it, and what is typed in
-// it is lost. So this worker takes over early only from one of its own kind, which answers a question
-// that the worker of the old UI does not know. No answer in time counts as old: then the browser
-// changes the worker when all tabs are closed. The caches say nothing about this, because they can be
-// deleted under a worker that goes on. The old page asks with a word of its own,
-// DELIVER_SKIP_WAITING: no answer to that.
 const ANSWER_MS = 1500;
 const ownKind = (worker) => new Promise((done) => {
   const { port1, port2 } = new MessageChannel();
@@ -63,8 +53,6 @@ async function networkFirst(request, path) {
   }
 }
 
-// Everything that is not in the list goes to the server as if there were no worker: the API, the
-// event stream, this file. So does every write, and every request that carries a token.
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   const { origin, pathname } = new URL(request.url);

@@ -21,7 +21,6 @@
 
   let box = $state<HTMLElement>();
   let line = $state<number | null>(null);
-  let wanted = $state('');
   let problem = $state('');
   async function turn(to: number): Promise<void> {
     line = null;
@@ -37,7 +36,7 @@
   }
   async function goTo(e: SubmitEvent): Promise<void> {
     e.preventDefault();
-    const n = Number(wanted || NaN);
+    const n = Number((e.currentTarget as HTMLFormElement).querySelector('input')!.value || NaN);
     problem = Number.isInteger(n) && n > 0 && n <= reading.lines.length ? '' : `Write a number from 1 to ${reading.lines.length.toLocaleString()}.`;
     if (problem) return;
     reading.page = reading.pages.findIndex((p) => p.to >= n);
@@ -67,7 +66,7 @@
     {#if reading.foldable}<button aria-expanded={reading.open} onclick={fold}>{reading.open ? 'Look from afar' : `Look closer, all ${reading.total.toLocaleString()} lines`}</button>{/if}
     {#if reading.pages.length > 1}
       <button disabled={reading.at === 0} onclick={() => turn(reading.at - 1)}>Fly back</button><button disabled={reading.at === reading.pages.length - 1} onclick={() => turn(reading.at + 1)}>Fly on</button>
-      <form class="acts" onsubmit={goTo} novalidate><label>Line <input inputmode="numeric" autocomplete="off" bind:value={wanted} aria-invalid={problem !== ''} /></label><button>Go</button></form>
+      <form class="acts" onsubmit={goTo} novalidate><label>Line <input inputmode="numeric" autocomplete="off" aria-invalid={problem !== ''} /></label><button>Go</button></form>
     {/if}
     <small role="status">{placeOf(reading.on, reading.total)}{line ? `. You are at line ${line.toLocaleString()}` : ''}</small>
   </div>
