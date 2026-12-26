@@ -103,6 +103,7 @@ impl Store {
             if !task.snapshot.active() {
                 return Err(Error::InvalidTransition);
             }
+            let pending=w.pending_spec(&task.id)?;
             w.set_task_state(&task.id, TaskState::Canceled)?;
             w.canceled_event(key,Some(reason))?;
             let attention = w.resolve_open(
@@ -115,9 +116,10 @@ impl Store {
                 w.event(
                     "attention.resolved",
                     &atn,
-                    &json!({"task_key":key,"attention_key":atn,"decision":"CANCEL","override":false}),
+                    &json!({"task_key":key,"attention_key":atn,"decision":"CANCEL","override":false,"comment":reason}),
                 )?;
             }
+            if let Some(sid)=pending {w.check_proven(&sid)?;}
             Ok(json!({"task_key":key,"state":"CANCELED"}))
         })
     }
@@ -206,6 +208,7 @@ impl Write<'_> {
         let mut payload = json!({"task_key":key});
         if let Some(reason) = reason {
             payload["reason"] = json!(reason);
+            payload["comment"] = json!(reason);
         }
         self.event("task.canceled", key, &payload)?;
         Ok(())

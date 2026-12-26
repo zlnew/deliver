@@ -40,6 +40,7 @@ async function seed({ call }: NovaLit, slug: string): Promise<void> {
   // A new revision is a copy whose requirements have numbers of their own.
   const { reqs: [copy] } = await call<{ reqs: { req_key: string }[] }>('GET', `${at}/specs/SPEC-001?rev=2`);
   await call('POST', `${at}/specs/SPEC-001/revisions/2/reqs`, { req_key: copy!.req_key, title: 'Export all rows', body: 'Nothing is left out. The newest comes first.' });
+  await call('POST', `${at}/specs/SPEC-001/revisions/2/propose`, {});
 }
 /** An agent hands in work for a task, and a result for its proof. */
 export async function handIn(call: NovaLit['call'], slug: string, key: string, { text = TEXT, uri = 'billing://artifacts/invoice-export.txt', copy = true, status = 'PASS', attestor }: { text?: string; uri?: string; copy?: boolean; status?: 'PASS' | 'FAIL' | null; attestor?: string } = {}): Promise<void> {

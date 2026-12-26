@@ -91,6 +91,20 @@ fn list_line(name: &str, row: &Value) -> String {
         .join(" ")
 }
 
+fn show_proposal(lines: &mut Vec<String>, data: &Value) {
+    let proposal = &data["proposal"];
+    if let Some(state) = proposal["state"].as_str() {
+        let mut line = format!("Revision {} {state}", data["rev"]);
+        if let Some(actor) = proposal["by"].as_str() {
+            line.push_str(&format!(" by {actor}"));
+        }
+        if let Some(words) = proposal["words"].as_str() {
+            line.push_str(&format!(": {words}"));
+        }
+        lines.push(line);
+    }
+}
+
 fn humanize(data: &Value) -> String {
     let scalar = |v: &Value| -> Option<String> {
         match v {
@@ -103,6 +117,16 @@ fn humanize(data: &Value) -> String {
     if let Some(obj) = data.as_object() {
         if let (Some(task), Some(state)) = (data["task_key"].as_str(), data["state"].as_str()) {
             let mut lines = vec![format!("task_key: {task}\nstate: {state}")];
+            for question in data["questions"].as_array().into_iter().flatten() {
+                lines.push(format!(
+                    "Question from {}: {}",
+                    text(question, "by"),
+                    text(question, "text")
+                ));
+                if let Some(answer) = question["answer"].as_str() {
+                    lines.push(format!("Answer: {answer}"));
+                }
+            }
             for check in data["checks"].as_array().into_iter().flatten() {
                 let mut line = format!(
                     "{} {} {}",
@@ -136,10 +160,21 @@ fn humanize(data: &Value) -> String {
         ] {
             if let Some(Value::Array(rows)) = obj.get(name) {
                 let mut lines = vec![];
+                if name == "reqs" {
+                    show_proposal(&mut lines, data);
+                }
                 if name == "items" {
+                    for q in data["questions"].as_array().into_iter().flatten() {
+                        lines.push(format!(
+                            "{} question from {}: {}",
+                            text(q, "task_key"),
+                            text(q, "by"),
+                            text(q, "text")
+                        ));
+                    }
                     for plan in data["plans"].as_array().into_iter().flatten() {
                         lines.push(format!(
-                            "{} draft revision {} {}",
+                            "{} proposed revision {} {}",
                             text(plan, "spec_key"),
                             plan["rev"],
                             text(plan, "title")
@@ -148,6 +183,9 @@ fn humanize(data: &Value) -> String {
                 }
                 for row in rows {
                     lines.push(list_line(name, row));
+                    if name == "specs" {
+                        show_proposal(&mut lines, row);
+                    }
                     if name == "reqs" && data.get("proven").is_some() {
                         for ac in row["criteria"].as_array().into_iter().flatten() {
                             lines.push(format!("  {}", list_line("criteria", ac)));

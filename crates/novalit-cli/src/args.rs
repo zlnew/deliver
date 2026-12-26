@@ -80,9 +80,9 @@ impl CliError {
                 exit: 6,
                 details: Some(serde_json::json!({"replacement_rev":rev})),
             },
-            StoreError::ApproveInstead => Self {
+            StoreError::ApproveInstead | StoreError::OpenQuestion => Self {
                 code: "INVALID_TRANSITION",
-                message: "Only approval is missing. Approve it instead.".to_owned(),
+                message: err.to_string(),
                 exit: 6,
                 details: None,
             },

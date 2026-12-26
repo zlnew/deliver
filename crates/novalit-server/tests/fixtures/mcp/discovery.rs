@@ -211,16 +211,20 @@ async fn boundary(h: &Http) {
     }
 }
 
-const NAMES: [&str; 15] = [
+const NAMES: [&str; 19] = [
     "project_list",
     "spec_draft",
     "req_upsert",
     "req_remove",
     "criteria_set",
+    "spec_propose",
+    "spec_decide",
     "spec_approve",
     "spec_get",
     "task_plan",
     "task_list",
+    "task_ask",
+    "task_answer",
     "task_accept",
     "task_get",
     "task_submit_artifact",
@@ -313,7 +317,7 @@ async fn qualify(mut peer: Peer, _f: &Fixture) {
     assert!(submission["description"].as_str().unwrap().contains("The text is stored with the task and shown to reviewers. Once the task is finished it cannot be deleted. Never include secrets."));
     assert_eq!(
         hex::encode(Sha256::digest(frozen.to_string())),
-        "e53fb9bb3944dea4504802862710886f212536465fd2e68fa88d068a76b03f1d"
+        "71b4c79770f6fb24f16b9976f3a5e91f568f8f3deae446bae50045d6180f9958"
     );
     error(
         peer.call(20, "tools/call", json!({"name":"task_list","arguments":[]}))
@@ -350,7 +354,13 @@ async fn qualify(mut peer: Peer, _f: &Fixture) {
         Some("VALIDATION_ERROR"),
     )
     .await;
-    for name in ["spec_approve", "req_remove", "attention_resolve"] {
+    for name in [
+        "spec_decide",
+        "task_answer",
+        "spec_approve",
+        "req_remove",
+        "attention_resolve",
+    ] {
         tool(
             &mut peer,
             name,
@@ -373,6 +383,8 @@ async fn qualify(mut peer: Peer, _f: &Fixture) {
     }
     ok!("req_remove",{"spec_key":"SPEC-001","rev":1,"req_key":"REQ-002","confirm":true});
     ok!("criteria_set",{"req_key":"REQ-001","mode":"append","criteria":[{"kind":"PROOF","description":"Check"}]});
+    ok!("spec_propose",{"spec_key":"SPEC-001","rev":1});
+    ok!("spec_decide",{"spec_key":"SPEC-001","rev":1,"decision":"REQUEST_REVISION","comment":"clarify","confirm":true});
     ok!("spec_approve",{"spec_key":"SPEC-001","rev":1,"confirm":true});
     assert_eq!(
         ok!("spec_get",{"spec_key":"SPEC-001"})["reqs"][0]["criteria"][0]["ac_key"],
@@ -387,6 +399,8 @@ async fn qualify(mut peer: Peer, _f: &Fixture) {
         2
     );
     ok!("task_submit_artifact",{"task_key":"TASK-002","artifact_uri":"urn:proof","artifact_hash":"a".repeat(64)});
+    ok!("task_ask",{"task_key":"TASK-002","question":"Ready?"});
+    ok!("task_answer",{"task_key":"TASK-002","answer":"Yes","confirm":true});
     ok!("task_accept",{"task_key":"TASK-002","comment":"Reviewed","confirm":true});
     assert_eq!(
         ok!("attention_list",{"status":"RESOLVED"})["items"][0]["attention_key"],

@@ -46,6 +46,11 @@ impl Write<'_> {
         let task = self.evidence(key)?;
         let state = task.snapshot.outcome();
         let mut data = json!({"task_state":state,"reasons":[]});
+        let pending = if state == TaskState::Delivered {
+            self.pending_spec(&task.id)?
+        } else {
+            None
+        };
         if state != TaskState::Open {
             self.set_task_state(&task.id, state)?;
         }
@@ -62,6 +67,9 @@ impl Write<'_> {
             TaskState::Delivered => {
                 data["decision"] = json!("AUTO");
                 data["grant_key"] = json!(self.issue_auto(&task.id, key)?);
+                if let Some(sid) = pending {
+                    self.check_proven(&sid)?;
+                }
             }
             _ => return Err(Error::InvalidData),
         }

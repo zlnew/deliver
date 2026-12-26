@@ -54,6 +54,8 @@ inputs! {
     },
     "req_remove" => ReqRemove { spec_key: SpecKey, rev: u64, req_key: ReqKey, confirm: bool },
     "criteria_set" => CriteriaSet { req_key: ReqKey, mode: String, criteria: Vec<Criterion> },
+    "spec_propose" => SpecPropose { spec_key:SpecKey, rev:u64 },
+    "spec_decide" => SpecDecide { spec_key:SpecKey, rev:u64, decision:String, comment:String,confirm:bool },
     "spec_approve" => SpecApprove {
         spec_key: SpecKey,
         rev: u64,
@@ -68,6 +70,8 @@ inputs! {
         limit: Option<u16>,
         cursor: Option<String>,
     },
+    "task_ask" => TaskAsk { task_key:TaskKey, question:String },
+    "task_answer" => TaskAnswer { task_key:TaskKey, answer:String, confirm:bool },
     "task_accept" => TaskAccept { task_key: TaskKey, comment: String, confirm: bool },
     "task_get" => TaskGet { task_key: TaskKey },
     "task_submit_artifact" => TaskSubmitArtifact {
@@ -146,6 +150,7 @@ fn field(key: &str) -> Value {
         "decision" => {
             json!({"type":"string","enum":["APPROVE","REQUEST_REVISION","REJECT","REPIN_SPEC","CANCEL"]})
         }
+        "question" | "answer" => json!({"type":"string","minLength":1,"maxLength":2000}),
         "comment" | "summary" => json!({"type":"string","maxLength":2000}),
         "evidence_uri" => json!({"type":"string","maxLength":1024}),
         "attestor" => json!({"type":"string","maxLength":128}),
@@ -192,6 +197,20 @@ pub(super) fn discovery() -> Vec<rmcp::model::Tool> {
             true,
         ),
         (
+            "spec_propose",
+            "Ask for a decision on a draft revision.",
+            "project spec_key rev",
+            "",
+            true,
+        ),
+        (
+            "spec_decide",
+            "Request changes or reject a proposal only with explicit human consent.",
+            "project spec_key rev decision comment confirm",
+            "",
+            true,
+        ),
+        (
             "spec_approve",
             "Approve this draft revision and detect drift only after explicit human consent for this revision.",
             "project spec_key rev confirm",
@@ -218,6 +237,20 @@ pub(super) fn discovery() -> Vec<rmcp::model::Tool> {
             "project",
             "state spec_key limit cursor",
             false,
+        ),
+        (
+            "task_ask",
+            "Ask one question. The task cannot finish until it is answered.",
+            "project task_key question",
+            "",
+            true,
+        ),
+        (
+            "task_answer",
+            "Answer the open question only with explicit human consent.",
+            "project task_key answer confirm",
+            "",
+            true,
         ),
         (
             "task_accept",
@@ -266,6 +299,7 @@ pub(super) fn discovery() -> Vec<rmcp::model::Tool> {
         let optional=if write{format!("{optional} actor idempotency_key")}else{optional.into()};
         let mut schema=object(required,&optional);
         match name{
+            "spec_decide"=>schema["properties"]["decision"]=json!({"type":"string","enum":["REQUEST_REVISION","REJECT"]}),
             "spec_draft"=>schema["oneOf"]=json!([{"required":["title"]},{"required":["spec_key"]}]),
             "attention_list"=>schema["properties"]["status"]=json!({"type":"string","enum":["OPEN","RESOLVED"]}),
             "attention_resolve"=>schema["allOf"]=json!([

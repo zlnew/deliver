@@ -19,7 +19,9 @@ const ATTENTION: &str = "/api/v1/projects/{slug}/attention";
 const GRANTS: &str = "/api/v1/projects/{slug}/grants";
 const EVENTS: &str = "/api/v1/projects/{slug}/events";
 
-const TASK_OBJECT: &str = "json_object('id',t.id,'project',p.slug,'task_key',t.task_key,\
+const TASK_OBJECT: &str = "json_object('questions',(SELECT json_group_array(json_object(\
+'text',q.text,'by',q.actor,'at',q.at,'answer',q.answer,'answered_at',q.answered_at) ORDER BY q.id) \
+FROM questions q WHERE q.task_id=t.id),'id',t.id,'project',p.slug,'task_key',t.task_key,\
 'spec_key',s.spec_key,'rev',v.rev,'title',t.title,'description',t.description,\
 'state',t.public_state,'target_uri',t.target_uri,'submitted_by',t.submitted_by,'needs_new_work',json(iif(t.needs_new_work,'true','false')),\
 'artifact_uri',t.artifact_uri,'artifact_hash',t.artifact_hash,\
@@ -256,7 +258,7 @@ impl Store {
         let tx = db.transaction()?;
         let project = project_id(&tx, slug)?;
         let sql = &format!(
-            "SELECT s.id, json_object('revisions',{},'project',p.slug,'spec_key',s.spec_key,\
+            "SELECT s.id, json_object('revisions',{},'proposal',json((SELECT proposal FROM revision_proposals WHERE id=v.id)),'project',p.slug,'spec_key',s.spec_key,\
             'title',s.title,'id',v.id,'rev',v.rev,'status',v.status,'content',v.content,\
             'content_hash',v.content_hash,'approval_note',v.approval_note,\
             'approved_by',v.approved_by,'approved_at',v.approved_at,'created_by',v.created_by,\
@@ -493,17 +495,24 @@ impl Store {
         let rows = object_rows(&tx, &sql, &[&project, &after, &status, &(limit as i64 + 1)])?;
         let mut page = finish_page(rows, limit, binding, "items", slug)?;
         let mut plans = vec![];
+        let mut questions = vec![];
         if cursor.is_none() && status.is_none_or(|s| s == "OPEN") {
-            let mut stmt=tx.prepare("SELECT s.spec_key,s.title,v.rev,v.created_by,v.created_at
+            let mut stmt = tx.prepare(
+                "SELECT s.spec_key,s.title,v.rev,v.created_by,v.created_at
                 FROM spec_revisions v JOIN specs s ON s.id=v.spec_id AND s.project_id=v.project_id
-                WHERE v.project_id=? AND v.status='DRAFT' AND EXISTS (
-                SELECT 1 FROM requirements r JOIN criteria c ON c.requirement_id=r.id AND c.project_id=r.project_id
-                WHERE r.spec_rev_id=v.id AND r.project_id=v.project_id) ORDER BY v.id")?;
-            let mut rows = stmt.query([project])?;
+                JOIN revision_proposals d ON d.id=v.id
+                WHERE v.project_id=? AND d.proposal->>'state'='PROPOSED' ORDER BY v.id",
+            )?;
+            let mut rows = stmt.query([&project])?;
             while let Some(r) = rows.next()? {
                 plans.push(json!({"spec_key":r.get::<_,String>(0)?,"title":r.get::<_,String>(1)?,"rev":r.get::<_,i64>(2)?,"created_by":r.get::<_,String>(3)?,"created_at":r.get::<_,String>(4)?}));
             }
+            questions = object_rows(&tx, "SELECT t.id,json_object('task_key',t.task_key,'title',t.title,
+                'text',q.text,'by',q.actor,'at',q.at) FROM questions q JOIN current_tasks t ON t.id=q.task_id
+                WHERE t.project_id=? AND t.public_state IN ('OPEN','NEEDS_ATTENTION')
+                AND q.answer IS NULL ORDER BY q.id", &[&project])?.into_iter().map(|(_,q)|q).collect();
         }
+        page["data"]["questions"] = Value::Array(questions);
         page["data"]["plans"] = Value::Array(plans);
         Ok(page)
     }

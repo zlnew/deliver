@@ -31,7 +31,12 @@ impl Mapping {
         // checks. Null means absent, as for REST ConfirmBody.
         if matches!(
             name,
-            "task_accept" | "req_remove" | "spec_approve" | "attention_resolve"
+            "task_answer"
+                | "spec_decide"
+                | "task_accept"
+                | "req_remove"
+                | "spec_approve"
+                | "attention_resolve"
         ) {
             match args.get("confirm") {
                 None | Some(Value::Null | Value::Bool(false)) => {
@@ -220,6 +225,36 @@ fn route(input: Input) -> Result<(Method, String, Value), ApiError> {
             Method::PUT,
             format!("reqs/{req_key}/criteria"),
             fields!(mode, criteria),
+        ),
+        SpecPropose { spec_key, rev } => (
+            Method::POST,
+            format!("specs/{spec_key}/revisions/{rev}/propose"),
+            json!({}),
+        ),
+        SpecDecide {
+            spec_key,
+            rev,
+            decision,
+            comment,
+            confirm,
+        } => (
+            Method::POST,
+            format!("specs/{spec_key}/revisions/{rev}/decide"),
+            fields!(decision, comment, confirm),
+        ),
+        TaskAsk { task_key, question } => (
+            Method::POST,
+            format!("tasks/{task_key}/ask"),
+            fields!(question),
+        ),
+        TaskAnswer {
+            task_key,
+            answer,
+            confirm,
+        } => (
+            Method::POST,
+            format!("tasks/{task_key}/answer"),
+            fields!(answer, confirm),
         ),
         SpecApprove {
             spec_key,

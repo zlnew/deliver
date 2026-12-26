@@ -4,6 +4,7 @@
 mod attention;
 mod attest;
 pub mod db;
+mod decisions;
 mod doctor;
 mod drafts;
 mod events;

@@ -36,6 +36,15 @@ pub enum Cmd {
         artifact_hash: String,
         note: Option<String>,
     },
+    TaskAsk {
+        task: String,
+        question: String,
+    },
+    TaskAnswer {
+        task: String,
+        answer: String,
+        confirm: bool,
+    },
     TaskAccept {
         task: String,
         comment: String,
@@ -130,6 +139,13 @@ pub fn task_command() -> Command {
                     "Submission summary",
                 )),
         )
+        .subcommand(Command::new("ask").about("Ask a question before the task can finish")
+            .arg(pos_arg("task_key","TASK-XXX","Task key"))
+            .arg(req_arg("question","question","TEXT","Question to ask")))
+        .subcommand(Command::new("answer").about("Answer the open question")
+            .arg(pos_arg("task_key","TASK-XXX","Task key"))
+            .arg(req_arg("answer","answer","TEXT","Your answer"))
+            .arg(confirm_arg()))
         .subcommand(
             Command::new("accept")
                 .about("Accept work with missing or failed proof")
@@ -228,6 +244,15 @@ pub fn parse(name: &str, m: &ArgMatches) -> Result<Cmd, CliError> {
                 note,
             }
         }
+        ("task", Some(("ask", s))) => Cmd::TaskAsk {
+            task: get_req_str(s, "task_key")?,
+            question: get_req_str(s, "question")?,
+        },
+        ("task", Some(("answer", s))) => Cmd::TaskAnswer {
+            task: get_req_str(s, "task_key")?,
+            answer: get_req_str(s, "answer")?,
+            confirm: s.get_flag("confirm"),
+        },
         ("task", Some(("accept", s))) => Cmd::TaskAccept {
             task: get_req_str(s, "task_key")?,
             comment: get_req_str(s, "comment")?,
@@ -470,6 +495,40 @@ pub async fn run(g: &Globals, cmd: &Cmd) -> Result<Outcome, CliError> {
                 }
             }
         }
+        Cmd::TaskAsk { task, question } => match select_backend(g)? {
+            Backend::Proxy(client) => {
+                let args = client_args(
+                    g,
+                    true,
+                    &[("slug", slug), ("task_key", task.clone())],
+                    Vec::new(),
+                    Some(json!({"question":question})),
+                );
+                proxy_outcome(&client, Operation::TaskAsk, args).await
+            }
+            Backend::Direct(_) => Ok(outcome_from_response(&direct_call(g, |s| {
+                s.ask_task(audit(g), &slug, task, question)
+            })?)),
+        },
+        Cmd::TaskAnswer {
+            task,
+            answer,
+            confirm,
+        } => match select_backend(g)? {
+            Backend::Proxy(client) => {
+                let args = client_args(
+                    g,
+                    true,
+                    &[("slug", slug), ("task_key", task.clone())],
+                    Vec::new(),
+                    Some(json!({"answer":answer,"confirm":confirm})),
+                );
+                proxy_outcome(&client, Operation::TaskAnswer, args).await
+            }
+            Backend::Direct(_) => Ok(outcome_from_response(&direct_call(g, |s| {
+                s.answer_task(audit(g), &slug, task, answer, *confirm)
+            })?)),
+        },
         Cmd::TaskAccept {
             task,
             comment,

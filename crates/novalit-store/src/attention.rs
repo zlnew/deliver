@@ -224,16 +224,28 @@ impl Write<'_> {
         {
             return Err(Error::Validation);
         }
+        if req.decision == AttentionDecision::Approve && task.snapshot.question_open {
+            return Err(Error::OpenQuestion);
+        }
         let to = task
             .snapshot
             .resolve(req.decision)
             .ok_or(Error::InvalidTransition)?;
+        let pending = if to == TaskState::Open {
+            None
+        } else {
+            self.pending_spec(&task.id)?
+        };
         self.resolve_open(&task.id, Some(attention), req.decision, req.comment)?
             .ok_or(Error::Conflict)?;
         self.set_task_state(&task.id, to)?;
         match to {
             TaskState::Rejected => {
-                self.event("task.rejected", &key, &json!({"task_key":key}))?;
+                self.event(
+                    "task.rejected",
+                    &key,
+                    &json!({"task_key":key,"comment":req.comment}),
+                )?;
             }
             TaskState::Canceled => self.canceled_event(&key, req.comment)?,
             _ => {}
@@ -241,13 +253,16 @@ impl Write<'_> {
         self.event(
             "attention.resolved",
             attention,
-            &json!({"task_key":key,"attention_key":attention,"decision":req.decision}),
+            &json!({"task_key":key,"attention_key":attention,"decision":req.decision,"comment":req.comment}),
         )?;
         let mut data = json!({"attention_key":attention,"task_key":key,"task_state":to});
         if to == TaskState::Delivered {
             let mode = GrantMode::HumanApproved;
             data["grant_key"] = json!(self.issue_human(&task.id, &key, mode, None)?);
             data["grant_mode"] = json!(mode);
+        }
+        if let Some(sid) = pending {
+            self.check_proven(&sid)?;
         }
         Ok(data)
     }
@@ -264,9 +279,7 @@ impl Store {
         if !confirm {
             return Err(Error::ConfirmRequired);
         }
-        if comment.trim().is_empty() || comment.chars().count() > 2000 {
-            return Err(Error::Validation);
-        }
+        crate::decisions::words(comment)?;
         let req = crate::submit::request(
             audit,
             slug,
@@ -282,6 +295,9 @@ impl Store {
 impl Write<'_> {
     fn accept(&self, key: &str, comment: &str) -> Result<Value, Error> {
         let task = self.evidence(key)?;
+        if task.snapshot.question_open {
+            return Err(Error::OpenQuestion);
+        }
         if task.snapshot.active()
             && !task.snapshot.drift
             && task.snapshot.outcome() == TaskState::NeedsAttention
@@ -313,7 +329,7 @@ impl Write<'_> {
         self.event(
             "attention.resolved",
             &atn,
-            &json!({"task_key":key,"attention_key":atn,"decision":"APPROVE","override":true}),
+            &json!({"task_key":key,"attention_key":atn,"decision":"APPROVE","override":true,"comment":comment}),
         )?;
         let mode = GrantMode::HumanOverride;
         let grant = self.issue_human(&task.id, key, mode, Some(json!(reasons)))?;

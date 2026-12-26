@@ -3,6 +3,9 @@ Manage specs
 Usage: novalit spec [OPTIONS] <COMMAND>
 
 Commands:
+  propose    Ask for a decision on a draft
+  revise     Request changes to a proposed revision
+  reject     Reject a proposed revision
   create     Create a spec (draft revision 1)
   draft-rev  Draft a new revision from the latest
   list       List specs

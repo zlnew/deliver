@@ -369,7 +369,7 @@ fn a2_all_revisions_independent_of_filters() {
     assert_eq!(s.show_project("one").unwrap()["stats"]["draft_specs"], 0);
     s.draft_spec(AUDIT, "one", "SPEC-001", "Revised").unwrap();
     let old = s.show_spec("one", "SPEC-001", Some(1)).unwrap();
-    let revisions = json!([{"rev":1,"status":"APPROVED","approved_at":old["approved_at"]},{"rev":2,"status":"DRAFT","approved_at":null}]);
+    let revisions = json!([{"rev":1,"status":"APPROVED","approved_at":old["approved_at"],"proposal":null},{"rev":2,"status":"DRAFT","approved_at":null,"proposal":{"state":"WRITING","by":null,"at":null,"words":null}}]);
     assert_eq!(old["revisions"], revisions);
     assert_eq!(
         s.list_specs("one", Some("DRAFT"), None, None).unwrap()["data"]["specs"][0]["revisions"],
@@ -382,6 +382,7 @@ fn a2_all_revisions_independent_of_filters() {
 }
 
 const SPEC_LIST_KEYS: &[&str] = &[
+    "proposal",
     "revisions",
     "proven",
     "reqs",
@@ -400,6 +401,7 @@ const SPEC_LIST_KEYS: &[&str] = &[
     "title",
 ];
 const TASK_LIST_KEYS: &[&str] = &[
+    "questions",
     "checks",
     "needs_new_work",
     "artifact_hash",
@@ -1047,7 +1049,7 @@ fn inner() {
             "wal"
         ])
     );
-    assert_eq!(doctor["schema_version"], 4);
+    assert_eq!(doctor["schema_version"], 5);
     assert_eq!(doctor["quick_check"], "ok");
     assert_eq!(doctor["grant_chain_ok"], true);
     assert_eq!(

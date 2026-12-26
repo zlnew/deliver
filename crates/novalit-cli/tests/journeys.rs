@@ -727,6 +727,7 @@ fn proof_in_cli_and_mcp() {
         )["rev"],
         3
     );
+    lab.ok("spec propose SPEC-001 --rev 3");
     let attention = lab.ok("attention list");
     assert_eq!(attention["plans"][0]["rev"], 3);
     assert_eq!(m.tool("attention_list", json!({})), attention);
@@ -735,6 +736,148 @@ fn proof_in_cli_and_mcp() {
         assert!(
             lab.run(server, "spec approve SPEC-001 --rev 2 --confirm", 6)
                 .contains("revision 3")
+        );
+    }
+}
+
+#[test]
+fn ac_099_to_103_plan_decisions() {
+    let lab = Lab::new();
+    lab.setup("AC-001", 1);
+    lab.ok("spec draft-rev SPEC-001 --content next");
+    let (_daemon, url) = lab.serve();
+    let mut m = Mcp::start(&lab);
+    let propose = "spec propose SPEC-001 --rev 2";
+    let decide = "spec revise SPEC-001 --rev 2 --comment clarify";
+    let plan = || lab.ok("spec show SPEC-001");
+    let waiting = || lab.ok("attention list")["plans"].clone();
+    lab.ok(propose);
+    assert_eq!(waiting()[0]["rev"], 2);
+    assert_eq!(plan()["revisions"][1]["proposal"]["state"], "PROPOSED");
+    lab.json(None, propose, 6);
+    lab.json(None, decide, 4);
+    lab.json(None, "spec reject SPEC-001 --rev 2 --confirm", 2);
+    lab.json(Some(&url), &format!("{decide} --confirm"), 0);
+    assert_eq!(plan()["proposal"]["words"], "clarify");
+    assert_eq!(plan()["proposal"]["state"], "CHANGES");
+    assert_eq!(waiting(), json!([]));
+    lab.json(None, &format!("{decide} --confirm"), 6);
+    let target = json!({"spec_key":"SPEC-001","rev":2});
+    m.tool("spec_propose", target.clone());
+    lab.ok("req add SPEC-001 --rev 2 --title tax --body tax");
+    assert_eq!(plan()["proposal"]["state"], "WRITING");
+    assert_eq!(waiting(), json!([]));
+    lab.json(None, propose, 2);
+    lab.ok("ac add REQ-003 --description tax");
+    lab.json(Some(&url), propose, 0);
+    lab.ok("ac add REQ-003 --description total");
+    assert_eq!(waiting(), json!([]));
+    lab.ok(propose);
+    m.tool(
+        "spec_decide",
+        json!({"spec_key":"SPEC-001","rev":2,"decision":"REJECT","comment":"stop","confirm":true}),
+    );
+    assert_eq!(plan()["proposal"]["state"], "REJECTED");
+    assert_eq!(plan()["proposal"]["words"], "stop");
+    assert_eq!(plan()["revisions"][0]["status"], "APPROVED");
+    assert_eq!(lab.ok("task show TASK-001")["state"], "OPEN");
+    for cmd in [
+        propose,
+        "spec approve SPEC-001 --rev 2 --confirm",
+        "ac add REQ-003 --description more",
+        "task create --spec SPEC-001 --rev 2 --title Bad --criteria AC-003",
+    ] {
+        lab.json(None, cmd, 6);
+    }
+    lab.ok("spec draft-rev SPEC-001 --content better");
+    lab.ok("spec propose SPEC-001 --rev 3");
+    lab.ok("spec draft-rev SPEC-001 --content changed");
+    assert_eq!(waiting(), json!([]));
+    assert_eq!(plan()["proposal"]["state"], "WRITING");
+    lab.ok("spec propose SPEC-001 --rev 4");
+    lab.ok("spec approve SPEC-001 --rev 4 --confirm --note agreed");
+    assert_eq!(plan()["proposal"], Value::Null);
+    for (kind, word) in [
+        ("spec.revision_requested", "clarify"),
+        ("spec.rejected", "stop"),
+        ("spec.approved", "agreed"),
+    ] {
+        assert_eq!(
+            lab.count(&format!(
+                "SELECT count(*) FROM events WHERE type='{kind}' AND payload->>'comment'='{word}'"
+            )),
+            1
+        );
+    }
+}
+
+#[test]
+fn ac_104_to_108_questions_hold_proof() {
+    let lab = Lab::new();
+    lab.setup("AC-001,AC-002", 1);
+    let (_daemon, url) = lab.serve();
+    let mut m = Mcp::start(&lab);
+    let ask = "task ask TASK-001 --question Which";
+    let answer = "task answer TASK-001 --answer Both";
+    lab.ok(ask);
+    lab.json(None, ask, 6);
+    lab.json(None, answer, 4);
+    assert_eq!(
+        m.tool("attention_list", json!({}))["questions"][0]["text"],
+        "Which"
+    );
+    lab.json(Some(&url), &format!("{answer} --confirm"), 0);
+    m.tool(
+        "task_ask",
+        json!({"task_key":"TASK-001","question":"Sure?"}),
+    );
+    lab.submit(1);
+    for backend in [None, Some(url.as_str())] {
+        assert!(
+            lab.run(backend, "task accept TASK-001 --comment fine --confirm", 6)
+                .contains("question")
+        );
+    }
+    for ac in ["AC-001", "AC-002"] {
+        assert_eq!(
+            lab.ok(&format!(
+                "attest TASK-001 --criterion {ac} --artifact-hash {H1} --status PASS"
+            ))["task_state"],
+            "OPEN"
+        );
+    }
+    let proven = || lab.count("SELECT count(*) FROM events WHERE type='spec.proven'");
+    assert_eq!(proven(), 0);
+    m.tool(
+        "task_answer",
+        json!({"task_key":"TASK-001","answer":"Yes","confirm":true}),
+    );
+    let task = lab.ok("task show TASK-001");
+    assert_eq!(task["state"], "DELIVERED");
+    assert_eq!(task["questions"][0]["answer"], "Both");
+    assert_eq!(task["questions"][1]["answer"], "Yes");
+    assert_eq!(m.tool("task_get", json!({"task_key":"TASK-001"})), task);
+    assert!(lab.run(None, "task show TASK-001", 0).contains("Yes"));
+    assert_eq!(proven(), 1);
+    lab.json(None, ask, 6);
+    lab.ok("spec draft-rev SPEC-001 --content more");
+    lab.ok("spec approve SPEC-001 --rev 2 --confirm");
+    assert_eq!(proven(), 2);
+    lab.ok("task create --spec SPEC-001 --rev 2 --title Repeat --criteria AC-003");
+    lab.json(Some(&url), "task ask TASK-002 --question More", 0);
+    lab.ok("task cancel TASK-002 --reason done --confirm");
+    assert_eq!(proven(), 2);
+    assert_eq!(lab.ok("attention list")["questions"], json!([]));
+    for (kind, word) in [
+        ("task.asked", "Which"),
+        ("task.answered", "Yes"),
+        ("task.canceled", "done"),
+    ] {
+        assert_eq!(
+            lab.count(&format!(
+                "SELECT count(*) FROM events WHERE type='{kind}' AND payload->>'comment'='{word}'"
+            )),
+            1
         );
     }
 }

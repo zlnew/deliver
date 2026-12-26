@@ -195,7 +195,7 @@ async fn ac_dlv_017_confirm_first() {
     f.confirmed("attention_resolve",json!({"project":"demo","attention_key":"ATN-001","decision":"CANCEL","confirm":true,"idempotency_key":"resolve"}),"planner").await;
     assert_eq!(
         f.resource("attention").await,
-        json!({"items":[],"plans":[]})
+        json!({"items":[],"plans":[],"questions":[]})
     );
     f.ok("task_plan",json!({"project":"demo","spec_key":"SPEC-001","rev":1,"tasks":[{"title":"Second","ac_keys":["AC-001"]}]})).await;
     let decision = f
@@ -236,6 +236,11 @@ async fn ac_dlv_016_closed_inputs() {
             "criteria_set",
             json!({"req_key":"REQ-001","mode":"append","criteria":[{"kind":"PROOF","description":"Check"}]}),
         ),
+        ("spec_propose", json!({"spec_key":"SPEC-001","rev":1})),
+        (
+            "spec_decide",
+            json!({"spec_key":"SPEC-001","rev":1,"decision":"REJECT","comment":"No","confirm":true}),
+        ),
         (
             "spec_approve",
             json!({"spec_key":"SPEC-001","rev":1,"confirm":true}),
@@ -246,6 +251,14 @@ async fn ac_dlv_016_closed_inputs() {
             json!({"spec_key":"SPEC-001","rev":1,"tasks":[{"title":"Work","ac_keys":["AC-001"]}]}),
         ),
         ("task_list", json!({})),
+        (
+            "task_ask",
+            json!({"task_key":"TASK-001","question":"Ready?"}),
+        ),
+        (
+            "task_answer",
+            json!({"task_key":"TASK-001","answer":"Yes","confirm":true}),
+        ),
         (
             "task_accept",
             json!({"task_key":"TASK-001","comment":"Yes","confirm":true}),
@@ -427,6 +440,12 @@ async fn ac_dlv_016_resources() {
   "created_by": "planner",
   "id": {},
   "project": "demo",
+  "proposal": {{
+    "at": null,
+    "by": null,
+    "state": "WRITING",
+    "words": null
+  }},
   "proven": {{
     "done": 0,
     "total": 1

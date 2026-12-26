@@ -79,7 +79,8 @@ pub(crate) struct ProofTask {
 impl Write<'_> {
     pub(crate) fn proof_task(&self, key: &str) -> Result<ProofTask, Error> {
         let mut stmt = self.db.prepare_cached(
- "SELECT t.id,t.artifact_hash,t.public_state,t.needs_new_work,t.spec_drift_flag OR v.status='DRAFT' FROM current_tasks t JOIN spec_revisions v ON
+ "SELECT t.id,t.artifact_hash,t.public_state,t.needs_new_work,t.spec_drift_flag OR v.status='DRAFT',
+             EXISTS(SELECT 1 FROM questions WHERE task_id=t.id AND answer IS NULL) FROM current_tasks t JOIN spec_revisions v ON
              v.id=t.spec_rev_id AND v.project_id=t.project_id
              JOIN specs s ON s.id=v.spec_id AND s.id=t.spec_id AND s.project_id=t.project_id
              WHERE t.project_id=? AND t.task_key=?",
@@ -98,6 +99,7 @@ impl Write<'_> {
                 bound: hash.is_some(),
                 needs_new_work: row.get(3)?,
                 drift: row.get(4)?,
+                question_open: row.get(5)?,
                 checks: vec![],
             },
             hash,

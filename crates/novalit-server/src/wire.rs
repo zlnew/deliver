@@ -129,6 +129,13 @@ impl From<StoreError> for ApiError {
                     ..ApiCode::InvalidTransition.into()
                 };
             }
+            OpenQuestion => {
+                return Self {
+                    message: error.to_string(),
+                    details: Some(json!({"reason":"OPEN_QUESTION"})),
+                    ..ApiCode::InvalidTransition.into()
+                };
+            }
             ApproveInstead => {
                 return Self {
                     message: "Only approval is missing. Approve it instead.".into(),
