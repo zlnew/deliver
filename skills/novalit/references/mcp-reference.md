@@ -253,7 +253,7 @@ Errors: `INVALID_TRANSITION` waiting for a person, or finished; `ARTIFACT_HASH_M
 
 ### attest_submit
 
-A PASS needs text in `light` up to 256 KB. A FAIL can omit it. Check for secrets first. Use the terminal or REST for a picture.
+`light` is the text of what you really saw, up to 256 KB. A PASS needs it, a FAIL can omit it. Look for secrets first: nobody can take the copy out later. Use the terminal or REST for a picture.
 
 Required: `project`, `task_key`, `ac_key`, `artifact_hash`, `status`
 
@@ -277,9 +277,7 @@ Required: `project`, `att_key`
 
 ### attention_list
 
-The first open or unfiltered page includes proposed revisions in `plans` and unanswered questions on active tasks in `questions`. Later pages and resolved lists return both arrays empty. The cursor pages through task attention items.
-
-Read only. Items that wait for a person. `status` is `OPEN` or `RESOLVED`.
+Read only. Items that wait for a person. `status` is `OPEN` or `RESOLVED`. The first open or unfiltered page includes proposed revisions in `plans` and unanswered questions on active tasks in `questions`. Later pages and resolved lists return both arrays empty. The cursor pages through task attention items.
 
 Required: `project`
 

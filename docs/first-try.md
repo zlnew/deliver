@@ -53,8 +53,9 @@ state: OPEN
 
 ## Add the missing proof
 
-Send the output of the check as light. A PASS needs it. Check for secrets first because the copy stays with this result.
-It cannot tell whether you really ran the test.
+Send the result with its light. Light is what you really saw, here the output of
+the check. A PASS needs it. In real work, look for secrets first: the copy stays
+with the result. NovaLit cannot tell whether you really ran the check.
 
 ```bash
 printf '%s\n' "$((2 + 3))" | novalit attest TASK-001 --criterion AC-001 --artifact-hash "$first" --status PASS --light -
@@ -88,6 +89,16 @@ novalit spec show SPEC-001
 ```text
 REQ-001 proven Total
   AC-001 proven 2 + 3 shows 5
+```
+
+Look at the light again. It is the number that your check printed.
+
+```bash
+novalit light ATT-001
+```
+
+```text
+5
 ```
 
 Close the window to leave the example. Your usual database has not changed.

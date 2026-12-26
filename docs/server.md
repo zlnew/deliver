@@ -21,7 +21,7 @@ The answer has `"data":{"ok":true}`.
 The page has [its own words](../README.md#how-it-works), such as star for a plan. On a
 phone it looks like this, here with an example project:
 
-<img src="images/phone.webp" width="300" alt="The first page of NovaLit on a phone, with an example project: 6 of 12 planets are lit, 2 things wait for your eyes, a map of stars around a black hole, and those two things.">
+<img src="images/phone.webp" width="300" alt="The first page of NovaLit on a phone, with an example project: 6 of 12 planets are lit, 1 thing waits for your eyes, a map of stars around a black hole, and that one thing.">
 
 To start it as a systemd service, see `--service` in [install](install.md).
 
@@ -109,13 +109,14 @@ its next start. See the [listener guide](../skills/novalit/references/events-and
 
 ## Light for a result
 
+Light is what somebody really saw, such as the output of a test or a screenshot.
 When you POST to `/api/v1/projects/{slug}/tasks/{task_key}/attestations`,
 include `"light":{"text":"2 + 3 = 5"}` or `"light":{"picture_base64":"…"}`
 with the other fields. A PASS needs one. A FAIL can omit it. Use UTF-8 text
 without NUL up to 262,144 bytes or a PNG, JPEG or WebP picture up to 524,288
-bytes before Base64 encoding. The whole request must fit in 1 MB. Check
-for secrets first. NovaLit keeps the copy unchanged. It never opens
-`evidence_uri`.
+bytes before Base64 encoding. The whole request must fit in 1 MB. Look for secrets
+before you send it: NovaLit keeps the copy unchanged, and it can not be taken out
+later. NovaLit never opens `evidence_uri`.
 
 Results and check results show `light` with `kind`, `sha256` and `size_bytes`,
 or `null` when there is no copy. Download the original bytes with

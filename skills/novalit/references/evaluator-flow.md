@@ -23,7 +23,7 @@ This value must equal `data.artifact_hash`. If it does not, stop and tell the wo
 
 ## 3. Run the check
 
-Run what the criterion says, on this file, now. Keep the output in a file. Look for secrets before sending it. A link alone gives no light. NovaLit records the result you send. It runs nothing itself.
+Run what the criterion says, on this file, now. Keep the output in a file: it is the light of your result, and a PASS needs it. A screenshot works too. A link alone gives no light. Look for secrets before you send it, because nobody can take the copy out later.
 
 ```sh
 grep -c "Report" report.md > check.log
@@ -41,4 +41,5 @@ novalit attest TASK-001 --criterion AC-001 \
   --actor evaluator-1 \
   --idempotency-key task-001-ac-001-1 --json
 ```
-Record PASS or FAIL for each PROOF check. A later result replaces the earlier one. Only a person decides a HUMAN check. Read the task again after the last result.
+
+Record PASS or FAIL for each PROOF check. A FAIL can come without light, but with it the worker can see why. A later result replaces the earlier one. Only a person decides a HUMAN check. Read the task again after the last result.

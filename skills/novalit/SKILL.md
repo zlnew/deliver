@@ -7,9 +7,7 @@ description: Runs NovaLit, a local-first gate that decides whether agent work ha
 
 NovaLit believes the result it gets, and anybody can write a name. It runs no tests. Check the bytes, evidence and author before you trust a result.
 
-A PASS needs light. Send what you really saw. Check for secrets first because
-you cannot take the copy out later. Shorten long output yourself and say
-what you left out. NovaLit never cuts it for you.
+Light is what you really saw when you ran a check: its output, or a screenshot. A PASS needs light, and NovaLit refuses one without it. A FAIL can come without. Look for secrets before you send it, because nobody can take the copy out later. Shorten long output yourself and say what you left out; NovaLit never cuts it for you.
 
 ## Never
 
@@ -44,18 +42,18 @@ Take one role per task. Read its file before you act; the short steps here are o
 
 **Worker**, you were given a task to do. Read [worker flow](references/worker-flow.md).
 
-1. Read the task and its pinned spec revision.
+1. Read the task and its pinned spec revision. If something is unclear, ask with `task ask`.
 2. Submit your work with its hash. Read the checks to see what is missing.
 
 **Evaluator**, you check work that somebody else submitted. Read [evaluator flow](references/evaluator-flow.md).
 
 1. Read the pinned criteria and the submitted hash.
 2. Make sure that your copy of the file has that hash.
-3. Run each check and record its result, a failure too.
+3. Run each check, look for secrets in what you saw, and record the result with its light. Record a failure too.
 
 **Helper of a person who decides**. The owner is the person who owns the project and made the decision. Read [human decisions](references/human-decisions.md).
 
-1. List the open attention items and show the reasons and the evidence.
+1. List what waits: proposed specs, questions and attention items. Show the reasons and the light.
 2. Explain the possible decisions. Let the person choose.
 3. Run the one command they chose, and report the new state.
 
@@ -77,7 +75,7 @@ novalit spec show SPEC-001 --rev 1 --json
 novalit spec propose SPEC-001 --rev 1 --json
 ```
 
-Use the keys from each answer; the ones here are examples. Then stop: show the person the revision and ask for approval. How they approve is in [human decisions](references/human-decisions.md#approve-a-spec-revision).
+Use the keys from each answer; the ones here are examples. `spec propose` puts the draft on the person's list. Then stop: show them the revision and ask for a decision. How they decide is in [human decisions](references/human-decisions.md#approve-a-spec-revision).
 
 ## Create tasks after approval
 
