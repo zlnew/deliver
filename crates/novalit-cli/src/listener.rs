@@ -49,9 +49,10 @@ pub fn listen_command() -> Command {
         .arg(
             Arg::new("limit")
                 .long("limit")
+                .value_name("N")
                 .default_value("30")
                 .value_parser(clap::value_parser!(u32).range(1..))
-                .help("Stop after this many events in one hour"),
+                .help("Stop after this many events in one hour, until listener retry"),
         )
         .arg(
             Arg::new("command")
@@ -75,7 +76,7 @@ pub fn manage_command() -> Command {
         )
         .subcommand(
             Command::new("forget")
-                .about("Forget an absent listener and its place")
+                .about("Forget a listener that is not running, and its place")
                 .arg(name()),
         )
 }

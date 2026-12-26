@@ -1,4 +1,4 @@
-Ask a question before the task can finish
+Ask a question that must be answered before the task can finish
 
 Usage: novalit task ask [OPTIONS] --question <TEXT> <TASK-XXX>
 

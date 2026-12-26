@@ -1,4 +1,4 @@
-Read the text or save the light of a result
+Show what was seen for a result, or save it to a file
 
 Usage: novalit light [OPTIONS] <ATT-XXX>
 
@@ -7,7 +7,7 @@ Arguments:
 
 Options:
       --db <PATH>              SQLite database file path [env: NOVALIT_DB]
-      --out <FILE>             Save text or a picture to a new file
+      --out <FILE>             Save the text or picture to a new file
       --server <URL>           Route commands via daemon REST API [env: NOVALIT_SERVER]
       --token <SECRET>         Bearer token for --server [env: NOVALIT_TOKEN]
       --project <SLUG>         Active project slug [env: NOVALIT_PROJECT]

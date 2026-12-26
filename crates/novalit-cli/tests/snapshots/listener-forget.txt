@@ -1,4 +1,4 @@
-Forget an absent listener and its place
+Forget a listener that is not running, and its place
 
 Usage: novalit listener forget [OPTIONS] <NAME>
 

@@ -10,7 +10,7 @@ Options:
       --name <NAME>            Listener name in this project
       --on <EVENTS>            Event names separated by commas
       --server <URL>           Route commands via daemon REST API [env: NOVALIT_SERVER]
-      --limit <limit>          Stop after this many events in one hour [default: 30]
+      --limit <N>              Stop after this many events in one hour, until listener retry [default: 30]
       --token <SECRET>         Bearer token for --server [env: NOVALIT_TOKEN]
       --project <SLUG>         Active project slug [env: NOVALIT_PROJECT]
       --json                   Emit machine-readable JSON envelope on stdout [env: NOVALIT_JSON]
