@@ -22,8 +22,8 @@ export function plan(tag) {
     '**Beta warning:** This is pre-release software, not a stable release. Back up your data before testing.',
     'Download all binaries and SHA256SUMS.txt into one directory. Verify before running:',
     'sha256sum -c SHA256SUMS.txt (macOS: shasum -a 256 -c SHA256SUMS.txt).',
-    'Select deliver-'+tag+'-<target> for your OS and CPU. Rename it to deliver and run chmod +x deliver',
-    '(Windows: rename to deliver.exe). Place it on PATH and check deliver --version.'
+    'Select novalit-'+tag+'-<target> for your OS and CPU. Rename it to novalit and run chmod +x novalit',
+    '(Windows: rename to novalit.exe). Place it on PATH and check novalit --version.'
   ].join('\n\n');
   const flags = {prerelease:true,make_latest:false};
   return {draft:{tag_name:tag,draft:true,...flags,generate_release_notes:true,body},

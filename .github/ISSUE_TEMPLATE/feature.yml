@@ -1,5 +1,5 @@
 name: Feature request
-description: Suggest a change to Deliver.
+description: Suggest a change to NovaLit.
 body:
   - type: markdown
     attributes:

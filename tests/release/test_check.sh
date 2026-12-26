@@ -75,7 +75,7 @@ git -C "$FIXTURE_WORK" checkout -q -b evil
 printf '\nunreviewed\n' >> "$FIXTURE_WORK/README.md"
 git -C "$FIXTURE_WORK" add README.md
 git -C "$FIXTURE_WORK" commit -qm "unreviewed"
-expect_failed_step branch "prepare env variable cannot bypass check branch" DELIVER_RELEASE_PREPARE_CHECK=1
+expect_failed_step branch "prepare env variable cannot bypass check branch" NOVALIT_RELEASE_PREPARE_CHECK=1
 
 make_fixture check-origin fast
 install_check_stubs "$FIXTURE_BIN"

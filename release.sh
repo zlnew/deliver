@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# release.sh checks, prepares, builds, tags and publishes a Deliver release
+# release.sh checks, prepares, builds, tags and publishes a NovaLit release
 # from the maintainer's machine when GitHub Actions is unavailable.
 # Local stack ports, the real origin remote and the owner's real gh account are
 # never contacted by the tests. tag and publish require an explicit --confirm.
@@ -274,9 +274,9 @@ try {
   const locals = blocks.map(block => ({
     name: block.match(/^name = "([^"]+)"/m)?.[1],
     version: block.match(/^version = "([^"]+)"/m)?.[1],
-  })).filter(item => item.name && /^deliver-(cli|core|server|store)$/.test(item.name));
+  })).filter(item => item.name && /^novalit-(cli|core|server|store)$/.test(item.name));
   if (locals.length !== 4) {
-    errors.push(`expected 4 local deliver packages in Cargo.lock, found ${locals.length}`);
+    errors.push(`expected 4 local novalit packages in Cargo.lock, found ${locals.length}`);
   } else {
     for (const item of locals) {
       if (item.version !== want) errors.push(`Cargo.lock ${item.name} ${item.version} != ${want}`);
@@ -468,7 +468,7 @@ const writes = new Map();
     if (!inPackage) continue;
     const name = line.match(/^name = "([^"]+)"/)?.[1];
     if (name !== undefined) {
-      localPackage = /^deliver-(cli|core|server|store)$/.test(name);
+      localPackage = /^novalit-(cli|core|server|store)$/.test(name);
       continue;
     }
     if (localPackage && /^version = "/.test(line)) {
@@ -753,12 +753,12 @@ cmd_build() {
   local overall_glibc=""
 
   for target in "${build_targets[@]}"; do
-    local archive_name="deliver-$tag-$target"
+    local archive_name="novalit-$tag-$target"
     local first_exe="" first_hash=""
     local run target_dir flags exe hash glibc_required
     for run in 1 2; do
       target_dir="$repo_root/$work_root/target-$run-$target"
-      flags="--remap-path-prefix=$repo_root=/src/deliver --remap-path-prefix=$HOME=/src/cargo"
+      flags="--remap-path-prefix=$repo_root=/src/novalit --remap-path-prefix=$HOME=/src/cargo"
       case "$target" in
         *musl) flags="$flags -C linker=musl-gcc" ;;
         *msvc) flags="$flags -C target-feature=+crt-static" ;;
@@ -766,7 +766,7 @@ cmd_build() {
       local build_env=(
         CARGO_TARGET_DIR="$target_dir"
         RUSTFLAGS="$flags"
-        DELIVER_RELEASE_CANARY=DELIVER_RELEASE_CANARY
+        NOVALIT_RELEASE_CANARY=NOVALIT_RELEASE_CANARY
         TMPDIR="$repo_root/$work_root/scratch"
       )
       if [[ "$target" == *musl ]]; then
@@ -775,23 +775,23 @@ cmd_build() {
       echo "release.sh: building $target (run $run/2) with toolchain $toolchain"
       if [[ "$target" == x86_64-unknown-linux-musl && -n "$musl_image" ]]; then
         # Alpine's native cc links musl. Keep Cargo's cache separate from both builds.
-        flags="--remap-path-prefix=/build=/src/deliver --remap-path-prefix=/cargo=/src/cargo -C linker=cc"
+        flags="--remap-path-prefix=/build=/src/novalit --remap-path-prefix=/cargo=/src/cargo -C linker=cc"
         echo "release.sh: $musl_image RUSTFLAGS=$flags"
         mkdir -p "$target_dir" "$work_root/cargo"
         docker run --rm --user "$(id -u):$(id -g)" \
           -v "$repo_root:/build:ro" -w /build \
           -v "$target_dir:/out" -v "$repo_root/$work_root/cargo:/cargo" \
           -e HOME=/cargo -e CARGO_HOME=/cargo -e CARGO_TARGET_DIR=/out \
-          -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" -e DELIVER_RELEASE_CANARY=DELIVER_RELEASE_CANARY \
+          -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" -e NOVALIT_RELEASE_CANARY=NOVALIT_RELEASE_CANARY \
           -e "RUSTFLAGS=$flags" -e CC=cc \
-          "$musl_image" cargo +"$toolchain" build --release --locked -p deliver-cli --target "$target" ||
+          "$musl_image" cargo +"$toolchain" build --release --locked -p novalit-cli --target "$target" ||
           die "container build failed for $target"
       else
-        echo "release.sh: RUSTFLAGS=\"$flags\" DELIVER_RELEASE_CANARY=DELIVER_RELEASE_CANARY cargo +$toolchain build --release --locked -p deliver-cli --target $target"
-        env "${build_env[@]}" cargo +"$toolchain" build --release --locked -p deliver-cli --target "$target" ||
+        echo "release.sh: RUSTFLAGS=\"$flags\" NOVALIT_RELEASE_CANARY=NOVALIT_RELEASE_CANARY cargo +$toolchain build --release --locked -p novalit-cli --target $target"
+        env "${build_env[@]}" cargo +"$toolchain" build --release --locked -p novalit-cli --target "$target" ||
           die "build failed for $target"
       fi
-      exe="$target_dir/$target/release/deliver"
+      exe="$target_dir/$target/release/novalit"
       if [[ "$target" == *windows* ]]; then
         exe="${exe}.exe"
       fi
@@ -804,7 +804,7 @@ cmd_build() {
         die "reproducibility check failed for $target: run 1 $first_hash != run 2 $hash"
       fi
     done
-    if ! node --input-type=module -e "import {readFileSync} from 'node:fs'; import {scan} from './ci/package.mjs'; scan(readFileSync(process.argv[1]), ['DELIVER_RELEASE_CANARY']);" "$first_exe"; then
+    if ! node --input-type=module -e "import {readFileSync} from 'node:fs'; import {scan} from './ci/package.mjs'; scan(readFileSync(process.argv[1]), ['NOVALIT_RELEASE_CANARY']);" "$first_exe"; then
       die "built binary for $target contains a canary marker or host path"
     fi
     glibc_required=$(detect_glibc "$first_exe" "$target")
@@ -958,7 +958,7 @@ try {
         !Number.isSafeInteger(file.size)) {
       fail('invalid build state file entry or unknown target');
     }
-    if (file.name !== `deliver-${tag}-${file.target}`) {
+    if (file.name !== `novalit-${tag}-${file.target}`) {
       fail(`${file.name} does not match target label ${file.target}`);
     }
     if (file.glibc !== null && file.glibc !== undefined &&
@@ -1285,7 +1285,7 @@ output.push(
   '',
   'sha256sum -c SHA256SUMS.txt (macOS: shasum -a 256 -c SHA256SUMS.txt).',
   '',
-  `Select deliver-${tag}-<target> for your OS and CPU. Rename it to deliver and run chmod +x deliver (Windows: rename to deliver.exe). Place it on PATH and check deliver --version.`,
+  `Select novalit-${tag}-<target> for your OS and CPU. Rename it to novalit and run chmod +x novalit (Windows: rename to novalit.exe). Place it on PATH and check novalit --version.`,
 );
 process.stdout.write(output.join('\n') + '\n');
 NODE

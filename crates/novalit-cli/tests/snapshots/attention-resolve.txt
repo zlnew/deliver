@@ -1,0 +1,22 @@
+Resolve an attention item
+
+Usage: novalit attention resolve [OPTIONS] --decision <DECISION> <ATN-XXX>
+
+Arguments:
+  <ATN-XXX>  Attention key
+
+Options:
+      --db <PATH>              SQLite database file path [env: NOVALIT_DB]
+      --decision <DECISION>    Resolution decision [possible values: APPROVE, REQUEST_REVISION, REJECT, REPIN_SPEC, CANCEL]
+      --comment <TEXT>         Resolution comment
+      --server <URL>           Route commands via daemon REST API [env: NOVALIT_SERVER]
+      --to-rev <N>             Target revision for REPIN_SPEC
+      --token <SECRET>         Bearer token for --server [env: NOVALIT_TOKEN]
+      --criteria <AC-KEYS>     Replacement AC keys for REPIN_SPEC
+      --project <SLUG>         Active project slug [env: NOVALIT_PROJECT]
+      --confirm                Confirm the action
+      --json                   Emit machine-readable JSON envelope on stdout [env: NOVALIT_JSON]
+      --idempotency-key <KEY>  Idempotency key for mutating commands
+      --actor <NAME>           Recorded actor name [env: NOVALIT_ACTOR; default: $USER/local]
+  -q, --quiet                  Suppress non-essential human output
+  -h, --help                   Print help

@@ -31,7 +31,7 @@ test('§12 checks cannot disappear from the shared gate', () => {
     'npm run build', 'node ci/check-dist.mjs ui/dist', 'node ci/check-headers.mjs', 'clean_dist',
     'node ci/ui-policy.mjs size',
     'ci/check-dist.test.mjs', 'ci/check-headers.test.mjs', 'ci/community.test.mjs',
-    'node --test skills/deliver/tests/*.test.mjs',
+    'node --test skills/novalit/tests/*.test.mjs',
     'cargo test --locked --workspace', 'npm test', 'npm run test:server', 'npm run shoot'
   ]) assert(gate.split('\n').some(line => line.startsWith('step ') && line.includes(command)), command);
 });

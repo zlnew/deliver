@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs Deliver for one person on Linux or macOS: the binary, the database,
+# Installs NovaLit for one person on Linux or macOS: the binary, the database,
 # the agent skill, and optionally a systemd user unit. It prints the MCP
 # settings for each tool and never writes them. Run it from a checkout of the
 # repository: ./install.sh --help
@@ -8,7 +8,7 @@
 set -euo pipefail
 
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
-SKILL_SOURCE="$ROOT/skills/deliver"
+SKILL_SOURCE="$ROOT/skills/novalit"
 ALL_TARGETS="global claude codex pi opencode antigravity"
 
 usage() {
@@ -35,7 +35,7 @@ How
   --force              replace what is different, after moving it to a backup
   --help               show this text
 
-DELIVER_RELEASE_BASE is the address of the folder with the release files. It
+NOVALIT_RELEASE_BASE is the address of the folder with the release files. It
 starts with https:// or file://.
 
 Exit codes: 0 done, 1 stopped, 3 done but something of yours was left as it is.
@@ -93,10 +93,10 @@ esac
 case "$CPU" in
   x86_64 | amd64) CPU=x86_64 ;;
   aarch64 | arm64) CPU=aarch64 ;;
-  *) die "there is no Deliver binary for this CPU: $CPU" "Supported: x86_64 and aarch64 (arm64)" ;;
+  *) die "there is no NovaLit binary for this CPU: $CPU" "Supported: x86_64 and aarch64 (arm64)" ;;
 esac
 if [[ "$OS" == Linux ]]; then TARGET="$CPU-unknown-linux-musl"; else TARGET="$CPU-apple-darwin"; fi
-[[ "$SERVICE" == 0 || "$OS" == Linux ]] || die "--service needs systemd, so it works on Linux only" "On macOS start the server yourself: deliver serve"
+[[ "$SERVICE" == 0 || "$OS" == Linux ]] || die "--service needs systemd, so it works on Linux only" "On macOS start the server yourself: novalit serve"
 
 # ---- Paths ------------------------------------------------------------------
 
@@ -121,15 +121,15 @@ PREFIX=$(absolute "${PREFIX:-$HOME/.local}")
 [[ ! "$PREFIX" -ef / ]] || die "--prefix must not be the root folder"
 PREFIX=${PREFIX%/}
 check_path "--prefix" "$PREFIX"
-BIN="$PREFIX/bin/deliver"
-GLOBAL="$HOME/.agents/skills/deliver"
-BACKUPS="$HOME/.deliver-backup"
-TOKEN_FILE="$HOME/.config/deliver/env"
-UNIT="$HOME/.config/systemd/user/deliver.service"
+BIN="$PREFIX/bin/novalit"
+GLOBAL="$HOME/.agents/skills/novalit"
+BACKUPS="$HOME/.novalit-backup"
+TOKEN_FILE="$HOME/.config/novalit/env"
+UNIT="$HOME/.config/systemd/user/novalit.service"
 
-# The same rule as in the CLI: DELIVER_DB, then XDG_DATA_HOME, then the home folder.
-DB=$(absolute "${DELIVER_DB:-${XDG_DATA_HOME:-$HOME/.local/share}/deliver/deliver.db}")
-check_path "the database path (DELIVER_DB or XDG_DATA_HOME)" "$DB"
+# The same rule as in the CLI: NOVALIT_DB, then XDG_DATA_HOME, then the home folder.
+DB=$(absolute "${NOVALIT_DB:-${XDG_DATA_HOME:-$HOME/.local/share}/novalit/novalit.db}")
+check_path "the database path (NOVALIT_DB or XDG_DATA_HOME)" "$DB"
 
 # True if a folder is, or would be created, inside the home folder. Links are followed.
 inside_home() {
@@ -150,11 +150,11 @@ inside_home() {
 skill_place() {
   case "$1" in
     global) echo "$GLOBAL" ;;
-    claude) echo "$HOME/.claude/skills/deliver" ;;
-    codex) echo "$HOME/.codex/skills/deliver" ;;
-    pi) echo "$HOME/.pi/agent/skills/deliver" ;;
-    opencode) echo "$HOME/.config/opencode/skills/deliver" ;;
-    antigravity) echo "$HOME/.gemini/config/skills/deliver" ;;
+    claude) echo "$HOME/.claude/skills/novalit" ;;
+    codex) echo "$HOME/.codex/skills/novalit" ;;
+    pi) echo "$HOME/.pi/agent/skills/novalit" ;;
+    opencode) echo "$HOME/.config/opencode/skills/novalit" ;;
+    antigravity) echo "$HOME/.gemini/config/skills/novalit" ;;
   esac
 }
 tool_exists() {
@@ -275,8 +275,8 @@ check_binary_source() {
     [[ -f "$ARCHIVE" ]] || die "there is no such file: $ARCHIVE"
     # Not with basename in $(...): that drops a line break at the end.
     NAME=${ARCHIVE##*/}
-    [[ "$NAME" =~ ^deliver-v$RELEASE_VERSION-$TARGET_NAMES$ ]] ||
-      die "$NAME is not a release file for this machine" "Expected a name such as deliver-v$(version_here)-$TARGET"
+    [[ "$NAME" =~ ^novalit-v$RELEASE_VERSION-$TARGET_NAMES$ ]] ||
+      die "$NAME is not a release file for this machine" "Expected a name such as novalit-v$(version_here)-$TARGET"
     CHECKSUMS=${CHECKSUMS:-$(dirname -- "$ARCHIVE")/SHA256SUMS.txt}
     [[ -f "$CHECKSUMS" ]] || die "there is no checksum file: $CHECKSUMS" "Give its path with --checksums <file>"
     verify "$ARCHIVE" "$NAME" "$CHECKSUMS"
@@ -287,13 +287,13 @@ check_binary_source() {
   local version
   version=$(version_here)
   [[ -n "$version" ]] || die "cannot read the version from $ROOT/Cargo.toml"
-  NAME="deliver-v$version-$TARGET"
-  BASE=${DELIVER_RELEASE_BASE:-https://github.com/zlnew/deliver/releases/download/v$version}
+  NAME="novalit-v$version-$TARGET"
+  BASE=${NOVALIT_RELEASE_BASE:-https://github.com/zlnew/novalit/releases/download/v$version}
   BASE=${BASE%/}
-  case "$BASE" in https://* | file://*) ;; *) die "DELIVER_RELEASE_BASE must start with https:// or file://" ;; esac
+  case "$BASE" in https://* | file://*) ;; *) die "NOVALIT_RELEASE_BASE must start with https:// or file://" ;; esac
   FROM="from $BASE/$NAME, checked against SHA256SUMS.txt"
   if [[ "$OS" == Linux ]]; then
-    GNU_NAME="deliver-v$version-$CPU-unknown-linux-gnu"
+    GNU_NAME="novalit-v$version-$CPU-unknown-linux-gnu"
     if ((DRY)); then FROM="$FROM, or $GNU_NAME if only that one is listed there"; fi
   fi
 }
@@ -326,25 +326,25 @@ fetch() { # <name> <file>
 
 # Leaves the checked binary in the staging folder.
 get_binary() {
-  STAGE=$(mktemp -d "$HOME/.deliver-install.XXXXXX")
+  STAGE=$(mktemp -d "$HOME/.novalit-install.XXXXXX")
   if ((FROM_SOURCE)); then
-    echo "Building Deliver. This takes a few minutes."
+    echo "Building NovaLit. This takes a few minutes."
     local out="$ROOT/target"
-    (cd -- "$ROOT" && unset CARGO_BUILD_TARGET && CARGO_TARGET_DIR="$out" cargo build --release --locked -p deliver-cli) || die "the build failed"
-    cp -- "$out/release/deliver" "$STAGE/deliver"
+    (cd -- "$ROOT" && unset CARGO_BUILD_TARGET && CARGO_TARGET_DIR="$out" cargo build --release --locked -p novalit-cli) || die "the build failed"
+    cp -- "$out/release/novalit" "$STAGE/novalit"
   elif [[ -n "$ARCHIVE" ]]; then
     # Check the copy, because that is what gets installed.
-    cp -- "$ARCHIVE" "$STAGE/deliver"
-    verify "$STAGE/deliver" "$NAME" "$CHECKSUMS"
+    cp -- "$ARCHIVE" "$STAGE/novalit"
+    verify "$STAGE/novalit" "$NAME" "$CHECKSUMS"
   else
     echo "Downloading from $BASE"
     fetch SHA256SUMS.txt "$STAGE/SHA256SUMS.txt"
     choose_download "$STAGE/SHA256SUMS.txt"
-    fetch "$NAME" "$STAGE/deliver"
-    verify "$STAGE/deliver" "$NAME" "$STAGE/SHA256SUMS.txt"
+    fetch "$NAME" "$STAGE/novalit"
+    verify "$STAGE/novalit" "$NAME" "$STAGE/SHA256SUMS.txt"
   fi
-  chmod 755 "$STAGE/deliver"
-  VERSION=$("$STAGE/deliver" --version 2>/dev/null) || die "the binary does not run on this machine" "Try --from-source"
+  chmod 755 "$STAGE/novalit"
+  VERSION=$("$STAGE/novalit" --version 2>/dev/null) || die "the binary does not run on this machine" "Try --from-source"
 }
 
 BIN_READY=0 BIN_SAME=0 BIN_UNKNOWN=0
@@ -355,7 +355,7 @@ install_binary() {
   [[ -d "$parent" && -w "$parent" ]] || die "you cannot write to $parent" "Choose another folder with --prefix <folder>"
   if ((!DRY)); then
     get_binary
-    new="$STAGE/deliver"
+    new="$STAGE/novalit"
   elif [[ -n "$ARCHIVE" ]]; then
     new=$ARCHIVE VERSION="not run yet"
   elif exists "$BIN"; then
@@ -387,7 +387,7 @@ install_binary() {
   if ((!DRY)); then
     mkdir -p -- "$PREFIX/bin"
     # Next to its final place, so that the last step is one rename.
-    PART=$(mktemp "$PREFIX/bin/.deliver.XXXXXX")
+    PART=$(mktemp "$PREFIX/bin/.novalit.XXXXXX")
     cat -- "$new" >"$PART"
     chmod 755 "$PART"
     mv -f -- "$PART" "$BIN"
@@ -399,21 +399,66 @@ install_binary() {
 
 # ---- 2. Database ------------------------------------------------------------
 
+OLD_DB="${XDG_DATA_HOME:-$HOME/.local/share}/deliver/deliver.db"
+OLD_ENV="$HOME/.config/deliver/env"
+MOVE_DB=0 MOVE_TOKEN=0
+
+plan_move() {
+  local path name
+  if [[ -z "${NOVALIT_DB:-}" && -f "$OLD_DB" ]] && ! exists "$DB"; then MOVE_DB=1; fi
+  if [[ -f "$OLD_ENV" ]] && ! exists "$TOKEN_FILE"; then MOVE_TOKEN=1; fi
+  if ((MOVE_DB || MOVE_TOKEN)); then
+    if systemctl --user is-active --quiet deliver.service 2>/dev/null; then
+      die "Run systemctl --user stop deliver.service before copying. Later writes would be lost."
+    fi
+    note "Stop all Deliver writers before copying. Later writes will stay in the old database."
+  fi
+  for path in "$OLD_DB" "$OLD_ENV" "$HOME/.config/systemd/user/deliver.service" "$PREFIX/bin/deliver"; do
+    if exists "$path"; then note "Kept Deliver file: $path"; fi
+  done
+  for name in $ALL_TARGETS; do
+    path=$(skill_place "$name")
+    path="${path%/novalit}/deliver"
+    if exists "$path"; then note "Kept Deliver skill: $path"; fi
+  done
+}
+
+copy_token() {
+  ((MOVE_TOKEN)) || return 0
+  inside_home "$(dirname -- "$TOKEN_FILE")" || die "token folder leads outside your home"
+  [[ ! -L "$OLD_ENV" ]] && inside_home "$(dirname -- "$OLD_ENV")" || die "check the old token file: $OLD_ENV"
+  if ((!DRY)); then
+    mkdir -p -- "$(dirname -- "$TOKEN_FILE")"
+    PART=$(mktemp "$TOKEN_FILE.XXXXXX")
+    sed -n 's/^DELIVER_TOKEN=\(.\{1,\}\)$/NOVALIT_TOKEN=\1/p' "$OLD_ENV" >"$PART"
+    [[ -s "$PART" ]] || die "no DELIVER_TOKEN in $OLD_ENV"
+    ln "$PART" "$TOKEN_FILE"
+    rm -- "$PART"
+    PART=""
+  fi
+  did create "token file" "$TOKEN_FILE (NOVALIT_TOKEN from $OLD_ENV, mode 600)"
+}
+
 install_database() {
   if exists "$DB"; then
     line "unchanged" "database" "$DB exists and was not opened"
-    if ((!BIN_SAME)); then note "A newer binary changes the database on its first use, and there is no way back. If this is an upgrade, stop the server and back it up first: $ROOT/skills/deliver/references/setup-and-operations.md"; fi
+    if ((!BIN_SAME)); then note "A newer binary changes the database on its first use, and there is no way back. If this is an upgrade, stop the server and back it up first: $ROOT/skills/novalit/references/setup-and-operations.md"; fi
   elif ! inside_home "$(dirname -- "$DB")"; then
-    left "database" "$DB is outside your home folder. Create it yourself: deliver init"
+    left "database" "$DB is outside your home folder. Create it yourself: novalit init"
   elif ((BIN_UNKNOWN)); then
     line "check" "database" "$DB is created only if the binary above is the same as the new one"
   elif ((!BIN_READY)); then
     left "database" "not created, because the binary was skipped"
+  elif ((MOVE_DB)); then
+    if ((!DRY)); then
+      (unset NOVALIT_SERVER NOVALIT_TOKEN NOVALIT_PROJECT; "$BIN" --db "$DB" init --from "$OLD_DB" >/dev/null) || die "could not copy $OLD_DB"
+    fi
+    did create "database" "$DB (novalit init --from $OLD_DB)"
   elif ((DRY)); then
     did create "database" "$DB"
   else
     # init works on a file, so a server from the environment must not be seen.
-    (unset DELIVER_SERVER DELIVER_TOKEN DELIVER_PROJECT; "$BIN" --db "$DB" init >/dev/null) || die "deliver init failed for $DB" "The binary is installed. Fix the problem and run this script again."
+    (unset NOVALIT_SERVER NOVALIT_TOKEN NOVALIT_PROJECT; "$BIN" --db "$DB" init >/dev/null) || die "novalit init failed for $DB" "The binary is installed. Fix the problem and run this script again."
     did create "database" "$DB"
   fi
 }
@@ -483,11 +528,11 @@ install_skill() { # <target>
 unit_text() {
   cat <<UNIT_TEXT
 [Unit]
-Description=Deliver (local-first delivery gate)
+Description=NovaLit (local-first delivery gate)
 
 [Service]
 EnvironmentFile=$TOKEN_FILE
-Environment="DELIVER_DB=$DB"
+Environment="NOVALIT_DB=$DB"
 ExecStart="$BIN" serve --bind 127.0.0.1:$PORT
 Restart=on-failure
 RestartSec=3
@@ -515,7 +560,7 @@ install_service() {
       if ((!DRY)); then chmod 600 "$TOKEN_FILE"; fi
       line "mode 600" "token file" "$TOKEN_FILE, content not changed"
     fi
-    if ! grep -q '^DELIVER_TOKEN=.' "$TOKEN_FILE"; then note "$TOKEN_FILE has no DELIVER_TOKEN, so every program on this machine can use the server."; fi
+    if ! grep -q '^NOVALIT_TOKEN=.' "$TOKEN_FILE"; then note "$TOKEN_FILE has no NOVALIT_TOKEN, so every program on this machine can use the server."; fi
   else
     if ((!DRY)); then
       mkdir -p -- "$(dirname -- "$TOKEN_FILE")"
@@ -524,7 +569,7 @@ install_service() {
       (
         umask 077
         {
-          printf 'DELIVER_TOKEN='
+          printf 'NOVALIT_TOKEN='
           od -An -N32 -tx1 /dev/urandom | tr -d ' \n'
           printf '\n'
         } >"$STAGE/env"
@@ -561,7 +606,7 @@ print_mcp() {
   local servers
   servers="{
   \"mcpServers\": {
-    \"deliver\": {
+    \"novalit\": {
       \"command\": \"$BIN\",
       \"args\": [\"--project\", \"<slug>\", \"mcp\", \"stdio\"]
     }
@@ -570,23 +615,23 @@ print_mcp() {
   [[ "$CHOSEN" != " global " ]] || return 0
   echo
   echo "MCP settings. Nothing was written: add them yourself, and replace <slug> with your"
-  echo "project name. If the file already has the outer keys, add only the \"deliver\" part."
+  echo "project name. If the file already has the outer keys, add only the \"novalit\" part."
   if chosen claude; then
-    printf "\nClaude Code, run this command:\n\nclaude mcp add --scope user deliver -- %q --project '<slug>' mcp stdio\n" "$BIN"
+    printf "\nClaude Code, run this command:\n\nclaude mcp add --scope user novalit -- %q --project '<slug>' mcp stdio\n" "$BIN"
   fi
   if chosen codex; then
-    printf '\nCodex, add to %s:\n\n[mcp_servers.deliver]\ncommand = "%s"\nargs = ["--project", "<slug>", "mcp", "stdio"]\n' "$HOME/.codex/config.toml" "$BIN"
+    printf '\nCodex, add to %s:\n\n[mcp_servers.novalit]\ncommand = "%s"\nargs = ["--project", "<slug>", "mcp", "stdio"]\n' "$HOME/.codex/config.toml" "$BIN"
   fi
   if chosen pi; then
     printf '\npi, add to %s:\n\n%s\n' "$HOME/.pi/agent/mcp.json" "$servers"
   fi
   if chosen opencode; then
-    printf '\nopencode, add to %s\n(version 2; in version 1 "deliver" goes directly under "mcp"):\n\n' "$HOME/.config/opencode/opencode.jsonc"
+    printf '\nopencode, add to %s\n(version 2; in version 1 "novalit" goes directly under "mcp"):\n\n' "$HOME/.config/opencode/opencode.jsonc"
     cat <<OPENCODE
 {
   "mcp": {
     "servers": {
-      "deliver": {
+      "novalit": {
         "type": "local",
         "command": ["$BIN", "--project", "<slug>", "mcp", "stdio"]
       }
@@ -609,38 +654,40 @@ other_folder() { # <target> <variable> <normal folder in the home>
 
 print_next() {
   local found
-  if chosen claude; then note "Claude Code: start a new session. Type /deliver to load the skill yourself."; fi
+  if chosen claude; then note "Claude Code: start a new session. Type /novalit to load the skill yourself."; fi
   if chosen codex; then
-    note "Codex: since 0.176.0 it shows the model only the name of a skill, not what it is for. Write \$deliver in your request to be sure that it is used."
+    note "Codex: since 0.176.0 it shows the model only the name of a skill, not what it is for. Write \$novalit in your request to be sure that it is used."
     if ((COPY)) && chosen global; then note "Codex also reads ~/.agents/skills, so with --copy it lists the skill twice. Links do not have this effect."; fi
   fi
-  if chosen pi; then note "pi: start a new session or run /reload. Type /skill:deliver to load the skill yourself."; fi
-  if chosen opencode; then note "opencode: start a new session, and name the Deliver skill in your request if it is not used."; fi
+  if chosen pi; then note "pi: start a new session or run /reload. Type /skill:novalit to load the skill yourself."; fi
+  if chosen opencode; then note "opencode: start a new session, and name the NovaLit skill in your request if it is not used."; fi
   if chosen antigravity; then note "Antigravity: start a new conversation or run /skills reload."; fi
   other_folder claude CLAUDE_CONFIG_DIR .claude
   other_folder codex CODEX_HOME .codex
   other_folder pi PI_CODING_AGENT_DIR .pi/agent
   other_folder opencode XDG_CONFIG_HOME .config
-  if [[ -n "${DELIVER_SERVER:-}" ]]; then note "DELIVER_SERVER is set, so deliver commands go to that server and not to $DB."; fi
-  if [[ -n "${DELIVER_DB:-}" ]]; then note "DELIVER_DB is set now. A tool that starts without it uses another database."; fi
-  found=$(command -v deliver || true)
+  if [[ -n "${NOVALIT_SERVER:-}" ]]; then note "NOVALIT_SERVER is set, so novalit commands go to that server and not to $DB."; fi
+  if [[ -n "${NOVALIT_DB:-}" ]]; then note "NOVALIT_DB is set now. A tool that starts without it uses another database."; fi
+  found=$(command -v novalit || true)
   if [[ -z "$found" ]]; then
     note "$PREFIX/bin is not in your PATH. Add it in your shell settings: export PATH=\"$PREFIX/bin:\$PATH\""
   elif [[ ! "$found" -ef "$BIN" ]] && ((!DRY)); then
-    note "The command deliver runs $found, not $BIN. Change the order in your PATH."
+    note "The command novalit runs $found, not $BIN. Change the order in your PATH."
   fi
   if ((SERVICE)); then
-    note "The service is not started. Start it with: systemctl --user daemon-reload && systemctl --user enable --now deliver.service"
-    note "Clients of the server need the token in $TOKEN_FILE as DELIVER_TOKEN."
+    note "The service is not started. Start it with: systemctl --user daemon-reload && systemctl --user enable --now novalit.service"
+    note "Clients of the server need the token in $TOKEN_FILE as NOVALIT_TOKEN."
   fi
   if [[ -n "$NOTES" ]]; then printf '\nGood to know\n%s' "$NOTES"; fi
   printf '\nNext command:\n\n%q doctor\n' "$BIN"
 }
 
-[[ -f "$SKILL_SOURCE/SKILL.md" ]] || die "skills/deliver is missing next to install.sh" "Run it from a complete checkout of the Deliver repository"
+[[ -f "$SKILL_SOURCE/SKILL.md" ]] || die "skills/novalit is missing next to install.sh" "Run it from a complete checkout of the NovaLit repository"
+plan_move
 check_binary_source
 install_binary
 install_database
+copy_token
 for name in $ALL_TARGETS; do
   if chosen "$name"; then install_skill "$name"; fi
 done

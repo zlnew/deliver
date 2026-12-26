@@ -1,0 +1,18 @@
+Serve the REST API and embedded UI over HTTP
+
+Usage: novalit serve [OPTIONS]
+
+Options:
+      --bind <ADDR>                Socket address to bind [default: 127.0.0.1:7420]
+      --db <PATH>                  SQLite database file path [env: NOVALIT_DB]
+      --no-ui                      Disable the embedded web UI
+      --server <URL>               Route commands via daemon REST API [env: NOVALIT_SERVER]
+      --no-webhooks                Disable the background webhook worker
+      --token <SECRET>             Bearer token for --server [env: NOVALIT_TOKEN]
+      --project <SLUG>             Active project slug [env: NOVALIT_PROJECT]
+      --json                       Emit machine-readable JSON envelope on stdout [env: NOVALIT_JSON]
+      --idempotency-key <KEY>      Idempotency key for mutating commands
+      --actor <NAME>               Recorded actor name [env: NOVALIT_ACTOR; default: $USER/local]
+  -q, --quiet                      Suppress non-essential human output
+      --public-host <host[:port]>  Trusted HTTPS proxy authority; repeatable, requires a token [env: NOVALIT_PUBLIC_HOST, comma-separated]
+  -h, --help                       Print help

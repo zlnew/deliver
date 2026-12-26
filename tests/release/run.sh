@@ -8,7 +8,7 @@ unset $(git rev-parse --local-env-vars) 2>/dev/null || true
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 REPO_ROOT=$(cd "$here/../.." && pwd -P)
 export REPO_ROOT
-SCRATCH="$HOME/.cache/deliver-release-test/run-$$"
+SCRATCH="$HOME/.cache/novalit-release-test/run-$$"
 export SCRATCH
 mkdir -p "$SCRATCH/scratch"
 export TMPDIR="$SCRATCH/scratch"

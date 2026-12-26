@@ -1,6 +1,6 @@
 # Third-party notices and review policy
 
-Deliver's [MIT OR Apache-2.0 license](LICENSE) does not relicense dependencies.
+NovaLit's [MIT OR Apache-2.0 license](LICENSE) does not relicense dependencies.
 The table records declared Cargo metadata, not a determination of rights or
 a list of what ships in any one executable. It includes build, test and
 target-specific packages. Before redistribution, review the actual artifact,

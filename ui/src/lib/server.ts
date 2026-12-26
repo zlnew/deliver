@@ -84,7 +84,7 @@ export function createServerApi(context: ApiContext, { base = '', send = (url, i
     return { ...headers, authorization: `Bearer ${token}` };
   }
 
-  /** An answer that says no, as an error. Null when it is not an answer of Deliver at all. */
+  /** An answer that says no, as an error. Null when it is not an answer of NovaLit at all. */
   async function refusal(response: Response, token: string | null, key?: string): Promise<ApiError | null> {
     const body = await response.json().catch((e: unknown) => {
       if (e instanceof SyntaxError) return null;
@@ -104,7 +104,7 @@ export function createServerApi(context: ApiContext, { base = '', send = (url, i
   async function request<T>(path: string, { query, signal, key, write }: Call, read: (response: Response) => Promise<T>): Promise<T> {
     const token = context.token();
     const headers = authorized(token, write
-      ? { accept: 'application/json', 'content-type': 'application/json', 'idempotency-key': write.key, 'x-deliver-source': 'web', 'x-deliver-actor': 'you' }
+      ? { accept: 'application/json', 'content-type': 'application/json', 'idempotency-key': write.key, 'x-novalit-source': 'web', 'x-novalit-actor': 'you' }
       : {});
     const limit = AbortSignal.timeout(timeout);
     // Without an answer nobody knows if a write was saved. The browser cannot tell a connection
@@ -150,7 +150,7 @@ export function createServerApi(context: ApiContext, { base = '', send = (url, i
     request(within(slug, 'tasks', key, 'file'), { query: { artifact_hash }, signal: o?.signal, key }, async (response) => {
       // Not response.text(): that would drop a byte order mark, and with it the exact content.
       const text = new TextDecoder('utf-8', { ignoreBOM: true }).decode(await response.arrayBuffer());
-      const content_hash = response.headers.get('x-deliver-content-hash');
+      const content_hash = response.headers.get('x-novalit-content-hash');
       // Without it nobody can say that this is the file that was handed in.
       if (!content_hash) throw say('INTERNAL_ERROR', 500);
       return { text, content_hash };

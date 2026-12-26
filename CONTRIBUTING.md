@@ -19,8 +19,8 @@ node --test ci/*.test.mjs
 bash tests/install/run.sh
 ```
 
-The binary is `target/debug/deliver`. [CI](.github/workflows/ci.yml) builds on
-Ubuntu; see the [runs](https://github.com/zlnew/deliver/actions) for one commit.
+The binary is `target/debug/novalit`. [CI](.github/workflows/ci.yml) builds on
+Ubuntu; see the [runs](https://github.com/zlnew/novalit/actions) for one commit.
 
 The examples in the [README](README.md) and in [first try](docs/first-try.md) are
 tests: each `bash` block runs, and each line of a `text` block must be in the output.

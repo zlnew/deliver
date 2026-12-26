@@ -15,7 +15,7 @@ for arg in "$@"; do
   esac
 done
 mkdir -p "$dir/x86_64-unknown-linux-musl/release"
-echo binary > "$dir/x86_64-unknown-linux-musl/release/deliver"
+echo binary > "$dir/x86_64-unknown-linux-musl/release/novalit"
 STUB
 chmod +x "$FIXTURE_BIN/docker"
 export LOG="$FIXTURE_BASE/runs"
@@ -25,5 +25,5 @@ assert_contains "$LOG" "--user $(id -u):$(id -g)"
 assert_contains "$LOG" "rust:1.100.1-alpine@sha256:"
 state=dist-release/0.1.0-beta.1/.build.json
 assert_contains "$state" '"muslContainer": "rust:1.100.1-alpine@sha256:'
-assert_contains "$state" 'deliver-v0.1.0-beta.1-x86_64-unknown-linux-musl'
-assert_contains "$state" 'deliver-v0.1.0-beta.1-x86_64-unknown-linux-gnu'
+assert_contains "$state" 'novalit-v0.1.0-beta.1-x86_64-unknown-linux-musl'
+assert_contains "$state" 'novalit-v0.1.0-beta.1-x86_64-unknown-linux-gnu'

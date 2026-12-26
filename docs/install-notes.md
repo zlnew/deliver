@@ -29,29 +29,29 @@ Antigravity also has `~/.gemini/antigravity-cli/skills` and `~/.gemini/skills`. 
 
 ## Choices
 
-- **The release file is the bare binary.** `ci/package.mjs` names it `deliver-<tag>-<target>` and packs nothing else, so the skill comes from the checkout and the script needs one.
-- **`DELIVER_RELEASE_BASE` is the folder with the files**, for example `file://` and the output folder of a local build. The version comes from `Cargo.toml`.
+- **The release file is the bare binary.** `ci/package.mjs` names it `novalit-<tag>-<target>` and packs nothing else, so the skill comes from the checkout and the script needs one.
+- **`NOVALIT_RELEASE_BASE` is the folder with the files**, for example `file://` and the output folder of a local build. The version comes from `Cargo.toml`.
 - **A failed download does not start a build.** A build takes minutes and needs other tools, so the script names the option instead.
 - **On Linux the gnu name is accepted too.** `ci/package.mjs` lists only musl, but `release.sh` on a machine without musl tools builds a file with the gnu name. For a download, `SHA256SUMS.txt` decides: musl if it is listed, else gnu, else the script stops. It also stops if the file to take is listed twice or in a wrong form, and does not take the other one instead. A gnu file needs glibc, and the script says so.
-- **A release file must have the exact name**: `deliver-v`, a version such as `0.1.0-beta.1` or `0.1.0-rc.1`, and a target of this machine. `release.yml` starts on any `v` tag, but `ci/package.mjs` refuses a stable version, so the script does too. A test compares the two.
+- **A release file must have the exact name**: `novalit-v`, a version such as `0.1.0-beta.1` or `0.1.0-rc.1`, and a target of this machine. `release.yml` starts on any `v` tag, but `ci/package.mjs` refuses a stable version, so the script does too. A test compares the two.
 - **`--from-source` writes to `target/` in the checkout**, also if the checkout is outside the home folder. Cargo keeps its own cache as always.
-- **Links are followed before a write.** The script stops, or skips the step, if a place that you did not choose leads outside the home folder. This includes `~/.local/bin` and `~/.deliver-backup`.
+- **Links are followed before a write.** The script stops, or skips the step, if a place that you did not choose leads outside the home folder. This includes `~/.local/bin` and `~/.novalit-backup`.
 - **A dry run does not download or build.** If there is already a binary, it cannot know whether the new one is different, so the plan says what depends on that.
 - **`EnvironmentFile` in the unit has no quotes.** systemd takes the rest of the line as the path, spaces included. With quotes, `systemd-analyze verify` (262) says "path is not absolute, ignoring", and the server would run without its token.
 - **A different binary needs `--force`, like a different skill.** A newer binary changes the database for good on its first use.
 - **An existing database is not opened**, for the same reason.
-- **Backups are in `~/.deliver-backup`.** Next to the original, a tool would load the old skill as a second one.
-- **`--service` writes files and starts nothing.** The unit has the name `deliver.service`, and a running service with that name must not change without a decision by its owner.
+- **Backups are in `~/.novalit-backup`.** Next to the original, a tool would load the old skill as a second one.
+- **`--service` writes files and starts nothing.** The unit has the name `novalit.service`, and a running service with that name must not change without a decision by its owner.
 - **The token goes straight from the system into the file.** It is never in a variable, an argument or the output, also not with `bash -x`.
 
 ## Plan for `--uninstall`
 
 Not built yet. It should:
 
-1. Remove a skill entry only if it is a link to `~/.agents/skills/deliver`, or a copy with the same content as the checkout. Leave anything else and say so.
-2. Remove `~/.agents/skills/deliver` last, and only if no link to it is left.
-3. Remove the binary only if it answers to `deliver --version`. Stop if the service runs.
+1. Remove a skill entry only if it is a link to `~/.agents/skills/novalit`, or a copy with the same content as the checkout. Leave anything else and say so.
+2. Remove `~/.agents/skills/novalit` last, and only if no link to it is left.
+3. Remove the binary only if it answers to `novalit --version`. Stop if the service runs.
 4. Remove the unit only if it is the one that the script writes. Print the commands to stop and disable it first.
-5. Never remove the database, the token file or `~/.deliver-backup`. Print their paths.
+5. Never remove the database, the token file or `~/.novalit-backup`. Print their paths.
 6. Print how to remove the MCP setting of each tool, and change none.
 7. Have the same `--dry-run`, and the same rule for paths outside the home folder.

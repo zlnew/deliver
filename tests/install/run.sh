@@ -10,7 +10,7 @@ set -uo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 REPO=$(cd "$here/../.." && pwd -P)
-WORK="$HOME/.cache/deliver-install-test/run-$$"
+WORK="$HOME/.cache/novalit-install-test/run-$$"
 export REPO WORK
 
 if [[ ! -f "$REPO/install.sh" ]]; then

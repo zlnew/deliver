@@ -11,7 +11,7 @@ function highEntropy(line) {
     if (/^task_?key$/i.test(name) && /^TASK-[\w-]+$/.test(value)) continue;
     if (/^spec_?key$/i.test(name) && /^SPEC-\d+(?:&(?:\w+=\d+|cursor=c%2F\d+))+$/.test(value)) continue;
     if (!quote && /^(?:machineAcKeys|relatedEntityKeys|specKey|acKey)$/.test(name) && /^[a-z_]\w*(?:\.[a-z_]\w*)+$/i.test(value)) continue;
-    if (name === 'TOKEN_FILE' && value === '$HOME/.config/deliver/env') continue;
+    if (name === 'TOKEN_FILE' && ['$HOME/.config/deliver/env', '$HOME/.config/novalit/env'].includes(value)) continue;
     if (!quote && /^(?:task_key|key|idempotencyKey)$/.test(name) &&
         /^[a-z_]\w*(?:\.[a-z_]\w*)+(?:\?\?\w+)?$/i.test(value)) continue;
     const counts = new Map();

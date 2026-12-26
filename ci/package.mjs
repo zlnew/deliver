@@ -24,7 +24,7 @@ export function validateTag(tag) {
 export function binaryName(tag,target) {
   validateReleaseTag(tag);
   check(targets.includes(target),'unknown target');
-  return 'deliver-'+tag+'-'+target;
+  return 'novalit-'+tag+'-'+target;
 }
 export function sums(files) {
   const lines = new Map();
@@ -87,7 +87,7 @@ export function scan(bytes,canaries = []) {
     check(marker && !bytes.includes(Buffer.from(marker)) && !bytes.includes(Buffer.from(marker,'utf16le')),
       'canary detected');
   }
-  // /src/{deliver,cargo,rust}/ are portable remaps. Do not strip them:
+  // /src/{novalit,cargo,rust}/ are portable remaps. Do not strip them:
   // a host prefix inside (or immediately preceding) a remap is still a leak.
   const host = /\/(?:(?:home|Users)\/[a-z0-9_.-]+|root)(?=$|[^a-z0-9_.-])|[a-z]:\/(?:Users|a)\/|\/__w\/|\/workspace\/|\/src\/(?:workspace|runner)\//i;
   for (const text of [bytes.toString('latin1'),bytes.toString('utf16le'),bytes.subarray(1).toString('utf16le')])
@@ -97,7 +97,7 @@ export function scan(bytes,canaries = []) {
 // Replayed by the trusted sealer, tag validator and writer from the actual
 // bytes. Native dependency listings are data, never executable commands.
 export function inspect(bytes,target,report,embedded) {
-  scan(bytes,['DELIVER_RELEASE_CANARY']);
+  scan(bytes,['NOVALIT_RELEASE_CANARY']);
   const kind = linkage(target);
   check(typeof report === 'string','missing linkage report');
   if (kind === 'static') {

@@ -5,7 +5,7 @@ set -euo pipefail
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 export TMPDIR="$tmp" HOME="$tmp"
-unset DELIVER_SERVER DELIVER_JSON DELIVER_TOKEN
+unset NOVALIT_SERVER NOVALIT_JSON NOVALIT_TOKEN
 awk -v dir="$tmp" '
   /^```bash$/ { step++; mode="command"; print "{"; next }
   /^```text$/ { mode="output"; next }

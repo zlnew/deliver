@@ -31,16 +31,16 @@ test('a plan says what is proven, for the revision that counts, also behind a dr
   await api.resolveAttention(slug, attention_key, { decision: 'APPROVE', confirm: true }, write());
   expect(await api.getSpec(slug, 'SPEC-001', 1)).toMatchObject({ proven: { done: 1, total: 1 }, reqs: [{ proof: 'PROVEN' }] });
 });
-test('a plan to read stands with what waits for the owner', async ({ deliver, api, slug }) => {
+test('a plan to read stands with what waits for the owner', async ({ novalit, api, slug }) => {
   const plan = { spec_key: 'SPEC-001', title: 'Invoice export', rev: 2, created_by: 'writer', created_at: expect.any(String) };
   // One without a check can not be approved, so it does not wait yet.
-  await deliver.call('POST', `/projects/${slug}/specs`, { title: 'Mail it', content: 'Later.' });
+  await novalit.call('POST', `/projects/${slug}/specs`, { title: 'Mail it', content: 'Later.' });
   expect((await api.listAttention(slug, 'OPEN')).plans).toEqual([plan]);
   expect((await api.listAttention(slug, 'RESOLVED')).plans).toEqual([]);
   await api.approveSpec(slug, 'SPEC-001', 2, { confirm: true }, write());
   expect((await api.listAttention(slug, 'OPEN')).plans).toEqual([]);
 });
-test('landing without proof is written down with what was missing, and only where it may', async ({ deliver, api, slug }) => {
+test('landing without proof is written down with what was missing, and only where it may', async ({ novalit, api, slug }) => {
   const accept = (key: string, comment = 'I counted them.') => api.acceptTask(slug, key, { comment, confirm: true }, write());
   await expect(accept('TASK-004', '  ')).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
   // No work, only a yes missing, or over already.
@@ -48,53 +48,53 @@ test('landing without proof is written down with what was missing, and only wher
   expect(await accept('TASK-004')).toMatchObject({ task_key: 'TASK-004', task_state: 'DELIVERED', grant_mode: 'HUMAN_OVERRIDE', grant_key: 'GRT-002' });
   expect(await api.getGrant(slug, 'GRT-002')).toMatchObject({ mode: 'HUMAN_OVERRIDE', approved_by: 'you', override_reasons_json: [{ ac_key: 'AC-001', code: 'GATE_FAILED' }] });
   expect(await api.getTask(slug, 'TASK-004')).toMatchObject({ state: 'DELIVERED', checks: [{ status: 'FAILED' }] });
-  await handIn(deliver.call, slug, 'TASK-003', { status: null });
+  await handIn(novalit.call, slug, 'TASK-003', { status: null });
   await accept('TASK-003');
   expect(await api.verifyGrants(slug, write())).toEqual({ verified: 3 });
 });
 test('a beacon can be added, and says why when its address is refused', async ({ api, slug }) => {
-  await api.addWebhook(slug, { url: 'https://tools.example/deliver', events: ['task.delivered', 'spec.drafted'], secret_ref: 'env:HOOK_SECRET' }, write());
-  expect((await api.listWebhooks(slug)).items.at(-1)).toMatchObject({ url: 'https://tools.example/deliver', events: ['task.delivered', 'spec.drafted'], secret_ref: 'env:HOOK_SECRET', enabled: true });
-  await expect(api.addWebhook(slug, { url: 'http://tools.example/deliver', events: ['*'], secret_ref: 'env:HOOK_SECRET' }, write())).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+  await api.addWebhook(slug, { url: 'https://tools.example/novalit', events: ['task.delivered', 'spec.drafted'], secret_ref: 'env:HOOK_SECRET' }, write());
+  expect((await api.listWebhooks(slug)).items.at(-1)).toMatchObject({ url: 'https://tools.example/novalit', events: ['task.delivered', 'spec.drafted'], secret_ref: 'env:HOOK_SECRET', enabled: true });
+  await expect(api.addWebhook(slug, { url: 'http://tools.example/novalit', events: ['*'], secret_ref: 'env:HOOK_SECRET' }, write())).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
 });
-test('the submitted text comes back byte for byte, with what is known about it', async ({ deliver, api, slug }) => {
-  await handIn(deliver.call, slug, 'TASK-004', { text: `\ufeff${NEXT}` });
+test('the submitted text comes back byte for byte, with what is known about it', async ({ novalit, api, slug }) => {
+  await handIn(novalit.call, slug, 'TASK-004', { text: `\ufeff${NEXT}` });
   expect(await api.getFile(slug, 'TASK-004')).toEqual({
     task_key: 'TASK-004', artifact_hash: sha256(`\ufeff${NEXT}`), content_hash: sha256(`\ufeff${NEXT}`), media_type: 'text/plain',
     size_bytes: 27, lines: 2, text: `\ufeff${NEXT}`, submitted_at: expect.any(String), summary: 'Exports all 42 rows.',
   });
   expect(await api.getFile(slug, 'TASK-003')).toBeNull();
 });
-test('a file that changes between two requests is read again, once', async ({ deliver, client, slug }) => {
+test('a file that changes between two requests is read again, once', async ({ novalit, client, slug }) => {
   let asked = 0;
   const api = createServerApi(client, {
-    base: deliver.base,
+    base: novalit.base,
     send: async (url, init) => {
-      if (url.includes('/file?') && (asked += 1) === 1) await handIn(deliver.call, slug, 'TASK-004', { text: NEXT });
+      if (url.includes('/file?') && (asked += 1) === 1) await handIn(novalit.call, slug, 'TASK-004', { text: NEXT });
       return fetch(url, init);
     },
   });
   expect(await api.getFile(slug, 'TASK-004')).toMatchObject({ artifact_hash: sha256(NEXT), text: NEXT });
   expect(asked).toBe(2);
 });
-test('only the first lines of a long text are kept, and an empty text is still a text', async ({ deliver, api, slug }) => {
+test('only the first lines of a long text are kept, and an empty text is still a text', async ({ novalit, api, slug }) => {
   const long = Array.from({ length: 4120 }, (_, i) => `row ${i + 1}`).join('\n');
-  await handIn(deliver.call, slug, 'TASK-004', { text: long, uri: 'out/rows.csv', status: null });
+  await handIn(novalit.call, slug, 'TASK-004', { text: long, uri: 'out/rows.csv', status: null });
   const file = (await api.getFile(slug, 'TASK-004'))!;
   expect(file).toMatchObject({ media_type: 'text/csv', size_bytes: long.length, lines: 4120, content_hash: sha256(long) });
   expect(long.startsWith(file.text!)).toBe(true);
   expect(file.text!.length).toBeLessThan(long.length);
-  await handIn(deliver.call, slug, 'TASK-004', { text: '', uri: 'out/empty.md', status: null });
+  await handIn(novalit.call, slug, 'TASK-004', { text: '', uri: 'out/empty.md', status: null });
   expect(await api.getFile(slug, 'TASK-004')).toMatchObject({ media_type: 'text/markdown', size_bytes: 0, text: '', content_hash: sha256('') });
 });
-test('a file without a copy has no size and no text, and its kind comes from the name', async ({ deliver, api, slug }) => {
-  await deliver.call('POST', `/projects/${slug}/tasks/TASK-003/artifact`, { artifact_uri: 'https://host/a/report.pdf?token=abc#p2', artifact_hash: sha256('pdf') });
+test('a file without a copy has no size and no text, and its kind comes from the name', async ({ novalit, api, slug }) => {
+  await novalit.call('POST', `/projects/${slug}/tasks/TASK-003/artifact`, { artifact_uri: 'https://host/a/report.pdf?token=abc#p2', artifact_hash: sha256('pdf') });
   expect(await api.getFile(slug, 'TASK-003')).toEqual({
     task_key: 'TASK-003', artifact_hash: sha256('pdf'), content_hash: null, media_type: 'application/pdf', size_bytes: null, lines: null, text: null, submitted_at: expect.any(String), summary: null,
   });
 });
-test('a broken copy is shown as it is, cannot be approved, and can be sent back', async ({ deliver, api, slug }) => {
-  deliver.breakCopy(slug, 'TASK-002', NEXT);
+test('a broken copy is shown as it is, cannot be approved, and can be sent back', async ({ novalit, api, slug }) => {
+  novalit.breakCopy(slug, 'TASK-002', NEXT);
   expect(await api.getFile(slug, 'TASK-002')).toMatchObject({ artifact_hash: sha256(TEXT), content_hash: sha256(NEXT), text: NEXT });
   const { attention_key } = (await api.listAttention(slug, 'OPEN')).items.find((a) => a.task_key === 'TASK-002')!;
   await expect(api.resolveAttention(slug, attention_key, { decision: 'APPROVE', confirm: true }, write())).rejects.toMatchObject({

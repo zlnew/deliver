@@ -7,7 +7,7 @@ const galaxy = (page: Page) => page.getByRole('combobox', { name: 'Galaxy, your 
 const h1 = (page: Page) => page.locator('main h1');
 const signedIn = (page: Page, token: string) => page.addInitScript((t) => sessionStorage.setItem('deliver.token', t), token);
 
-test('the app signs in and shows its four pages, with every answer from the real server and nothing from elsewhere', async ({ page, deliver, site, slug }) => {
+test('the app signs in and shows its four pages, with every answer from the real server and nothing from elsewhere', async ({ page, novalit, site, slug }) => {
   const broken: string[] = [];
   const foreign: string[] = [];
   page.on('pageerror', (e) => broken.push(e.message));
@@ -20,7 +20,7 @@ test('the app signs in and shows its four pages, with every answer from the real
   await page.getByLabel('Access token').fill('not-the-token');
   await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page.getByRole('alert')).toContainText('That token was not accepted.');
-  await page.getByLabel('Access token').fill(deliver.token);
+  await page.getByLabel('Access token').fill(novalit.token);
   await page.getByRole('button', { name: 'Sign in' }).click();
   await healthy(page);
   await expect(galaxy(page)).toHaveValue(slug);
@@ -32,24 +32,24 @@ test('the app signs in and shows its four pages, with every answer from the real
   expect(foreign).toEqual([]);
   // The token is kept for the tab, and nowhere else.
   const kept = await page.evaluate(async () => JSON.stringify({ local: { ...localStorage }, cookies: document.cookie, databases: await indexedDB.databases(), address: location.href }));
-  expect(kept).not.toContain(deliver.token);
+  expect(kept).not.toContain(novalit.token);
 });
 
-test('without the token, no address of the server says anything', async ({ deliver, slug }) => {
+test('without the token, no address of the server says anything', async ({ novalit, slug }) => {
   const at = `/projects/${slug}`;
   for (const path of ['/projects', at, `${at}/events`, `${at}/tasks`, `${at}/attention`, `${at}/webhooks`, `/events?project=${slug}`]) {
     for (const authorization of [undefined, 'Bearer wrong']) {
-      const answer = await fetch(`${deliver.base}/api/v1${path}`, authorization ? { headers: { authorization } } : {});
+      const answer = await fetch(`${novalit.base}/api/v1${path}`, authorization ? { headers: { authorization } } : {});
       expect(answer.status, path).toBe(401);
       expect(await answer.text(), path).not.toContain('Payments');
     }
   }
 });
 
-test('a name with markup in it stays text', async ({ page, deliver, site, slug }) => {
+test('a name with markup in it stays text', async ({ page, novalit, site, slug }) => {
   const name = '<img src=x onerror="document.title=1"> & <b>bold</b>';
-  await deliver.call('POST', '/projects', { slug: `${slug}-x`, name });
-  await signedIn(page, deliver.token);
+  await novalit.call('POST', '/projects', { slug: `${slug}-x`, name });
+  await signedIn(page, novalit.token);
   await page.goto(`${site}#/${slug}-x/plans`);
   await healthy(page);
   await expect(galaxy(page).locator('option:checked')).toHaveText(name);
@@ -57,10 +57,10 @@ test('a name with markup in it stays text', async ({ page, deliver, site, slug }
   await expect(page).toHaveTitle('Stars, Deliver');
 });
 
-test('switching project: nothing is asked about the old one any more, and its late refusal does not sign out', async ({ page, deliver, site, slug }) => {
+test('switching project: nothing is asked about the old one any more, and its late refusal does not sign out', async ({ page, novalit, site, slug }) => {
   const other = `${slug}-b`;
-  await deliver.call('POST', '/projects', { slug: other, name: 'Publishing' });
-  await signedIn(page, deliver.token);
+  await novalit.call('POST', '/projects', { slug: other, name: 'Publishing' });
+  await signedIn(page, novalit.token);
   // The stream of the first project is held, and answers with a refusal after the person has left.
   let refuse = (): void => {};
   let answered: Promise<unknown> = Promise.resolve();

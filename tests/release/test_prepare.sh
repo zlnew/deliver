@@ -90,7 +90,7 @@ const blocks = lock.split(/^\[\[package\]\]\s*$/m).slice(1);
 const locals = blocks.map(block => ({
   name: block.match(/^name = "([^"]+)"/m)?.[1],
   version: block.match(/^version = "([^"]+)"/m)?.[1],
-})).filter(p => p.name && /^deliver-(cli|core|server|store)$/.test(p.name));
+})).filter(p => p.name && /^novalit-(cli|core|server|store)$/.test(p.name));
 if (locals.length !== 4) throw Error('expected 4 local crates in Cargo.lock');
 for (const local of locals) {
   if (local.version !== want) throw Error(`${local.name} stayed at ${local.version}`);

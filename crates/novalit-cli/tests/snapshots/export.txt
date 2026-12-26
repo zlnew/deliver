@@ -1,0 +1,17 @@
+Export project data
+
+Usage: novalit export [OPTIONS] --format <FORMAT>
+
+Options:
+      --db <PATH>              SQLite database file path [env: NOVALIT_DB]
+      --format <FORMAT>        Export format [possible values: markdown]
+      --server <URL>           Route commands via daemon REST API [env: NOVALIT_SERVER]
+      --spec <SPEC-XXX>        Only this spec
+      --out <DIR>              Output directory, or - for stdout
+      --token <SECRET>         Bearer token for --server [env: NOVALIT_TOKEN]
+      --project <SLUG>         Active project slug [env: NOVALIT_PROJECT]
+      --json                   Emit machine-readable JSON envelope on stdout [env: NOVALIT_JSON]
+      --idempotency-key <KEY>  Idempotency key for mutating commands
+      --actor <NAME>           Recorded actor name [env: NOVALIT_ACTOR; default: $USER/local]
+  -q, --quiet                  Suppress non-essential human output
+  -h, --help                   Print help

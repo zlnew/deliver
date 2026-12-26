@@ -2,8 +2,8 @@ import { test as base } from '@playwright/test';
 import type { Api, ApiContext, ApiError, Position, WriteOptions } from '../../src/lib/api.ts';
 import { createServerApi } from '../../src/lib/server.ts';
 import type { DeliverEvent } from '../../src/lib/types.ts';
-import { serve, sha256, startDeliver, startSite } from './deliver.mjs';
-import type { Deliver } from './deliver.mjs';
+import { serve, sha256, startNovaLit, startSite } from './novalit.mjs';
+import type { NovaLit } from './novalit.mjs';
 
 export { sha256 };
 export const TEXT = 'Invoice export\nrows: 42\nstatus: ok\n';
@@ -21,10 +21,10 @@ export function follow(api: Api, slug: string, since: Position | null) {
 
 /** One project with a bit of everything: TASK-001 landed, TASK-002 waits for the yes of the owner, TASK-003 has no
  *  work yet, and the proof of TASK-004 failed. Revision 2 of the plan waits to be read. */
-async function seed({ call }: Deliver, slug: string): Promise<void> {
+async function seed({ call }: NovaLit, slug: string): Promise<void> {
   const at = `/projects/${slug}`;
   await call('POST', '/projects', { slug, name: 'Payments' });
-  await call('POST', `${at}/webhooks`, { url: 'https://example.invalid/hook', events: ['*'], secret_ref: 'env:DELIVER_TEST_SECRET' });
+  await call('POST', `${at}/webhooks`, { url: 'https://example.invalid/hook', events: ['*'], secret_ref: 'env:NOVALIT_TEST_SECRET' });
   await call('POST', `${at}/specs`, { title: 'Invoice export', content: '## Why\n- People can export invoices.' });
   await call('POST', `${at}/specs/SPEC-001/revisions/1/reqs`, { title: 'Export all rows', body: 'Nothing is left out.' });
   await call('PUT', `${at}/reqs/REQ-001/criteria`, { mode: 'append', criteria: [{ kind: 'PROOF', description: 'All rows are exported' }, { kind: 'HUMAN', description: 'You opened the file, and it reads well' }] });
@@ -42,7 +42,7 @@ async function seed({ call }: Deliver, slug: string): Promise<void> {
   await call('POST', `${at}/specs/SPEC-001/revisions/2/reqs`, { req_key: copy!.req_key, title: 'Export all rows', body: 'Nothing is left out. The newest comes first.' });
 }
 /** An agent hands in work for a task, and a result for its proof. */
-export async function handIn(call: Deliver['call'], slug: string, key: string, { text = TEXT, uri = 'billing://artifacts/invoice-export.txt', copy = true, status = 'PASS', attestor }: { text?: string; uri?: string; copy?: boolean; status?: 'PASS' | 'FAIL' | null; attestor?: string } = {}): Promise<void> {
+export async function handIn(call: NovaLit['call'], slug: string, key: string, { text = TEXT, uri = 'billing://artifacts/invoice-export.txt', copy = true, status = 'PASS', attestor }: { text?: string; uri?: string; copy?: boolean; status?: 'PASS' | 'FAIL' | null; attestor?: string } = {}): Promise<void> {
   await call('POST', `/projects/${slug}/tasks/${key}/artifact`, { artifact_uri: uri, artifact_hash: sha256(text), summary: 'Exports all 42 rows.', ...(copy ? { artifact_text: text } : {}) });
   if (status) await call('POST', `/projects/${slug}/tasks/${key}/attestations`, { ac_key: 'AC-001', artifact_hash: sha256(text), status, summary: status === 'PASS' ? 'All 42 rows are there.' : 'Only 40 rows are there.', ...(attestor ? { attestor } : {}) });
 }
@@ -58,29 +58,29 @@ interface Fixtures {
   api: Api;
 }
 interface Shared {
-  deliver: Deliver;
+  novalit: NovaLit;
   site: string;
 }
 export const test = base.extend<Fixtures, Shared>({
-  deliver: [async ({}, use, info) => {
-    const deliver = await startDeliver(7510 + info.parallelIndex);
-    await use(deliver);
-    await deliver.remove();
+  novalit: [async ({}, use, info) => {
+    const novalit = await startNovaLit(7510 + info.parallelIndex);
+    await use(novalit);
+    await novalit.remove();
   }, { scope: 'worker' }],
-  site: [async ({ deliver }, use, info) => {
-    const site = await startSite(7520 + 2 * info.parallelIndex, deliver.base, { serve });
+  site: [async ({ novalit }, use, info) => {
+    const site = await startSite(7520 + 2 * info.parallelIndex, novalit.base, { serve });
     await use(site.url);
     site.close();
   }, { scope: 'worker' }],
-  slug: async ({ deliver }, use, info) => {
+  slug: async ({ novalit }, use, info) => {
     const slug = `billing-${info.testId.slice(-8)}-${info.repeatEachIndex}${info.retry}`;
-    await seed(deliver, slug);
+    await seed(novalit, slug);
     await use(slug);
   },
-  client: async ({ deliver }, use) => {
+  client: async ({ novalit }, use) => {
     const refused: (string | null)[] = [];
-    await use({ token: () => deliver.token, onUnauthorized: (token) => void refused.push(token), refused });
+    await use({ token: () => novalit.token, onUnauthorized: (token) => void refused.push(token), refused });
   },
-  api: async ({ deliver, client }, use) => use(createServerApi(client, { base: deliver.base })),
+  api: async ({ novalit, client }, use) => use(createServerApi(client, { base: novalit.base })),
 });
 export { expect } from '@playwright/test';

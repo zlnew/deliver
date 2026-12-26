@@ -3,48 +3,48 @@
 ARGS='"--project","<slug>","mcp","stdio"'
 check_json() { # <header> <expression that must be true, with "c" as the object>
   command -v node >/dev/null || skip "node is not installed"
-  json_after "$1" | BIN="$H/.local/bin/deliver" node -e '
+  json_after "$1" | BIN="$H/.local/bin/novalit" node -e '
     const c = JSON.parse(require("node:fs").readFileSync(0, "utf8")), bin = process.env.BIN;
     require("node:assert").deepStrictEqual(c, eval("(" + process.argv[1] + ")"));' "$2" || fail "wrong JSON after: $1"
 }
 
 t_mcp_claude() {
   from_archive --targets claude; code 0
-  has "claude mcp add --scope user deliver -- $H/.local/bin/deliver --project '<slug>' mcp stdio"
+  has "claude mcp add --scope user novalit -- $H/.local/bin/novalit --project '<slug>' mcp stdio"
   # The line must reach the tool as one command with these arguments.
   local line; line=$(printf '%s\n' "$OUT" | grep '^claude mcp add')
   claude() { printf '%s\n' "$@"; }
-  [[ "$(. /dev/stdin <<<"$line" | tail -n 5 | tr '\n' '|')" == "$H/.local/bin/deliver|--project|<slug>|mcp|stdio|" ]] || fail "wrong arguments"
+  [[ "$(. /dev/stdin <<<"$line" | tail -n 5 | tr '\n' '|')" == "$H/.local/bin/novalit|--project|<slug>|mcp|stdio|" ]] || fail "wrong arguments"
 }
 t_mcp_claude_path_with_a_space() {
   ALLOWED="./a b"; from_archive --targets claude --prefix "$CASE/a b"; code 0
   local line; line=$(printf '%s\n' "$OUT" | grep '^claude mcp add')
   claude() { printf '%s\n' "$@"; }
-  [[ "$(. /dev/stdin <<<"$line")" == *"$CASE/a b/bin/deliver"* ]] || fail "the path was split"
+  [[ "$(. /dev/stdin <<<"$line")" == *"$CASE/a b/bin/novalit"* ]] || fail "the path was split"
 }
 t_mcp_codex() {
   from_archive --targets codex; code 0
   has "$H/.codex/config.toml"
-  has "[mcp_servers.deliver]
-command = \"$H/.local/bin/deliver\"
+  has "[mcp_servers.novalit]
+command = \"$H/.local/bin/novalit\"
 args = [\"--project\", \"<slug>\", \"mcp\", \"stdio\"]"
   python3 -c 'import tomllib' 2>/dev/null || return 0
   printf '%s\n' "$OUT" | awk '/^\[mcp_servers/{on=1} on && /^$/{exit} on' | python3 -I -c '
 import sys, tomllib
-c = tomllib.loads(sys.stdin.read())["mcp_servers"]["deliver"]
-assert c == {"command": sys.argv[1], "args": ["--project", "<slug>", "mcp", "stdio"]}, c' "$H/.local/bin/deliver"
+c = tomllib.loads(sys.stdin.read())["mcp_servers"]["novalit"]
+assert c == {"command": sys.argv[1], "args": ["--project", "<slug>", "mcp", "stdio"]}, c' "$H/.local/bin/novalit"
 }
 t_mcp_pi() {
   from_archive --targets pi; code 0
-  check_json "$H/.pi/agent/mcp.json" "{mcpServers: {deliver: {command: bin, args: [$ARGS]}}}"
+  check_json "$H/.pi/agent/mcp.json" "{mcpServers: {novalit: {command: bin, args: [$ARGS]}}}"
 }
 t_mcp_opencode() {
   from_archive --targets opencode; code 0
-  check_json "$H/.config/opencode/opencode.jsonc" "{mcp: {servers: {deliver: {type: 'local', command: [bin, $ARGS]}}}}"
+  check_json "$H/.config/opencode/opencode.jsonc" "{mcp: {servers: {novalit: {type: 'local', command: [bin, $ARGS]}}}}"
 }
 t_mcp_antigravity() {
   from_archive --targets antigravity; code 0
-  check_json "$H/.gemini/config/mcp_config.json" "{mcpServers: {deliver: {command: bin, args: [$ARGS]}}}"
+  check_json "$H/.gemini/config/mcp_config.json" "{mcpServers: {novalit: {command: bin, args: [$ARGS]}}}"
 }
 t_mcp_settings_are_never_written() {
   mkdir -p "$H/.codex" "$H/.pi/agent" "$H/.config/opencode" "$H/.gemini/config"
@@ -59,9 +59,9 @@ t_a_target_named_twice_counts_once() {
   from_archive --targets global,global; code 0; hasnt "MCP settings"
   [[ "$(steps | grep -c '(shared)')" == 1 ]] || fail "global is there twice"
   from_archive --targets codex,claude,codex; code 0
-  [[ "$(steps | grep -c codex)" == 1 && "$(printf '%s\n' "$OUT" | grep -c 'mcp_servers.deliver')" == 1 ]] || fail "codex is there twice"
+  [[ "$(steps | grep -c codex)" == 1 && "$(printf '%s\n' "$OUT" | grep -c 'mcp_servers.novalit')" == 1 ]] || fail "codex is there twice"
 }
 t_next_steps_name_the_skill() {
   from_archive --all; code 0
-  has "deliver doctor"; has '$deliver'; has "/skill:deliver"; has "/deliver"; has "/skills reload"
+  has "novalit doctor"; has '$novalit'; has "/skill:novalit"; has "/novalit"; has "/skills reload"
 }

@@ -57,7 +57,7 @@ make_fixture() {
   (
     cd "$work"
     sed -i 's/^version = .*/version = "0.1.0-beta.1"/' Cargo.toml
-    sed -i '/^name = "deliver-.*"$/ { n; s/^version = .*/version = "0.1.0-beta.1"/; }' Cargo.lock
+    sed -i '/^name = "novalit-.*"$/ { n; s/^version = .*/version = "0.1.0-beta.1"/; }' Cargo.lock
     node - <<'NODE'
 import {readFileSync, writeFileSync} from 'node:fs';
 for (const path of ['ui/package.json', 'ui/package-lock.json']) {
@@ -194,7 +194,7 @@ set -euo pipefail
 if [[ -n "${FIXTURE_BUILD_LOG:-}" ]]; then
   printf 'ARGS %s\n' "$*" >> "$FIXTURE_BUILD_LOG"
   printf 'RUSTFLAGS=%s\n' "${RUSTFLAGS:-}" >> "$FIXTURE_BUILD_LOG"
-  printf 'CANARY=%s\n' "${DELIVER_RELEASE_CANARY:-}" >> "$FIXTURE_BUILD_LOG"
+  printf 'CANARY=%s\n' "${NOVALIT_RELEASE_CANARY:-}" >> "$FIXTURE_BUILD_LOG"
   printf 'TARGET_DIR=%s\n' "${CARGO_TARGET_DIR:-}" >> "$FIXTURE_BUILD_LOG"
   printf 'CC=%s\n' "${CC:-}" >> "$FIXTURE_BUILD_LOG"
   printf 'TMPDIR=%s\n' "${TMPDIR:-}" >> "$FIXTURE_BUILD_LOG"
@@ -214,15 +214,15 @@ if [[ " $* " == *" build "* ]]; then
   [[ -n "$target" ]] || { echo "stub cargo: missing --target" >&2; exit 1; }
   dir="${CARGO_TARGET_DIR:?}/$target/release"
   mkdir -p "$dir"
-  content="deliver fixture"
+  content="novalit fixture"
   if [[ "${FIXTURE_DIFFER_RUN:-}" == "1" ]]; then
     content="$content ${CARGO_TARGET_DIR:-}"
   fi
   if [[ "${FIXTURE_CANARY:-}" == "1" ]]; then
-    content="DELIVER_RELEASE_CANARY";
+    content="NOVALIT_RELEASE_CANARY";
   fi
-  printf '#!/bin/sh\n# %s\necho deliver fixture\n' "$content" > "$dir/deliver"
-  chmod 0755 "$dir/deliver"
+  printf '#!/bin/sh\n# %s\necho novalit fixture\n' "$content" > "$dir/novalit"
+  chmod 0755 "$dir/novalit"
 fi
 exit 0
 EOF
@@ -245,7 +245,7 @@ EOF
   cat > "$bin/objdump" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
-printf '0000000000000000 g    DF .text 0000000000000010 deliver GLIBC_2.38\n'
+printf '0000000000000000 g    DF .text 0000000000000010 novalit GLIBC_2.38\n'
 EOF
   cat > "$bin/readelf" <<'EOF'
 #!/usr/bin/env bash

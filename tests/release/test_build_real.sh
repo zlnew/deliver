@@ -15,11 +15,11 @@ if ! bash release.sh build >"$out" 2>&1; then
   cat "$out" >&2
   fail "real host build failed"
 fi
-archive="dist-release/$version/deliver-$tag-$host_target"
+archive="dist-release/$version/novalit-$tag-$host_target"
 [[ -x "$archive" ]] || fail "real build did not produce host archive $archive"
 (cd "dist-release/$version" && sha256sum -c SHA256SUMS.txt >/dev/null) || fail "real SHA256SUMS.txt check failed"
 assert_contains "$out" "reproducible $host_target"
-assert_eq "deliver $version" "$("./$archive" --version)" "built binary reports the wrong version"
+assert_eq "novalit $version" "$("./$archive" --version)" "built binary reports the wrong version"
 
 node - "$(pwd)" "$host_target" <<'NODE'
 import {resolve} from 'node:path';
@@ -35,7 +35,7 @@ const state = JSON.parse(readFileSync(`${dir}/.build.json`, 'utf8'));
 if (state.reproducible !== true) throw Error('state does not record reproducibility');
 if (!state.built?.includes(host)) throw Error(`state does not list host target ${host}`);
 const files = Array.isArray(state.files) ? state.files : [];
-const file = files.find(item => item.name === `deliver-${tag}-${host}`);
+const file = files.find(item => item.name === `novalit-${tag}-${host}`);
 if (!file) throw Error('state does not list the host archive');
 const bytes = readFileSync(`${dir}/${file.name}`);
 const digest = createHash('sha256').update(bytes).digest('hex');

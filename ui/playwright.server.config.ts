@@ -1,6 +1,6 @@
 import { defineConfig } from '@playwright/test';
 
-/** The real client against a real `deliver serve`. See "Contract tests" in README.md. */
+/** The real client against a real `novalit serve`. See "Contract tests" in README.md. */
 export default defineConfig({
   testDir: './tests/server',
   timeout: 30_000,

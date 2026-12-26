@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import type { Api } from '../../src/lib/api.ts';
-import type { Deliver } from './deliver.mjs';
+import type { NovaLit } from './novalit.mjs';
 import { TEXT, expect, handIn, test as base } from './fixtures.ts';
 
 /** Everything the owner can do, in the files that ship, on the real server. */
@@ -9,11 +9,11 @@ interface Owner {
   page: Page;
 }
 const test = base.extend<{ owner: Owner }>({
-  owner: async ({ page, deliver, site, slug }, use) => {
+  owner: async ({ page, novalit, site, slug }, use) => {
     const broken: string[] = [];
     page.on('pageerror', (e) => broken.push(e.message));
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    await page.addInitScript((t) => sessionStorage.setItem('deliver.token', t), deliver.token);
+    await page.addInitScript((t) => sessionStorage.setItem('deliver.token', t), novalit.token);
     await use({
       page,
       open: async (hash) => {
@@ -31,7 +31,7 @@ const write = async (page: Page, words: string, send: string): Promise<void> => 
   await expect(page.getByRole('dialog')).toHaveCount(0);
 };
 const state = async (api: Api, slug: string, key: string) => (await api.getTask(slug, key)).state;
-const newWork = ({ call }: Deliver, slug: string) => handIn(call, slug, 'TASK-002', { text: `${TEXT}new\n` });
+const newWork = ({ call }: NovaLit, slug: string) => handIn(call, slug, 'TASK-002', { text: `${TEXT}new\n` });
 
 test('the sky and one plan tell what is so', async ({ owner: { page, open } }) => {
   await open('now');
@@ -69,20 +69,20 @@ test('reads the work and says yes', async ({ owner: { page, open }, api, slug })
   await press(page, 'Save as a file');
   expect((await saved).suggestedFilename()).toBe(`deliver-${slug}.md`);
 });
-test('asks for a new version, which comes in while the page is open', async ({ owner: { page, open }, deliver, api, slug }) => {
+test('asks for a new version, which comes in while the page is open', async ({ owner: { page, open }, novalit, api, slug }) => {
   await open('task/TASK-002');
   await press(page, 'No, ask for a new version');
   await write(page, 'Sort it by date.', 'Send my no');
   await expect(page.locator('main')).toContainText(/You asked for a new version\..*Sort it by date\./s);
-  await newWork(deliver, slug);
+  await newWork(novalit, slug);
   await expect(page.locator('main')).toContainText(/Needs your eyes\..*Only your yes is missing/s);
   expect(await state(api, slug, 'TASK-002')).toBe('NEEDS_ATTENTION');
 });
-test('a new launch that comes in while the owner reads is not landed unseen', async ({ owner: { page, open }, deliver, api, slug }) => {
+test('a new launch that comes in while the owner reads is not landed unseen', async ({ owner: { page, open }, novalit, api, slug }) => {
   await open('task/TASK-004');
   await press(page, 'Land without proof');
   await page.getByRole('textbox').fill('I counted them.');
-  await handIn(deliver.call, slug, 'TASK-004', { text: 'Something else', status: null });
+  await handIn(novalit.call, slug, 'TASK-004', { text: 'Something else', status: null });
   await expect(page.getByRole('dialog').getByRole('alert')).toContainText('This task changed while you were writing.');
   await press(page, 'Back');
   await press(page, 'Look again');
@@ -106,7 +106,7 @@ test('rejects one and calls another off', async ({ owner: { page, open }, api, s
 });
 test('adds a beacon and turns one off', async ({ owner: { page, open }, api, slug }) => {
   await open('beacons');
-  await page.getByLabel('Address').fill('https://tools.example/deliver');
+  await page.getByLabel('Address').fill('https://tools.example/novalit');
   await page.getByLabel('Name of the variable').fill('HOOK_SECRET');
   await press(page, 'Add this beacon');
   await expect(page.locator('.beacons > li').filter({ hasText: 'tools.example' })).toContainText('Listening');

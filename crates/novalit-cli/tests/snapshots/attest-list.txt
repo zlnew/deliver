@@ -1,0 +1,20 @@
+List attestations for a task
+
+Usage: novalit attest list [OPTIONS] <TASK-XXX>
+
+Arguments:
+  <TASK-XXX>  Task key
+
+Options:
+      --db <PATH>              SQLite database file path [env: NOVALIT_DB]
+      --include-voided         Include voided attestations
+      --limit <N>              Page size (1-200)
+      --server <URL>           Route commands via daemon REST API [env: NOVALIT_SERVER]
+      --cursor <CURSOR>        Opaque paging cursor
+      --token <SECRET>         Bearer token for --server [env: NOVALIT_TOKEN]
+      --project <SLUG>         Active project slug [env: NOVALIT_PROJECT]
+      --json                   Emit machine-readable JSON envelope on stdout [env: NOVALIT_JSON]
+      --idempotency-key <KEY>  Idempotency key for mutating commands
+      --actor <NAME>           Recorded actor name [env: NOVALIT_ACTOR; default: $USER/local]
+  -q, --quiet                  Suppress non-essential human output
+  -h, --help                   Print help

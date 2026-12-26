@@ -1,0 +1,20 @@
+Create a task pinned to an approved spec revision
+
+Usage: novalit task create [OPTIONS] --spec <SPEC-XXX> --rev <N> --title <TITLE> --criteria <AC-KEYS>
+
+Options:
+      --db <PATH>              SQLite database file path [env: NOVALIT_DB]
+      --spec <SPEC-XXX>        Spec key
+      --rev <N>                Spec revision number
+      --server <URL>           Route commands via daemon REST API [env: NOVALIT_SERVER]
+      --title <TITLE>          Task title
+      --token <SECRET>         Bearer token for --server [env: NOVALIT_TOKEN]
+      --criteria <AC-KEYS>     Comma-separated AC keys
+      --project <SLUG>         Active project slug [env: NOVALIT_PROJECT]
+      --json                   Emit machine-readable JSON envelope on stdout [env: NOVALIT_JSON]
+      --target <URI>           Target URI
+      --description <TEXT>     Task description
+      --idempotency-key <KEY>  Idempotency key for mutating commands
+      --actor <NAME>           Recorded actor name [env: NOVALIT_ACTOR; default: $USER/local]
+  -q, --quiet                  Suppress non-essential human output
+  -h, --help                   Print help
