@@ -17,7 +17,8 @@ For ordinary bugs, see [contributing](CONTRIBUTING.md).
 
 ## Local database permissions
 
-The database can contain submitted file text. On Unix, NovaLit creates new
+The database can contain submitted file text and the light of results: test output
+and pictures. On Unix, NovaLit creates new
 database files with mode 0600 and new data directories with mode 0700
 (subject to a more restrictive umask). It does not change permissions on
 existing files or directories. Check existing installations and backups
