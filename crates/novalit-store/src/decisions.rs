@@ -1,7 +1,7 @@
 //! A decision or reply and its event share the store's immediate transaction.
 use crate::{Audit, Request, Response, Store, StoreError as Error, Write};
 use novalit_core::types::{SpecKey, TaskState};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 use serde_json::{Value, json};
 
 pub(crate) fn words(text: &str) -> Result<(), Error> {
@@ -32,7 +32,7 @@ impl Store {
                 body: json!({}),
             },
             |w| {
-                let id = w.proposable(spec, rev)?;
+                let id = w.decision_target(spec, rev, false)?;
                 w.record_decision(&id, spec, rev, "PROPOSED", None)
             },
         )
@@ -61,17 +61,20 @@ impl Store {
             "REJECT" => "REJECTED",
             _ => return Err(Error::Validation),
         };
-        self.write(Request{audit,slug,method:"POST",
-            route:"/api/v1/projects/{slug}/specs/{spec_key}/revisions/{rev}/decide",
-            path:json!({"slug":slug,"spec_key":spec,"rev":rev}),body:json!({"decision":decision,"comment":comment,"confirm":confirm})}, |w|{
-            let (id,proposed):(String,bool)=w.db.query_row(
-                "SELECT v.id,coalesce(p.proposal->>'state'='PROPOSED',0)
-                 FROM specs s JOIN spec_revisions v ON v.spec_id=s.id AND v.project_id=s.project_id
-                 JOIN revision_proposals p ON p.id=v.id WHERE s.project_id=? AND s.spec_key=? AND v.rev=?",
-                params![w.project_id,spec,rev], |r|Ok((r.get(0)?,r.get(1)?))).optional()?.ok_or(Error::NotFound)?;
-            if !proposed{return Err(Error::InvalidTransition);}
-            w.record_decision(&id,spec,rev,state,Some(comment))
-        })
+        self.write(
+            Request {
+                audit,
+                slug,
+                method: "POST",
+                route: "/api/v1/projects/{slug}/specs/{spec_key}/revisions/{rev}/decide",
+                path: json!({"slug":slug,"spec_key":spec,"rev":rev}),
+                body: json!({"decision":decision,"comment":comment,"confirm":confirm}),
+            },
+            |w| {
+                let id = w.decision_target(spec, rev, true)?;
+                w.record_decision(&id, spec, rev, state, Some(comment))
+            },
+        )
     }
 
     pub fn ask_task(

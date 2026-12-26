@@ -8,6 +8,7 @@ CREATE TABLE spec_decisions (
   words TEXT,
   CHECK ((state IN ('CHANGES','REJECTED')) = (words IS NOT NULL))
 );
+CREATE INDEX proven_revisions ON events(project_id,entity_key) WHERE type='spec.proven';
 CREATE INDEX decisions_by_revision ON spec_decisions(spec_rev_id,id);
 CREATE TRIGGER spec_decisions_no_UPDATE BEFORE UPDATE ON spec_decisions
 BEGIN SELECT RAISE(ABORT,'immutable'); END;

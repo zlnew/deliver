@@ -258,7 +258,7 @@ impl Write<'_> {
         let mut data = json!({"attention_key":attention,"task_key":key,"task_state":to});
         if to == TaskState::Delivered {
             let mode = GrantMode::HumanApproved;
-            data["grant_key"] = json!(self.issue_human(&task.id, &key, mode, None)?);
+            data["grant_key"] = json!(self.issue_human(&task.id, &key, mode, None, req.comment)?);
             data["grant_mode"] = json!(mode);
         }
         if let Some(sid) = pending {
@@ -332,7 +332,7 @@ impl Write<'_> {
             &json!({"task_key":key,"attention_key":atn,"decision":"APPROVE","override":true,"comment":comment}),
         )?;
         let mode = GrantMode::HumanOverride;
-        let grant = self.issue_human(&task.id, key, mode, Some(json!(reasons)))?;
+        let grant = self.issue_human(&task.id, key, mode, Some(json!(reasons)), Some(comment))?;
         Ok(
             json!({"task_key":key,"attention_key":atn,"task_state":"DELIVERED","grant_key":grant,"grant_mode":mode}),
         )

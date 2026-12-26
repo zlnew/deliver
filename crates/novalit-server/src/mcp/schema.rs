@@ -54,8 +54,8 @@ inputs! {
     },
     "req_remove" => ReqRemove { spec_key: SpecKey, rev: u64, req_key: ReqKey, confirm: bool },
     "criteria_set" => CriteriaSet { req_key: ReqKey, mode: String, criteria: Vec<Criterion> },
-    "spec_propose" => SpecPropose { spec_key:SpecKey, rev:u64 },
-    "spec_decide" => SpecDecide { spec_key:SpecKey, rev:u64, decision:String, comment:String,confirm:bool },
+    "spec_propose" => SpecPropose { spec_key: SpecKey, rev: u64 },
+    "spec_decide" => SpecDecide { spec_key: SpecKey, rev: u64, decision: String, comment: String, confirm: bool },
     "spec_approve" => SpecApprove {
         spec_key: SpecKey,
         rev: u64,
@@ -70,8 +70,8 @@ inputs! {
         limit: Option<u16>,
         cursor: Option<String>,
     },
-    "task_ask" => TaskAsk { task_key:TaskKey, question:String },
-    "task_answer" => TaskAnswer { task_key:TaskKey, answer:String, confirm:bool },
+    "task_ask" => TaskAsk { task_key: TaskKey, question: String },
+    "task_answer" => TaskAnswer { task_key: TaskKey, answer: String, confirm: bool },
     "task_accept" => TaskAccept { task_key: TaskKey, comment: String, confirm: bool },
     "task_get" => TaskGet { task_key: TaskKey },
     "task_submit_artifact" => TaskSubmitArtifact {
@@ -261,7 +261,7 @@ pub(super) fn discovery() -> Vec<rmcp::model::Tool> {
         ),
         (
             "task_get",
-            "Read current checks, result senders, by_worker, attention and grant.",
+            "Read current checks, result senders, by_worker, questions, attention and grant.",
             "project task_key",
             "",
             false,
@@ -282,7 +282,7 @@ pub(super) fn discovery() -> Vec<rmcp::model::Tool> {
         ),
         (
             "attention_list",
-            "List attention items. The first open or unfiltered page also includes plans with checks waiting for approval.",
+            "List attention items. The first open or unfiltered page also includes proposed plans and open questions.",
             "project",
             "status limit cursor",
             false,

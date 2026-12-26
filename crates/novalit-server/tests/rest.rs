@@ -3884,3 +3884,57 @@ async fn proof_contract() {
     }
     server.abort();
 }
+
+#[tokio::test]
+async fn ac_099_100_104_106_decision_routes() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open(dir.path().join("decisions.db")).unwrap());
+    let a = Audit {
+        actor: "writer",
+        source: ActorSource::Http,
+        key: None,
+    };
+    store.create_project(a, "one", "One", None).unwrap();
+    store.create_spec(a, "one", "Plan", "Intent").unwrap();
+    store
+        .upsert_requirement(a, "one", "SPEC-001", 1, None, "Total", "Sum")
+        .unwrap();
+    store
+        .set_criteria(
+            a,
+            "one",
+            "REQ-001",
+            "append",
+            &[json!({"kind":"PROOF","description":"Sum"})],
+        )
+        .unwrap();
+    let (base, server) = corpus_spawn(store, Some(TOKEN)).await;
+    let client = Client::builder().no_proxy().build().unwrap();
+    let propose = "/projects/one/specs/SPEC-001/revisions/1/propose";
+    let decide = "/projects/one/specs/SPEC-001/revisions/1/decide";
+    let task = "/projects/one/tasks/TASK-001";
+    let ask = &format!("{task}/ask");
+    let answer = &format!("{task}/answer");
+    corpus_run(&client,&base,vec![
+        row("POST",propose,400).body(json!({"extra":true})).code("VALIDATION_ERROR"),
+        row("POST",propose,200).data(json!({"state":"PROPOSED"})),
+        row("POST",decide,403).body(json!({"decision":"REJECT","comment":"No"})).code("CONFIRM_REQUIRED"),
+        row("POST",decide,400).body(json!({"decision":"REJECT","confirm":true})).code("VALIDATION_ERROR"),
+        row("POST",decide,400).body(json!({"decision":"APPROVE","comment":"Yes","confirm":true})).code("VALIDATION_ERROR"),
+        row("POST",decide,200).body(json!({"decision":"REQUEST_REVISION","comment":"More detail","confirm":true})).data(json!({"state":"CHANGES"})),
+        row("GET","/projects/one/specs",200).data(json!({"specs":[{"proposal":{"state":"CHANGES","words":"More detail"}}]})),
+        row("POST","/projects/one/specs/SPEC-001/revisions/1/approve",200).body(json!({"confirm":true})),
+        row("POST","/projects/one/tasks",200).body(json!({"spec_key":"SPEC-001","rev":1,"tasks":[{"title":"Work","ac_keys":["AC-001"]}]})),
+        row("POST",ask,400).body(json!({"question":" "})).code("VALIDATION_ERROR"),
+        row("POST",ask,200).body(json!({"question":"Ready?"})).hdr("idempotency-key","ask-once"),
+        row("POST",ask,200).body(json!({"question":"Ready?"})).hdr("idempotency-key","ask-once"),
+        row("POST",ask,409).body(json!({"question":"Again?"})).code("INVALID_TRANSITION"),
+        row("GET","/projects/one/attention",200).data(json!({"questions":[{"task_key":"TASK-001","text":"Ready?"}]})),
+        row("POST",answer,403).body(json!({"answer":"Yes"})).code("CONFIRM_REQUIRED"),
+        row("POST",answer,400).body(json!({"answer":"","confirm":true})).code("VALIDATION_ERROR"),
+        row("POST",answer,200).body(json!({"answer":"Yes","confirm":true})).data(json!({"task_state":"OPEN"})),
+        row("GET",task,200).data(json!({"questions":[{"text":"Ready?","answer":"Yes"}]})),
+        row("GET","/projects/one/attention",200).data(json!({"questions":[]})),
+    ]).await;
+    server.abort();
+}

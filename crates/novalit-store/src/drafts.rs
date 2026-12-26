@@ -146,6 +146,22 @@ impl Write<'_> {
         Ok(v)
     }
 
+    pub(crate) fn decision_target(
+        &self,
+        spec: &str,
+        rev: i64,
+        proposed: bool,
+    ) -> Result<String, Error> {
+        let v = self.draft(spec, rev)?;
+        if (v.detail["proposal"]["state"] == "PROPOSED") != proposed {
+            return Err(Error::InvalidTransition);
+        }
+        if !proposed {
+            self.validate_proposal(&v.id, field(&v.detail, "content")?)?;
+        }
+        Ok(v.id)
+    }
+
     fn requirement(&self, rev: &str, key: &str) -> Result<String, Error> {
         self.db
             .query_row(

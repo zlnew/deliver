@@ -2334,3 +2334,144 @@ fn proof_needs_a_sealed_pass_and_never_lights_a_draft() {
     );
     assert_eq!(proof(), "NO_PROOF");
 }
+
+#[test]
+fn ac_100_101_106_decision_boundaries_and_immutable_history() {
+    let (_dir, s, db) = proof_fixture();
+    let a = REF_AUDIT;
+    let key = plan(&s, &["AC-001"]);
+    let spec = "SPEC-001";
+    s.draft_spec(a, "one", spec, "Intent").unwrap();
+    let propose = || s.propose_spec(a, "one", spec, 2);
+    let revise =
+        |comment: &str| s.decide_spec(a, "one", spec, 2, "REQUEST_REVISION", comment, true);
+    let ask = |question: &str| s.ask_task(a, "one", &key, question);
+    let answer = |answer: &str| s.answer_task(a, "one", &key, answer, true);
+    let state = || s.show_spec("one", spec, None).unwrap()["proposal"]["state"].clone();
+    assert!(matches!(revise("more"), Err(StoreError::InvalidTransition)));
+    assert!(matches!(answer("yes"), Err(StoreError::InvalidTransition)));
+    propose().unwrap();
+    let long = "é".repeat(2001);
+    let limit = "é".repeat(2000);
+    for bad in ["", "  \t\n", &long] {
+        assert!(matches!(revise(bad), Err(StoreError::Validation)));
+        assert!(matches!(ask(bad), Err(StoreError::Validation)));
+    }
+    ask(&limit).unwrap();
+    for bad in ["", "   ", &long] {
+        assert!(matches!(answer(bad), Err(StoreError::Validation)));
+    }
+    answer(&limit).unwrap();
+    revise(&limit).unwrap();
+    propose().unwrap();
+    s.upsert_requirement(a, "one", spec, 2, Some("REQ-002"), "R", "B")
+        .unwrap();
+    assert_eq!(state(), "PROPOSED");
+    s.upsert_requirement(a, "one", spec, 2, Some("REQ-002"), "Changed", "B")
+        .unwrap();
+    assert_eq!(state(), "WRITING");
+    propose().unwrap();
+    s.set_criteria(
+        a,
+        "one",
+        "REQ-002",
+        "replace",
+        &[json!({"ac_key":"AC-006","kind":"PROOF","description":"new"})],
+    )
+    .unwrap();
+    assert_eq!(state(), "WRITING");
+    propose().unwrap();
+    s.remove_requirement(a, "one", spec, 2, "REQ-002", true)
+        .unwrap();
+    assert_eq!(state(), "WRITING");
+    assert!(matches!(propose(), Err(StoreError::Validation)));
+    for table in ["spec_decisions", "task_questions"] {
+        exec_err_contains(&db, &format!("UPDATE {table} SET actor='x'"), "immutable");
+        exec_err_contains(&db, &format!("DELETE FROM {table}"), "immutable");
+    }
+    assert_eq!(
+        scalar_int(
+            &db,
+            "SELECT count(*) FROM events WHERE type='spec.proposed'"
+        ),
+        4
+    );
+}
+
+#[test]
+fn ac_105_question_does_not_resolve_human_review_or_drift() {
+    let (_dir, s, db) = proof_fixture();
+    let a = REF_AUDIT;
+    let key = plan(&s, &["AC-004"]);
+    let ask = || s.ask_task(a, "one", &key, "Ready?").unwrap();
+    let answer =
+        || s.answer_task(a, "one", &key, "Yes", true).unwrap().body["data"]["task_state"].clone();
+    ask();
+    assert_eq!(bind(&s, &key, H1)["state"], "OPEN");
+    assert_eq!(answer(), "NEEDS_ATTENTION");
+    ask();
+    let approve = || {
+        s.resolve_attention(
+            a,
+            "one",
+            "ATN-001",
+            ResolveRequest {
+                decision: AttentionDecision::Approve,
+                confirm: true,
+                comment: Some("Looks good"),
+                to_rev: None,
+                ac_keys: None,
+            },
+        )
+    };
+    assert!(matches!(approve(), Err(StoreError::OpenQuestion)));
+    assert_eq!(answer(), "NEEDS_ATTENTION");
+    approve().unwrap();
+    assert_eq!(
+        scalar_text(
+            &db,
+            "SELECT payload->>'comment' FROM events WHERE type='attention.resolved'"
+        ),
+        "Looks good"
+    );
+    let other = plan(&s, &["AC-001"]);
+    s.ask_task(a, "one", &other, "Still needed?").unwrap();
+    s.draft_spec(a, "one", "SPEC-001", "Changed").unwrap();
+    s.approve_spec(a, "one", "SPEC-001", 2, true, None).unwrap();
+    let queue = s.list_attention("one", Some("OPEN"), None, None).unwrap();
+    assert_eq!(queue["data"]["questions"][0]["task_key"], other);
+    assert_eq!(
+        queue["data"]["items"][0]["reasons"][0]["code"],
+        "SPEC_DRIFT"
+    );
+    s.answer_task(a, "one", &other, "Yes", true).unwrap();
+    let task = s.show_task("one", &other).unwrap();
+    assert_eq!(task["state"], "NEEDS_ATTENTION");
+    assert_eq!(task["attention"]["reasons"][0]["code"], "SPEC_DRIFT");
+    assert_eq!(scalar_int(&db, "SELECT count(*) FROM delivery_grants"), 1);
+}
+
+#[test]
+fn ac_107_108_override_keeps_words_without_announcing_proof() {
+    let (_dir, s, db) = proof_fixture();
+    let key = plan(&s, &["AC-001"]);
+    bind(&s, &key, H1);
+    s.accept_task(REF_AUDIT, "one", &key, "Exception", true)
+        .unwrap();
+    for kind in ["attention.resolved", "grant.issued", "task.delivered"] {
+        assert_eq!(
+            scalar_int(
+                &db,
+                &format!(
+                    "SELECT count(*) FROM events WHERE type='{kind}' AND payload->>'comment'='Exception'"
+                )
+            ),
+            1,
+            "{kind}"
+        );
+    }
+    assert_eq!(
+        scalar_int(&db, "SELECT count(*) FROM events WHERE type='spec.proven'"),
+        0
+    );
+}

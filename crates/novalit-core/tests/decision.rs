@@ -30,6 +30,8 @@ fn only_complete_proof_can_finish_work() {
         task.resolve(novalit_core::types::AttentionDecision::Approve),
         None
     );
+    task.question_open = false;
+    task.state = Open;
     task.drift = true;
     assert_eq!(task.outcome(), NeedsAttention);
     assert!(!task.can_accept());

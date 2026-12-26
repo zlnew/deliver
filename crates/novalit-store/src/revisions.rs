@@ -301,20 +301,13 @@ impl Approval<'_> {
 }
 
 impl Write<'_> {
-    pub(crate) fn proposable(&self, spec: &str, rev: i64) -> Result<String, Error> {
-        let plan = Approval {
+    pub(crate) fn validate_proposal(&self, id: &str, content: &str) -> Result<(), Error> {
+        Approval {
             db: self.db,
             project_id: &self.project_id,
         }
-        .plan(spec, rev)?;
-        if self.db.query_row(
-            "SELECT proposal->>'state'='PROPOSED' FROM revision_proposals WHERE id=?",
-            [&plan.id],
-            |r| r.get::<_, bool>(0),
-        )? {
-            return Err(Error::InvalidTransition);
-        }
-        Ok(plan.id)
+        .hash_tree(id, content)?;
+        Ok(())
     }
 
     fn approve(&self, spec: &str, rev: i64, note: Option<&str>) -> Result<Value, Error> {
