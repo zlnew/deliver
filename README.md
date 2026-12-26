@@ -9,7 +9,7 @@ find out, you have to check everything yourself.
 With NovaLit you write down what should be true and what counts as proof. Then it
 shows what is proven for this exact version of the work, and what is only said.
 
-![The first page of NovaLit with an example project, an expense tracker. It says: 6 of 12 planets are lit. The rest is dark: said, not proven. 2 things wait for your eyes. Under it is a map with stars around a black hole, and then the two things: a page to look at and a plan to read.](docs/images/sky.webp)
+![The first page of NovaLit with an example project, an expense tracker. It says: 6 of 12 planets are lit. The rest is dark: said, not proven. 2 things wait for your eyes. Under it is a map with stars around a black hole, and three lists: what waits for you, the tasks that are not done, and how much of each plan is proven.](docs/images/sky.webp)
 
 *An example project. A planet is something you asked for. It is lit when it is proven.*
 
@@ -75,13 +75,14 @@ also accept work without proof, but it is never shown as proven.
 Everything is in one SQLite file on your own computer. There is also a web page,
 in a browser or on a phone: [start it](docs/server.md) with `novalit serve`.
 
-![One plan of the example, shown as a star with four planets. The numbers stay right: lit. The page is fast: eclipsed, because it opens in 0.9 seconds and not in half a second. The other two are not lit: one has no work yet, and one waits for the eyes of the owner.](docs/images/plan.webp)
+![One plan of the example: a rising star, 1 of 4 planets lit. The numbers stay right: lit. The page is fast: eclipsed, it opens in 0.9 seconds. The other two are dark: for one there is no work yet, and one waits for your eyes. Beside them are the four tasks. One is complete.](docs/images/plan.webp)
 
-The page has its own words:
+The page has its own words. Lit means proven, eclipsed means failed, and dark
+means that no proof is there yet:
 
 | On the page | What it is | In commands |
 |---|---|---|
-| Star | A plan. It shines as much as is proven | `spec` |
+| Star | A plan. It shines as much as is proven, and stays | `spec` |
 | Planet | One thing you asked for | `req` |
 | Probe | A task for an agent | `task` |
 | Signal | A result that was sent as proof | `attest` |

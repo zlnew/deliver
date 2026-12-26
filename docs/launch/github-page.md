@@ -24,7 +24,7 @@ ai-agents coding-agents mcp mcp-server claude-code developer-tools cli local-fir
 
 Under **Settings**, **General**, **Social preview**, upload
 [docs/images/link.png](../images/link.png). It is 1280 by 640 pixels and about
-100 KB. That is [the size GitHub recommends](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/customizing-your-repositorys-social-media-preview),
+80 KB. That is [the size GitHub recommends](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/customizing-your-repositorys-social-media-preview),
 and under its limit of 1 MB.
 
 The name and the logo are in the picture. After a change, make all pictures again
