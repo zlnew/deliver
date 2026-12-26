@@ -28,6 +28,30 @@ const fromHere = (plugin) => ({
   }),
 });
 
+/** Svelte's messages for developers are about 5 kB of the download and are never used here. `DEV` is false in
+ *  both builds, but esbuild does not carry a constant from one module to another, so without this they ship.
+ *  An update of Svelte that writes this in another way must not bring them back in silence. */
+function noDevText() {
+  let changed = 0;
+  return {
+    name: 'no-dev-text',
+    setup(build) {
+      build.onLoad({ filter: /node_modules\/svelte\/src\/.*\.js$/ }, async ({ path }) => {
+        const source = await readFile(path, 'utf8');
+        const contents = source.replace(/^import \{(.*?),? ?\bDEV \} from 'esm-env';$/m, "import {$1 } from 'esm-env';");
+        if (contents === source) return undefined;
+        changed += 1;
+        return { contents: contents.replace(/\bDEV\b/g, 'false'), loader: 'js' };
+      });
+      build.onEnd(({ errors, outputFiles = [] }) => {
+        if (errors.length) return undefined;
+        const left = outputFiles.some((f) => f.path.endsWith('.js') && f.text.includes('%c[svelte]'));
+        return changed && !left ? undefined : { errors: [{ text: `Svelte's messages for developers would ship (${changed} modules changed). Svelte writes its DEV switch in another way now: look at noDevText in scripts/build.mjs.` }] };
+      });
+    },
+  };
+}
+
 async function build({ entry, dir, worker }) {
   const started = performance.now();
   const dist = join(root, dir);
@@ -50,7 +74,7 @@ async function build({ entry, dir, worker }) {
     write: false,
     conditions: ['svelte', 'browser', 'production'],
     define: { 'process.env.NODE_ENV': '"production"' },
-    plugins: [fromHere(sveltePlugin({ compilerOptions: { runes: true, dev: false, css: 'external' } }))],
+    plugins: [noDevText(), fromHere(sveltePlugin({ compilerOptions: { runes: true, dev: false, css: 'external' } }))],
     logLevel: 'warning',
   });
 

@@ -15,6 +15,10 @@ test('no practice data, panel, token or word is in the shipped files', () => {
     expect(path).not.toMatch(/demo|mock/i);
   }
 });
+test("Svelte's messages for developers are not in the shipped files", () => {
+  const build = shipped();
+  for (const path of build.names.filter((n) => n.endsWith('.js'))) expect(build.text(path), path).not.toContain('%c[svelte]');
+});
 test('the search for practice words finds them in the build that has them', () => {
   const build = readBuild('dist-mock');
   const all = build.names.filter((n) => TEXT.test(n)).map((n) => build.text(n)).join('\n');
