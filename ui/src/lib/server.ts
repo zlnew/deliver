@@ -2,7 +2,7 @@ import { ApiError, textBudget } from './api.ts';
 import type { Api, ApiContext, ErrorCode, FileOptions, PageOptions, ReadOptions, WriteOptions } from './api.ts';
 import { SseParser } from './sse.ts';
 import type {
-  Attestation, AttentionPage, AttentionRow, Listener, NovaLitEvent, Page, PlanToRead, QuestionToAnswer, SubmittedFile, TaskBundle,
+  Attestation, AttentionPage, AttentionRow, Listener, NovaLitEvent, Page, PlanToRead, QuestionToAnswer, Shown, SubmittedFile, TaskBundle,
 } from './types.ts';
 
 /** The server sends a code and a bare message ("Conflict"). These are the words people read. */
@@ -28,6 +28,7 @@ const KEYS: Record<string, string> = {
 const keyLabel = (key: string): string => KEYS[key.split('-')[0] ?? ''] ?? 'Number';
 /** What a proxy answers while the server behind it is stopped. */
 const NO_SERVER = [502, 503, 504];
+const PICTURES = ['image/png', 'image/jpeg', 'image/webp'];
 const PREVIEW_LINES = 200;
 const say = (code: ErrorCode, status = 0): ApiError => new ApiError(code, SAYS[code], status);
 const isCode = (code: unknown): code is ErrorCode => typeof code === 'string' && code in SAYS;
@@ -180,6 +181,15 @@ export function createServerApi(context: ApiContext, { base = '', send = (url, i
     }
   }
 
+  const getLight: Api['getLight'] = (slug, key, o) => request(within(slug, 'results', key, 'light'), { signal: o?.signal, key }, async (response): Promise<Shown> => {
+    const type = response.headers.get('content-type') ?? '';
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (/^text\/plain(;|$)/.test(type)) return { text: new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes) };
+    // Nothing else becomes an address that the page loads.
+    if (!PICTURES.includes(type)) throw say('INTERNAL_ERROR', 500);
+    return { picture: `data:${type};base64,${btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join(''))}` };
+  });
+
   return {
     doctor: (o) => get('/doctor', o),
     listProjects: (o) => list('/projects', 'projects', o),
@@ -196,6 +206,7 @@ export function createServerApi(context: ApiContext, { base = '', send = (url, i
     listAttestations: (slug, key, o) => list<Attestation>(within(slug, 'tasks', key, 'attestations'), 'attestations', o, { include_voided: 'true' }),
     getFile,
     getWholeFile,
+    getLight,
     cancelTask: (slug, key, body, o) => post(within(slug, 'tasks', key, 'cancel'), body, o),
     acceptTask: (slug, key, body, o) => post(within(slug, 'tasks', key, 'accept'), body, o),
     answerTask: (slug, key, body, o) => post(within(slug, 'tasks', key, 'answer'), body, o),

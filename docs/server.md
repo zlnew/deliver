@@ -120,5 +120,6 @@ for secrets first. NovaLit keeps the copy unchanged. It never opens
 Results and check results show `light` with `kind`, `sha256` and `size_bytes`,
 or `null` when there is no copy. Download the original bytes with
 `GET /api/v1/projects/{slug}/results/{att_key}/light` using the same login.
+On the page, open it from the result: on a task, or inside a requirement of a plan.
 Old result keys still work after a new submission. Exports include the
 SHA-256 hash. Events never contain the copy.

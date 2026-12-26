@@ -58,7 +58,7 @@ test('one plan: one line for each planet, a press shows its checks and who sent 
   await expect(one('The page is fast').locator('summary')).toHaveText(/Eclipsed: Opens in 0\.9 seconds/);
   await expect(planets.getByText('Signal from worker-b')).toBeHidden();
   await one('The numbers stay right').locator('summary').click();
-  await expect(one('The numbers stay right')).toContainText(/The old and the new totals are equal.*Signal from worker-b, the same name that did the work, launch \w+, for Count each month once/s);
+  await expect(one('The numbers stay right')).toContainText(/The old and the new totals are equal.*Signal from worker-b, the same name that did the work, launch \w+ Only words, for Count each month once/s);
   await expect(planets.getByText('Signal from worker-b')).toBeVisible();
   // With the keyboard too.
   await one('Loading feels calm').locator('summary').focus();
@@ -69,7 +69,7 @@ test('one plan: one line for each planet, a press shows its checks and who sent 
   await expect(one('Nothing else changes').locator('summary').first()).toHaveText(/Dark: 1 of 3 signals arrived/);
   await one('Nothing else changes').locator('summary').first().click();
   await planets.getByText('1 of 3 probes found it.').click();
-  await expect(planets).toContainText(/No number changed\. Signal from reader-d, launch \w+, for Show totals while they load, still out there/);
+  await expect(planets).toContainText(/No number changed\. Signal from reader-d, launch \w+ See the light, for Show totals while they load, still out there/);
   await expect(section(page, /^Probes/)).toContainText(/1 of 4 crossed the horizon.*Make it fast on an old phone/s);
   await expect(section(page, /^What stays the same/).last()).toContainText('Every number stays the same as today.');
 });

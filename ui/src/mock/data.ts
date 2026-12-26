@@ -1,4 +1,5 @@
 import type { Draft, Store } from './store.ts';
+import { TWO_COFFEES } from './picture.ts';
 
 const RULE = 'The work does what this plan says, and nothing else.';
 const MIN = 60_000;
@@ -35,12 +36,12 @@ function expenses(store: Store, ago: (minutes: number) => void): void {
   const skip = store.plan(p, bank, 'Skip what is already there', 'Finds the expenses you typed yourself, and does not add them again.', ['again', 'rule']);
   ago(150);
   store.launch(p, read, 'worker-a', '# Read the bank file\n\nReads three kinds of files.\n', 'Three kinds of files work.');
-  store.show(p, read, 0, true, 'test script', '188 tests passed.', 'https://ci.example/run/188');
-  store.show(p, read, 1, true, 'reader-d', 'Three real files, no mistake.');
+  store.show(p, read, 0, true, 'test script', '188 tests passed.', 'https://ci.example/run/188', { text: '$ npm test\n\n files.test   three real bank files\n   ok  north-bank.csv    214 expenses, 214 expected\n   ok  city-bank.csv      96 expenses,  96 expected\n   ok  old-bank.txt       41 expenses,  41 expected\n\n 188 passed, 0 failed, 0 skipped\n took 6.2 s' });
+  store.show(p, read, 1, true, 'reader-d', 'Three real files, no mistake.', null, { text: 'before  1,204 expenses   sum 48,310.55\nafter   1,555 expenses   sum 61,902.13\n\nthe 1,204 old ones, compared one by one\n  changed   0\n  gone      0' });
   ago(140);
   store.launch(p, skip, 'worker-b', '# Skip what is there\n\nTwo coffees on one day stay two coffees.\n');
-  store.show(p, skip, 0, true, 'test script', '193 tests passed.');
-  store.show(p, skip, 1, true, 'reader-e', 'Two coffees on one day stay two coffees.');
+  store.show(p, skip, 0, true, 'reader-e', 'The file went in twice. Nothing is there twice.', null, { picture: TWO_COFFEES });
+  store.show(p, skip, 1, true, 'test script', '193 tests passed.', null, { text: '$ npm test -- again\n\n first time    214 added\n second time     0 added, 214 already there\n\n 193 passed, 0 failed' });
 
   ago(100);
   const totals: Draft = {
@@ -65,13 +66,13 @@ function expenses(store: Store, ago: (minutes: number) => void): void {
   store.show(p, once, 0, true, 'worker-b', 'Same numbers for 10,000 made-up expenses.');
   ago(40);
   store.launch(p, phone, 'worker-c', '# Fewer pictures\n');
-  store.show(p, phone, 0, false, 'test script', 'Opens in 1.6 seconds on the old phone.');
+  store.show(p, phone, 0, false, 'test script', 'Opens in 1.6 seconds on the old phone.', null, { text: '5 times on the old phone\n  1.7  1.6  1.6  1.5  1.6\nmiddle 1.6 s, asked 0.5 s' });
   ago(12);
   store.launch(p, phone, 'worker-c', '# Fewer pictures\n\nAnd smaller ones.\n', 'Smaller pictures at the start.');
-  store.show(p, phone, 0, false, 'test script', 'Opens in 0.9 seconds on the old phone.');
+  store.show(p, phone, 0, false, 'test script', 'Opens in 0.9 seconds on the old phone.', null, { text: 'The totals page, opened 5 times on the old phone\n\n  1   0.94 s\n  2   0.91 s\n  3   0.90 s\n  4   0.88 s\n  5   0.90 s\n\nmiddle   0.90 s\nasked    0.50 s\n\nslowest part: totals.jpg, 410 KB, 0.52 s' });
   ago(9);
   store.launch(p, show, 'worker-c', `# Totals while they load\n\n${Array.from({ length: 40 }, (_, i) => `${i + 1}. The total of month ${i + 1} is on the page at once.`).join('\n')}\n`, 'The last known totals are there at once.', 'https://preview.example/totals');
-  store.show(p, show, 1, true, 'reader-d', 'No number changed.');
+  store.show(p, show, 1, true, 'reader-d', 'No number changed.', null, { text: '120 months, old page and new page\n  equal      120\n  different    0' });
 
   ago(30);
   const bill = store.draft(p, {
@@ -112,7 +113,7 @@ function expenses(store: Store, ago: (minutes: number) => void): void {
   const seek = store.plan(p, search, 'Search as you type', 'Shows what fits after every letter.', ['feel']);
   ago(20);
   store.launch(p, index, 'worker-b', '# Remember every word\n');
-  store.show(p, index, 0, true, 'test script', '100 of 100 searches were right.');
+  store.show(p, index, 0, true, 'test script', '100 of 100 searches were right.', null, { text: 'searches   100\nright      100\nmissed       0\ntoo many     0\n\nfirst three\n  "coffee"     38 found, 38 expected\n  "18.40"       2 found,  2 expected\n  "march bus"  11 found, 11 expected' });
   ago(6);
   store.launch(p, seek, 'worker-b', '# Search as you type\n\nEach letter makes the list shorter.\n', 'You type, and the list gets shorter.');
 
@@ -128,7 +129,7 @@ function expenses(store: Store, ago: (minutes: number) => void): void {
   const at = (minutes: number): string => new Date(Date.now() - minutes * MIN).toISOString();
   store.project(p).listeners = [
     { name: 'phone', events: ['spec.proposed', 'task.asked', 'attention.opened'], state: 'LISTENING', since: at(60 * 50), limit: 30, heard: { type: 'attention.opened', about: 'SPEC-001', title: 'Search as you type', at: at(6) }, behind: 0, lost: [] },
-    { name: 'chat', events: ['task.delivered', 'spec.proven'], state: 'TRYING', since: at(60 * 20), limit: 30, heard: { type: 'task.delivered', about: 'SPEC-001', title: 'Skip what is already there', at: at(138) }, behind: 1, lost: [{ type: 'spec.proven', event_id: 'EVT-000001', about: 'SPEC-001', title: 'Bring in your bank file', at: at(137), why: 'exit code 1' }] },
+    { name: 'chat', events: ['task.delivered', 'spec.proven'], state: 'TRYING', since: at(60 * 20), limit: 30, heard: { type: 'task.delivered', about: 'SPEC-001', title: 'Skip what is already there', at: at(138) }, behind: 1, lost: [{ type: 'spec.proven', event_id: 'EVT-000001', about: 'SPEC-001', title: 'Bring in your bank file', at: at(137), why: 'exit code 7' }] },
     { name: 'workshop', events: ['spec.approved'], state: 'AWAY', since: at(60 * 9), limit: 30, heard: { type: 'spec.approved', about: 'SPEC-001', title: 'Monthly totals in a blink', at: at(60 * 10) }, behind: 2, lost: [] },
   ];
 }

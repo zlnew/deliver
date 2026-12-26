@@ -1,7 +1,7 @@
 import { ApiError } from '../lib/api.ts';
 import type { EventOptions, ResolveBody, ResolveResult } from '../lib/api.ts';
 import type {
-  Attestation, AttentionRow, Check, Criterion, CriterionKind, Decision, NovaLitEvent, Grant, GrantMode, Listener, PlanToRead, Project, ProofState, Proposal, Proven, QuestionToAnswer, SpecDetail, SpecImpact, SpecRow, SpecStatus,
+  Attestation, AttentionRow, Check, Criterion, CriterionKind, Decision, NovaLitEvent, Grant, GrantMode, Listener, PlanToRead, Project, ProofState, Proposal, Proven, QuestionToAnswer, Shown, SpecDetail, SpecImpact, SpecRow, SpecStatus,
   StopReason, TaskBundle, TaskRow, TaskState,
 } from '../lib/types.ts';
 import type { Scenario } from './controls.svelte.ts';
@@ -334,7 +334,7 @@ export class Store {
     this.#settle(slug, t);
   }
   /** Somebody sends a result for the newest version. `check` is its place in the task. */
-  show(slug: string, key: string, check: number, ok: boolean, attestor: string, summary: string | null = null, evidence_uri: string | null = null): void {
+  show(slug: string, key: string, check: number, ok: boolean, attestor: string, summary: string | null = null, evidence_uri: string | null = null, shown: Shown | null = null): void {
     const p = this.project(slug);
     const t = this.find(slug, key);
     const ac_key = t.acs[check]!.ac_key;
@@ -342,12 +342,19 @@ export class Store {
     const att_key = this.#key(p, 'ATT');
     const list = this.#byTask.get(`${slug}/${key}`) ?? [];
     this.#byTask.set(`${slug}/${key}`, list);
-    const output = summary || (ok ? '1 test passed' : '1 test failed');
-    const light = { kind: 'text' as const, sha256: hashOf(output), size_bytes: new TextEncoder().encode(output).length };
+    const light = !shown ? null : 'text' in shown ? { kind: 'text' as const, sha256: hashOf(shown.text), size_bytes: new TextEncoder().encode(shown.text).length }
+      : { kind: 'image/webp' as const, sha256: hashOf(shown.picture), size_bytes: atob(shown.picture.split(',')[1]!).length };
+    if (shown) this.#lights.set(`${slug}/${att_key}`, shown);
     list.push({ light, id: `id-${att_key}`, att_key, task_key: key, ac_key, artifact_hash: t.artifact_hash!, status: ok ? 'PASS' : 'FAIL', score: null, summary, evidence_uri, attestor, source: 'cli', voided_at: null, void_reason: null, created_at: this.now() });
     t.updated_at = this.now();
     this.happen(slug, 'attestation.submitted', att_key, { task_key: key }, attestor);
     this.#settle(slug, t);
+  }
+  readonly #lights = new Map<string, Shown>();
+  light(slug: string, key: string): Shown {
+    const found = this.#lights.get(`${slug}/${key}`);
+    if (!found) throw missing(`Result number ${key}`);
+    return found;
   }
   /** Everything that somebody can send passed: it is complete, or it asks the owner. */
   #settle(slug: string, t: Task): void {

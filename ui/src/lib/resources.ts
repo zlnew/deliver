@@ -4,7 +4,7 @@ import { queries } from './query.svelte.ts';
 import type { QueryOptions } from './query.svelte.ts';
 import type { Route } from './router.svelte.ts';
 import type {
-  Attestation, AttentionRow, Criterion, NovaLitEvent, Grant, Listener, PlanToRead, Project, QuestionToAnswer, SpecDetail, SpecImpact, SpecRow, SubmittedFile, TaskBundle, TaskRow, WholeFile,
+  Attestation, AttentionRow, Criterion, NovaLitEvent, Grant, Listener, PlanToRead, Project, QuestionToAnswer, Shown, SpecDetail, SpecImpact, SpecRow, SubmittedFile, TaskBundle, TaskRow, WholeFile,
 } from './types.ts';
 
 /** Every read the UI does, with its cache key and the tags that make it stale. The key of what belongs to
@@ -84,6 +84,8 @@ export const taskQuery = (slug: string, key: string): QueryOptions<TaskStory> =>
 export const fileQuery = (slug: string, key: string, hash: string): QueryOptions<SubmittedFile | null> => own(slug, `file/${key}/${hash}`, [key], (signal) => client.api.getFile(slug, key, { signal }));
 /** All of the text of one exact version. That never changes. */
 export const wholeFileQuery = (slug: string, key: string, hash: string): QueryOptions<WholeFile> => own(slug, `whole/${key}/${hash}`, [], (signal) => client.api.getWholeFile(slug, key, hash, { signal }));
+/** The light of one result. That never changes either. */
+export const lightQuery = (slug: string, att: string): QueryOptions<Shown> => own(slug, `light/${att}`, [], (signal) => client.api.getLight(slug, att, { signal }));
 
 export const grantsQuery = (slug: string): QueryOptions<Grant[]> => own(slug, 'grants', ['grants'], (signal) => allPages((o) => client.api.listGrants(slug, o), signal));
 export const listenersQuery = (slug: string): QueryOptions<Listener[]> => own(slug, 'listeners', ['listeners'], (signal) => client.api.listListeners(slug, { signal }));

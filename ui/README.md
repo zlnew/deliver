@@ -63,6 +63,7 @@ Four pages, `src/views/`, and two that they lead to:
 - **The connection** is mentioned only when it is not fine: a word in the header ("Light arriving…", "Reaching out…", "Out of reach", "Old light") and, except for the first, a message that can be closed. The word opens the message again.
 - **Writes** go through `src/lib/submission.svelte.ts`, which keeps the key of a write until the server has answered. `useAct` in `src/lib/act.svelte.ts` is what pages use: one write at a time, the reason when it was refused, and "Send it again" when no answer came. A page that is left gives its write up.
 - **A decision is about what was read.** `Seen` keeps the exact version that is on the screen. When it changes, the buttons make way for "Look again". Approving a plan and letting a task cross without proof have no version of the content in their address, so the page reads it once more right before.
+- **The light of a result** (`src/components/Seen.svelte`) has a window of its own, from a probe and from a planet of a star. A list says only that there is light and of which kind. The bytes are asked for when the window opens and stay in the memory of the page. Text is shown as text with its marks, a picture only as PNG, JPEG or WebP.
 - **Lists** (`src/components/Rows.svelte`) start short. A row that has the focus or is open stays, also when it moves or others come before it.
 - **Requests:** a page reads whole lists, never one thing for each row. Tags in `src/lib/connection.svelte.ts` say what an event makes stale.
 

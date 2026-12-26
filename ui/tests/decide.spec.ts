@@ -127,7 +127,7 @@ test('beacons: who listens, for what, what it heard, what waits and what was los
   await expect(page.locator('.beacons > li')).toHaveCount(3);
   await expect(beacon(page, 'phone')).toContainText(/Awake.*A nebula waits for your eyes, or a probe asks you something, or only your eyes are missing.*Waits for your eyes: Search as you type.*0 pulses.*Nothing waits/s);
   await expect(beacon(page, 'phone').getByRole('button')).toHaveCount(0);
-  await expect(beacon(page, 'chat')).toContainText(/Calling again, 1 pulse lost.*Lost in the dark.*Shines in full: Bring in your bank file.*It called 5 times\. No answer\./s);
+  await expect(beacon(page, 'chat')).toContainText(/Calling again, 1 pulse lost.*Lost in the dark.*Shines in full: Bring in your bank file.*It called 5 times\. The last time: exit code 7\./s);
   await expect(beacon(page, 'workshop')).toContainText(/Asleep since.*2 pulses.*Until it wakes/s);
   // Only what sleeps can be put out.
   await expect(button(page, /^Put it out/)).toHaveCount(1);

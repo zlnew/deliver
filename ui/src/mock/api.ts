@@ -117,6 +117,7 @@ export function createMockApi(store: Store, controls: Controls, context: ApiCont
       if (file?.text == null) throw missing(key);
       return { text: file.text, content_hash: hashOf(file.text) };
     }, o),
+    getLight: (slug, key, o) => read(() => store.light(slug, key), o),
     cancelTask: (slug, key, body, o) => write(() => store.cancel(slug, key, body.reason), o),
     acceptTask: (slug, key, body, o) => write(() => store.accept(slug, key, body.comment), o),
 

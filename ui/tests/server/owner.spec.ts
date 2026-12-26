@@ -39,7 +39,7 @@ test('the sky and one plan tell what is so', async ({ owner: { page, open } }) =
   await expect(page.locator('main')).toContainText(/Send the file.*Eclipsed: All rows are exported/s);
   await page.goto(page.url().replace('/now', '/plan/SPEC-001/1'));
   await expect(page.locator('main')).toContainText(/Export all rows.*Eclipsed: Only 40 rows are there\..*of 4 probes found it/s);
-  await expect(page.locator('main')).toContainText(/Eclipsed: Only 40 rows are there\. Signal from writer, the same name that did the work, launch \w+, for Send the file/s);
+  await expect(page.locator('main')).toContainText(/Eclipsed: Only 40 rows are there\. Signal from writer, the same name that did the work, launch \w+ See the shadow, for Send the file/s);
 });
 test('approves the changed plan, and moves the task that stopped to it', async ({ owner: { page, open }, api, slug }) => {
   await open('plan/SPEC-001');

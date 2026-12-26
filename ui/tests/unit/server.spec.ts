@@ -205,6 +205,19 @@ test('file: a server without this addition only knows the fingerprint', async ()
   expect(seen).toHaveLength(1);
 });
 
+test('light: a text keeps every character, and a picture is an address of its own bytes', async () => {
+  const { api, path } = setup([
+    new Response('\uFEFF<b>1</b>\n', { headers: { 'content-type': 'text/plain; charset=utf-8' } }), new Response(new Uint8Array([0, 255, 128]), { headers: { 'content-type': 'image/webp' } }),
+  ]);
+  expect(await api.getLight('p', 'ATT-001')).toEqual({ text: '\uFEFF<b>1</b>\n' });
+  expect(await api.getLight('p', 'ATT-002')).toEqual({ picture: 'data:image/webp;base64,AP+A' });
+  expect(path(0)).toBe('/projects/p/results/ATT-001/light');
+});
+for (const type of ['image/svg+xml', 'text/html', 'image/png, text/html', '']) test(`light: "${type}" is no kind that the page shows`, async () => {
+  const { api } = setup([new Response(new Uint8Array([60]), { headers: { 'content-type': type } })]);
+  expect((await failure(api.getLight('p', 'ATT-001'))).code).toBe('INTERNAL_ERROR');
+});
+
 // ---- the stream (REST contract §4 and §6.4)
 
 const event = (id: string): string => `id: ${id}\nevent: task.created\ndata: ${JSON.stringify({ event_id: id, type: 'task.created', entity_key: 'TASK-001', payload: {} })}\n\n`;

@@ -61,7 +61,7 @@
         {#if l.lost.length}
           <h3>Lost in the dark</h3>
           <Rows rows={l.lost} id={(p) => p.event_id} first={4} look="pulses">
-            {#snippet row(p)}<i class="ball failed"></i><span class="what"><b>{EVENTS[p.type]?.[1] ?? p.type}: <Marked text={about(p)} /></b><small>{upper(when(p.at))}. It called 5 times. No answer.</small></span>{/snippet}
+            {#snippet row(p)}<i class="ball failed"></i><span class="what"><b>{EVENTS[p.type]?.[1] ?? p.type}: <Marked text={about(p)} /></b><small>{upper(when(p.at))}. It called 5 times. The last time: <Marked text={p.why} />.</small></span>{/snippet}
           </Rows>
         {/if}
         {#if l.state === 'STOPPED'}<p class="note"><b class="bad">{many(l.limit, 'pulse')} in one hour.</b> It may be answering its own echo, so it waits for you.</p>{/if}

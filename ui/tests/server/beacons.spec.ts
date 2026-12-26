@@ -23,7 +23,7 @@ test('AC-120 shows the listeners of this project only, and one that does not run
   await expect(page.locator('main')).not.toContainText('elsewhere');
   await expect(beacon(page, 'phone')).toContainText(/Awake.*A probe asks you something, or a star is born.*A probe asks: Send the file.*0 pulses.*Nothing waits/s);
   await expect(beacon(page, 'phone').getByRole('button')).toHaveCount(0);
-  await expect(beacon(page, 'chat')).toContainText(/Asleep since.*1 pulse lost.*task\.canceled: Name the file.*1 pulse.*Until it wakes.*Lost in the dark.*task\.canceled: Name the file/s);
+  await expect(beacon(page, 'chat')).toContainText(/Asleep since.*1 pulse lost.*task\.canceled: Name the file.*1 pulse.*Until it wakes.*Lost in the dark.*task\.canceled: Name the file.*It called 5 times\. The last time: exit code 1\./s);
   // No page shows what a listener runs.
   expect(await page.content()).not.toContain('jsonl');
   // It is told by nobody: no event says that a listener stopped.
