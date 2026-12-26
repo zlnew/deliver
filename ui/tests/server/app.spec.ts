@@ -54,7 +54,7 @@ test('a name with markup in it stays text', async ({ page, novalit, site, slug }
   await healthy(page);
   await expect(galaxy(page).locator('option:checked')).toHaveText(name);
   await expect(page.locator('img')).toHaveCount(0);
-  await expect(page).toHaveTitle('Stars, NovaLit');
+  await expect(page).toHaveTitle('Stars, Deliver');
 });
 
 test('switching project: nothing is asked about the old one any more, and its late refusal does not sign out', async ({ page, novalit, site, slug }) => {
