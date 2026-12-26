@@ -1,7 +1,7 @@
 import type { BrowserContext, Page } from '@playwright/test';
 import { readBuild, releaseCheck, sha256 } from './build.mjs';
 import { cacheNames, cachedPaths, expect, installed, healthy, test, visit, waitingWorker } from './shipped.ts';
-import { MANIFEST_ONLY, NEW_CODE, PAGE_ONLY, oldRelease, release } from './site.mjs';
+import { BETA_3, MANIFEST_ONLY, NEW_CODE, PAGE_ONLY, oldRelease, release } from './site.mjs';
 
 /** Service worker behavior in the shipped build (REST contract §6.9). */
 const START = '#/billing/plans';
@@ -24,7 +24,7 @@ test('the build writes the list of files, the network-first part and the name in
   expect(networkFirst).toEqual(expect.arrayContaining(['/', '/manifest.webmanifest', '/icons/192.png']));
   for (const url of all) expect(url).not.toMatch(/^\/(api|mcp|sw\.js|index\.html|manifest\.json)|\.(br|gz)$/);
   const lines = rows.map((f) => [publicUrl(f.path), f.sha256]).sort(([a], [b]) => (a! < b! ? -1 : 1)).map(([url, hash]) => `${url}\n${hash}\n`);
-  expect(cache).toBe(`deliver-shell-${sha256(lines.join('')).slice(0, 16)}`);
+  expect(cache).toBe(`novalit-shell-${sha256(lines.join('')).slice(0, 16)}`);
   expect(build.manifest.files.find((f) => f.path === 'sw.js')?.cache).toBe('revalidate');
 });
 
@@ -217,6 +217,33 @@ test('an open tab goes on with its version, keeps what is open, and changes when
   await healthy(page);
 });
 
+test('from beta 3, whose cache and key have the old name: an open tab is offered the new version, and nothing old is left', async ({ site, page }, info) => {
+  site.token = 'key-of-beta-3';
+  await site.use(await release(info.outputPath('beta-3'), NEW_CODE, BETA_3));
+  await page.goto(`${site.url}favicon.svg`);
+  await page.evaluate(() => sessionStorage.setItem('deliver.token', 'key-of-beta-3'));
+  await visit(page, `${site.url}${START}`);
+  await healthy(page);
+  expect(await cacheNames(page)).toEqual([expect.stringMatching(/^deliver-shell-[0-9a-f]{16}$/)]);
+  // The key went to its new name, so nobody has to sign in again.
+  const keys = () => page.evaluate(() => ({ ...sessionStorage }));
+  expect(await keys()).toEqual({ 'novalit.token': 'key-of-beta-3' });
+  await site.stop();
+  await site.use('dist');
+  await site.start();
+  await update(page).getByRole('button', { name: 'Let it dawn' }).click();
+  await expect.poll(() => released(page).catch(() => '2')).toBeNull();
+  await healthy(page);
+  await expect.poll(() => cacheNames(page)).toEqual([expect.stringMatching(/^novalit-shell-[0-9a-f]{16}$/)]);
+  // Signing out leaves the key under no name.
+  await page.evaluate(() => sessionStorage.setItem('deliver.token', 'key-of-beta-3'));
+  await page.reload();
+  await healthy(page);
+  await page.keyboard.press('?');
+  await page.getByRole('button', { name: /sign out/ }).click();
+  expect(await keys()).toEqual({});
+});
+
 test('another tab that loads the new version does not touch the open one', async ({ site, page, context }, info) => {
   await visit(page, `${site.url}${START}`);
   await page.evaluate(() => Object.assign(window, { untouched: true }));
@@ -333,7 +360,7 @@ test('an answer from the server is not kept, and no other cache is read', async 
   await page.goto(`${site.url}favicon.svg`);
   await page.evaluate(async () => { await (await caches.open('of-somebody-else')).put('/manifest.webmanifest', new Response('{"name":"Wrong"}')); });
   await visit(page, `${site.url}${START}`);
-  const cache = (await cacheNames(page)).find((n) => n.startsWith('deliver-shell-'))!;
+  const cache = (await cacheNames(page)).find((n) => n.startsWith('novalit-shell-'))!;
   const before = await kept(page, cache, '/');
   expect(before).toContain('<div id="app">');
   // The new page comes, but its worker cannot be loaded.

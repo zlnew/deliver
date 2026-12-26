@@ -63,10 +63,10 @@ test('a browser that refuses to delete the old list does not stop the app', asyn
 
 test('the new worker deletes every cache of the old UI, and only those', async ({ site, page }) => {
   await page.goto(`${site.url}favicon.svg`);
-  // Every name that the old worker ever had.
-  await page.evaluate(async () => { for (const name of ['deliver-shell-v1', 'deliver-shell-v2', 'deliver-shell-v3', 'of-somebody-else']) await caches.open(name); });
+  // Every name that the old worker ever had, and one of the versions up to beta 3.
+  await page.evaluate(async () => { for (const name of ['deliver-shell-v1', 'deliver-shell-v2', 'deliver-shell-v3', 'deliver-shell-0123456789abcdef', 'of-somebody-else']) await caches.open(name); });
   await visit(page, `${site.url}${START}`);
-  const left = [expect.stringMatching(/^deliver-shell-[0-9a-f]{16}$/), 'of-somebody-else'];
+  const left = [expect.stringMatching(/^novalit-shell-[0-9a-f]{16}$/), 'of-somebody-else'];
   await expect.poll(async () => (await cacheNames(page)).toSorted()).toEqual(left);
   await page.reload();
   await installed(page);

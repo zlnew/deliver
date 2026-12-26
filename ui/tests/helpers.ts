@@ -7,7 +7,7 @@ export async function signedIn(page: Page, hash: string, query = FAST): Promise<
   await page.addInitScript(() => {
     if (!sessionStorage.getItem('seeded')) {
       sessionStorage.setItem('seeded', '1');
-      sessionStorage.setItem('deliver.token', 'demo');
+      sessionStorage.setItem('novalit.token', 'demo');
     }
   });
   await page.goto(`/?${query}#/${hash}`);
@@ -16,7 +16,7 @@ export async function signedIn(page: Page, hash: string, query = FAST): Promise<
 export const live = (page: Page) => expect(page.locator('.app')).toHaveAttribute('data-connection', 'healthy');
 export const set = (page: Page, change: Partial<Pick<Controls, 'latency' | 'offline' | 'failNext' | 'next401' | 'writeFault'>>) =>
   page.evaluate((c) => void Object.assign(window.mock.controls, c), change);
-export const token = (page: Page) => page.evaluate(() => sessionStorage.getItem('deliver.token'));
+export const token = (page: Page) => page.evaluate(() => sessionStorage.getItem('novalit.token'));
 export const heading = (page: Page) => page.locator('main h1');
 export const galaxy = (page: Page) => page.getByRole('combobox', { name: 'Galaxy, your project' });
 /** The word about the connection. A healthy one has none. */

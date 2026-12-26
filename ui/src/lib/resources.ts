@@ -4,7 +4,7 @@ import { queries } from './query.svelte.ts';
 import type { QueryOptions } from './query.svelte.ts';
 import type { Route } from './router.svelte.ts';
 import type {
-  Attestation, AttentionRow, Criterion, DeliverEvent, Grant, OutboxRow, OutboxStatus, PlanToRead, Project, SpecDetail, SpecImpact, SpecRow, SubmittedFile, TaskBundle, TaskRow, Webhook, WholeFile,
+  Attestation, AttentionRow, Criterion, NovaLitEvent, Grant, OutboxRow, OutboxStatus, PlanToRead, Project, SpecDetail, SpecImpact, SpecRow, SubmittedFile, TaskBundle, TaskRow, Webhook, WholeFile,
 } from './types.ts';
 
 /** Every read the UI does, with its cache key and the tags that make it stale. The key of what belongs to
@@ -63,7 +63,7 @@ export interface TaskStory {
   words: string | null;
 }
 export const taskQuery = (slug: string, key: string): QueryOptions<TaskStory> => own(slug, `task/${key}`, [key], async (signal) => {
-  const history = (type: string): Promise<DeliverEvent[]> => allPages((o) => client.api.listEvents(slug, { ...o, type, q: key }), signal);
+  const history = (type: string): Promise<NovaLitEvent[]> => allPages((o) => client.api.listEvents(slug, { ...o, type, q: key }), signal);
   const [task, results, submits, decisions] = await Promise.all([
     client.api.getTask(slug, key, { signal }), allPages((o) => client.api.listAttestations(slug, key, o), signal), history('task.artifact_submitted'), history('attention.resolved'),
   ]);

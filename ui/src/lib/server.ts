@@ -2,7 +2,7 @@ import { ApiError, textBudget } from './api.ts';
 import type { Api, ApiContext, ErrorCode, FileOptions, PageOptions, ReadOptions, WriteOptions } from './api.ts';
 import { SseParser } from './sse.ts';
 import type {
-  Attestation, AttentionPage, AttentionRow, DeliverEvent, Page, PlanToRead, SubmittedFile, TaskBundle,
+  Attestation, AttentionPage, AttentionRow, NovaLitEvent, Page, PlanToRead, SubmittedFile, TaskBundle,
 } from './types.ts';
 
 /** The server sends a code and a bare message ("Conflict"). These are the words people read. */
@@ -238,7 +238,7 @@ export function createServerApi(context: ApiContext, { base = '', send = (url, i
             stream.onOpen(id);
           } else if (data === null) stream.onKeepalive();
           else {
-            const event = JSON.parse(data) as DeliverEvent;
+            const event = JSON.parse(data) as NovaLitEvent;
             if (typeof event?.event_id !== 'string' || typeof event.payload !== 'object' || !event.payload) throw say('INTERNAL_ERROR', 500);
             try {
               stream.onEvent(event);

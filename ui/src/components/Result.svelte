@@ -3,7 +3,7 @@
   import { short } from '../lib/words.ts';
   import Marked from './Marked.svelte';
   import Place from './Place.svelte';
-  /** One result: what it says, who sent it, and for which version. Deliver shows it when that is the name
+  /** One result: what it says, who sent it, and for which version. NovaLit shows it when that is the name
    *  that did the work. It does not forbid it. */
   let { result, hash }: { result: NonNullable<Check['result']>; hash: string | null } = $props();
 </script>

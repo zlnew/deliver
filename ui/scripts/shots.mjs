@@ -46,7 +46,7 @@ export const pictureName = ([name], [width, height, mode]) => `${name}-${width}$
 export async function openShot(browser, origin, [, , , hash, options = {}, action], [width, height, mode], onError) {
   const context = await browser.newContext({ timezoneId: 'Asia/Jakarta', locale: 'en-US', bypassCSP: true, viewport: { width, height }, ...(width < 900 ? { isMobile: true, hasTouch: true } : {}) });
   try {
-    if (options.token !== false) await context.addInitScript(() => sessionStorage.getItem('deliver.token') ?? sessionStorage.setItem('deliver.token', 'demo-token'));
+    if (options.token !== false) await context.addInitScript(() => sessionStorage.getItem('novalit.token') ?? sessionStorage.setItem('novalit.token', 'demo-token'));
     if (mode === 'text200') await context.addInitScript(() => document.addEventListener('DOMContentLoaded', () => { document.documentElement.style.fontSize = '200%'; }));
     const page = await context.newPage();
     page.setDefaultTimeout(6000);

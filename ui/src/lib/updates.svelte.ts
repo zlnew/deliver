@@ -1,6 +1,7 @@
 import { untrack } from 'svelte';
 
-/** What `sw.js` understands. */
+/** What `sw.js` understands. The words are older than the name NovaLit and have to stay: pages and workers of
+ *  before talk with them to the ones of now. */
 const TAKE_OVER = 'DELIVER_TAKE_OVER';
 const FILES = 'DELIVER_FILES';
 /** If the new worker does not take over in this time, the page is loaded again all the same. */

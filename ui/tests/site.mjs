@@ -98,14 +98,19 @@ export async function startSite(port) {
 }
 
 /** The shipped build again, with some files changed, as a later release would have them. */
-export async function release(dir, change) {
+export async function release(dir, change, worker = (source) => source) {
   const { files } = JSON.parse(await readFile(join(root, 'dist', 'manifest.json'), 'utf8'));
   const contents = {};
   for (const { path } of files) if (path !== 'sw.js') contents[path] = await readFile(join(root, 'dist', path));
   change(contents);
-  await writeBuild(resolve(dir), contents, await readFile(join(root, 'sw.js'), 'utf8'));
+  await writeBuild(resolve(dir), contents, worker(await readFile(join(root, 'sw.js'), 'utf8')));
   return dir;
 }
+/** The worker of 0.2.0-beta.3: the same but for the name of its cache, and it knows no other name. */
+export const BETA_3 = (source) => [['"__CACHE__"', '"__CACHE__".replace("novalit", "deliver")'], ['(novalit|deliver)', 'deliver']].reduce((text, [from, to]) => {
+  if (!text.includes(from)) throw new Error(`sw.js has no ${from}`);
+  return text.replace(from, to);
+}, source);
 /** What a device has from the old UI: its worker as it shipped, and a page that behaves the same way. */
 export async function oldRelease(dir) {
   const fixture = (name) => readFile(join(root, 'tests/fixtures/old-ui', name));

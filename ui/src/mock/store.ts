@@ -1,7 +1,7 @@
 import { ApiError } from '../lib/api.ts';
 import type { EventOptions, NewWebhook, ResolveBody, ResolveResult } from '../lib/api.ts';
 import type {
-  Attestation, AttentionRow, Check, Criterion, CriterionKind, Decision, DeliverEvent, Grant, GrantMode, OutboxRow, PlanToRead, Project, ProofState, Proven, SpecDetail, SpecImpact, SpecRow, SpecStatus,
+  Attestation, AttentionRow, Check, Criterion, CriterionKind, Decision, NovaLitEvent, Grant, GrantMode, OutboxRow, PlanToRead, Project, ProofState, Proven, SpecDetail, SpecImpact, SpecRow, SpecStatus,
   StopReason, TaskBundle, TaskRow, TaskState, Webhook,
 } from '../lib/types.ts';
 import type { Scenario } from './controls.svelte.ts';
@@ -41,7 +41,7 @@ interface Task extends Omit<TaskRow, 'checks'> {
   file: { text: string | null; summary: string | null; at: string } | null;
 }
 interface MockProject extends Omit<Project, 'stats'> {
-  events: DeliverEvent[];
+  events: NovaLitEvent[];
   specs: Spec[];
   tasks: Task[];
   results: Attestation[];
@@ -64,7 +64,7 @@ export interface Draft {
 /** The simulated server's data, with the rules of the real one. */
 export class Store {
   readonly projects: MockProject[] = [];
-  readonly #listeners = new Set<(event: DeliverEvent) => void>();
+  readonly #listeners = new Set<(event: NovaLitEvent) => void>();
   #count = 0;
   /** While the data is made, things happened in the past. */
   clock: number | null = null;
@@ -92,16 +92,16 @@ export class Store {
     return `${kind}-${String(p.count[kind]).padStart(3, '0')}`;
   }
 
-  subscribe(fn: (event: DeliverEvent) => void): () => void {
+  subscribe(fn: (event: NovaLitEvent) => void): () => void {
     this.#listeners.add(fn);
     return () => this.#listeners.delete(fn);
   }
   /** Something happened in a project: it is written down and told to every open stream. */
-  happen(slug: string, type: string, entity_key: string, payload: Record<string, unknown> = {}, actor = 'agent'): DeliverEvent {
+  happen(slug: string, type: string, entity_key: string, payload: Record<string, unknown> = {}, actor = 'agent'): NovaLitEvent {
     this.#count += 1;
     const p = this.project(slug);
     p.touched = null;
-    const event: DeliverEvent = { event_id: `EVT-${String(this.#count).padStart(6, '0')}`, project: slug, type, entity_key, actor, source: 'cli', payload, created_at: this.now() };
+    const event: NovaLitEvent = { event_id: `EVT-${String(this.#count).padStart(6, '0')}`, project: slug, type, entity_key, actor, source: 'cli', payload, created_at: this.now() };
     p.events.push(event);
     const task_key = typeof payload['task_key'] === 'string' ? payload['task_key'] : null;
     for (const h of p.hooks) {
@@ -115,7 +115,7 @@ export class Store {
     this.project(slug).name = name;
     this.happen(slug, 'project.updated', slug);
   }
-  events(slug: string, { order = 'asc', type, q = '' }: EventOptions = {}): DeliverEvent[] {
+  events(slug: string, { order = 'asc', type, q = '' }: EventOptions = {}): NovaLitEvent[] {
     const events = this.project(slug).events.filter((e) => (!type || e.type === type) && (!q || e.entity_key === q || JSON.stringify(e.payload).includes(q)));
     return order === 'desc' ? events.toReversed() : events;
   }
