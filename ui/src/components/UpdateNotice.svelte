@@ -17,8 +17,8 @@
 
 {#if shown}
   <Strip label="New version" onclose={() => (updates.ready = false)}>
-    <p><strong>A new version of Deliver is ready.</strong> You can go on as before. Finish what you are writing first: it is lost when the new version loads.</p>
-    <button onclick={() => updates.load()} disabled={updates.loading}>{updates.loading ? 'Loading…' : 'Load the new version'}</button>
+    <p><strong>A new dawn is ready.</strong> There is a newer NovaLit. Finish what you are writing first: it does not come along.</p>
+    <button onclick={() => updates.load()} disabled={updates.loading}>{updates.loading ? 'It dawns…' : 'Let it dawn'}</button>
   </Strip>
 {/if}
-<p class="sr" aria-live="polite">{said ? 'A new version of Deliver is ready.' : ''}</p>
+<p class="sr" aria-live="polite">{said ? 'A new version of NovaLit is ready.' : ''}</p>

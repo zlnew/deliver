@@ -50,13 +50,13 @@
 
 <dl class="facts">
   <div><dt>Name</dt><dd><Marked text={displayName(uri)} />{#if size}<small>, {size}{#if file.lines !== null}, {file.lines.toLocaleString()} {file.lines === 1 ? 'line' : 'lines'}{/if}</small>{/if}</dd></div>
-  <div><dt>Fingerprint, the exact version</dt><dd class="mono">{file.artifact_hash}</dd></div>
+  <div><dt>Spectrum, no other work has the same</dt><dd class="mono">{file.artifact_hash}</dd></div>
   <div><dt>Where it is</dt><dd><Place {uri} /></dd></div>
 </dl>
-{#if file.text === null}<p class="dim gap">No copy of it is here. Deliver has its fingerprint only. Look at it where it is.</p>
+{#if file.text === null}<p class="dim gap">No copy of it is here. Only its spectrum is known. Look at it where it is.</p>
 {:else}
-  {#if reading.differs}<p class="gap" role="alert"><b class="bad">This is not the work that was handed in.</b> The copy below has another fingerprint. Do not say yes to it. Ask for a new version.</p>
-  {:else}<p class="gap dim">The copy below has exactly this fingerprint.</p>{/if}
+  {#if reading.differs}<p class="gap" role="alert"><b class="bad">This is not the work that was handed in.</b> The copy below has another spectrum. Give it no light. Ask for a new launch.</p>
+  {:else}<p class="gap dim">What you see below has exactly this spectrum.</p>{/if}
   {#if reading.marks}<p class="gold gap">{marksText(reading.marks, reading.cut ? 'This part has' : 'This text has', 'It also has')} All are marked.</p>{/if}
   <!-- It can scroll in both ways, so the keyboard has to reach it. -->
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
@@ -64,27 +64,27 @@
     <pre>{#each rows as row, i (i)}<span class={['line', { at: line === reading.on.from + i + 1 }]}><Marked pieces={row} />{ends ? '\n' : ''}</span>{/each}</pre>
   </div>
   <div class="acts">
-    {#if reading.foldable}<button aria-expanded={reading.open} onclick={fold}>{reading.open ? 'Show less' : `Show all ${reading.total.toLocaleString()} lines`}</button>{/if}
+    {#if reading.foldable}<button aria-expanded={reading.open} onclick={fold}>{reading.open ? 'Look from afar' : `Look closer, all ${reading.total.toLocaleString()} lines`}</button>{/if}
     {#if reading.pages.length > 1}
-      <button disabled={reading.at === 0} onclick={() => turn(reading.at - 1)}>Earlier part</button><button disabled={reading.at === reading.pages.length - 1} onclick={() => turn(reading.at + 1)}>Next part</button>
+      <button disabled={reading.at === 0} onclick={() => turn(reading.at - 1)}>Fly back</button><button disabled={reading.at === reading.pages.length - 1} onclick={() => turn(reading.at + 1)}>Fly on</button>
       <form class="acts" onsubmit={goTo} novalidate><label>Line <input inputmode="numeric" autocomplete="off" bind:value={wanted} aria-invalid={problem !== ''} /></label><button>Go</button></form>
     {/if}
     <small role="status">{placeOf(reading.on, reading.total)}{line ? `. You are at line ${line.toLocaleString()}` : ''}</small>
   </div>
   {#if problem}<p class="bad" role="alert">{problem}</p>{/if}
   {#if reading.open && reading.cut}
-    {#if whole?.error}<p role="alert" class="gap">The rest did not load. {whole.error.message} <button onclick={() => whole.refresh()}>Try again</button></p>{:else}<p class="dim gap" aria-busy="true">Loading the rest…</p>{/if}
+    {#if whole?.error}<p role="alert" class="gap">The rest did not reach you. {whole.error.message} <button onclick={() => whole.refresh()}>Look again</button></p>{:else}<p class="dim gap" aria-busy="true">The rest is on its way…</p>{/if}
   {/if}
 {/if}
 
 <style>
   .gap { margin-top: 14px; }
-  .box { overflow: auto; max-height: min(60vh, 32rem); margin: 14px 0 10px; border: 1px solid var(--edge); border-radius: 14px; background: #0f0f0d; }
+  .box { overflow: auto; max-height: min(60vh, 32rem); margin: 14px 0 10px; border: 0; border-left: 1px solid var(--edge); background: linear-gradient(90deg, #0f0f0d, transparent); }
   pre { width: max-content; min-width: 100%; margin: 0; padding: 10px 0; border-radius: 0; background: none; overflow: visible; counter-reset: line var(--before); font: .8125rem/1.65 var(--mono); white-space: pre; tab-size: 2; }
   pre :global(span) { overflow-wrap: normal; }
   .line { display: block; direction: ltr; unicode-bidi: isolate; padding-right: 20px; counter-increment: line; }
   /* The numbers stay at the edge while a line moves under them. They are not part of the text. */
-  .line::before { content: counter(line) / ""; position: sticky; left: 0; display: inline-block; width: calc(var(--digits) + 26px); padding-right: 12px; margin-right: 6px; text-align: right; color: var(--dim); background: #0f0f0d; user-select: none; }
+  .line::before { content: counter(line) / ""; position: sticky; left: 0; display: inline-block; width: calc(var(--digits) + 26px); padding-right: 12px; margin-right: 6px; text-align: right; color: var(--dim); background: #0e0e0c; user-select: none; }
   .at { background: var(--veil); outline: 1px solid var(--gold); outline-offset: -1px; }
   label { font-size: .9375rem; }
   input { width: 6rem !important; }

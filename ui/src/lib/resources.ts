@@ -1,6 +1,8 @@
 import { allPages } from './api.ts';
 import { client } from './client.ts';
+import { queries } from './query.svelte.ts';
 import type { QueryOptions } from './query.svelte.ts';
+import type { Route } from './router.svelte.ts';
 import type {
   Attestation, AttentionRow, Criterion, DeliverEvent, Grant, OutboxRow, OutboxStatus, PlanToRead, Project, SpecDetail, SpecImpact, SpecRow, SubmittedFile, TaskBundle, TaskRow, Webhook, WholeFile,
 } from './types.ts';
@@ -83,3 +85,26 @@ export const webhooksQuery = (slug: string): QueryOptions<Webhook[]> => own(slug
 /** Messages in some states only. What arrived can be many thousands, and is read when somebody asks. */
 export const outboxQuery = (slug: string, states: OutboxStatus[]): QueryOptions<OutboxRow[]> => own(slug, `outbox/${states.join('+')}`, ['outbox', 'webhooks'], async (signal) =>
   (await Promise.all(states.map((status) => allPages((o) => client.api.listOutbox(slug, { ...o, status }), signal)))).flat());
+/** What to compare a revision with: the plan that counts now, or else the one before. */
+export function baseOf(s: SpecDetail): number | null {
+  const before = s.revisions.filter((r) => r.rev < s.rev);
+  return (before.findLast((r) => r.status !== 'DRAFT' && r.approved_at) ?? before.at(-1))?.rev ?? null;
+}
+export const PENDING: OutboxStatus[] = ['DEAD', 'PENDING', 'DELIVERING'];
+/** Gets everything that is on a page, so that it can come whole. */
+export async function prepare({ slug, view, key, part }: Route): Promise<void> {
+  if (!slug || !view) return;
+  const all = (...list: QueryOptions<unknown>[]): Promise<unknown> => Promise.all(list.map((o) => queries.ready(o)));
+  if (view === 'now') await all(specsQuery(slug), openTasksQuery(slug), waitingQuery(slug));
+  else if (view === 'plans') await all(specsQuery(slug));
+  else if (view === 'records') await all(grantsQuery(slug), tasksQuery(slug));
+  else if (view === 'beacons') await all(webhooksQuery(slug), outboxQuery(slug, PENDING));
+  else if (view === 'plan') {
+    const [s] = await Promise.all([queries.ready(specQuery(slug, key!, /^\d+$/.test(part ?? '') ? Number(part) : null)), queries.ready(missionsQuery(slug, key!))]);
+    const base = s?.status === 'DRAFT' ? baseOf(s) : null;
+    if (base !== null) await all(specQuery(slug, key!, base));
+  } else {
+    const t = (await queries.ready(taskQuery(slug, key!)))?.task;
+    if (t) await all(specQuery(slug, t.spec_key, t.rev), ...(t.artifact_hash ? [fileQuery(slug, key!, t.artifact_hash)] : []));
+  }
+}

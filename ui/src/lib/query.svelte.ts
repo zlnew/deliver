@@ -2,7 +2,7 @@ import { untrack } from 'svelte';
 import { ApiError } from './api.ts';
 
 /** A message about waiting that shows for a moment is worse than none, so it waits this long. */
-const SLOW_MS = 150;
+const SLOW_MS = 400;
 
 export interface QueryOptions<T> {
   /** Identity. Two components asking for one key share one request and one result. */
@@ -155,6 +155,16 @@ class QueryCache {
     const query = new Query<T>(key, tags, fetch, (q) => this.#listeners.forEach((fn) => fn(q as Query<unknown>)), () => this.#leavers.forEach((fn) => fn()));
     this.#byKey.set(key, query as Query<unknown>);
     return query;
+  }
+
+  /** Resolves when there is something to show for it, or an error. */
+  async ready<T>(options: QueryOptions<T>): Promise<T | undefined> {
+    const query = this.get(options);
+    query.ensure();
+    while (query.data === undefined && !query.error) await new Promise<void>((done) => {
+      const off = this.onSettled(() => { off(); done(); });
+    });
+    return query.data;
   }
 
   /** A request of now was answered or failed. */

@@ -11,7 +11,7 @@
 </script>
 
 <div role="alert">
-  <p><b class="gold">{what} changed while you were reading.</b> Look at it again before you decide.</p>
+  <p><b class="gold">{what} changed while you were reading.</b> What you saw is old light. Look again before you decide.</p>
   <button onclick={look}>Look again</button>
 </div>
 

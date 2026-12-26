@@ -1,5 +1,5 @@
-<span>Demo</span>
+<span>Made-up sky</span>
 
 <style>
-  span { padding: 1px 8px; border: 1px dashed var(--edge); border-radius: 999px; font-size: .75rem; color: var(--gold); white-space: nowrap; }
+  span { padding: 1px 8px; font-size: .8125rem; color: var(--dim); white-space: nowrap; }
 </style>

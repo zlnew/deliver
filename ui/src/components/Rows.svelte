@@ -63,5 +63,5 @@
 
 <ul class={look} aria-label={label} bind:this={list} onfocusin={focusin} onfocusout={focusout} ontogglecapture={toggle}>
   {#each shown as r, i (id(r))}<li data-row={id(r)}>{@render row(r, i)}</li>{/each}
-  {#if rest > 0}<li class="more"><button onclick={more}>Show {Math.min(STEP, rest)} more</button><span>{shown.length.toLocaleString()} of {rows.length.toLocaleString()}</span></li>{/if}
+  {#if rest > 0}<li class="more"><button onclick={more}>Look deeper, {Math.min(STEP, rest)} more</button><span>{shown.length.toLocaleString()} of {rows.length.toLocaleString()}</span></li>{/if}
 </ul>

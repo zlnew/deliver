@@ -39,11 +39,11 @@
   <form onsubmit={submit} novalidate>
     <label for="{id}-words">{ask}</label>
     <textarea id="{id}-words" maxlength="2000" bind:this={field} bind:value={words} oninput={() => (empty = false)} readonly={act.busy || act.unknown} aria-invalid={empty} aria-describedby={empty ? `${id}-empty` : undefined}></textarea>
-    {#if empty}<p class="bad" id="{id}-empty" role="alert">Write a few words first.</p>{/if}
+    {#if empty}<p class="bad" id="{id}-empty" role="alert">Silence says nothing. Write a few words.</p>{/if}
     {#if stopped}<p class="gold" role="alert">{stopped}</p>{/if}
     <Answer {act} onsent={onclose} />
-    {#if !connection.canWrite}<p class="dim">You can send this when the connection is back.</p>{/if}
-    <div class="acts"><button class={{ stop: danger, primary: !danger }} disabled={!act.ready || stopped !== ''}>{act.busy ? 'Sending…' : send}</button><button type="button" class="flat" disabled={act.busy} onclick={onclose}>{back}</button></div>
+    {#if !connection.canWrite}<p class="dim">You are out of reach. It can go when you are back.</p>{/if}
+    <div class="acts"><button class={{ stop: danger, primary: !danger }} disabled={!act.ready || stopped !== ''}>{act.busy ? 'On its way…' : send}</button><button type="button" class="flat" disabled={act.busy} onclick={onclose}>{back}</button></div>
   </form>
 </Dialog>
 

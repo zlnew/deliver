@@ -5,13 +5,12 @@
   import Marked from '../components/Marked.svelte';
   import Page from '../components/Page.svelte';
   import Rows from '../components/Rows.svelte';
-  import StarMap from '../components/StarMap.svelte';
-  import type { Thing } from '../components/StarMap.svelte';
+  import Vista from '../components/Vista.svelte';
   import { useAct } from '../lib/act.svelte.ts';
   import { client } from '../lib/client.ts';
   import { connection } from '../lib/connection.svelte.ts';
   import { useQuery } from '../lib/query.svelte.ts';
-  import { outboxQuery, webhooksQuery } from '../lib/resources.ts';
+  import { PENDING, outboxQuery, webhooksQuery } from '../lib/resources.ts';
   import { href } from '../lib/router.svelte.ts';
   import type { OutboxRow, Webhook } from '../lib/types.ts';
   import { focusTitle } from '../lib/ui.svelte.ts';
@@ -20,7 +19,7 @@
   let { slug }: { slug: string } = $props();
   const hooks = useQuery(() => webhooksQuery(slug));
   let withSent = $state(false);
-  const open = useQuery(() => outboxQuery(slug, ['DEAD', 'PENDING', 'DELIVERING']));
+  const open = useQuery(() => outboxQuery(slug, PENDING));
   const sent = useQuery(() => (withSent ? outboxQuery(slug, ['SENT']) : null));
   // Nothing tells the page that a pulse arrived. While one is on its way it looks again.
   const waits = $derived(open.current?.data?.some((p) => p.status !== 'DEAD') ?? false);
@@ -44,15 +43,13 @@
   /** Of beacons that still listen. Nothing goes to one that is off. */
   const lost = $derived((hooks.current?.data ?? []).filter((h) => h.enabled).reduce((n, h) => n + lostOf(h), 0));
 
-  /** The beacons of the map. All about them is in the list. */
-  const things = $derived((hooks.current?.data ?? []).map((h): Thing => {
-    const n = lostOf(h);
-    return { body: { key: h.wh_key, kind: 'beacon', light: !h.enabled ? 'none' : n ? 'failed' : 'proven' }, title: host(h.url), text: !h.enabled ? 'Silent' : n ? `${many(n, 'pulse')} lost` : 'Listening' };
-  }));
+  const calls = $derived((hooks.current?.data ?? []).some((h) => h.enabled));
+  /** The newest pulse: when it changes, the beam flashes. */
+  const last = $derived([...of.values()].flat().map((p) => p.created_at).sort().at(-1));
 
-  const EVENTS = [['task.delivered', 'a mission landed'], ['attention.opened', 'something needs your eyes'], ['spec.drafted', 'somebody wrote a plan'], ['*', 'everything that happens']] as const;
+  const EVENTS = [['task.delivered', 'something crosses the horizon'], ['attention.opened', 'something waits for your eyes'], ['spec.drafted', 'a nebula appears'], ['*', 'anything moves']] as const;
   const HEARS = new Map<string, string>(EVENTS);
-  const WHAT: Record<string, string> = { 'task.delivered': 'Landed', 'attention.opened': 'Needs your eyes', 'spec.drafted': 'A plan was written' };
+  const WHAT: Record<string, string> = { 'task.delivered': 'Crossed the horizon', 'attention.opened': 'Waits for your eyes', 'spec.drafted': 'A nebula appeared' };
   const STATE = { SENT: ['proven', 'Arrived'], PENDING: ['none', 'On its way'], DELIVERING: ['none', 'On its way'], DEAD: ['failed', 'Lost'] } as const;
   const about = (p: OutboxRow): string => `${p.status === 'DEAD' ? `after ${p.attempts} tries` : p.attempts && p.status !== 'SENT' ? `${p.attempts} tries so far, the next one ${when(p.next_attempt_at)}` : when(p.sent_at ?? p.created_at)}`;
   function host(url: string): string {
@@ -112,10 +109,10 @@
   const shown = $derived([...(hooks.current?.data ?? [])].sort((a, b) => Number(b.enabled) - Number(a.enabled)));
 </script>
 
-<Page title="Beacons" lead="When something lands, Deliver sends a pulse to your other tools. A beacon is a webhook. What they do with it is up to them." hole={!things.length}>
+<Page title="Beacons" lead="A beacon is a webhook. When something crosses the horizon, it calls out to your other tools. What they do with it is up to them.">
+  {#snippet sky()}{#if hooks.current?.data}<Vista of="pulsar" on={calls} sending={waits} {last} />{/if}{/snippet}
   <Load of={[hooks.current, open.current]}>
-    {#if things.length}<StarMap name="{slug}/beacons" {things} pulses middle={{ title: 'The event horizon', text: 'Each landing sends a pulse' }} />{/if}
-    {#if lost}<div class="lost"><p><b class="bad">{many(lost, 'pulse')} got lost.</b> They can be sent again, to every beacon that is on.</p><button class="primary" disabled={!act.ready} onclick={again}>{act.busy ? 'Sending…' : 'Send the lost ones again'}</button></div>{/if}
+    {#if lost}<div class="lost"><p><b class="bad">{many(lost, 'pulse')} got lost.</b> They can go out again, to every beacon that still calls.</p><button class="primary" disabled={!act.ready} onclick={again}>{act.busy ? 'On their way…' : 'Send them out again'}</button></div>{/if}
     {#if !turning}<Answer {act} />{/if}
     <Rows rows={shown} id={(h) => h.wh_key} first={10} look="beacons">
       {#snippet row(h)}
@@ -137,52 +134,53 @@
             {/snippet}
           </Rows>
         {:else if h.enabled && withSent}<p class="dim">No pulse yet.</p>{/if}
-        {#if h.enabled}<button class="flat stop off" disabled={!act.ready} onclick={() => (turning = h)} aria-label="Turn off {host(h.url)}">Turn off</button>{:else}<p class="dim">Turned off for good. Add a new beacon to be heard there again.</p>{/if}
+        {#if h.enabled}<button class="flat stop off" disabled={!act.ready} onclick={() => (turning = h)} aria-label="Silence it, {host(h.url)}">Silence it</button>{:else}<p class="dim">Silent forever. Light a new beacon to be heard there again.</p>{/if}
       {/snippet}
     </Rows>
     {#if hooks.current!.data!.length}
-      {#if sent.current?.error}<p class="bad" role="alert">What arrived did not load. <button onclick={() => sent.current?.refresh()}>Try again</button></p>{/if}
-      <button aria-pressed={withSent} onclick={() => (withSent = !withSent)}>{withSent ? 'Hide what arrived' : 'Show what arrived too'}</button>
+      {#if sent.current?.error}<p class="bad" role="alert">What arrived did not reach you. <button onclick={() => sent.current?.refresh()}>Look again</button></p>{/if}
+      <button aria-pressed={withSent} onclick={() => (withSent = !withSent)}>{withSent ? 'Only what is still out there' : 'Look at what arrived too'}</button>
     {/if}
     <section class="add"><h2>{hooks.current!.data!.length ? 'Another beacon' : 'It is quiet out here'}</h2>
-      {#if !hooks.current!.data!.length}<p class="dim">Deliver tells nobody yet. Add the first beacon:</p>{/if}
+      {#if !hooks.current!.data!.length}<p class="dim">Nobody hears you yet. Light the first beacon:</p>{/if}
       <form onsubmit={submit} novalidate>
         <div><label for="{id}-url">Address</label><input id="{id}-url" name="url" type="url" autocomplete="off" placeholder="https://your-tool.example/hook" bind:value={url} readonly={add.busy || add.unknown} aria-invalid={!!wrong.url} aria-describedby={wrong.url ? `${id}-url-wrong` : undefined} />{#if wrong.url}<p class="bad" id="{id}-url-wrong" role="alert">{wrong.url}</p>{/if}</div>
         <fieldset disabled={add.busy || add.unknown}><legend>Send a pulse when</legend>
           {#each EVENTS as [event, name] (event)}<label class="tick"><input type="checkbox" value={event} bind:group={events} />{upper(name)}</label>{/each}
           {#if wrong.events}<p class="bad" role="alert">{wrong.events}</p>{/if}</fieldset>
         <div><label for="{id}-secret">Name of the variable with the secret</label><input id="{id}-secret" name="secret" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="HOOK_SECRET" bind:value={secret} readonly={add.busy || add.unknown} aria-invalid={!!wrong.secret} aria-describedby="{id}-secret-help" />
-          <small id="{id}-secret-help">{#if wrong.secret}<span class="bad" role="alert">{wrong.secret}</span>{:else}Each pulse is signed with it. Set it where Deliver runs. The secret itself never comes here.{/if}</small></div>
+          <small id="{id}-secret-help">{#if wrong.secret}<span class="bad" role="alert">{wrong.secret}</span>{:else}Each pulse is signed with it. Set it where NovaLit runs. The secret itself never comes here.{/if}</small></div>
         <Answer act={add} onsent={added} />
-        <div class="acts"><button class="primary" disabled={!add.ready}>{add.busy ? 'Adding…' : 'Add this beacon'}</button></div>
+        <div class="acts"><button class="primary" disabled={!add.ready}>{add.busy ? 'Lighting it…' : 'Light this beacon'}</button></div>
       </form>
     </section>
   </Load>
 </Page>
 
 {#if turning}
-  <Dialog title="Turn off this beacon?" busy={act.busy} onclose={() => (turning = null)}>
-    <p>No more pulses go to <Marked text={turning.url} />, and waiting ones are dropped. It can not be turned on again. You would add a new one.</p>
+  <Dialog title="Silence this beacon?" busy={act.busy} onclose={() => (turning = null)}>
+    <p>No more pulses go to <Marked text={turning.url} />, and waiting ones are dropped. It never calls again. You would light a new one.</p>
     <Answer {act} onsent={isOff} />
-    <div class="acts"><button class="stop" disabled={!act.ready} onclick={off}>{act.busy ? 'Turning off…' : 'Turn it off for good'}</button><button class="flat" disabled={act.busy} onclick={() => (turning = null)}>Keep it</button></div>
+    <div class="acts"><button class="stop" disabled={!act.ready} onclick={off}>{act.busy ? 'Silencing…' : 'Silence it forever'}</button><button class="flat" disabled={act.busy} onclick={() => (turning = null)}>Let it call</button></div>
   </Dialog>
 {/if}
 
 <style>
   .lost { display: grid; gap: 12px; justify-items: start; margin-top: 28px; }
   :global(.beacons) { margin-top: 28px; }
-  :global(.beacons > li:not(.more)) { padding: 24px 0; border-top: 1px solid var(--hair); }
+  :global(.beacons > li:not(.more)) { padding: 24px 0; }
   .head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-bottom: 16px; }
   .head h2 { flex: 0 1 auto; font-size: 1.25rem; overflow-wrap: anywhere; }
   h3 { margin: 22px 0 4px; font-size: 1rem; font-weight: 560; }
   :global(.pulses li:not(.more)) { display: flex; align-items: center; gap: 14px; padding: 8px 0; }
   .off { margin: 14px 0 0 -12px; }
-  .add { margin-top: 28px; padding-top: 24px; border-top: 1px solid var(--hair); }
+  .add { margin-top: 28px; padding-top: 24px; }
   form { display: grid; gap: 20px; max-width: 34rem; margin-top: 16px; }
   form label:not(.tick), legend { display: block; margin-bottom: 6px; padding: 0; font-weight: 540; }
   fieldset { margin: 0; padding: 0; border: 0; }
   .tick { display: flex; align-items: center; gap: 12px; min-height: 44px; }
   .tick input { width: 20px; height: 20px; margin: 0; accent-color: var(--gold); }
   form small { display: block; margin-top: 6px; }
-  @media (min-width: 900px) { .facts { grid-template-columns: repeat(3, 1fr); gap: 12px 40px; } }
+  @media (min-width: 680px) { .facts { grid-template-columns: 1fr 1.3fr 1fr; gap: 12px 24px; } }
+  @media (min-width: 900px) { .facts { column-gap: 40px; } }
 </style>

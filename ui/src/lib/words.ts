@@ -29,28 +29,28 @@ export function starOf(s: SpecRow | SpecDetail) {
   return { draft, waits, done, total, proof, kind, failed: proof.filter((p) => p === 'failed').length } as const;
 }
 
-export const passed = (t: TaskRow): number => t.checks.filter((c) => c.status === 'PASSED').length;
+export const passed = (t: Pick<TaskRow, 'checks'>): number => t.checks.filter((c) => c.status === 'PASSED').length;
 /** Where a task is, in a few words. */
 export function sentence(t: TaskRow): string {
   const all = t.checks.length;
-  if (t.state === 'CANCELED') return 'Called off';
-  if (t.state === 'REJECTED') return 'Rejected';
-  if (t.state === 'DELIVERED') return passed(t) === all ? 'Landed' : 'Landed on somebody’s word';
-  if (t.spec_drift_flag) return 'The plan changed';
-  if (t.needs_new_work) return 'You asked for a new version';
-  if (!t.artifact_hash) return 'Not launched yet';
-  if (t.state === 'NEEDS_ATTENTION') return 'Needs your eyes';
+  if (t.state === 'CANCELED') return 'Adrift, nobody waits for it';
+  if (t.state === 'REJECTED') return 'Burned up';
+  if (t.state === 'DELIVERED') return passed(t) === all ? 'Crossed the horizon' : 'Crossed in the dark';
+  if (t.spec_drift_flag) return 'Its star changed';
+  if (t.needs_new_work) return 'You asked for a new launch';
+  if (!t.artifact_hash) return 'Still on the ground';
+  if (t.state === 'NEEDS_ATTENTION') return 'Waits for your eyes';
   const bad = t.checks.filter((c) => c.status === 'FAILED').length;
-  return bad ? `${bad} of ${many(all, 'check')} failed` : `${passed(t)} of ${many(all, 'check')} passed`;
+  return bad ? `${bad} of ${many(all, 'light')} eclipsed` : `${passed(t)} of ${many(all, 'light')} arrived`;
 }
 /** Why a check has no result yet. */
 export const missing = (t: TaskRow, c: Check): string =>
-  t.needs_new_work ? 'You asked for a new version. It has not come in yet'
-    : !t.artifact_hash ? 'Not launched yet, so there is nothing to look at'
-      : c.kind === 'PROOF' ? 'No proof for this launch yet'
-        : t.state === 'NEEDS_ATTENTION' ? 'Only your yes is missing' : 'Only your own eyes count here. You are asked when all the rest has passed';
+  t.needs_new_work ? 'You asked for a new launch. It is not here yet'
+    : !t.artifact_hash ? 'Still on the ground, so there is nothing to see'
+      : c.kind === 'PROOF' ? 'No signal from this launch yet'
+        : t.state === 'NEEDS_ATTENTION' ? 'Only your eyes can light this' : 'Only your eyes can see this. You are called when all other light is here';
 /** For when nobody knows who it was. Landed.svelte says the name. */
-export const LANDED: Record<GrantMode, string> = { AUTO: 'Landed with proof', HUMAN_APPROVED: 'Landed with proof and a yes', HUMAN_OVERRIDE: 'Landed on somebody’s word, without proof' };
+export const LANDED: Record<GrantMode, string> = { AUTO: 'Crossed with all its light', HUMAN_APPROVED: 'Crossed with all its light and a yes', HUMAN_OVERRIDE: 'Crossed in the dark, on somebody’s word' };
 
 /** What somebody searches for: every word has to be somewhere in the texts. */
 export function finds(find: string): (...texts: string[]) => boolean {

@@ -5,17 +5,21 @@
   import Header from './components/Header.svelte';
   import HelpDialog from './components/HelpDialog.svelte';
   import Marked from './components/Marked.svelte';
+  import Far from './components/Far.svelte';
   import Nav from './components/Nav.svelte';
+  import Nova from './components/Nova.svelte';
   import Page from './components/Page.svelte';
   import UpdateNotice from './components/UpdateNotice.svelte';
   import { connection } from './lib/connection.svelte.ts';
+  import { light } from './lib/light.svelte.ts';
   import { arrive } from './lib/motion.ts';
   import { notice } from './lib/notice.svelte.ts';
   import { queries, useQuery } from './lib/query.svelte.ts';
-  import { projectsQuery, waitingQuery } from './lib/resources.ts';
+  import { prepare, projectsQuery, specsQuery, waitingQuery } from './lib/resources.ts';
   import { VIEW_TITLE, href, router, sectionOf } from './lib/router.svelte.ts';
   import { session } from './lib/session.svelte.ts';
   import { focusTitle, toast } from './lib/ui.svelte.ts';
+  import { starOf } from './lib/words.ts';
   import { updates } from './lib/updates.svelte.ts';
   import Beacons from './views/Beacons.svelte';
   import Horizon from './views/Horizon.svelte';
@@ -42,6 +46,7 @@
     const { slug } = router.route;
     return slug === null ? 'loading' : q.data.some((p) => p.slug === slug) ? 'ready' : 'unknown-project';
   });
+  router.prepare = (to) => (!session.locked && known.some((p) => p.slug === to.slug) ? prepare(to) : undefined);
   const slug = $derived(phase === 'ready' ? router.route.slug : null);
   const view = $derived(router.route.view);
   // Every other phase is a whole page that says what is going on.
@@ -89,6 +94,22 @@
     };
   });
 
+  // The last proof of a star came in while somebody is here, on whatever page.
+  const specs = useQuery(() => (slug ? specsQuery(slug) : null));
+  let dark = new Map<string, boolean>();
+  let of: string | null = null;
+  $effect(() => {
+    const data = specs.current?.data;
+    if (!data) return;
+    const now = new Map(data.map((s) => [s.spec_key, starOf(s).kind !== 'bright']));
+    const risen = of === slug && data.find((s) => dark.get(s.spec_key) && !now.get(s.spec_key));
+    [dark, of] = [now, slug];
+    if (!risen) return;
+    light.nova = { key: risen.spec_key, title: risen.title };
+    // It says more than the short message about the same yes.
+    toast.text = '';
+  });
+
   let helping = $state(false);
   $effect(() => {
     if (session.locked) helping = false;
@@ -102,7 +123,7 @@
   let shownPage = '';
   $effect(() => {
     const section = sectionOf(view);
-    document.title = phase === 'ready' && section ? `${waiting ? `(${waiting}) ` : ''}${view === section ? VIEW_TITLE[section] : router.route.key}, Deliver` : 'Deliver';
+    document.title = phase === 'ready' && section ? `${waiting ? `(${waiting}) ` : ''}${view === section ? VIEW_TITLE[section] : router.route.key}, NovaLit` : 'NovaLit';
     // The first paint keeps focus where the browser put it.
     if (shownPage && shownPage !== 'loading' && shownPage !== page) {
       scrollTo(0, 0);
@@ -128,41 +149,41 @@
 <Backdrop />
 <div class="app" data-connection={phase === 'ready' && connection.status === 'Live' && !notice.shown ? 'healthy' : undefined}>
   <Header projects={phase === 'signed-out' ? [] : known} {slug} onhelp={() => (helping = true)} />
-  {#if slug}<Nav {slug} {view} {waiting} />{/if}
+  {#if slug}<Nav {slug} view={router.next.view} {waiting} />{/if}
   <main class={{ low: slug !== null }}>
     {#key page}
-      <div in:arrive={{ y: 8 }}>
+      <div in:arrive>
         {#if phase === 'ready' && view && slug}
           {const Current = $derived(VIEW[view])}
           <Current {slug} />
         {:else if phase === 'ready' && slug}
-          <Page title="Empty space" lead="This page does not exist, or it is in another project.">
-            <p class="calm"><a class="button primary" href={href(slug, 'now')}>Back to your sky</a></p>
+          <Page title="Empty space" lead="Nothing is here, or it belongs to another galaxy.">
+            <p class="calm"><a class="button primary" href={href(slug, 'now')}>Return to the sky</a></p>
           </Page>
         {:else if phase === 'signed-out'}
           <SignIn />
         {:else if phase === 'loading'}
-          {#if late}<Page title="The server does not answer yet" lead="Deliver waits a little longer for it." />
-          {:else if projects.current?.slow}<p class="dim" aria-busy="true">Loading…</p>{/if}
+          {#if late}<Page title="It is very quiet" lead="No answer from the other side yet. NovaLit keeps listening." />{/if}
+          {#if late || projects.current?.slow}<Far />{/if}
         {:else if phase === 'offline'}
-          <Page title="You are offline" lead="Deliver cannot be reached. Check your connection, then try again.">
-            {@render again('Reconnect', 'Trying…')}
+          <Page title="You are out of reach" lead="No light comes through. Check your connection, then reach out again.">
+            {@render again('Reach out again', 'Reaching out…')}
           </Page>
         {:else if phase === 'failed'}
-          <Page title="Your projects did not load">
-            <p class="calm" role="alert">{projects.current?.error?.message} Nothing was changed. Wait a moment and try again. If it keeps happening, tell the person who gave you access.</p>
-            {@render again('Try again', 'Trying…')}
+          <Page title="The sky stays black">
+            <p class="calm" role="alert">{projects.current?.error?.message} Nothing was changed. Wait a moment and look again. If it stays black, tell the person who gave you the key.</p>
+            {@render again('Look again', 'Looking…')}
           </Page>
         {:else if phase === 'no-projects'}
-          <Page title="No projects yet" lead="Make the first one with a command, where Deliver runs:">
+          <Page title="Before the first galaxy" lead="A galaxy is a project. This command, where NovaLit runs, makes the first one:">
             <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-            <pre tabindex="0" aria-label="The command"><code>deliver project create billing --name "Payments"</code></pre>
+            <pre tabindex="0" aria-label="The command"><code>novalit project create billing --name "Payments"</code></pre>
             {@render again('Look again', 'Looking…')}
           </Page>
         {:else}
-          <Page title="Project not found">
-            <p class="calm">The address asks for a project called “<Marked text={router.route.slug ?? ''} />”, and there is none with that name. It may have been renamed, or the link has a typing mistake.</p>
-            <p class="calm"><a class="button primary" href={href(known[0]!.slug, 'now')}>Open {known[0]!.name}</a></p>
+          <Page title="No such galaxy">
+            <p class="calm">You looked for a galaxy called “<Marked text={router.route.slug ?? ''} />”, and there is none with that name. It may have another name now, or the link has a typing mistake.</p>
+            <p class="calm"><a class="button primary" href={href(known[0]!.slug, 'now')}>Fly to {known[0]!.name}</a></p>
           </Page>
         {/if}
       </div>
@@ -172,18 +193,19 @@
   <div class="over"><ConnectionNotice /><UpdateNotice /></div>
 </div>
 
+<Nova />
 {#if helping}<HelpDialog onclose={() => (helping = false)} />{/if}
 <p class="sr" aria-live="polite" data-spoken>{spoken}</p>
-<div class="toast" role="status">{#if toast.text}<p in:arrive={{ y: 8 }}>{toast.text}</p>{/if}</div>
+<div class="toast" role="status">{#if toast.text}<p in:arrive>{toast.text}</p>{/if}</div>
 
 <style>
   /* As wide as the window, so that the map can be too. What is in it is at most 1040px wide. */
   main { --free: calc((100% - 1040px) / 2); padding: 30px max(var(--side), var(--free), env(safe-area-inset-right)) 60px max(var(--side), var(--free), env(safe-area-inset-left)); }
-  main.low { padding-bottom: 130px; }
+  main.low { padding-bottom: 150px; }
   main :global(.calm) { margin-top: 24px; max-width: 62ch; color: var(--dim); }
   .over { position: fixed; z-index: 7; inset: auto 0 calc(84px + env(safe-area-inset-bottom)); padding: 0 12px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; justify-items: center; pointer-events: none; }
   .toast { position: fixed; z-index: 9; inset: auto 0 calc(92px + env(safe-area-inset-bottom)); display: grid; justify-items: center; padding: 0 20px; pointer-events: none; }
-  .toast p { padding: 10px 16px; border-radius: 8px; background: var(--ink); color: var(--on); font-size: .9375rem; font-weight: 540; }
+  .toast p { padding: 10px 16px; border-radius: 8px; background: radial-gradient(closest-side, var(--bg) 70%, transparent); color: var(--lit); font-size: 1rem; font-weight: 540; padding: 22px 48px !important; text-align: center; }
   @media (min-width: 900px) {
     .toast { inset: 72px 0 auto; }
     main { padding-top: 64px; }
