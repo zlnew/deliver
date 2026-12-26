@@ -57,10 +57,10 @@ try {
     console.log(`docs/images/${name}  ${Math.round(picture.length / 1000)} KB`);
   }
 
-  const sky = await open(1280, 900, 2, 'now');
+  const sky = await open(1120, 900, 2, 'now');
   await keep('sky.webp', sky);
-  await keep('plan.webp', await open(1280, 870, 2, 'plan/SPEC-002'));
-  await keep('phone.webp', await open(390, 844, 2, 'now'));
+  await keep('plan.webp', await open(1120, 820, 2, 'plan/SPEC-002'));
+  await keep('phone.webp', await open(390, 770, 2, 'now'));
 
   // The picture for links: the logo, the name and the sentence over the real star map.
   const map = await sky.locator('.map canvas').evaluate((c) => c.toDataURL());
