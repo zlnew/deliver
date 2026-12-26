@@ -250,11 +250,11 @@ impl Write<'_> {
             TaskState::Canceled => self.canceled_event(&key, req.comment)?,
             _ => {}
         }
-        self.event(
-            "attention.resolved",
-            attention,
-            &json!({"task_key":key,"attention_key":attention,"decision":req.decision,"comment":req.comment}),
-        )?;
+        let mut payload = json!({"task_key":key,"attention_key":attention,"decision":req.decision});
+        if let Some(comment) = req.comment {
+            payload["comment"] = json!(comment);
+        }
+        self.event("attention.resolved", attention, &payload)?;
         let mut data = json!({"attention_key":attention,"task_key":key,"task_state":to});
         if to == TaskState::Delivered {
             let mode = GrantMode::HumanApproved;
