@@ -93,6 +93,34 @@ Errors: `INVALID_TRANSITION` the revision is approved, or was replaced by a newe
 {"project": "example", "req_key": "REQ-001", "mode": "append", "criteria": [{"kind": "PROOF", "description": "npm test exits with 0"}]}
 ```
 
+### spec_propose
+
+Ask for a decision. Every requirement needs a check. Editing a proposal returns it to `WRITING`.
+
+Required: `project`, `spec_key`, `rev`
+
+Optional: none
+
+Errors: `INVALID_TRANSITION`
+
+```json
+{"project":"example","spec_key":"SPEC-001","rev":1}
+```
+
+### spec_decide
+
+Use `REQUEST_REVISION` for changes or `REJECT` to close the proposed revision. The comment must be nonblank and at most 2000 characters. Read the decision in `proposal.state` and `proposal.words`.
+
+Required: `project`, `spec_key`, `rev`, `decision`, `comment`, `confirm`
+
+Optional: none
+
+Errors: `CONFIRM_REQUIRED`, `INVALID_TRANSITION`
+
+```json
+{"project":"example","spec_key":"SPEC-001","rev":1,"decision":"REQUEST_REVISION","actor":"owner-1","comment":"Owner said: \"Include the date.\"","confirm":true}
+```
+
 ### spec_approve
 
 For a person to decide. Freezes the revision.
@@ -165,6 +193,34 @@ Optional: none
 {"project": "example", "task_key": "TASK-001"}
 ```
 
+### task_ask
+
+Ask one question on an active task. It blocks completion until answered. Give nonblank text of up to 2000 characters.
+
+Required: `project`, `task_key`, `question`
+
+Optional: none
+
+Errors: `INVALID_TRANSITION`
+
+```json
+{"project":"example","task_key":"TASK-001","question":"Include refunds?"}
+```
+
+### task_answer
+
+Answer the open question with nonblank text of up to 2000 characters. Read `questions` on the task for the history.
+
+Required: `project`, `task_key`, `answer`, `confirm`
+
+Optional: none
+
+Errors: `CONFIRM_REQUIRED`, `INVALID_TRANSITION`
+
+```json
+{"project":"example","task_key":"TASK-001","actor":"owner-1","answer":"Owner said: \"Include all refunds.\"","confirm":true}
+```
+
 ### task_accept
 
 Accept work without proof on explicit owner instruction.
@@ -211,7 +267,7 @@ Errors: `ARTIFACT_HASH_MISMATCH` the task has another hash; `INVALID_TRANSITION`
 
 ### attention_list
 
-The first page with open or unfiltered items includes `plans`, the drafts with at least one check. Later pages and resolved lists return an empty `plans` array.
+The first open or unfiltered page includes proposed revisions in `plans` and unanswered questions on active tasks in `questions`. Later pages and resolved lists return both arrays empty. The cursor pages through task attention items.
 
 Read only. Items that wait for a person. `status` is `OPEN` or `RESOLVED`.
 
@@ -251,4 +307,4 @@ Read only. Handy when the client can read resources. A Markdown answer has the t
 
 ## Only in the CLI
 
-Only the 15 tools on this page exist over MCP. Every other command is in the CLI only: see the [CLI reference](cli-reference.md). If you have no shell, ask the person to run the command.
+Only the 19 tools on this page exist over MCP. Every other command is in the CLI only: see the [CLI reference](cli-reference.md). If you have no shell, ask the person to run the command.

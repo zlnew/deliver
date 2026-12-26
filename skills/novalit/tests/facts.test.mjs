@@ -28,8 +28,8 @@ before(async () => { [{ tools }] = await mcp(state('project'), [['tools/list', {
 test('the parsers see the whole surface', () => {
   assert.equal(codes.length, 11);
   assert.equal(http.size, 10);
-  assert.equal(types.length, 21);
-  assert.equal(tools.length, 15);
+  assert.equal(types.length, 27);
+  assert.equal(tools.length, 19);
   assert.ok([...help.values()].filter(spec => spec.leaf).length >= 35);
 });
 
@@ -94,6 +94,14 @@ const cases = [
   ['project create', 'CONFLICT', 'project', 'novalit project create example --name Again'],
   ['project archive', 'CONFIRM_REQUIRED', 'project', 'novalit project archive example'],
   ['project archive', 'CONFLICT', 'archived', 'novalit project archive example --confirm'],
+  ['spec propose','INVALID_TRANSITION','proposed','novalit spec propose SPEC-001 --rev 1'],
+  ...['spec revise','spec reject'].flatMap(cmd => [
+    [cmd,'CONFIRM_REQUIRED','proposed', 'novalit '+cmd+' SPEC-001 --rev 1 --comment change'],
+    [cmd,'INVALID_TRANSITION','draft', 'novalit '+cmd+' SPEC-001 --rev 1 --comment change --confirm'],
+  ]),
+  ['task ask','INVALID_TRANSITION','asked','novalit task ask TASK-001 --question more'],
+  ['task answer','CONFIRM_REQUIRED','asked','novalit task answer TASK-001 --answer yes'],
+  ['task answer','INVALID_TRANSITION','planned','novalit task answer TASK-001 --answer yes --confirm'],
   ['spec approve', 'CONFIRM_REQUIRED', 'draft', 'novalit spec approve SPEC-001 --rev 1'],
   ['spec approve', 'INVALID_TRANSITION', 'approved', 'novalit spec approve SPEC-001 --rev 1 --confirm'],
   ['req add', 'INVALID_TRANSITION', 'approved', 'novalit req add SPEC-001 --rev 1 --title a --body b'],
@@ -180,6 +188,7 @@ test('the MCP reference covers every tool and argument', () => {
 
 const report = sha('Report\n');
 const from = { project_list:'project',spec_draft:'project',req_upsert:'draft',req_remove:'draft',criteria_set:'draft',
+  spec_propose:'draft', spec_decide:'proposed', task_ask:'planned', task_answer:'asked',
   spec_approve: 'draft', spec_get: 'approved', task_plan: 'approved', task_list: 'planned', task_get: 'planned',
   task_accept:'failed', task_submit_artifact:'planned', attest_submit:'submitted',
   attention_list: 'review', attention_resolve: 'review' };
@@ -189,6 +198,12 @@ const refusals = [
   ['req_remove', 'CONFIRM_REQUIRED', 'draft', { confirm: false }],
   ['req_remove', 'INVALID_TRANSITION', 'approved', {}],
   ['criteria_set', 'INVALID_TRANSITION', 'approved', {}],
+  ['spec_propose','INVALID_TRANSITION','proposed',{}],
+  ['spec_decide','CONFIRM_REQUIRED','proposed',{confirm:false}],
+  ['spec_decide','INVALID_TRANSITION','draft',{}],
+  ['task_ask','INVALID_TRANSITION','asked',{}],
+  ['task_answer','CONFIRM_REQUIRED','asked',{confirm:false}],
+  ['task_answer','INVALID_TRANSITION','planned',{}],
   ['spec_approve', 'CONFIRM_REQUIRED', 'draft', { confirm: undefined }],
   ['spec_approve', 'INVALID_TRANSITION', 'approved', {}],
   ...['req_upsert', 'req_remove', 'criteria_set'].map(tool => [tool, 'INVALID_TRANSITION', 'drift', {}]),

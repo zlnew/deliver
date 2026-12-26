@@ -27,7 +27,7 @@ novalit attention list --status OPEN --json
 novalit attention show ATN-001 --json
 ```
 
-Read `plans` for drafts waiting for approval. A replacement draft needs its own review.
+Read `plans` for proposals and `questions` for tasks waiting for answers. A person can approve a proposal, ask for changes or reject it. A replacement draft needs its own review. Record the person's answer in `--answer`. Answering leaves a separate decision about a changed plan open.
 
 `attention show` has the reasons, the task and its receipts. Show the person the artifact address and hash, the failed or missing checks, and any comment.
 

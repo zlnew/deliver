@@ -70,6 +70,7 @@ novalit spec create --title "Refund report" --content-file spec.md --json
 novalit req add SPEC-001 --rev 1 --title "Refund window" --body "Refunds close after 30 days." --json
 novalit ac add REQ-001 --kind PROOF --description "npm test exits with 0" --json
 novalit spec show SPEC-001 --rev 1 --json
+novalit spec propose SPEC-001 --rev 1 --json
 ```
 
 Use the keys from each answer; the ones here are examples. Then stop: show the person the revision and ask for approval. How they approve is in [human decisions](references/human-decisions.md#approve-a-spec-revision).
@@ -80,4 +81,4 @@ Use the keys from each answer; the ones here are examples. Then stop: show the p
 novalit task create --spec SPEC-001 --rev 1 --title "Write the refund report" --criteria AC-001 --json
 ```
 
-Tasks start OPEN. A missing or failed result keeps them open. Once all proof passes, NovaLit issues a grant or asks for the required human approval.
+Tasks start OPEN. A missing or failed result keeps them open. An open question holds the task open too. When all proof passes and every question has an answer, NovaLit issues a grant or asks for the required human approval.

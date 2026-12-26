@@ -22,6 +22,7 @@ const reference = {
   init: 'blank', doctor: 'project', serve: 'serve', 'mcp stdio': 'project', 'mcp http': 'serve',
   'project create': 'blank', 'project list': 'project', 'project show': 'project', 'project archive': 'project',
   'spec create':'project','spec draft-rev':'approved','spec list':'draft',
+  'spec propose':'draft', 'spec revise':'proposed', 'spec reject':'proposed', 'task ask':'planned', 'task answer':'asked',
   'spec show': 'approved', 'spec approve': 'draft', 'req add': 'draft', 'req remove': 'draft', 'req list': 'draft', 'ac add': 'draft', 'ac list': 'draft',
   'task create':'approved','task list':'planned','task show':'planned',
   'task accept':'failed','task submit':'planned','task cancel':'planned',

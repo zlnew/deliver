@@ -182,6 +182,42 @@ A requirement needs at least one check and all must be proven. One failed check 
 novalit spec show SPEC-001 --rev 1 --json
 ```
 
+### novalit spec propose
+
+`novalit spec propose <SPEC> --rev N`
+
+Ask for a decision. The draft needs at least one requirement and a check for each requirement. An edit ends the proposal. Propose the changed draft again when it is ready.
+
+Errors: `INVALID_TRANSITION` for a proposal already waiting, a rejection or a closed revision.
+
+```sh
+novalit spec propose SPEC-001 --rev 1 --json
+```
+
+### novalit spec revise
+
+`novalit spec revise <SPEC> --rev N --comment TEXT --confirm`
+
+Ask for changes to a proposed revision. The draft shows `CHANGES` and the comment in `proposal.words`. Give a nonblank comment of up to 2000 characters.
+
+Errors: `CONFIRM_REQUIRED`, `INVALID_TRANSITION`
+
+```sh
+novalit spec revise SPEC-001 --rev 1 --actor owner-1 --comment 'Owner said: "Include the refund date."' --confirm --json
+```
+
+### novalit spec reject
+
+`novalit spec reject <SPEC> --rev N --comment TEXT --confirm`
+
+Reject a proposed revision with a nonblank comment of up to 2000 characters. The previous approval stays in force. Start a new revision to make further changes.
+
+Errors: `CONFIRM_REQUIRED`, `INVALID_TRANSITION`
+
+```sh
+novalit spec reject SPEC-001 --rev 1 --actor owner-1 --comment 'Owner said: "Keep the current policy."' --confirm --json
+```
+
 ### novalit spec approve
 
 `novalit spec approve <SPEC> --rev N --confirm [--note TEXT]`
@@ -298,6 +334,30 @@ Errors: `INVALID_TRANSITION` waiting for a person, or finished; `ARTIFACT_HASH_M
 novalit task submit TASK-001 --artifact-uri report.md --artifact-hash "$(sha256sum report.md | cut -d ' ' -f 1)" --json
 ```
 
+### novalit task ask
+
+`novalit task ask <TASK> --question TEXT`
+
+Ask one question on an open task or one needing attention. Work and results can still arrive. The task cannot finish until the person answers. Questions and answers each need nonblank text of up to 2000 characters.
+
+Errors: `INVALID_TRANSITION`
+
+```sh
+novalit task ask TASK-001 --question 'Include refunds?' --json
+```
+
+### novalit task answer
+
+`novalit task answer <TASK> --answer TEXT --confirm`
+
+Answer the open question. NovaLit checks completion again. Read `questions` on the task for the history, oldest first.
+
+Errors: `CONFIRM_REQUIRED`, `INVALID_TRANSITION`
+
+```sh
+novalit task answer TASK-001 --actor owner-1 --answer 'Owner said: "Include all refunds."' --confirm --json
+```
+
 ### novalit task accept
 
 `novalit task accept <TASK> --comment TEXT --confirm`
@@ -349,7 +409,7 @@ novalit attest list TASK-001 --include-voided --json
 
 ### novalit attention list
 
-The first page with open or unfiltered items includes `plans`, the drafts with at least one check. Later pages and resolved lists return an empty `plans` array.
+The first open or unfiltered page includes proposed revisions in `plans` and unanswered questions on active tasks in `questions`. Later pages and resolved lists return both arrays empty. The cursor pages through task attention items.
 
 `novalit attention list [--status STATUS] [--limit N] [--cursor C]`
 
