@@ -1,9 +1,10 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { button, heading, live, main, signedIn } from './helpers.ts';
+import { button, heading, live, signedIn } from './helpers.ts';
 
 /** The star map. All on it is in the lists too, so these are about the picture and the ways into it. */
 const map = (page: Page) => page.getByRole('group', { name: /^Map of your sky/ });
+const needs = (page: Page) => page.locator('main section.needs');
 const canvas = (page: Page) => page.locator('.map canvas');
 const tip = (page: Page) => page.locator('.map .tip');
 const star = (page: Page, name: string | RegExp) => map(page).getByRole('link', { name });
@@ -38,10 +39,10 @@ async function find(page: Page, name: RegExp): Promise<{ x: number; y: number }>
   await heading(page).focus();
   await expect(tip(page)).toHaveCount(0);
   // Near the side of a small screen the words do not stand right under it.
-  const wide = (await canvas(page).boundingBox())!.width;
-  for (const x of [at.x, ...Array.from({ length: Math.ceil(wide / 16) }, (_, i) => 8 + i * 16)]) for (const y of [at.y - 20, at.y + at.high + 18]) {
+  const box = (await canvas(page).boundingBox())!;
+  for (const x of [at.x, ...Array.from({ length: Math.ceil(box.width / 16) }, (_, i) => 8 + i * 16)]) for (const y of [at.y - 20, at.y + at.high + 18]) {
     if (y < 0) continue;
-    await canvas(page).hover({ position: { x, y } });
+    await page.mouse.move(box.x + x, box.y + y);
     await page.evaluate(() => new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(done)); }));
     if (await tip(page).filter({ hasText: name }).count()) return { x, y };
   }
@@ -52,32 +53,32 @@ for (const calm of [true, false]) test(`a mouse shows what a star is and opens i
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page, 'expenses/now', calm);
   const at = await find(page, /Monthly totals in a blink/);
-  await expect(tip(page)).toContainText('Dim. 1 of 5 planets lit');
+  await expect(tip(page)).toContainText('Rising. 1 of 5 planets lit');
   await canvas(page).click({ position: at });
   await expect(page).toHaveURL(/#\/expenses\/plan\/SPEC-002$/);
   await expect(heading(page)).toHaveText('Monthly totals in a blink');
 });
 test('the keyboard: the map is one stop with a summary, the arrow keys go from star to star, Enter opens one', async ({ page }) => {
   await open(page);
-  await expect(map(page)).toHaveAccessibleName('Map of your sky: 1 dim star, 1 dead star, 1 nebula. 1 bright star fell into the event horizon. The arrow keys go from star to star.');
+  await expect(map(page)).toHaveAccessibleName('Map of your sky: 1 bright star, 2 rising stars, 1 dark star, 1 nebula. In the middle is the event horizon. The arrow keys go from star to star.');
   await heading(page).focus();
   await page.keyboard.press('Tab');
-  await expect(star(page, 'Monthly totals in a blink, Dim. 1 of 5 planets lit')).toBeFocused();
+  await expect(star(page, 'Monthly totals in a blink, Rising. 1 of 5 planets lit')).toBeFocused();
   await expect(tip(page)).toContainText('Monthly totals in a blink');
   await page.keyboard.press('ArrowRight');
   await expect(star(page, /^Take your expenses with you, A nebula/)).toBeFocused();
   await page.keyboard.press('End');
-  await expect(star(page, 'The event horizon, 1 bright star fell in')).toBeFocused();
+  await expect(star(page, 'The event horizon, In there is the past')).toBeFocused();
   await page.keyboard.press('ArrowLeft');
-  await expect(star(page, /^Split a bill with a friend, Dead/)).toBeFocused();
+  await expect(star(page, /^Bring in your bank file, Bright\. All 3 planets lit/)).toBeFocused();
   // One stop: the next one is in the lists.
   await page.keyboard.press('Tab');
   await expect(map(page).locator(':focus')).toHaveCount(0);
-  await expect(main(page).getByRole('list', { name: 'What needs you' }).getByRole('link').first()).toBeFocused();
+  await expect(needs(page).getByRole('link').first()).toBeFocused();
   await page.keyboard.press('Shift+Tab');
-  await expect(star(page, /^Split a bill/)).toBeFocused();
+  await expect(star(page, /^Bring in/)).toBeFocused();
   await page.keyboard.press('Enter');
-  await expect(heading(page)).toHaveText('Split a bill with a friend');
+  await expect(heading(page)).toHaveText('Bring in your bank file');
 });
 test.describe('with a finger', () => {
   test.use({ hasTouch: true, isMobile: true });
@@ -87,7 +88,7 @@ test.describe('with a finger', () => {
     await page.mouse.move(5, 5);
     await expect(tip(page)).toHaveCount(0);
     await canvas(page).tap({ position: at });
-    await expect(tip(page)).toContainText(/Monthly totals in a blink.*Press again to open/s);
+    await expect(tip(page)).toContainText(/Monthly totals in a blink.*Press again to fly there/s);
     await expect(page).toHaveURL(/now$/);
     await heading(page).tap();
     await expect(tip(page)).toHaveCount(0);
@@ -150,14 +151,14 @@ test('when time is stopped it draws nothing until something happens', async ({ p
   await star(page, /^Monthly totals/).focus();
   await expect(tip(page)).toContainText('Monthly totals in a blink');
   await nothing();
-  // A star that is proven now still falls in, to the end.
+  // The last proof of a star is still seen: it goes nearer and its flash ends.
   const before = await drawn();
   await page.evaluate(() => {
     const { store } = window.mock;
     store.launch('expenses', 'TASK-007', 'worker-a', 'x');
     for (const check of [0, 1]) store.show('expenses', 'TASK-007', check, true, 'test script', 'Fine.');
   });
-  await expect(star(page, /^Split a bill/)).toHaveCount(0);
+  await expect(star(page, /^Split a bill with a friend, Bright/)).toBeAttached();
   await nothing();
   expect(await drawn()).toBeGreaterThan(before + 30);
   await page.setViewportSize({ width: 500, height: 844 });
@@ -166,7 +167,7 @@ test('when time is stopped it draws nothing until something happens', async ({ p
   expect(await more()).toBeGreaterThan(2);
 });
 
-test('a new proof makes its star brighter, and the last one lets it fall in', async ({ page }) => {
+test('a new proof makes its star brighter, and the last one makes it shine in full, where it stays', async ({ page }) => {
   await open(page, 'billing/now');
   await expect(heading(page)).toHaveText('Before the first star');
   await page.evaluate(() => {
@@ -178,19 +179,20 @@ test('a new proof makes its star brighter, and the last one lets it fall in', as
   const prove = (...parts: number[]) => page.evaluate((all) => { const { store } = window.mock; for (const n of all) { const key = `TASK-${String(n + 1).padStart(3, '0')}`; store.launch('billing', key, 'worker-a', 'x'); store.show('billing', key, 0, true, 'test script', 'Fine.'); } }, parts);
   const light = async (words: string): Promise<number> => { await expect(star(page, `Refunds, ${words} planets lit`)).toBeAttached(); return (await picture(page)).light; };
   // Six planets are drawn. The proof of the others shows only in the light of the star itself.
-  const dead = await light('Dead. 0 of 14');
+  const dead = await light('Dark. 0 of 14');
   await prove(6);
-  const first = (await light('Dim. 1 of 14')) - dead;
+  const first = (await light('Rising. 1 of 14')) - dead;
   await prove(7, 8, 9, 10, 11, 12, 13);
-  const more = (await light('Dim. 8 of 14')) - dead;
+  const more = (await light('Rising. 8 of 14')) - dead;
   expect(first).toBeGreaterThan(1000);
   // Far more than a star that only gets a little larger.
   expect(more).toBeGreaterThan(first * 2.5);
 
   await star(page, /^Refunds/).focus();
   await prove(0, 1, 2, 3, 4, 5);
-  await expect(star(page, /^Refunds/)).toHaveCount(0);
-  await expect(star(page, 'The event horizon, 1 bright star fell in')).toBeFocused();
+  await expect(star(page, 'Refunds, Bright. All 14 planets lit')).toBeFocused();
+  await heading(page).focus();
+  expect((await picture(page)).light - dead).toBeGreaterThan(more);
 });
 
 test('200 plans and 1,180 tasks: the map groups them, is there soon, and draws fast', async ({ page }) => {
@@ -205,7 +207,7 @@ test('200 plans and 1,180 tasks: the map groups them, is there soon, and draws f
   // From the moment the page has its lists, the code and the first picture included.
   const start = Date.now();
   await expect(map(page).getByRole('link')).toHaveCount(37);
-  await expect(page.getByRole('link', { name: '14 more stars' })).toBeVisible();
+  await expect(page.getByRole('link', { name: '164 more stars' })).toBeVisible();
   await page.waitForTimeout(1500);
   const times = await page.evaluate(() => (window as unknown as { times: number[] }).times);
   const sorted = times.toSorted((a, b) => a - b);
@@ -221,7 +223,7 @@ test('a small screen has fewer stars, and pointing at a row lights its star', as
   await open(page, 'shop/now');
   await expect(map(page).getByRole('link')).toHaveCount(15);
   const before = await picture(page);
-  await main(page).getByRole('list', { name: 'What needs you' }).getByRole('link').first().focus();
+  await needs(page).getByRole('link').first().focus();
   await expect.poll(() => picture(page)).not.toEqual(before);
 });
 
@@ -231,23 +233,33 @@ test('the lists are there first, and stay when the map does not come', async ({ 
   await page.route('**/assets/map-*.js', async (route) => { await asked; await route.abort(); });
   await signedIn(page, 'expenses/now');
   await live(page);
-  await expect(main(page).getByRole('list', { name: 'What needs you' }).getByRole('listitem')).toHaveCount(2);
+  await expect(needs(page).getByRole('listitem')).toHaveCount(3);
   await expect(canvas(page)).toHaveCount(1);
   await expect(map(page)).toHaveCount(0);
   answer();
   await expect(canvas(page)).toHaveCount(0);
-  await main(page).getByRole('list', { name: 'What needs you' }).getByRole('link').first().click();
+  await needs(page).getByRole('link').first().click();
   await expect(heading(page)).toHaveText('Show totals while they load');
 });
-test('the beacons have a map too, with pulses, and only when there are any', async ({ page }) => {
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await signedIn(page, 'expenses/beacons');
-  await live(page);
-  const first = await picture(page);
-  await expect.poll(() => picture(page)).not.toEqual(first);
-  await canvas(page).hover();
-  await expect(tip(page)).toContainText('Each landing sends a pulse');
-  await page.evaluate(() => { location.hash = '#/billing/beacons'; });
-  await live(page);
-  await expect(canvas(page)).toHaveCount(0);
+test('a map that nobody touches comes to rest: it asks for no frames any more, until somebody is there', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.addInitScript(() => {
+    Object.assign(window, { asked: 0 });
+    const real = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = (work) => { (window as unknown as { asked: number }).asked += 1; return real(work); };
+  });
+  const { more } = await count(page);
+  await open(page, 'expenses/now', false);
+  const asked = () => page.evaluate(() => (window as unknown as { asked: number }).asked);
+  expect(await more()).toBeGreaterThan(2);
+  // Its clock starts with the last thing that changed, and then the stars slow down.
+  await page.waitForTimeout(13_000);
+  await expect.poll(more, { timeout: 5000 }).toBe(0);
+  const before = await asked();
+  await page.waitForTimeout(1500);
+  expect(await asked()).toBe(before);
+  // Nothing else on the page moves either.
+  expect(await page.evaluate(() => document.getAnimations().filter((a) => a.playState === 'running' && a.timeline instanceof DocumentTimeline).length)).toBe(0);
+  await canvas(page).hover({ position: { x: 30, y: 30 } });
+  expect(await more()).toBeGreaterThan(2);
 });

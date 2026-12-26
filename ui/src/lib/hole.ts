@@ -20,7 +20,20 @@ const soft = (row: number, v: number): number => {
 };
 /** Draws a black hole: the far half of its disc, bent up over the shadow, then the shadow, then the near
  *  half. `radius` is the radius of the shadow in CSS pixels, `tilt` how round the disc looks from here. */
-export function paintHole(canvas: HTMLCanvasElement, radius: number, tilt = 0.3): void {
+const painted = new Map<string, HTMLCanvasElement>();
+export function holeOf(radius: number, tilt = 0.3): HTMLCanvasElement {
+  const key = `${radius}/${tilt}/${devicePixelRatio}`;
+  let canvas = painted.get(key);
+  // It takes long, so each one is painted once, and only copied after that.
+  if (!canvas) {
+    canvas = document.createElement('canvas');
+    paintHole(canvas, radius, tilt);
+    if (painted.size > 5) painted.clear();
+    painted.set(key, canvas);
+  }
+  return canvas;
+}
+function paintHole(canvas: HTMLCanvasElement, radius: number, tilt: number): void {
   const density = Math.min(2, devicePixelRatio || 1);
   const width = Math.ceil(radius * 9.4);
   const height = Math.ceil(radius * Math.max(4.4, 9.4 * tilt));

@@ -1,6 +1,6 @@
 import { BEGINNING } from './api.ts';
 import type { ApiError, Position } from './api.ts';
-import type { DeliverEvent } from './types.ts';
+import type { NovaLitEvent } from './types.ts';
 import { client } from './client.ts';
 import { queries } from './query.svelte.ts';
 
@@ -10,7 +10,7 @@ const STALL_MS = 45_000;
 const BACKOFF_MS = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000];
 
 /** Which cached resources an event makes stale. */
-function tagsFor(event: DeliverEvent): string[] {
+function tagsFor(event: NovaLitEvent): string[] {
   const task = event.payload['task_key'];
   const own = [event.entity_key, ...(typeof task === 'string' ? [task] : [])];
   const [area] = event.type.split('.');

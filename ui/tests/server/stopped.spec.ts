@@ -1,5 +1,5 @@
 import { ApiError, allPages } from '../../src/lib/api.ts';
-import type { DeliverEvent } from '../../src/lib/types.ts';
+import type { NovaLitEvent } from '../../src/lib/types.ts';
 import { expect, test, write } from './fixtures.ts';
 
 /** Stops and starts the server, so these run one after the other on a server that nobody shares. */
@@ -22,7 +22,7 @@ test('a server that stops: the stream ends, reads are offline, a write is unknow
   // The same key again: it counts once, whatever happened to the first try.
   await cancel();
   await cancel();
-  const after: DeliverEvent[] = [];
+  const after: NovaLitEvent[] = [];
   const close = api.openEvents(slug, last, { onOpen: () => {}, onEvent: (e) => void after.push(e), onKeepalive: () => {}, onClose: () => {} });
   await expect.poll(() => after.map((e) => e.type)).toEqual(['task.canceled']);
   close();
@@ -30,14 +30,14 @@ test('a server that stops: the stream ends, reads are offline, a write is unknow
 
 test('the app stays open while the server is away, says so, and is up to date again afterwards', async ({ page, novalit, site, slug }) => {
   const app = page.locator('.app');
-  await page.addInitScript((token) => sessionStorage.setItem('deliver.token', token), novalit.token);
+  await page.addInitScript((token) => sessionStorage.setItem('novalit.token', token), novalit.token);
   await page.goto(`${site}#/${slug}/plans`);
   await expect(app).toHaveAttribute('data-connection', 'healthy');
   await novalit.stop();
-  await expect(page.getByRole('region', { name: 'Connection' })).toContainText('You are offline. You can still read this page.');
+  await expect(page.getByRole('region', { name: 'Connection' })).toContainText('You are out of reach. What you see is old light.');
   await expect(page.locator('main h1')).toHaveText('Stars');
   await novalit.start();
-  await page.getByRole('button', { name: 'Reconnect' }).click();
+  await page.getByRole('button', { name: 'Reach out again' }).click();
   await expect(app).toHaveAttribute('data-connection', 'healthy');
   await expect(page.getByRole('region', { name: 'Connection' })).toHaveCount(0);
 });

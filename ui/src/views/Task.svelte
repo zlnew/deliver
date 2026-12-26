@@ -10,6 +10,8 @@
   import Moved from '../components/Moved.svelte';
   import Page from '../components/Page.svelte';
   import Rows from '../components/Rows.svelte';
+  import { glowOf } from '../components/Sign.svelte';
+  import Vista from '../components/Vista.svelte';
   import Words from '../components/Words.svelte';
   import Yes from '../components/Yes.svelte';
   import { Seen, movedOn, useAct } from '../lib/act.svelte.ts';
@@ -43,9 +45,9 @@
   const asks = $derived(t?.state === 'NEEDS_ATTENTION' && !drift ? t.attention : null);
   const failed = $derived(t?.checks.some((c) => c.status === 'FAILED') ?? false);
   const canAccept = $derived(t?.state === 'OPEN' && !!hash && !t.needs_new_work && !drift);
-  const story = $derived(!t ? '' : t.state === 'CANCELED' ? 'It brings no light, but its story can still be read.' : t.state === 'REJECTED' ? 'You said no to it. Its story can still be read.'
+  const story = $derived(!t ? '' : t.state === 'CANCELED' ? 'It drifts now. Its story can still be read.' : t.state === 'REJECTED' ? 'You gave it no light. Its story can still be read.'
     : t.state === 'DELIVERED' ? (passed(t) === t.checks.length ? 'It was said, and then it was shown.' : 'You trusted it. Trust is not light, so its planets stay dark.')
-      : drift ? 'It was made for an older plan. You decide what happens to it.' : t.needs_new_work ? 'The next launch starts from your words.' : !hash ? 'Until then it is only an intention.'
+      : drift ? 'It flies to a star that is not the same any more. You decide where it goes.' : t.needs_new_work ? 'The next launch starts from your words.' : !hash ? 'Until then it is only an intention.'
         : asks ? 'All other light is here. This part only you can see.' : failed ? 'Somebody said “done”. The light said no.' : 'Somebody said “done”. Not all the light has arrived.');
 
   // The changed plan: the newest approved one.
@@ -60,7 +62,7 @@
   const seen = new Seen(() => query.current, () => now);
   let window_ = $state<'change' | 'reject' | 'accept' | 'cancel' | null>(null);
   let words = $state('');
-  const stopped = $derived(seen.changed && !act.busy ? 'This task changed while you were writing. Go back and look at it again.' : '');
+  const stopped = $derived(seen.changed && !act.busy ? 'This probe moved while you were writing. Turn back and look again.' : '');
   function done(): void {
     words = '';
     seen.again();
@@ -79,11 +81,11 @@
   /** The address of this action has no version in it, so the version is looked at right before. */
   const accept = (comment: string): Promise<boolean> => {
     const read = facts(t!);
-    return send((o) => client.api.acceptTask(slug, key, { comment, confirm: true }, o), () => 'Landed, on your word.', async () => {
-      if (facts(await client.api.getTask(slug, key)) !== read) throw movedOn('This task');
+    return send((o) => client.api.acceptTask(slug, key, { comment, confirm: true }, o), () => 'It crossed in the dark, on your word.', async () => {
+      if (facts(await client.api.getTask(slug, key)) !== read) throw movedOn('This probe');
     });
   };
-  const cancel = (reason: string): Promise<boolean> => send((o) => client.api.cancelTask(slug, key, { reason, confirm: true }, o), () => 'Called off.');
+  const cancel = (reason: string): Promise<boolean> => send((o) => client.api.cancelTask(slug, key, { reason, confirm: true }, o), () => 'It drifts now.');
 
   // Which checks of the changed plan this task gets.
   const target = useQuery(() => (drift && t && to !== null ? specQuery(slug, t.spec_key, to) : null));
@@ -97,46 +99,48 @@
 </script>
 
 <Page title={t?.title ?? key}>
-  {#snippet path()}<p class="path">{#if t}<a href={href(slug, 'plan', t.spec_key)}><Marked text={plan.current?.data?.title ?? t.spec_key} /></a>{:else}<a href={href(slug, 'plans')}>Stars</a>{/if}<span class="mono">{key}{#if t}, for revision {t.rev}{/if}</span></p>{/snippet}
+  {#snippet sky()}{#if t}<Vista of="probe" glow={glowOf(t)} />{/if}{/snippet}
+  {#snippet path()}<p class="path">{#if t}<a href={href(slug, 'plan', t.spec_key)}><Marked text={plan.current?.data?.title ?? t.spec_key} /></a>{:else}<a href={href(slug, 'plans')}>Stars</a>{/if}<span class="mono">{key}{#if t}, for cycle {t.rev}{/if}</span></p>{/snippet}
   {#snippet about()}{#if t}<p class="lead"><b>{sentence(t)}.</b> {story}</p>{/if}{/snippet}
   <Load of={[query.current]}>
     {const task = $derived(t!)}
     <div class="split">
       <div>
-        <section class="part"><h2>What has to be seen</h2><Checks {task} yes={task.grant?.approved_by} /></section>
-        {#if query.current!.data!.words && task.state !== 'CANCELED'}<section class="part"><h2>What you wrote</h2><p class="said"><Marked text={query.current!.data!.words} /></p></section>{/if}
+        <section class="part"><h2>What has to come to light</h2><Checks {task} yes={task.grant?.approved_by} /></section>
+        {#if query.current!.data!.words && task.state !== 'CANCELED'}<section class="part"><h2>What you said</h2><p class="said"><Marked text={query.current!.data!.words} /></p></section>{/if}
         {#if hash}
-          <section class="part"><h2>The work</h2>
+          <section class="part"><h2>What came back</h2>
             {#if work?.summary}<p class="said gap"><Marked text={work.summary} /></p>{/if}
             <Load of={[file.current]}>{#if work}<File file={work} uri={task.artifact_uri ?? ''} {reading} whole={whole.current} />{/if}</Load>
           </section>
         {/if}
-        <section class="part"><h2>The mission</h2><p class="said">{#if task.description}<Marked text={task.description} />{:else}<span class="dim">Nobody described it.</span>{/if}</p></section>
+        <section class="part"><h2>Why it was sent</h2><p class="said">{#if task.description}<Marked text={task.description} />{:else}<span class="dim">Nobody wrote it down.</span>{/if}</p></section>
         {#if query.current!.data!.launches.length}
-          <section class="part"><h2>Launches</h2><p class="dim">Each launch is one exact version of the work. A new launch starts in the dark again.</p>
+          <section class="part"><h2>Launches</h2><p class="dim">Each launch is one exact version of the work. Every launch starts in the dark.</p>
             <Rows rows={query.current!.data!.launches.toReversed()} id={(l) => `${l.at}${l.hash}`} first={5} look="launches">
               {#snippet row(l)}
-                {const bad = $derived(l.results.findLast((r) => r.status !== 'PASS'))}
+                {const last = $derived(l.results.filter((r) => r.void_reason !== 'SUPERSEDED'))}
+                {const bad = $derived(last.findLast((r) => r.status !== 'PASS'))}
                 <time datetime={l.at}>{upper(when(l.at))}</time>
-                <div><span class="mono">{l.hash}</span><br /><small>Launched by <Marked text={l.by} />. {#if bad}Eclipsed: <Marked text={bad.summary ?? 'no words came with it'} />{:else if l.results.length}{many(l.results.length, 'proof')} arrived.{:else}No light yet.{/if}</small></div>
+                <div><span class="mono">{l.hash}</span><br /><small>Launched by <Marked text={l.by} />. {#if bad}Eclipsed: <Marked text={bad.summary ?? 'no words came with it'} />{:else if last.length}{many(last.length, 'signal')} arrived.{:else}No light yet.{/if}</small></div>
               {/snippet}
             </Rows>
           </section>
         {/if}
         {#if task.grant}
-          <section class="part"><h2>Beyond the horizon</h2><p><Landed grant={task.grant} />, {when(task.grant.issued_at)}. <a class="link" href={href(slug, 'records', task.grant.grant_key)}>Record {task.grant.grant_key}</a></p></section>
+          <section class="part"><h2>Past the horizon</h2><p><Landed grant={task.grant} />, {when(task.grant.issued_at)}. <a class="link" href={href(slug, 'records', task.grant.grant_key)}>See it there, {task.grant.grant_key}</a></p></section>
         {/if}
       </div>
-      <aside>
+      <aside class={{ first: drift }}>
         {#if !window_}<Answer {act} onsent={done} />{/if}
         {#if active}
-          {#if seen.changed && !act.busy && !act.unknown && !window_}<Moved {seen} what="This task" />
+          {#if seen.changed && !act.busy && !act.unknown && !window_}<Moved {seen} what="This probe" />
           {:else if drift}
-            <h2>The plan changed</h2>
-            <p class="dim">This task was made for revision {task.rev}. Choose which checks of the changed plan it gets. Work that came in before does not count any more.</p>
+            <h2>Its star changed</h2>
+            <p class="dim">This probe was sent to cycle {task.rev}. Choose what it has to bring to light now. What came back before does not count any more.</p>
             <Load of={[newest.current, target.current]}>
-              <form onsubmit={(e) => { e.preventDefault(); void resolve('REPIN_SPEC', `Moved to revision ${to}. It needs a new launch.`, { to_rev: to!, ac_keys: chosen }); }}>
-                <fieldset><legend>Checks of revision {to}</legend>
+              <form onsubmit={(e) => { e.preventDefault(); void resolve('REPIN_SPEC', `It flies to cycle ${to}. It needs a new launch.`, { to_rev: to!, ac_keys: chosen }); }}>
+                <fieldset><legend>What cycle {to} asks for</legend>
                   <Rows rows={next} id={(c) => c.ac_key} first={20}>
                     {#snippet row(c)}
                       {const was = $derived(had.get(c.lineage_id))}
@@ -145,9 +149,9 @@
                     {/snippet}
                   </Rows>
                 </fieldset>
-                {#if gone.length}<p class="dim">Not in the plan any more: {#each gone as c, i (c.ac_key)}{i ? ', ' : ''}<del><Marked text={c.description} /></del>{/each}</p>{/if}
-                {#if chosen.length < least}<p class="gold" role="status">Choose at least {many(least, 'check')}, as many as it had.</p>{/if}
-                <button class="primary" disabled={!act.ready || !seen.ready || chosen.length < least}>{act.busy ? 'Sending…' : `Move it to revision ${to}`}</button>
+                {#if gone.length}<p class="dim">Gone from this star: {#each gone as c, i (c.ac_key)}{i ? ', ' : ''}<del><Marked text={c.description} /></del>{/each}</p>{/if}
+                {#if chosen.length < least}<p class="gold" role="status">Choose at least {least}, as many as it had.</p>{/if}
+                <button class="primary" disabled={!act.ready || !seen.ready || chosen.length < least}>{act.busy ? 'On its way…' : `Send it to cycle ${to}`}</button>
               </form>
             </Load>
           {:else if asks}
@@ -156,18 +160,18 @@
             {#if work?.text != null && !reading.differs && (!reading.complete || reading.marks)}
               <p class="gold">{#if !reading.complete}{onlyPart(reading.on, reading.total)}{/if} {#if reading.marks}{marksText(reading.marks, reading.cut ? 'This part has' : 'The work has', 'It also has', false)}{/if}</p>
             {/if}
-            {#if reading.differs}<p class="bad">The copy here is not the work that was handed in, so a yes would be about something you did not see.</p>{/if}
-            <div class="deck"><Yes of={now!} press="Yes, I see it" hold="Hold to say yes" disabled={!act.ready || !seen.ready || reading.differs || !work} onyes={() => resolve('APPROVE', 'You saw it, and it landed.')} /><button disabled={!act.ready || !seen.ready} onclick={() => (window_ = 'change')}>No, ask for a new version</button></div>
+            {#if reading.differs}<p class="bad">The copy here is not the work that came back, so your yes would fall on something you did not see.</p>{/if}
+            <div class="deck"><Yes of={now!} press="I see it, give it light" hold="Hold to give it light" disabled={!act.ready || !seen.ready || reading.differs || !work} onyes={() => resolve('APPROVE', 'You saw it, and it crossed the horizon.')} /><button disabled={!act.ready || !seen.ready} onclick={() => (window_ = 'change')}>Still dark, launch again</button></div>
           {:else}
-            <h2>Nothing needs your eyes</h2>
-            <p class="dim">{task.needs_new_work || failed ? 'An agent has to launch again.' : hash ? 'The missing proof has to arrive first.' : 'An agent has to launch it first.'}</p>
+            <h2>Nothing waits for your eyes</h2>
+            <p class="dim">{task.needs_new_work || failed ? 'An agent has to launch again.' : hash ? 'The missing signal has to arrive first.' : 'An agent has to launch it first.'}</p>
           {/if}
           <div class="quiet">
-            {#if canAccept}<button class="flat" disabled={!act.ready || !seen.ready} onclick={() => (window_ = 'accept')}>Land without proof</button>{/if}
-            {#if asks}<button class="flat stop" disabled={!act.ready || !seen.ready} onclick={() => (window_ = 'reject')}>Reject it</button>{/if}
-            <button class="flat stop" disabled={!act.ready || !seen.ready} onclick={() => (window_ = 'cancel')}>Call it off</button>
+            {#if canAccept}<button class="flat" disabled={!act.ready || !seen.ready} onclick={() => (window_ = 'accept')}>Let it cross in the dark</button>{/if}
+            {#if asks}<button class="flat stop" disabled={!act.ready || !seen.ready} onclick={() => (window_ = 'reject')}>Let it burn up</button>{/if}
+            <button class="flat stop" disabled={!act.ready || !seen.ready} onclick={() => (window_ = 'cancel')}>Let it drift</button>
           </div>
-        {:else}<h2>Nothing needs your eyes</h2><p class="dim">This task is over.</p>{/if}
+        {:else}<h2>Nothing waits for your eyes</h2><p class="dim">Its journey is over.</p>{/if}
       </aside>
     </div>
   </Load>
@@ -176,33 +180,30 @@
 {#if window_ && t}
   {const close = () => { window_ = null; }}
   {#if window_ === 'change'}
-    <Words {act} title="What should be different?" ask="The agent reads exactly this" bind:words {stopped} send="Send my no" back="Back" onsend={(comment) => resolve('REQUEST_REVISION', 'Sent. The next launch starts from your words.', { comment })} onclose={close} />
+    <Words {act} title="What did you not see?" ask="The next launch starts from exactly these words" bind:words {stopped} send="Launch again" back="Turn back" onsend={(comment) => resolve('REQUEST_REVISION', 'Sent. The next launch starts from your words.', { comment })} onclose={close} />
   {:else if window_ === 'reject'}
-    <Words {act} title="Reject this task?" ask="Why? You can leave this empty" optional bind:words {stopped} send="Reject it" danger back="Back" onsend={(comment) => resolve('REJECT', 'Rejected. It never counts.', comment ? { comment } : {})} onclose={close}><p>The task is over and never counts. To get another version, ask for one instead.</p></Words>
+    <Words {act} title="Let it burn up?" ask="Why? You can stay silent" optional bind:words {stopped} send="Let it burn up" danger back="Turn back" onsend={(comment) => resolve('REJECT', 'It burned up. It never counts.', comment ? { comment } : {})} onclose={close}><p>You reject this task. It ends here and never counts. If you want it another way, ask for a new launch instead.</p></Words>
   {:else if window_ === 'accept'}
-    <Words {act} title="Land it without proof?" ask="Why do you trust it?" bind:words {stopped} send="Land without proof" back="Back" onsend={accept} onclose={close}>
-      <p>You can. The task is complete then, but its planets stay dark: trust is not light. It is written down as your word, with what was missing:</p>
-      <ul>{#each t.checks.filter((c) => c.status !== 'PASSED') as c (c.ac_key)}<li><Marked text={c.description} /> <small>{c.status === 'FAILED' ? 'The proof failed' : 'Nothing was shown'}</small></li>{/each}</ul>
+    <Words {act} title="Let it cross in the dark?" ask="Why do you trust it?" bind:words {stopped} send="Let it cross in the dark" back="Turn back" onsend={accept} onclose={close}>
+      <p>You accept this task without proof. It is complete then, but its planets stay dark: trust is not light. The horizon remembers it as your word, with what was missing:</p>
+      <ul>{#each t.checks.filter((c) => c.status !== 'PASSED') as c (c.ac_key)}<li><Marked text={c.description} /> <small>{c.status === 'FAILED' ? 'Eclipsed' : 'Never shown'}</small></li>{/each}</ul>
       <p>This is launch <span class="mono">{hash}</span></p></Words>
   {:else}
-    <Words {act} title="Call off this mission?" ask="Why?" bind:words {stopped} send="Call it off" danger back="Keep it flying" onsend={cancel} onclose={close}><p>The task is canceled and never counts. Its story can still be read.</p></Words>
+    <Words {act} title="Let it drift away?" ask="Why?" bind:words {stopped} send="Let it drift" danger back="Keep it flying" onsend={cancel} onclose={close}><p>You cancel this task. Nobody waits for it any more, and it never counts. Its story can still be read.</p></Words>
   {/if}
 {/if}
 
 <style>
-  .lead b { color: var(--ink); font-weight: 560; }
   .said { white-space: pre-wrap; overflow-wrap: anywhere; }
   .gap { margin-bottom: 16px; }
-  .part :global(.launches li:not(.more)) { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); gap: 14px; padding: 9px 0; }
+  .part :global(.launches li:not(.more)) { padding: 9px 0; }
   time { color: var(--dim); font-size: .875rem; }
   .quiet { display: flex; flex-wrap: wrap; margin-top: 22px; }
   .quiet button:first-child { margin-left: -12px; }
   form { display: grid; gap: 12px; margin-top: 14px; }
-  fieldset { margin: 0; padding: 0; border: 0; }
   legend { padding: 0; font-weight: 560; }
   .tick { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 10px; min-height: 44px; padding: 8px 0; overflow-wrap: anywhere; }
-  .tick input { width: 20px; height: 20px; margin: 2px 0 0; accent-color: var(--gold); }
+  .tick input { width: 20px; height: 20px; margin: 2px 0 0; }
   del { color: #e0938c; }
   ul { margin: 0 0 14px; }
-  @media (max-width: 899px) { .part :global(.launches li:not(.more)) { grid-template-columns: minmax(0, 1fr); gap: 0; } }
 </style>

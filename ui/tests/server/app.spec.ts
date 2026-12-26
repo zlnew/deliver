@@ -5,7 +5,7 @@ import { expect, test } from './fixtures.ts';
 const healthy = (page: Page) => expect(page.locator('.app')).toHaveAttribute('data-connection', 'healthy');
 const galaxy = (page: Page) => page.getByRole('combobox', { name: 'Galaxy, your project' });
 const h1 = (page: Page) => page.locator('main h1');
-const signedIn = (page: Page, token: string) => page.addInitScript((t) => sessionStorage.setItem('deliver.token', t), token);
+const signedIn = (page: Page, token: string) => page.addInitScript((t) => sessionStorage.setItem('novalit.token', t), token);
 
 test('the app signs in and shows its four pages, with every answer from the real server and nothing from elsewhere', async ({ page, novalit, site, slug }) => {
   const broken: string[] = [];
@@ -15,13 +15,13 @@ test('the app signs in and shows its four pages, with every answer from the real
   page.on('request', (r) => { if (new URL(r.url()).origin !== new URL(site).origin) foreign.push(r.url()); });
   await page.goto(`${site}#/${slug}/now`);
   // Without a token the server tells nothing, not even that there is a project.
-  await expect(page.getByLabel('Access token')).toBeVisible();
+  await expect(page.getByLabel('Your key, the access token')).toBeVisible();
   await expect(page.locator('body')).not.toContainText('Payments');
-  await page.getByLabel('Access token').fill('not-the-token');
-  await page.getByRole('button', { name: 'Sign in' }).click();
-  await expect(page.getByRole('alert')).toContainText('That token was not accepted.');
-  await page.getByLabel('Access token').fill(novalit.token);
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByLabel('Your key, the access token').fill('not-the-token');
+  await page.getByRole('button', { name: 'Open the sky' }).click();
+  await expect(page.getByRole('alert')).toContainText('This key does not fit.');
+  await page.getByLabel('Your key, the access token').fill(novalit.token);
+  await page.getByRole('button', { name: 'Open the sky' }).click();
   await healthy(page);
   await expect(galaxy(page)).toHaveValue(slug);
   for (const [name, title] of [['Stars', 'Stars'], ['Horizon', 'Event horizon'], ['Beacons', 'Beacons'], ['Sky', '0 of 1 planet is lit']] as const) {
@@ -54,7 +54,7 @@ test('a name with markup in it stays text', async ({ page, novalit, site, slug }
   await healthy(page);
   await expect(galaxy(page).locator('option:checked')).toHaveText(name);
   await expect(page.locator('img')).toHaveCount(0);
-  await expect(page).toHaveTitle('Stars, Deliver');
+  await expect(page).toHaveTitle('Stars, NovaLit');
 });
 
 test('switching project: nothing is asked about the old one any more, and its late refusal does not sign out', async ({ page, novalit, site, slug }) => {
@@ -80,6 +80,6 @@ test('switching project: nothing is asked about the old one any more, and its la
   await page.waitForTimeout(1500);
   await answered;
   await healthy(page);
-  await expect(page.getByLabel('Access token')).toHaveCount(0);
+  await expect(page.getByLabel('Your key, the access token')).toHaveCount(0);
   expect(late).toEqual([]);
 });

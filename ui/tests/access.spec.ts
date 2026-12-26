@@ -4,6 +4,8 @@ import { FAST, FULL, PAGES, galaxy, heading, help, drift, live, menu, set, signe
 
 /** Keyboard, screen reader, large text and small screens. */
 const SIZES = [[390, 844], [1280, 800]] as const;
+/** What people have: phones, a tablet, and windows from small to very wide. */
+const WIDE = [[360, 740], [820, 1180], [1024, 768], [1440, 900], [1920, 1080]] as const;
 const dialog = (page: Page) => page.getByRole('dialog');
 const visit = async (page: Page, view: string, title: string, slug = 'billing'): Promise<void> => {
   await page.evaluate((to) => { location.hash = to; }, `#/${slug}/${view}`);
@@ -51,12 +53,12 @@ const faint = (page: Page, root: string) => page.evaluate((selector) => {
 test.describe('with axe', () => {
   // axe is put into the page as a script, which the policy forbids.
   test.use({ bypassCSP: true });
-  for (const [width, height] of SIZES) test(`no findings on any page, in the help and at the sign-in at ${width}`, async ({ page }) => {
+  for (const [width, height] of [...SIZES, ...WIDE]) test(`no findings on any page, in the help and at the sign-in at ${width}`, async ({ page }) => {
     test.setTimeout(60_000);
     await page.setViewportSize({ width, height });
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.goto(`/?${FAST}`);
-    await expect(page.getByLabel('Access token')).toBeVisible();
+    await expect(page.getByLabel('Your key, the access token')).toBeVisible();
     await page.addScriptTag({ path: axe });
     expect.soft(await violations(page), 'sign in').toEqual([]);
     await page.goto('about:blank');
@@ -72,19 +74,19 @@ test.describe('with axe', () => {
       expect.soft(await violations(page), view).toEqual([]);
     }
     await visit(page, 'task/TASK-004', 'Show totals while they load', 'expenses');
-    await page.getByRole('button', { name: 'Reject it' }).click();
+    await page.getByRole('button', { name: 'Let it burn up' }).click();
     expect.soft(await violations(page), 'dialog').toEqual([]);
     await page.keyboard.press('Escape');
     await expect(dialog(page)).toHaveCount(0);
     await drift(page);
     await page.getByRole('button', { name: 'Look again' }).click();
-    await expect(page.getByRole('button', { name: 'Move it to revision 2' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Send it to cycle 2' })).toBeVisible();
     expect.soft(await violations(page), 'changed plan').toEqual([]);
     await page.keyboard.press('?');
     expect.soft(await violations(page), 'help').toEqual([]);
     await page.keyboard.press('Escape');
     await set(page, { offline: true });
-    await expect(page.getByRole('region', { name: 'Connection' })).toContainText('You are offline.');
+    await expect(page.getByRole('region', { name: 'Connection' })).toContainText('You are out of reach.');
     expect.soft(await violations(page), 'offline').toEqual([]);
   });
 });
@@ -138,7 +140,7 @@ test('the mark around the focused control is thick and bright enough, all the wa
     expect.soft(mark.ratio, mark.name).toBeGreaterThanOrEqual(3);
   }
   // The project, the help, four pages and the form. The way past the menu comes before the first of them.
-  expect([...seen]).toEqual(expect.arrayContaining(['Skip to the page', 'Galaxy, your project', 'What the words mean', 'Sky', 'Stars', 'Horizon', 'Beacons', 'Add this beacon']));
+  expect([...seen]).toEqual(expect.arrayContaining(['Fly to the page', 'Galaxy, your project', 'What the light means', 'Sky', 'Stars', 'Horizon', 'Beacons', 'Light this beacon']));
 });
 
 for (const [width, height] of SIZES) test(`the keyboard alone reaches every page, the project and the help at ${width}`, async ({ page }) => {
@@ -147,7 +149,7 @@ for (const [width, height] of SIZES) test(`the keyboard alone reaches every page
   await live(page);
   // Past the menu, to the page.
   await page.keyboard.press('Tab');
-  await expect(page.getByRole('button', { name: 'Skip to the page' })).toBeInViewport();
+  await expect(page.getByRole('button', { name: 'Fly to the page' })).toBeInViewport();
   await page.keyboard.press('Enter');
   await expect(heading(page)).toBeFocused();
   for (const [, name, title] of PAGES.slice(1)) {
@@ -162,7 +164,7 @@ for (const [width, height] of SIZES) test(`the keyboard alone reaches every page
   await expect(help(page)).toBeVisible();
   await help(page).focus();
   await page.keyboard.press('Enter');
-  await expect(dialog(page).getByRole('heading')).toBeFocused();
+  await expect(dialog(page).getByRole('heading', { level: 2 })).toBeFocused();
   await page.keyboard.press('Tab');
   // The focus stays in the window.
   for (let i = 0; i < 4; i += 1) {
@@ -173,7 +175,7 @@ for (const [width, height] of SIZES) test(`the keyboard alone reaches every page
   await expect(help(page)).toBeFocused();
 });
 
-for (const width of [320, 360, 390, 430, 767, 899, 900, 1280]) test(`no sideways scroll and nothing too small for a finger at ${width}`, async ({ page }) => {
+for (const width of [320, 360, 390, 430, 767, 820, 899, 900, 1024, 1280, 1440, 1920]) test(`no sideways scroll and nothing too small for a finger at ${width}`, async ({ page }) => {
   await page.setViewportSize({ width, height: 844 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await signedIn(page, 'billing/now');
@@ -203,7 +205,7 @@ for (const width of [320, 360, 390, 430, 767, 899, 900, 1280]) test(`no sideways
   expect(await small()).toEqual([]);
   await page.keyboard.press('Escape');
   await page.goto(`/?${FAST}#/${'long'.repeat(40)}/now`);
-  await expect(heading(page)).toHaveText('Project not found');
+  await expect(heading(page)).toHaveText('No such galaxy');
   expect(await sideways(page)).toEqual([]);
 });
 
@@ -223,36 +225,39 @@ test('with twice the text size on a phone nothing runs off the side, and the hel
   await expect(help(page)).toBeInViewport({ ratio: 1 });
   await help(page).click();
   expect(await sideways(page)).toEqual([]);
-  const close = dialog(page).getByRole('button', { name: 'Close' });
+  const close = dialog(page).getByRole('button', { name: 'Return to the sky' });
   await close.scrollIntoViewIfNeeded();
   await close.click();
   await expect(dialog(page)).toHaveCount(0);
 });
 
-test('pages, the menu and the stars move, and with less motion nothing does', async ({ page }) => {
+test('a page comes by its light and nothing else moves, and with less motion nothing does', async ({ page }) => {
   await signedIn(page, 'billing/now');
   await live(page);
-  /** The most animations at one time, and in how many places the stars were while the page changed. */
+  /** The most animations at one time while the page changed, and what they change. */
   const moving = (to: string) => page.evaluate(async (view) => {
     let most = 0;
-    const places = new Set<string>();
+    const what = new Set<string>();
     location.hash = `#/billing/${view}`;
     for (let i = 0; i < 20; i += 1) {
       await new Promise(requestAnimationFrame);
-      places.add(document.documentElement.style.getPropertyValue('--pan'));
-      most = Math.max(most, document.getAnimations().filter((a) => a.playState === 'running').length);
+      const running = document.getAnimations().filter((a) => a.playState === 'running' && a.timeline instanceof DocumentTimeline);
+      most = Math.max(most, running.length);
+      for (const a of running) {
+        // Nothing goes on for ever, and nothing takes long.
+        if (Number(a.effect!.getComputedTiming().endTime) > 500) what.add('long');
+        for (const step of (a.effect as KeyframeEffect).getKeyframes()) for (const name of Object.keys(step)) if (!/^(offset|computedOffset|easing|composite)$/.test(name)) what.add(name);
+      }
     }
-    return { most, places: places.size };
+    return { most, what: [...what].filter((x) => !/color|opacity/i.test(x)) };
   }, to);
   const usual = await moving('plans');
-  expect(usual.most).toBeGreaterThan(1);
-  expect(usual.places).toBeGreaterThan(3);
+  expect(usual.most).toBeGreaterThan(0);
+  expect(usual.what).toEqual([]);
   await page.waitForTimeout(900);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const less = await moving('beacons');
   expect(less.most).toBe(0);
-  // Where they were, and where they are.
-  expect(less.places).toBeLessThanOrEqual(2);
   await page.keyboard.press('?');
-  expect(await page.evaluate(() => document.getAnimations().length)).toBe(0);
+  expect(await page.evaluate(() => document.getAnimations().filter((a) => a.timeline instanceof DocumentTimeline).length)).toBe(0);
 });

@@ -1,16 +1,17 @@
 import { ApiError } from './api.ts';
 import type { ApiContext } from './api.ts';
 import { client } from './client.ts';
+import { keyOfTab } from './old-ui.ts';
 import { queries } from './query.svelte.ts';
 
-const STORAGE_KEY = 'deliver.token';
+const STORAGE_KEY = 'novalit.token';
 
 /**
  * The access token lives in sessionStorage: it survives a reload and ends with the tab. Any 401
  * clears it. Switching project does not touch it.
  */
 class Session implements ApiContext {
-  #token = $state<string | null>(sessionStorage.getItem(STORAGE_KEY));
+  #token = $state<string | null>(keyOfTab(STORAGE_KEY));
   /** The server refused us. Show the sign-in form. */
   locked = $state(false);
   message = $state('');

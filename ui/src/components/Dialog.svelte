@@ -4,13 +4,15 @@
   import { sheet } from '../lib/motion.ts';
   import { focusTitle } from '../lib/ui.svelte.ts';
 
-  let { title, onclose, busy = false, dirty = false, children }: {
+  let { title, onclose, busy = false, dirty = false, sky = false, children }: {
     title: string;
     onclose: () => void;
     /** A write is running: closing now would hide its result. */
     busy?: boolean;
     /** Something was typed. A stray tap outside must not throw it away. */
     dirty?: boolean;
+    /** It fills the whole sky. */
+    sky?: boolean;
     children: Snippet;
   } = $props();
 
@@ -45,7 +47,7 @@
 </script>
 
 <!-- `cancel` covers Escape, the phone's Back gesture and a click outside. -->
-<dialog
+<dialog class={{ sky }}
   bind:this={dialog}
   aria-labelledby={id}
   closedby={dirty ? 'closerequest' : 'any'}
@@ -60,11 +62,13 @@
 </dialog>
 
 <style>
-  dialog { width: min(32rem, calc(100vw - 32px)); max-height: 86vh; max-height: 86dvh; overflow: auto; overscroll-behavior: contain; padding: 0; color: inherit; border: 1px solid var(--edge); border-radius: 12px; background: var(--window); }
-  dialog::backdrop { background: rgba(9, 9, 8, .7); opacity: var(--shown, 1); }
-  /* A press on the edge of the window is not a press outside of it. */
-  .body { padding: 26px; }
-  h2 { font-size: 1.25rem; margin-bottom: 10px; }
-  .body > :global(p) { color: var(--dim); margin-bottom: 14px; }
-  @media (min-width: 900px) { dialog { width: 38rem; } }
+  /* Not a box over the page. The page goes dark, and at the edge of the dark is the first light. */
+  dialog { width: min(34rem, 100vw); max-width: none; max-height: 88dvh; overflow: auto; overscroll-behavior: contain; padding: 0; color: inherit; border: 0; background: none; scrollbar-width: none; }
+  dialog::backdrop { background: radial-gradient(90vw 40vh at 78% -6%, rgba(236, 232, 222, .1), transparent 70%), rgba(6, 6, 5, .975); opacity: var(--shown, 1); }
+  .sky { width: 100vw; height: 100dvh; max-height: none; background: radial-gradient(80vw 46vh at 84% -8%, rgba(255, 226, 160, .13), transparent 70%), #070706; }
+  .body { padding: 32px 30px; }
+  .sky .body { position: relative; max-width: 60rem; margin: 0 auto; padding: calc(64px + env(safe-area-inset-top)) var(--side) calc(48px + env(safe-area-inset-bottom)); }
+  h2 { font-size: 1.375rem; margin-bottom: 10px; }
+  .sky h2 { font-size: clamp(1.875rem, 1.6rem + 1.2vw, 2.625rem); letter-spacing: -.028em; line-height: 1.1; }
+  .body > :global(p) { max-width: 54ch; color: var(--dim); margin-bottom: 14px; }
 </style>

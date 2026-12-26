@@ -1,5 +1,5 @@
 {
-  "gzip": 99275,
-  "br": 86614,
-  "note": "The frame got its pages: Sky, Stars, Horizon and Beacons with real data, one plan with what changed in it, one task with its work, and every decision of the owner. Then the star map: about 6 kB of it, and more than half of that loads after the page."
+  "gzip": 97321,
+  "br": 85090,
+  "note": "The sky of NovaLit: every page has a picture, one line for each planet, and the nova when a star gets its last light. It is smaller than before all the same: all signs share one list of shapes, and the build takes out about 5 kB of Svelte's messages for developers."
 }

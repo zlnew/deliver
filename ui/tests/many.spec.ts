@@ -38,7 +38,7 @@ test('show more adds rows and puts the focus on the first new one', async ({ pag
   await signedIn(page, 'shop/records');
   await live(page);
   await expect(main(page).locator('summary')).toHaveCount(20);
-  await button(page, 'Show 20 more').press('Enter');
+  await button(page, 'Look deeper, 20 more').press('Enter');
   await expect(main(page).locator('summary')).toHaveCount(40);
   await expect(main(page).locator('summary').nth(20)).toBeFocused();
   await expect(main(page)).toContainText('40 of 1,100');
@@ -46,7 +46,7 @@ test('show more adds rows and puts the focus on the first new one', async ({ pag
 test('search finds a landing that is far down, and says when there is none', async ({ page }) => {
   await signedIn(page, 'shop/records');
   await live(page);
-  const field = page.getByRole('searchbox', { name: 'Search landings' });
+  const field = page.getByRole('searchbox', { name: 'Look among crossings' });
   await field.fill('grt-007');
   await expect(main(page).locator('summary')).toHaveCount(1);
   await field.fill('zebra');
@@ -76,7 +76,7 @@ test('a row that moves in its list keeps the focus, and one that goes hands it o
   await link.focus();
   // It fails, so it moves to the top.
   await page.evaluate(() => { const { store } = window.mock; store.launch('expenses', 'TASK-006', 'worker-b', 'x'); store.show('expenses', 'TASK-006', 0, false, 'test script', 'No.'); });
-  await expect(page.getByRole('link', { name: /Warn when totals are old.*1 of 2 checks failed/ })).toBeFocused();
+  await expect(page.getByRole('link', { name: /Warn when totals are old.*Eclipsed/ })).toBeFocused();
   await page.evaluate(() => { window.mock.store.cancel('expenses', 'TASK-006', 'Late.'); });
   await expect(page.getByRole('link', { name: /^Warn when/ })).toHaveCount(0);
   // Not nowhere: a row beside it, or the title.
@@ -91,5 +91,5 @@ test('the page follows a flood of events and is up to date at the end', async ({
     for (const t of open) { store.cancel('shop', t.task_key, 'Late.'); await new Promise((done) => { setTimeout(done, 20); }); }
   });
   const left = await page.evaluate(() => window.mock.store.tasks('shop', 'OPEN').length);
-  await expect(page.getByRole('heading', { name: /^On their way/ })).toHaveText(`On their way${left}`);
+  await expect(page.getByRole('heading', { name: /^Out in the dark/ })).toHaveText(`Out in the dark${left}`);
 });

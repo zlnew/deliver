@@ -15,6 +15,10 @@ test('no practice data, panel, token or word is in the shipped files', () => {
     expect(path).not.toMatch(/demo|mock/i);
   }
 });
+test("Svelte's messages for developers are not in the shipped files", () => {
+  const build = shipped();
+  for (const path of build.names.filter((n) => n.endsWith('.js'))) expect(build.text(path), path).not.toContain('%c[svelte]');
+});
 test('the search for practice words finds them in the build that has them', () => {
   const build = readBuild('dist-mock');
   const all = build.names.filter((n) => TEXT.test(n)).map((n) => build.text(n)).join('\n');
@@ -56,10 +60,10 @@ test('the shipped app starts under the strict policy, asks its own server, and o
   });
   const answer = await page.goto(`${ORIGIN}/`);
   expect(answer?.headers()['content-security-policy']).toContain("style-src 'self';");
-  await expect(page.getByLabel('Access token')).toBeVisible();
+  await expect(page.getByLabel('Your key, the access token')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Just looking?' })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Sign in' })).toHaveClass(/primary/);
-  await expect(page.getByText('Demo', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Open the sky' })).toHaveClass(/primary/);
+  await expect(page.getByText('Made-up sky', { exact: true })).toHaveCount(0);
   expect(asked).toContain('/api/v1/projects');
   expect(await page.evaluate(() => 'mock' in window)).toBe(false);
   expect(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor)).toBe('rgb(9, 9, 8)');

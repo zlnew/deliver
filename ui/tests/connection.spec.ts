@@ -26,26 +26,26 @@ test('a healthy connection says nothing at all', async ({ page }) => {
     await expect(message(page)).toHaveCount(0);
     await expect(page.locator('[data-spoken]')).toBeEmpty();
     expect(await page.getByRole('banner').innerText()).not.toMatch(/\b(live|online)\b|connect|updat/i);
-    expect(await page.getByRole('banner').innerText()).toMatch(/\bDemo\b/);
+    expect(await page.getByRole('banner').innerText()).toMatch(/Made-up sky/);
   }
 });
 
 test('a slow start shows "Updating", but is not announced as if something had been wrong', async ({ page }) => {
   await signedIn(page, 'billing/plans', 'latency=0&start=1000');
   await listen(page);
-  await expect(word(page)).toHaveText('Updating…');
+  await expect(word(page)).toHaveText('Light arriving…');
   await live(page);
   await expect(word(page)).toHaveCount(0);
   expect(await said(page)).toEqual([]);
   // After a real drop it is said, and the end of it once.
   await drop(page, 1200);
-  await expect(word(page)).toHaveText('Updating…');
+  await expect(word(page)).toHaveText('Light arriving…');
   await live(page);
   const all = ['Reconnecting. You can still read this page.', 'Updating.', 'Everything is up to date.'];
   expect(await said(page)).toEqual(all);
   // That drop is over. The start of another project is a start again.
   await page.evaluate(() => { location.hash = '#/editorial/now'; });
-  await expect(word(page)).toHaveText('Updating…');
+  await expect(word(page)).toHaveText('Light arriving…');
   await live(page);
   await expect(word(page)).toHaveCount(0);
   expect(await said(page)).toEqual(all);
@@ -68,7 +68,7 @@ test('ordinary loading and ordinary changes never flash a word', async ({ page }
   }
   // Even a drop that is repaired within the delay of "Updating" shows only "Reconnecting".
   await drop(page);
-  await expect(word(page)).toHaveText('Reconnecting…');
+  await expect(word(page)).toHaveText('Reaching out…');
   await live(page);
   expect(await page.evaluate(() => (window as unknown as { flashes: number }).flashes)).toBe(1);
   expect(await said(page)).toEqual(['Reconnecting. You can still read this page.', 'Everything is up to date.']);
@@ -79,9 +79,9 @@ test('reconnecting and updating appear, and go away', async ({ page }) => {
   await live(page);
   await listen(page);
   await drop(page, 1200);
-  await expect(word(page)).toHaveText('Reconnecting…');
-  await expect(message(page)).toContainText('The connection dropped. You can still read this page.');
-  await expect(word(page)).toHaveText('Updating…');
+  await expect(word(page)).toHaveText('Reaching out…');
+  await expect(message(page)).toContainText('The sky went quiet. You can still read what is here.');
+  await expect(word(page)).toHaveText('Light arriving…');
   await expect(message(page)).toHaveCount(0);
   await live(page);
   await expect(word(page)).toHaveCount(0);
@@ -93,10 +93,10 @@ test('offline appears, can be closed, comes back when asked, and goes away', asy
   await live(page);
   await listen(page);
   await set(page, { offline: true });
-  await expect(message(page)).toContainText(/You are offline\. You can still read this page\. It is how it was today at /);
-  await message(page).getByRole('button', { name: 'Close this message' }).click();
+  await expect(message(page)).toContainText(/You are out of reach\. What you see is old light\. It is how it was today at /);
+  await message(page).getByRole('button', { name: 'Let this message fade' }).click();
   await expect(message(page)).toHaveCount(0);
-  await expect(word(page)).toHaveText('Offline');
+  await expect(word(page)).toHaveText('Out of reach');
   // By keyboard too.
   await word(page).focus();
   await page.keyboard.press('Enter');
@@ -113,10 +113,10 @@ test('out of date appears, and goes away', async ({ page }) => {
   await live(page);
   await listen(page);
   await page.evaluate(() => { window.mock.controls.setScenario('failing'); window.mock.store.rename('billing', 'Money'); });
-  await expect(message(page)).toContainText('This page may be out of date.');
-  await expect(word(page)).toHaveText('Out of date');
+  await expect(message(page)).toContainText('This is old light.');
+  await expect(word(page)).toHaveText('Old light');
   await page.evaluate(() => window.mock.controls.setScenario('normal'));
-  await message(page).getByRole('button', { name: 'Try again' }).click();
+  await message(page).getByRole('button', { name: 'Look again' }).click();
   await live(page);
   await expect(message(page)).toHaveCount(0);
   expect(await said(page)).toEqual(['This page may be out of date.', 'Everything is up to date.']);
@@ -141,7 +141,7 @@ for (const [width, height] of [[360, 740], [390, 844], [1280, 800]] as const) {
     await page.waitForTimeout(900);
     const before = await places(page);
     await set(page, { offline: true });
-    for (const state of ['Reconnecting…', 'Offline']) {
+    for (const state of ['Reaching out…', 'Out of reach']) {
       await expect(word(page)).toHaveText(state);
       await page.waitForTimeout(250);
       expect(await places(page), state).toEqual(before);

@@ -29,7 +29,7 @@ export function fillWorker(source, rows) {
   const urls = rows.map(({ path, sha256, cache }) => ({ url: publicUrl(path), sha256, cache })).sort((a, b) => (a.url < b.url ? -1 : 1));
   const { sha256 } = describe(Buffer.from(urls.map((f) => `${f.url}\n${f.sha256}\n`).join('')));
   const list = (files) => JSON.stringify(files.map((f) => f.url));
-  const values = { __CACHE__: `deliver-shell-${sha256.slice(0, 16)}`, __PRECACHE__: list(urls), __NETWORK_FIRST__: list(urls.filter((f) => f.cache === 'revalidate')) };
+  const values = { __CACHE__: `novalit-shell-${sha256.slice(0, 16)}`, __PRECACHE__: list(urls), __NETWORK_FIRST__: list(urls.filter((f) => f.cache === 'revalidate')) };
   return Object.entries(values).reduce((text, [name, value]) => {
     if (text.split(name).length !== 2) throw new Error(`The worker must have ${name} once`);
     return text.replace(name, () => value);

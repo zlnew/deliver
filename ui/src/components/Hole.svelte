@@ -1,9 +1,14 @@
 <script lang="ts">
-  import { paintHole } from '../lib/hole.ts';
+  import { holeOf } from '../lib/hole.ts';
   /** A picture of a black hole. It is drawn once and stands still. */
   let { radius }: { radius: number } = $props();
   let canvas: HTMLCanvasElement;
-  $effect(() => paintHole(canvas, radius));
+  $effect(() => {
+    const picture = holeOf(radius);
+    [canvas.width, canvas.height] = [picture.width, picture.height];
+    [canvas.style.width, canvas.style.height] = [picture.style.width, picture.style.height];
+    canvas.getContext('2d')?.drawImage(picture, 0, 0);
+  });
 </script>
 
 <canvas bind:this={canvas} aria-hidden="true"></canvas>

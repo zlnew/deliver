@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "Deliver",
-  "short_name": "Deliver",
+  "name": "NovaLit",
+  "short_name": "NovaLit",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

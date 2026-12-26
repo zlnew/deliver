@@ -95,6 +95,23 @@ function expenses(store: Store, ago: (minutes: number) => void): void {
   ago(8);
   store.draft(p, take('20,000', ', the amount and the currency', true), down);
 
+  // Only one look is missing here. With it, the last light arrives and the star goes nova.
+  ago(50);
+  const search = store.draft(p, {
+    title: 'Find any expense in a second', by: 'worker-b',
+    content: plan('To find one old expense you scroll through months.', ['Type a word or an amount, and the expense is there.'], 'The list looks as it does today.', 'An expense exists and is not found.'),
+    reqs: [{ name: 'found', title: 'Every expense can be found', checks: [{ name: 'hundred', text: '100 searches find exactly the right expenses.' }] }, { name: 'eyes', title: 'It feels like nothing', checks: [{ name: 'feel', kind: 'HUMAN', text: 'You searched for something old, and it was just there.' }] }],
+  });
+  ago(48);
+  store.approve(p, search, 1);
+  const index = store.plan(p, search, 'Remember every word', 'Keeps a list of all words, so nothing is searched twice.', ['hundred']);
+  const seek = store.plan(p, search, 'Search as you type', 'Shows what fits after every letter.', ['feel']);
+  ago(20);
+  store.launch(p, index, 'worker-b', '# Remember every word\n');
+  store.show(p, index, 0, true, 'test script', '100 of 100 searches were right.');
+  ago(6);
+  store.launch(p, seek, 'worker-b', '# Search as you type\n\nEach letter makes the list shorter.\n', 'You type, and the list gets shorter.');
+
   // One beacon did not answer for a while.
   const { outbox } = store.project(p);
   for (const m of outbox.filter((x) => x.wh_key === 'WH-002').slice(-2)) Object.assign(m, { status: 'DEAD', attempts: 6, sent_at: null, last_error: 'No answer from chat.example' });

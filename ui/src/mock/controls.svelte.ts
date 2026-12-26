@@ -16,7 +16,7 @@ interface Saved {
   requireToken: boolean;
 }
 const STORAGE_KEY = 'mock.controls';
-const DEFAULTS: Saved = { scenario: 'normal', latency: 450, offline: false, requireToken: true };
+const DEFAULTS: Saved = { scenario: 'normal', latency: 120, offline: false, requireToken: true };
 
 function load(): Saved {
   let saved: Partial<Saved> = {};
@@ -76,7 +76,7 @@ export class Controls {
   set latency(value: number) {
     this.#save({ latency: value });
   }
-  /** 450 ms gives the default 200 to 700 ms. */
+  /** 120 ms gives the default 50 to 190 ms, about what a phone gets. */
   get range(): [number, number] {
     return [Math.round(this.latency * 0.445), Math.round(this.latency * 1.555)];
   }

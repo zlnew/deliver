@@ -1,7 +1,7 @@
 import { test as base } from '@playwright/test';
 import type { Api, ApiContext, ApiError, Position, WriteOptions } from '../../src/lib/api.ts';
 import { createServerApi } from '../../src/lib/server.ts';
-import type { DeliverEvent } from '../../src/lib/types.ts';
+import type { NovaLitEvent } from '../../src/lib/types.ts';
 import { serve, sha256, startNovaLit, startSite } from './novalit.mjs';
 import type { NovaLit } from './novalit.mjs';
 
@@ -12,7 +12,7 @@ export const write = (): WriteOptions => ({ idempotencyKey: `web-test-${(keys +=
 
 /** Opens the event stream and notes everything that it says. */
 export function follow(api: Api, slug: string, since: Position | null) {
-  const seen = { opened: [] as Position[], events: [] as DeliverEvent[], keepalives: 0, closed: null as ApiError | null };
+  const seen = { opened: [] as Position[], events: [] as NovaLitEvent[], keepalives: 0, closed: null as ApiError | null };
   const close = api.openEvents(slug, since, {
     onOpen: (p) => void seen.opened.push(p), onEvent: (e) => void seen.events.push(e), onKeepalive: () => void (seen.keepalives += 1), onClose: (e) => void (seen.closed = e),
   });

@@ -216,7 +216,7 @@ export interface Grant {
   issued_at: string;
 }
 
-export interface DeliverEvent {
+export interface NovaLitEvent {
   event_id: string;
   project: string;
   type: string;

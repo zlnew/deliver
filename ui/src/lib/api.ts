@@ -1,5 +1,5 @@
 import type {
-  AttentionDetail, AttentionPage, AttentionStatus, Attestation, Decision, DeliverEvent, Doctor, Grant,
+  AttentionDetail, AttentionPage, AttentionStatus, Attestation, Decision, NovaLitEvent, Doctor, Grant,
   GrantMode, OutboxRow, OutboxStatus, Page, Project, SpecDetail, SpecImpact, SpecRow, SpecStatus, SubmittedFile, TaskBundle, TaskRow, TaskState, Webhook, WholeFile,
 } from './types.ts';
 
@@ -88,7 +88,7 @@ export const BEGINNING: Position = '';
 export interface EventStream {
   /** The start is complete: from here on nothing is missed after `position`. */
   onOpen(position: Position): void;
-  onEvent(event: DeliverEvent): void;
+  onEvent(event: NovaLitEvent): void;
   onKeepalive(): void;
   /** The stream dropped. The caller decides when to reconnect. */
   onClose(error: ApiError): void;
@@ -129,7 +129,7 @@ export interface Api {
   listGrants(slug: string, o?: PageOptions): Promise<Page<Grant>>;
   getGrant(slug: string, key: string, o?: ReadOptions): Promise<Grant>;
   verifyGrants(slug: string, o: WriteOptions): Promise<{ verified: number }>;
-  listEvents(slug: string, o?: EventOptions): Promise<Page<DeliverEvent>>;
+  listEvents(slug: string, o?: EventOptions): Promise<Page<NovaLitEvent>>;
   exportMarkdown(slug: string, o?: ReadOptions): Promise<string>;
 
   listWebhooks(slug: string, o?: PageOptions): Promise<Page<Webhook>>;
