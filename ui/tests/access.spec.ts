@@ -163,9 +163,13 @@ for (const [width, height] of SIZES) test(`the keyboard alone reaches every page
     await expect(heading(page)).toHaveText(title);
     await expect(heading(page)).toBeFocused();
   }
-  await galaxy(page).focus();
-  await page.keyboard.press('p');
-  await page.keyboard.press('ArrowDown');
+  // Each key opens another project at once. A moment later its title takes the focus, and a key pressed before that is lost.
+  for (const [key, slug] of [['p', 'editorial'], ['ArrowDown', 'expenses']] as const) {
+    await galaxy(page).focus();
+    await page.keyboard.press(key);
+    await expect(galaxy(page)).toHaveValue(slug);
+    await expect(heading(page)).toBeFocused();
+  }
   await expect(help(page)).toBeVisible();
   await help(page).focus();
   await page.keyboard.press('Enter');
