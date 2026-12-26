@@ -386,82 +386,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "novalit-cli"
-version = "0.2.0-beta.3"
-dependencies = [
- "axum",
- "clap",
- "novalit-core",
- "novalit-server",
- "novalit-store",
- "libc",
- "serde_json",
- "tempfile",
- "tokio",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "novalit-core"
-version = "0.2.0-beta.3"
-dependencies = [
- "base64",
- "hex",
- "proptest",
- "serde",
- "serde_json",
- "serde_json_canonicalizer",
- "sha2",
- "thiserror",
- "time",
-]
-
-[[package]]
-name = "novalit-server"
-version = "0.2.0-beta.3"
-dependencies = [
- "aws-lc-rs",
- "axum",
- "novalit-core",
- "novalit-store",
- "futures-util",
- "hex",
- "hmac",
- "include_dir",
- "reqwest",
- "rmcp",
- "rusqlite",
- "rustls",
- "serde",
- "serde_json",
- "sha2",
- "subtle",
- "tempfile",
- "thiserror",
- "time",
- "tokio",
- "tokio-rustls",
- "tokio-stream",
- "tower",
- "tower-http 0.7.1",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "novalit-store"
-version = "0.2.0-beta.3"
-dependencies = [
- "novalit-core",
- "rusqlite",
- "serde_json",
- "tempfile",
- "thiserror",
- "time",
- "ulid",
-]
-
-[[package]]
 name = "deranged"
 version = "0.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1171,6 +1095,82 @@ dependencies = [
  "libc",
  "wasi",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "novalit-cli"
+version = "0.2.0-beta.4"
+dependencies = [
+ "axum",
+ "clap",
+ "libc",
+ "novalit-core",
+ "novalit-server",
+ "novalit-store",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "novalit-core"
+version = "0.2.0-beta.4"
+dependencies = [
+ "base64",
+ "hex",
+ "proptest",
+ "serde",
+ "serde_json",
+ "serde_json_canonicalizer",
+ "sha2",
+ "thiserror",
+ "time",
+]
+
+[[package]]
+name = "novalit-server"
+version = "0.2.0-beta.4"
+dependencies = [
+ "aws-lc-rs",
+ "axum",
+ "futures-util",
+ "hex",
+ "hmac",
+ "include_dir",
+ "novalit-core",
+ "novalit-store",
+ "reqwest",
+ "rmcp",
+ "rusqlite",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2",
+ "subtle",
+ "tempfile",
+ "thiserror",
+ "time",
+ "tokio",
+ "tokio-rustls",
+ "tokio-stream",
+ "tower",
+ "tower-http 0.7.1",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "novalit-store"
+version = "0.2.0-beta.4"
+dependencies = [
+ "novalit-core",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "time",
+ "ulid",
 ]
 
 [[package]]

@@ -4,14 +4,22 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-**Breaking changes. Deliver is now NovaLit.** Run `novalit` and rename
-`DELIVER_*` settings to `NOVALIT_*`. Webhook receivers must read
-`X-NovaLit-*` headers, including `X-NovaLit-Signature` in place of
-`X-Deliver-Signature`. The default database is now
-`$XDG_DATA_HOME/novalit/novalit.db` and the token file is
-`~/.config/novalit/env`. The MCP server is `novalit` and resource addresses
-start with `novalit://`. Stop the old server before you
-[copy your data](docs/upgrade.md#from-deliver-to-novalit).
+## [0.2.0-beta.4]
+
+**Deliver is now NovaLit, and the old name stops working.** This breaks three things:
+
+- **The command.** Run `novalit` in place of `deliver`. There is no old name beside it.
+- **The settings.** Every `DELIVER_*` setting is now `NOVALIT_*`. If an old one is still set without its new name, the program stops and says which one, never its value.
+- **The headers.** Your receivers must read `X-NovaLit-*`, with `X-NovaLit-Signature` in place of `X-Deliver-Signature`. Messages come from `novalit-webhook/<version>`. The headers of the API have the new name too.
+
+**Your data does not move by itself.** Stop the old server, then follow [from Deliver to NovaLit](docs/upgrade.md#from-deliver-to-novalit): it copies your database and leaves the old one as it is. If the program finds only the old database, it stops and says what to do. It never starts empty.
+
+- **Other new names:** the database `~/.local/share/novalit/novalit.db`, the token file `~/.config/novalit/env`, the service `novalit.service`, the MCP server `novalit` with addresses that start with `novalit://`, the skill `novalit`, the downloads `novalit-<tag>-<target>` and the repository `zlnew/novalit`.
+- **Remove by hand:** the old skill and the old MCP server in your agent tools. If they stay, an agent sees both.
+- **What stays:** your old files, all records, hashes and keys, the names of events and states, and port 7420.
+- **New screen.** The Sky shows how much is proven and what waits for you. A plan is a star, and it shines as much as it is proven. A star with everything proven stays and shines; only its records cross the horizon. Each thing you asked for is a planet with one short line, and a press opens the rest. Each task is a probe with one of four lights. The laws of this sky are behind the "?".
+- **Calmer and lighter.** Pages change without loading boxes, and the map comes to rest when nobody touches it. The download is smaller than before. An open page of beta 3 changes over to the new screen and stays signed in.
+- New logo, new pictures, and a guide for the move.
 
 ## [0.2.0-beta.3]
 
