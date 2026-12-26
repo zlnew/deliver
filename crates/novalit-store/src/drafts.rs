@@ -41,7 +41,7 @@ struct Revision {
 }
 
 pub(crate) const REVISIONS: &str = "(SELECT json_group_array(json_object(
-    'rev',h.rev,'status',h.status,'approved_at',h.approved_at) ORDER BY h.rev)
+    'rev',h.rev,'status',h.status,'proposal',json((SELECT proposal FROM revision_proposals WHERE id=h.id)),'approved_at',h.approved_at) ORDER BY h.rev)
     FROM spec_revisions h WHERE h.project_id=s.project_id AND h.spec_id=s.id)";
 
 fn revision(
@@ -52,7 +52,7 @@ fn revision(
 ) -> Result<Revision, Error> {
     let (spec_id, id, number, raw): (String, String, i64, String) = db
         .query_row(
-            &format!("SELECT s.id,v.id,v.rev,json_object('revisions',{REVISIONS},'project',p.slug,'spec_key',s.spec_key,'title',s.title,
+            &format!("SELECT s.id,v.id,v.rev,json_object('revisions',{REVISIONS},'proposal',json((SELECT proposal FROM revision_proposals WHERE id=v.id)),'project',p.slug,'spec_key',s.spec_key,'title',s.title,
           'id',v.id,'rev',v.rev,'status',v.status,'content',v.content,'content_hash',v.content_hash,
           'approval_note',v.approval_note,'approved_by',v.approved_by,'approved_at',v.approved_at,
           'created_by',v.created_by,'created_at',v.created_at)
@@ -139,11 +139,27 @@ fn requirements(db: &Connection, project: &str, rev: &str) -> Result<Vec<Value>,
 impl Write<'_> {
     fn draft(&self, spec: &str, rev: i64) -> Result<Revision, Error> {
         let v = revision(self.db, &self.project_id, spec, Some(rev))?;
-        if v.detail["status"] != "DRAFT" {
+        if v.detail["status"] != "DRAFT" || v.detail["proposal"]["state"] == "REJECTED" {
             return Err(Error::InvalidTransition);
         }
         check_tree(self.db, &self.project_id, &v.id)?;
         Ok(v)
+    }
+
+    pub(crate) fn decision_target(
+        &self,
+        spec: &str,
+        rev: i64,
+        proposed: bool,
+    ) -> Result<String, Error> {
+        let v = self.draft(spec, rev)?;
+        if (v.detail["proposal"]["state"] == "PROPOSED") != proposed {
+            return Err(Error::InvalidTransition);
+        }
+        if !proposed {
+            self.validate_proposal(&v.id, field(&v.detail, "content")?)?;
+        }
+        Ok(v.id)
     }
 
     fn requirement(&self, rev: &str, key: &str) -> Result<String, Error> {
@@ -214,6 +230,12 @@ impl Write<'_> {
             id,
         )?;
         let hash = digest(json!([content, pairs]))?;
+        self.db.execute(
+            "INSERT INTO spec_decisions(spec_rev_id,state,actor,at)
+             SELECT v.id,'WRITING',?,? FROM spec_revisions v JOIN revision_proposals p ON p.id=v.id
+             WHERE v.id=? AND v.content_hash<>? AND p.proposal->>'state'='PROPOSED'",
+            params![self.audit.actor, self.now, id, hash],
+        )?;
         self.db.execute(
             "UPDATE spec_revisions SET content_hash=? WHERE id=?",
             params![hash, id],

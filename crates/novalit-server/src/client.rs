@@ -130,6 +130,7 @@ impl ClientError {
                 ("grant_key", Value::String(s)) => {
                     s.len() <= 32 && s.parse::<novalit_core::types::GrtKey>().is_ok()
                 }
+                ("reason", Value::String(s)) => s == "OPEN_QUESTION",
                 ("replacement_rev", n) => n.as_i64().is_some_and(|v| v > 0),
                 ("limit_bytes", n) => n.is_u64(),
                 _ => false,
@@ -144,6 +145,9 @@ impl ClientError {
     pub fn replacement_message(&self) -> Option<String> {
         if self.code() != "INVALID_TRANSITION" {
             return None;
+        }
+        if self.safe_details()?["reason"] == "OPEN_QUESTION" {
+            return Some(novalit_store::StoreError::OpenQuestion.to_string());
         }
         let rev = self.safe_details()?["replacement_rev"].as_i64()?;
         Some(novalit_store::StoreError::ReplacedDraft(rev).to_string())
@@ -223,6 +227,10 @@ operations! {
     SpecCreate POST "projects/{slug}/specs" [], required CreateSpec;
     SpecGet GET "projects/{slug}/specs/{spec_key}" ["rev"];
     SpecDraft POST "projects/{slug}/specs/{spec_key}/revisions" [], required DraftRevision;
+    SpecPropose POST "projects/{slug}/specs/{spec_key}/revisions/{rev}/propose" [], optional ProposeRevision;
+    SpecDecide POST "projects/{slug}/specs/{spec_key}/revisions/{rev}/decide" [], required DecideRevision;
+    TaskAsk POST "projects/{slug}/tasks/{task_key}/ask" [], required AskBody;
+    TaskAnswer POST "projects/{slug}/tasks/{task_key}/answer" [], required AnswerBody;
     SpecApprove POST "projects/{slug}/specs/{spec_key}/revisions/{rev}/approve" [], optional ApproveRevision;
     ReqUpsert POST "projects/{slug}/specs/{spec_key}/revisions/{rev}/reqs" [], required UpsertRequirement;
     ReqRemove DELETE "projects/{slug}/specs/{spec_key}/revisions/{rev}/reqs/{req_key}" [], optional ConfirmBody;

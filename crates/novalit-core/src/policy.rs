@@ -6,6 +6,7 @@ pub struct Work {
     pub state: TaskState,
     pub bound: bool,
     pub drift: bool,
+    pub question_open: bool,
     pub needs_new_work: bool,
     pub checks: Vec<(CriterionKind, Option<bool>)>,
 }
@@ -23,7 +24,8 @@ impl Work {
         if self.drift {
             return NeedsAttention;
         }
-        if !self.bound
+        if self.question_open
+            || !self.bound
             || self.needs_new_work
             || self.checks.is_empty()
             || self
@@ -41,6 +43,7 @@ impl Work {
     }
     pub fn can_accept(&self) -> bool {
         self.active()
+            && !self.question_open
             && self.bound
             && !self.needs_new_work
             && !self.drift

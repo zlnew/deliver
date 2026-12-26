@@ -4,6 +4,13 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Propose a draft, request changes or reject it. Direct approval still works. Editing a proposal takes it off the waiting list.
+- Ask and answer one question at a time on a task. Work can continue while the question holds completion open.
+- The CLI, REST and MCP show proposals and open questions in the attention list. Decision and answer events include the person's words. Each approved revision gets one `spec.proven` event when all requirements are proven.
+- Schema 5 adds two append-only tables. The first open saves a backup before upgrading.
+
 ### Fixed
 
 - The web server and MCP over HTTP stop within three seconds on Ctrl+C or SIGTERM, even with open streams.

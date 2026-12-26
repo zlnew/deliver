@@ -199,6 +199,8 @@ const recipes = {
     novalit req add SPEC-001 --rev 1 --title "Refund window" --body "Refunds close after 30 days."
     novalit ac add REQ-001 --kind PROOF --description "Unit tests pass"
     novalit ac add REQ-001 --kind HUMAN --description "The text reads well"`],
+  proposed: ['draft', 'novalit spec propose SPEC-001 --rev 1'],
+  asked: ['planned', 'novalit task ask TASK-001 --question "Include refunds?"'],
   approved: ['draft', 'novalit spec approve SPEC-001 --rev 1 --confirm'],
   planned: ['approved', 'novalit task create --spec SPEC-001 --rev 1 --title "Write the report" --criteria AC-001'],
   submitted: ['planned', submit],

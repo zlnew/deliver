@@ -3793,6 +3793,8 @@ async fn proof_contract() {
         row("GET",attention,200).data(json!({"items":[],"plans":[]})),
         row("PUT","/projects/one/reqs/REQ-001/criteria",200).body(json!({"mode":"append","criteria":[{"kind":"PROOF","description":"Sum"},{"kind":"HUMAN","description":"Review"}]})),
         row("GET",spec,200).data(json!({"approved":null,"proven":{"done":0,"total":1}})),
+        row("GET",attention,200).data(json!({"plans":[]})),
+        row("POST",&format!("{spec}/revisions/1/propose"),200).body(json!({})).data(json!({"state":"PROPOSED"})),
         row("GET",attention,200).data(json!({"plans":[{"spec_key":"SPEC-001","rev":1,"title":"Plan","created_by":"writer"}]})),
         row("POST",&format!("{spec}/revisions/1/approve"),200).body(json!({"confirm":true})),
         row("POST","/projects/one/tasks",200).body(json!({"spec_key":"SPEC-001","rev":1,"tasks":[{"title":"Build","ac_keys":["AC-002","AC-001"]},{"title":"Again","ac_keys":["AC-002"]}]})),
@@ -3804,11 +3806,11 @@ async fn proof_contract() {
         submit(2),
     ]).await;
     assert_eq!(
-        first[3]["data"]["plans"][0]["created_at"],
+        first[5]["data"]["plans"][0]["created_at"],
         first[2]["data"]["created_at"]
     );
-    let shown = &first[10]["data"];
-    assert_eq!(shown["checks"], first[11]["data"]["tasks"][0]["checks"]);
+    let shown = &first[12]["data"];
+    assert_eq!(shown["checks"], first[13]["data"]["tasks"][0]["checks"]);
     let check = &shown["checks"][0];
     assert_eq!(
         check,
@@ -3840,6 +3842,7 @@ async fn proof_contract() {
             row("POST", &format!("{spec}/revisions/2/approve"), 409)
                 .body(json!({"confirm":true}))
                 .code("INVALID_TRANSITION"),
+            row("POST", &format!("{spec}/revisions/3/propose"), 200).body(json!({})),
             row("GET", "/projects/one/attention?status=OPEN&limit=1", 200)
                 .data(json!({"plans":[{"rev":3}]})),
             row("GET", "/projects/one/attention?status=RESOLVED", 200).data(json!({"plans":[]})),
@@ -3852,8 +3855,8 @@ async fn proof_contract() {
             .unwrap()
             .contains("revision 3")
     );
-    let cursor = next[3]["meta"]["next_cursor"].as_str().unwrap();
-    let item = &next[3]["data"]["items"][0];
+    let cursor = next[4]["meta"]["next_cursor"].as_str().unwrap();
+    let item = &next[4]["data"]["items"][0];
     assert!(item.get("gates").is_none());
     assert_eq!(item["reasons"][0]["code"], "HUMAN_CRITERION");
     let approved = json!({"rev":1,"proven":{"done":1,"total":1}});
@@ -3879,5 +3882,59 @@ async fn proof_contract() {
                 .is_none()
         );
     }
+    server.abort();
+}
+
+#[tokio::test]
+async fn ac_099_100_104_106_decision_routes() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open(dir.path().join("decisions.db")).unwrap());
+    let a = Audit {
+        actor: "writer",
+        source: ActorSource::Http,
+        key: None,
+    };
+    store.create_project(a, "one", "One", None).unwrap();
+    store.create_spec(a, "one", "Plan", "Intent").unwrap();
+    store
+        .upsert_requirement(a, "one", "SPEC-001", 1, None, "Total", "Sum")
+        .unwrap();
+    store
+        .set_criteria(
+            a,
+            "one",
+            "REQ-001",
+            "append",
+            &[json!({"kind":"PROOF","description":"Sum"})],
+        )
+        .unwrap();
+    let (base, server) = corpus_spawn(store, Some(TOKEN)).await;
+    let client = Client::builder().no_proxy().build().unwrap();
+    let propose = "/projects/one/specs/SPEC-001/revisions/1/propose";
+    let decide = "/projects/one/specs/SPEC-001/revisions/1/decide";
+    let task = "/projects/one/tasks/TASK-001";
+    let ask = &format!("{task}/ask");
+    let answer = &format!("{task}/answer");
+    corpus_run(&client,&base,vec![
+        row("POST",propose,400).body(json!({"extra":true})).code("VALIDATION_ERROR"),
+        row("POST",propose,200).data(json!({"state":"PROPOSED"})),
+        row("POST",decide,403).body(json!({"decision":"REJECT","comment":"No"})).code("CONFIRM_REQUIRED"),
+        row("POST",decide,400).body(json!({"decision":"REJECT","confirm":true})).code("VALIDATION_ERROR"),
+        row("POST",decide,400).body(json!({"decision":"APPROVE","comment":"Yes","confirm":true})).code("VALIDATION_ERROR"),
+        row("POST",decide,200).body(json!({"decision":"REQUEST_REVISION","comment":"More detail","confirm":true})).data(json!({"state":"CHANGES"})),
+        row("GET","/projects/one/specs",200).data(json!({"specs":[{"proposal":{"state":"CHANGES","words":"More detail"}}]})),
+        row("POST","/projects/one/specs/SPEC-001/revisions/1/approve",200).body(json!({"confirm":true})),
+        row("POST","/projects/one/tasks",200).body(json!({"spec_key":"SPEC-001","rev":1,"tasks":[{"title":"Work","ac_keys":["AC-001"]}]})),
+        row("POST",ask,400).body(json!({"question":" "})).code("VALIDATION_ERROR"),
+        row("POST",ask,200).body(json!({"question":"Ready?"})).hdr("idempotency-key","ask-once"),
+        row("POST",ask,200).body(json!({"question":"Ready?"})).hdr("idempotency-key","ask-once"),
+        row("POST",ask,409).body(json!({"question":"Again?"})).code("INVALID_TRANSITION"),
+        row("GET","/projects/one/attention",200).data(json!({"questions":[{"task_key":"TASK-001","text":"Ready?"}]})),
+        row("POST",answer,403).body(json!({"answer":"Yes"})).code("CONFIRM_REQUIRED"),
+        row("POST",answer,400).body(json!({"answer":"","confirm":true})).code("VALIDATION_ERROR"),
+        row("POST",answer,200).body(json!({"answer":"Yes","confirm":true})).data(json!({"task_state":"OPEN"})),
+        row("GET",task,200).data(json!({"questions":[{"text":"Ready?","answer":"Yes"}]})),
+        row("GET","/projects/one/attention",200).data(json!({"questions":[]})),
+    ]).await;
     server.abort();
 }

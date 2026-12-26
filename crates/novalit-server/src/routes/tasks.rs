@@ -291,3 +291,56 @@ pub(crate) async fn accept_task(
             .await?;
     Ok(write_response(response))
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AskBody {
+    question: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AnswerBody {
+    answer: Option<String>,
+    confirm: Option<bool>,
+}
+
+pub(crate) async fn ask_task(
+    State(state): State<AppState>,
+    JsonPath((slug, key)): JsonPath<(String, String)>,
+    labels: AuditLabels,
+    query: QueryParams,
+    StrictJson(input): StrictJson<AskBody>,
+) -> Result<HttpResponse, ApiError> {
+    query.ensure_only(&[])?;
+    check_slug(&slug)?;
+    let response = blocking(move || {
+        state
+            .store
+            .ask_task(labels.audit(), &slug, &key, &input.question)
+    })
+    .await?;
+    Ok(write_response(response))
+}
+
+pub(crate) async fn answer_task(
+    State(state): State<AppState>,
+    JsonPath((slug, key)): JsonPath<(String, String)>,
+    labels: AuditLabels,
+    query: QueryParams,
+    ConfirmJson(input): ConfirmJson<AnswerBody>,
+) -> Result<HttpResponse, ApiError> {
+    query.ensure_only(&[])?;
+    check_slug(&slug)?;
+    let response = blocking(move || {
+        state.store.answer_task(
+            labels.audit(),
+            &slug,
+            &key,
+            input.answer.as_deref().unwrap_or_default(),
+            input.confirm.unwrap_or(false),
+        )
+    })
+    .await?;
+    Ok(write_response(response))
+}

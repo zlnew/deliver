@@ -42,7 +42,7 @@ fn bindings(db: &Connection, project: &str, task: &str) -> Result<Vec<Attestatio
 
 impl Write<'_> {
     pub(crate) fn issue_auto(&self, task: &str, key: &str) -> Result<String, Error> {
-        self.issue(task, key, GrantMode::Auto, None)
+        self.issue(task, key, GrantMode::Auto, None, None)
     }
 
     pub(crate) fn issue_human(
@@ -51,11 +51,12 @@ impl Write<'_> {
         key: &str,
         mode: GrantMode,
         reasons: Option<Value>,
+        comment: Option<&str>,
     ) -> Result<String, Error> {
         if mode == GrantMode::Auto {
             return Err(Error::InvalidData);
         }
-        self.issue(task, key, mode, reasons)
+        self.issue(task, key, mode, reasons, comment)
     }
 
     fn issue(
@@ -64,6 +65,7 @@ impl Write<'_> {
         key: &str,
         mode: GrantMode,
         override_reasons: Option<Value>,
+        comment: Option<&str>,
     ) -> Result<String, Error> {
         let (pin, uri, hash, count): (String, String, String, i64) = self
             .db
@@ -141,13 +143,16 @@ impl Write<'_> {
                 self.now
             ],
         )?;
-        let payload = json!({
+        let mut payload = json!({
             "task_key":key,
             "grant_key":grant_key,
             "mode":grant.mode,
             "artifact_hash":hash,
             "override_reasons_json":grant.override_reasons
         });
+        if let Some(comment) = comment {
+            payload["comment"] = json!(comment);
+        }
         self.event("grant.issued", &grant_key, &payload)?;
         self.event("task.delivered", key, &payload)?;
         Ok(grant_key)

@@ -139,6 +139,10 @@ fn ac_dlv_009_schema() {
 
     // --- hand-written object lists from 05 sections 4-5 ---
     let expected_tables = [
+        "spec_decisions",
+        "task_questions",
+        "revision_proposals",
+        "questions",
         "artifact_copies",
         "schema_migrations",
         "projects",
@@ -198,6 +202,10 @@ fn ac_dlv_009_schema() {
         "steps_page",
     ];
     let expected_triggers = [
+        "spec_decisions_no_UPDATE",
+        "spec_decisions_no_DELETE",
+        "task_questions_no_UPDATE",
+        "task_questions_no_DELETE",
         "finished_task_binding",
         "artifact_copies_binding",
         "artifact_copies_no_UPDATE",
@@ -568,7 +576,7 @@ fn ac_dlv_009_schema() {
         let mut w = Store::open(&path).unwrap().into_connection().unwrap();
         let err = migrate::apply_migration(
             &mut w,
-            5,
+            6,
             "CREATE TABLE partial_probe(x); INSERT INTO no_such_table_xyz VALUES(1);",
         )
         .expect_err("failing migration step must error");
@@ -584,7 +592,7 @@ fn ac_dlv_009_schema() {
             0
         );
         assert_eq!(
-            scalar_int(&w, "SELECT count(*) FROM schema_migrations WHERE version=5"),
+            scalar_int(&w, "SELECT count(*) FROM schema_migrations WHERE version=6"),
             0
         );
     }
@@ -1429,7 +1437,7 @@ fn a3_first_starts() {
 
 #[test]
 fn a3_beta_upgrade() {
-    for version in 1..=3 {
+    for version in 1..=4 {
         upgrade(version);
     }
 }
@@ -1468,7 +1476,7 @@ fn upgrade(version: usize) {
     source.execute_batch("INSERT INTO attestations(id,project_id,att_key,task_id,criterion_id,artifact_hash,status,attestor,source,created_at)
  SELECT '01JTEST0000000000000000001',t.project_id,'ATT-003',t.id,c.id,t.artifact_hash,'PASS','old','cli',t.created_at FROM tasks t,criteria c WHERE t.task_key='TASK-012' AND c.ac_key='AC-003';
  UPDATE project_counters SET next_val=4 WHERE prefix='ATT';").unwrap();
-    if version == 3 {
+    if version >= 3 {
         source.execute_batch(r#"INSERT INTO flows SELECT 'flow',id,1,'{"steps":{}}','hash','alice',created_at FROM projects;
  UPDATE tasks SET flow_id='flow',step='work',flags_json='["urgent"]' WHERE task_key='TASK-002';"#).unwrap();
     }
@@ -1485,7 +1493,7 @@ fn upgrade(version: usize) {
         "SELECT name FROM main.sqlite_master WHERE type='table' AND name NOT LIKE 'refs_fts%' AND name NOT IN ('schema_migrations','sqlite_sequence') ORDER BY rowid",
     );
     let mut tables = tables;
-    if version == 3 {
+    if version >= 3 {
         let i = tables.iter().position(|t| t == "flows").unwrap();
         let flows = tables.remove(i);
         let j = tables.iter().position(|t| t == "tasks").unwrap();
@@ -1529,7 +1537,7 @@ fn upgrade(version: usize) {
         );
         exec_ok(&c, "DROP INDEX events_submissions");
     }
-    let backup = dir.path().join("beta.db.before-schema-4");
+    let backup = dir.path().join("beta.db.before-schema-5");
     std::fs::write(&backup, "reserved").unwrap();
     for _ in 0..2 {
         let upgraded = Store::open(&path).unwrap();
@@ -1537,7 +1545,7 @@ fn upgrade(version: usize) {
         assert_eq!(before, Ok(1));
         assert_eq!(
             scalar_int(&c, "SELECT max(version) FROM schema_migrations"),
-            4
+            5
         );
         assert_eq!(scalar_text(&c, "PRAGMA quick_check"), "ok");
         for t in &tables {
@@ -1556,7 +1564,7 @@ fn upgrade(version: usize) {
         }
     }
 
-    let backup_file = dir.path().join("beta.db.before-schema-4.1");
+    let backup_file = dir.path().join("beta.db.before-schema-5.1");
     assert_eq!(std::fs::read_to_string(backup).unwrap(), "reserved");
     #[cfg(unix)]
     {
@@ -1572,7 +1580,7 @@ fn upgrade(version: usize) {
         version as i64
     );
     assert_eq!(scalar_int(&copy, "SELECT count(*) FROM tasks"), 12);
-    assert!(!dir.path().join("beta.db.before-schema-4.2").exists());
+    assert!(!dir.path().join("beta.db.before-schema-5.2").exists());
     let db = Store::open(&path).unwrap();
     for n in 2..=7 {
         assert_eq!(
@@ -1799,7 +1807,7 @@ fn a3_simultaneous_open_new_file() {
                 scope.spawn(|| {
                     barrier.wait();
                     let store = Store::open(&path).unwrap();
-                    assert_eq!(store.doctor().unwrap()["schema_version"], 4);
+                    assert_eq!(store.doctor().unwrap()["schema_version"], 5);
                 });
             }
         });
@@ -2325,4 +2333,145 @@ fn proof_needs_a_sealed_pass_and_never_lights_a_draft() {
         "PASSED"
     );
     assert_eq!(proof(), "NO_PROOF");
+}
+
+#[test]
+fn ac_100_101_106_decision_boundaries_and_immutable_history() {
+    let (_dir, s, db) = proof_fixture();
+    let a = REF_AUDIT;
+    let key = plan(&s, &["AC-001"]);
+    let spec = "SPEC-001";
+    s.draft_spec(a, "one", spec, "Intent").unwrap();
+    let propose = || s.propose_spec(a, "one", spec, 2);
+    let revise =
+        |comment: &str| s.decide_spec(a, "one", spec, 2, "REQUEST_REVISION", comment, true);
+    let ask = |question: &str| s.ask_task(a, "one", &key, question);
+    let answer = |answer: &str| s.answer_task(a, "one", &key, answer, true);
+    let state = || s.show_spec("one", spec, None).unwrap()["proposal"]["state"].clone();
+    assert!(matches!(revise("more"), Err(StoreError::InvalidTransition)));
+    assert!(matches!(answer("yes"), Err(StoreError::InvalidTransition)));
+    propose().unwrap();
+    let long = "é".repeat(2001);
+    let limit = "é".repeat(2000);
+    for bad in ["", "  \t\n", &long] {
+        assert!(matches!(revise(bad), Err(StoreError::Validation)));
+        assert!(matches!(ask(bad), Err(StoreError::Validation)));
+    }
+    ask(&limit).unwrap();
+    for bad in ["", "   ", &long] {
+        assert!(matches!(answer(bad), Err(StoreError::Validation)));
+    }
+    answer(&limit).unwrap();
+    revise(&limit).unwrap();
+    propose().unwrap();
+    s.upsert_requirement(a, "one", spec, 2, Some("REQ-002"), "R", "B")
+        .unwrap();
+    assert_eq!(state(), "PROPOSED");
+    s.upsert_requirement(a, "one", spec, 2, Some("REQ-002"), "Changed", "B")
+        .unwrap();
+    assert_eq!(state(), "WRITING");
+    propose().unwrap();
+    s.set_criteria(
+        a,
+        "one",
+        "REQ-002",
+        "replace",
+        &[json!({"ac_key":"AC-006","kind":"PROOF","description":"new"})],
+    )
+    .unwrap();
+    assert_eq!(state(), "WRITING");
+    propose().unwrap();
+    s.remove_requirement(a, "one", spec, 2, "REQ-002", true)
+        .unwrap();
+    assert_eq!(state(), "WRITING");
+    assert!(matches!(propose(), Err(StoreError::Validation)));
+    for table in ["spec_decisions", "task_questions"] {
+        exec_err_contains(&db, &format!("UPDATE {table} SET actor='x'"), "immutable");
+        exec_err_contains(&db, &format!("DELETE FROM {table}"), "immutable");
+    }
+    assert_eq!(
+        scalar_int(
+            &db,
+            "SELECT count(*) FROM events WHERE type='spec.proposed'"
+        ),
+        4
+    );
+}
+
+#[test]
+fn ac_105_question_does_not_resolve_human_review_or_drift() {
+    let (_dir, s, db) = proof_fixture();
+    let a = REF_AUDIT;
+    let key = plan(&s, &["AC-004"]);
+    let ask = || s.ask_task(a, "one", &key, "Ready?").unwrap();
+    let answer =
+        || s.answer_task(a, "one", &key, "Yes", true).unwrap().body["data"]["task_state"].clone();
+    ask();
+    assert_eq!(bind(&s, &key, H1)["state"], "OPEN");
+    assert_eq!(answer(), "NEEDS_ATTENTION");
+    ask();
+    let approve = || {
+        s.resolve_attention(
+            a,
+            "one",
+            "ATN-001",
+            ResolveRequest {
+                decision: AttentionDecision::Approve,
+                confirm: true,
+                comment: Some("Looks good"),
+                to_rev: None,
+                ac_keys: None,
+            },
+        )
+    };
+    assert!(matches!(approve(), Err(StoreError::OpenQuestion)));
+    assert_eq!(answer(), "NEEDS_ATTENTION");
+    approve().unwrap();
+    assert_eq!(
+        scalar_text(
+            &db,
+            "SELECT payload->>'comment' FROM events WHERE type='attention.resolved'"
+        ),
+        "Looks good"
+    );
+    let other = plan(&s, &["AC-001"]);
+    s.ask_task(a, "one", &other, "Still needed?").unwrap();
+    s.draft_spec(a, "one", "SPEC-001", "Changed").unwrap();
+    s.approve_spec(a, "one", "SPEC-001", 2, true, None).unwrap();
+    let queue = s.list_attention("one", Some("OPEN"), None, None).unwrap();
+    assert_eq!(queue["data"]["questions"][0]["task_key"], other);
+    assert_eq!(
+        queue["data"]["items"][0]["reasons"][0]["code"],
+        "SPEC_DRIFT"
+    );
+    s.answer_task(a, "one", &other, "Yes", true).unwrap();
+    let task = s.show_task("one", &other).unwrap();
+    assert_eq!(task["state"], "NEEDS_ATTENTION");
+    assert_eq!(task["attention"]["reasons"][0]["code"], "SPEC_DRIFT");
+    assert_eq!(scalar_int(&db, "SELECT count(*) FROM delivery_grants"), 1);
+}
+
+#[test]
+fn ac_107_108_override_keeps_words_without_announcing_proof() {
+    let (_dir, s, db) = proof_fixture();
+    let key = plan(&s, &["AC-001"]);
+    bind(&s, &key, H1);
+    s.accept_task(REF_AUDIT, "one", &key, "Exception", true)
+        .unwrap();
+    for kind in ["attention.resolved", "grant.issued", "task.delivered"] {
+        assert_eq!(
+            scalar_int(
+                &db,
+                &format!(
+                    "SELECT count(*) FROM events WHERE type='{kind}' AND payload->>'comment'='Exception'"
+                )
+            ),
+            1,
+            "{kind}"
+        );
+    }
+    assert_eq!(
+        scalar_int(&db, "SELECT count(*) FROM events WHERE type='spec.proven'"),
+        0
+    );
 }

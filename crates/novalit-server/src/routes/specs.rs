@@ -251,3 +251,55 @@ pub(crate) async fn set_criteria(
             .await?;
     Ok(write_response(response))
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ProposeRevision {}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DecideRevision {
+    decision: Option<String>,
+    comment: Option<String>,
+    confirm: Option<bool>,
+}
+
+pub(crate) async fn propose_revision(
+    State(state): State<AppState>,
+    JsonPath((slug, spec, rev)): JsonPath<(String, String, String)>,
+    labels: AuditLabels,
+    query: QueryParams,
+    ConfirmJson(_): ConfirmJson<ProposeRevision>,
+) -> Result<HttpResponse, ApiError> {
+    query.ensure_only(&[])?;
+    check_slug(&slug)?;
+    let rev = parse_rev(&rev)?;
+    let response =
+        blocking(move || state.store.propose_spec(labels.audit(), &slug, &spec, rev)).await?;
+    Ok(write_response(response))
+}
+
+pub(crate) async fn decide_revision(
+    State(state): State<AppState>,
+    JsonPath((slug, spec, rev)): JsonPath<(String, String, String)>,
+    labels: AuditLabels,
+    query: QueryParams,
+    ConfirmJson(input): ConfirmJson<DecideRevision>,
+) -> Result<HttpResponse, ApiError> {
+    query.ensure_only(&[])?;
+    check_slug(&slug)?;
+    let rev = parse_rev(&rev)?;
+    let response = blocking(move || {
+        state.store.decide_spec(
+            labels.audit(),
+            &slug,
+            &spec,
+            rev,
+            input.decision.as_deref().unwrap_or_default(),
+            input.comment.as_deref().unwrap_or_default(),
+            input.confirm.unwrap_or(false),
+        )
+    })
+    .await?;
+    Ok(write_response(response))
+}

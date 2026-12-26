@@ -247,7 +247,13 @@ impl Approval<'_> {
                 return Err(Error::ReplacedDraft(next));
             }
         }
-        if status != "DRAFT" {
+        if status != "DRAFT"
+            || self.db.query_row(
+                "SELECT proposal->>'state'='REJECTED' FROM revision_proposals WHERE id=?",
+                [&id],
+                |r| r.get::<_, bool>(0),
+            )?
+        {
             return Err(Error::InvalidTransition);
         }
 
@@ -295,6 +301,15 @@ impl Approval<'_> {
 }
 
 impl Write<'_> {
+    pub(crate) fn validate_proposal(&self, id: &str, content: &str) -> Result<(), Error> {
+        Approval {
+            db: self.db,
+            project_id: &self.project_id,
+        }
+        .hash_tree(id, content)?;
+        Ok(())
+    }
+
     fn approve(&self, spec: &str, rev: i64, note: Option<&str>) -> Result<Value, Error> {
         let Plan {
             sid,
@@ -330,7 +345,12 @@ impl Write<'_> {
             drifted.push(task.key);
         }
         let data = json!({"spec_key":spec,"rev":rev,"status":"APPROVED","drifted_tasks":drifted});
-        self.event("spec.approved", spec, &data)?;
+        let mut event = data.clone();
+        if let Some(note) = note {
+            event["comment"] = json!(note);
+        }
+        self.event("spec.approved", spec, &event)?;
+        self.check_proven(&sid)?;
         Ok(data)
     }
 
@@ -441,6 +461,7 @@ impl Write<'_> {
         ids: HashSet<String>,
         comment: Option<&str>,
     ) -> Result<Value, Error> {
+        let pending = self.pending_spec(&task.id)?;
         self.resolve_open(&task.id, Some(attention), decision, comment)?
             .ok_or(Error::Conflict)?;
         match to {
@@ -485,15 +506,18 @@ impl Write<'_> {
                     "UPDATE tasks SET state='CANCELED',updated_at=? WHERE id=? AND project_id=?",
                     params![self.now, task.id, self.project_id],
                 )?;
-                self.event("task.canceled", &task.key, &json!({"task_key":task.key}))?;
+                self.canceled_event(&task.key, comment)?;
             }
             _ => return Err(Error::InvalidTransition),
         }
         self.event(
             "attention.resolved",
             attention,
-            &json!({"task_key":task.key,"attention_key":attention,"decision":decision,"override":false}),
+            &json!({"task_key":task.key,"attention_key":attention,"decision":decision,"override":false,"comment":comment}),
         )?;
+        if let Some(sid) = pending {
+            self.check_proven(&sid)?;
+        }
         Ok(json!({"attention_key":attention,"task_key":task.key,"task_state":to}))
     }
 }

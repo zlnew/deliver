@@ -32,6 +32,8 @@ pub enum StoreError {
     NotFound,
     #[error("INVALID_TRANSITION")]
     InvalidTransition,
+    #[error("Answer the open question first.")]
+    OpenQuestion,
     #[error("Only approval is missing. Approve it instead.")]
     ApproveInstead,
     #[error("This draft was replaced. Read revision {0}.")]

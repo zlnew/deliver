@@ -34,8 +34,11 @@ pub(crate) use {
     attention::ResolveWire,
     grants::VerifyBody,
     projects::CreateProject,
-    specs::{ApproveRevision, CreateSpec, DraftRevision, SetCriteria, UpsertRequirement},
-    tasks::{AcceptBody, ArtifactBody, AttestBody, CancelBody, PlanTasks},
+    specs::{
+        ApproveRevision, CreateSpec, DecideRevision, DraftRevision, ProposeRevision, SetCriteria,
+        UpsertRequirement,
+    },
+    tasks::{AcceptBody, AnswerBody, ArtifactBody, AskBody, AttestBody, CancelBody, PlanTasks},
     webhooks::{FlushBody, RegisterWebhook},
 };
 
@@ -83,6 +86,22 @@ pub fn api_router(state: AppState) -> Router {
         .route(
             "/api/v1/projects/{slug}/specs/{spec_key}/revisions",
             post(specs::draft_revision),
+        )
+        .route(
+            "/api/v1/projects/{slug}/specs/{spec_key}/revisions/{rev}/propose",
+            post(specs::propose_revision),
+        )
+        .route(
+            "/api/v1/projects/{slug}/specs/{spec_key}/revisions/{rev}/decide",
+            post(specs::decide_revision),
+        )
+        .route(
+            "/api/v1/projects/{slug}/tasks/{task_key}/ask",
+            post(tasks::ask_task),
+        )
+        .route(
+            "/api/v1/projects/{slug}/tasks/{task_key}/answer",
+            post(tasks::answer_task),
         )
         .route(
             "/api/v1/projects/{slug}/specs/{spec_key}/revisions/{rev}/approve",

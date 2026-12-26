@@ -51,6 +51,17 @@ pub enum Cmd {
         spec: String,
         rev: Option<i64>,
     },
+    SpecPropose {
+        spec: String,
+        rev: i64,
+    },
+    SpecDecide {
+        spec: String,
+        rev: i64,
+        decision: &'static str,
+        comment: String,
+        confirm: bool,
+    },
     SpecApprove {
         spec: String,
         rev: i64,
@@ -149,7 +160,29 @@ pub fn spec_command() -> Command {
     let group = ArgGroup::new("content_src")
         .args(["content-file", "content"])
         .required(true);
+    let revision = |name, about| {
+        Command::new(name)
+            .about(about)
+            .arg(pos_arg("spec_key", "SPEC-XXX", "Spec key"))
+            .arg(
+                req_arg("rev", "rev", "N", "Revision number")
+                    .value_parser(clap::value_parser!(i64)),
+            )
+    };
+    let decision = |name, about| {
+        revision(name, about)
+            .arg(req_arg(
+                "comment",
+                "comment",
+                "TEXT",
+                "Why you made this decision",
+            ))
+            .arg(confirm_arg())
+    };
     Command::new("spec")
+        .subcommand(revision("propose", "Ask for a decision on a draft"))
+        .subcommand(decision("revise", "Request changes to a proposed revision"))
+        .subcommand(decision("reject", "Reject a proposed revision"))
         .about("Manage specs")
         .subcommand_required(true)
         .subcommand(
@@ -305,6 +338,21 @@ pub fn parse(name: &str, m: &ArgMatches) -> Result<Cmd, CliError> {
         ("spec", Some(("show", s))) => Cmd::SpecShow {
             spec: get_req_str(s, "spec_key")?,
             rev: rev_of(s),
+        },
+        ("spec", Some(("propose", s))) => Cmd::SpecPropose {
+            spec: get_req_str(s, "spec_key")?,
+            rev: req_rev(s)?,
+        },
+        ("spec", Some((name @ ("revise" | "reject"), s))) => Cmd::SpecDecide {
+            spec: get_req_str(s, "spec_key")?,
+            rev: req_rev(s)?,
+            decision: if name == "revise" {
+                "REQUEST_REVISION"
+            } else {
+                "REJECT"
+            },
+            comment: get_req_str(s, "comment")?,
+            confirm: s.get_flag("confirm"),
         },
         ("spec", Some(("approve", s))) => Cmd::SpecApprove {
             spec: get_req_str(s, "spec_key")?,
@@ -546,6 +594,56 @@ pub async fn run(g: &Globals, cmd: &Cmd) -> Result<Outcome, CliError> {
                     let data = direct_call(g, |s| s.show_spec(&slug, spec, *rev))?;
                     Ok(outcome_from_detail(data, Some(slug)))
                 }
+            }
+        }
+        Cmd::SpecPropose { spec, rev } => {
+            let slug = require_project(g)?;
+            match select_backend(g)? {
+                Backend::Proxy(client) => {
+                    let args = client_args(
+                        g,
+                        true,
+                        &[
+                            ("slug", slug),
+                            ("spec_key", spec.clone()),
+                            ("rev", rev.to_string()),
+                        ],
+                        Vec::new(),
+                        Some(json!({})),
+                    );
+                    proxy_outcome(&client, Operation::SpecPropose, args).await
+                }
+                Backend::Direct(_) => Ok(outcome_from_response(&direct_call(g, |s| {
+                    s.propose_spec(audit(g), &slug, spec, *rev)
+                })?)),
+            }
+        }
+        Cmd::SpecDecide {
+            spec,
+            rev,
+            decision,
+            comment,
+            confirm,
+        } => {
+            let slug = require_project(g)?;
+            match select_backend(g)? {
+                Backend::Proxy(client) => {
+                    let args = client_args(
+                        g,
+                        true,
+                        &[
+                            ("slug", slug),
+                            ("spec_key", spec.clone()),
+                            ("rev", rev.to_string()),
+                        ],
+                        Vec::new(),
+                        Some(json!({"decision":decision,"comment":comment,"confirm":confirm})),
+                    );
+                    proxy_outcome(&client, Operation::SpecDecide, args).await
+                }
+                Backend::Direct(_) => Ok(outcome_from_response(&direct_call(g, |s| {
+                    s.decide_spec(audit(g), &slug, spec, *rev, decision, comment, *confirm)
+                })?)),
             }
         }
         Cmd::SpecApprove {

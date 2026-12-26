@@ -129,9 +129,13 @@ pub(crate) fn annotate(
     while let Some(row) = rows.next()? {
         let passed = row.get::<_, Option<bool>>(3)?;
         let item = if row.get::<_, String>(1)? == "DELIVERED" {
-            Evidence::Delivered {
-                record: row.get(2)?,
-                passed: passed == Some(true),
+            // An old terminal row without a sealed grant cannot prove a check.
+            match row.get::<_, Option<i64>>(2)? {
+                Some(record) => Evidence::Delivered {
+                    record,
+                    passed: passed == Some(true),
+                },
+                None => Evidence::Open { failed: false },
             }
         } else {
             Evidence::Open {
@@ -175,4 +179,59 @@ pub(crate) fn annotate(
         }
     }
     Ok(())
+}
+
+impl crate::Write<'_> {
+    // A task can still contribute to a later revision. Use exactly the same
+    // proof as the read projection, including blockers from overlapping work.
+    fn approved_proof(&self, spec_id: &str) -> Result<Option<(String, i64, bool)>, Error> {
+        use rusqlite::OptionalExtension;
+        let Some((key, id, rev)) = self
+            .db
+            .query_row(
+                "SELECT s.spec_key,v.id,v.rev FROM specs s JOIN spec_revisions v
+             ON v.spec_id=s.id AND v.project_id=s.project_id
+             WHERE s.project_id=? AND s.id=? AND v.status='APPROVED'
+             AND NOT EXISTS (SELECT 1 FROM events e WHERE e.project_id=s.project_id
+               AND e.type='spec.proven' AND e.entity_key=s.spec_key AND e.payload->>'rev'=v.rev)",
+                params![self.project_id, spec_id],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, i64>(2)?,
+                    ))
+                },
+            )
+            .optional()?
+        else {
+            return Ok(None);
+        };
+        let mut spec = json!({"id":id,"status":"APPROVED"});
+        annotate(self.db, &self.project_id, &mut [&mut spec])?;
+        let counts = &spec["proven"];
+        Ok(Some((
+            key,
+            rev,
+            counts["total"] != 0 && counts["done"] == counts["total"],
+        )))
+    }
+
+    pub(crate) fn check_proven(&self, spec_id: &str) -> Result<(), Error> {
+        if let Some((key, rev, true)) = self.approved_proof(spec_id)? {
+            self.event("spec.proven", &key, &json!({"spec_key":key,"rev":rev}))?;
+        }
+        Ok(())
+    }
+
+    // Check before and after so an unrelated change cannot announce a
+    // revision already fully proven before the database upgrade.
+    pub(crate) fn pending_spec(&self, task: &str) -> Result<Option<String>, Error> {
+        let sid: String = self.db.query_row(
+            "SELECT spec_id FROM tasks WHERE id=? AND project_id=?",
+            params![task, self.project_id],
+            |r| r.get(0),
+        )?;
+        Ok(matches!(self.approved_proof(&sid)?, Some((_, _, false))).then_some(sid))
+    }
 }

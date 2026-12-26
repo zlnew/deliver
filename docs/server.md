@@ -69,3 +69,26 @@ novalit mcp http
 
 This serves `http://127.0.0.1:7421/mcp`, with the same rules for `--bind`, tokens
 and `--public-host`. A tool that starts NovaLit itself uses `novalit mcp stdio`.
+
+## Proposals and questions over REST
+
+Start each path below with `/api/v1/projects/{slug}`. Send JSON with `POST`.
+
+| Path | Example body |
+|---|---|
+| `/specs/{key}/revisions/{rev}/propose` | `{}` |
+| `/specs/{key}/revisions/{rev}/decide` | `{"decision":"REQUEST_REVISION","comment":"Include refunds.","confirm":true}` |
+| `/specs/{key}/revisions/{rev}/approve` | `{"note":"Reviewed.","confirm":true}` |
+| `/tasks/{key}/ask` | `{"question":"Include refunds?"}` |
+| `/tasks/{key}/answer` | `{"answer":"Yes.","confirm":true}` |
+
+Use `REJECT` to close a proposed revision. Both decisions need a comment.
+Comments, questions and answers must contain more than spaces and fit in 2000 characters.
+Only confirm a decision the person made.
+
+The first page of `GET /attention?status=OPEN` includes proposed revisions in
+`plans` and open questions in `questions`. Read `proposal` on a draft to see
+its state, who last changed that state, when and their words. On an approved
+or superseded revision this field is null. Read `questions` on the task for
+the full history, oldest first. An open question blocks completion.
+Answering it leaves any separate review or change of plan for you to decide.
