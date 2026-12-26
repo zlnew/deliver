@@ -1083,8 +1083,7 @@ fn ac_133_pass_needs_light_even_with_a_uri() {
         }
         let err = s
             .attest(AUDIT, "one", &key, &body)
-            .err()
-            .expect("PASS without light");
+            .expect_err("PASS without light");
         assert!(err.to_string().contains("light"));
     }
     assert_eq!(scalar_int(&db, "SELECT count(*) FROM attestations"), before);
