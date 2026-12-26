@@ -135,6 +135,12 @@ impl CliError {
         // message is rebuilt statically because API fields are untrusted
         // and may echo secrets (see novalit-server client.rs).
         let (code, exit) = (err.code(), err.exit_code());
+        if code == "INVALID_TRANSITION"
+            && let ClientError::Api { message, .. } = err
+            && *message == StoreError::ApproveInstead.to_string()
+        {
+            return Self::from_store(&StoreError::ApproveInstead);
+        }
         let message = match code {
             "VALIDATION_ERROR" => "invalid arguments",
             "UNAUTHORIZED" => "unauthorized",

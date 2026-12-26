@@ -509,14 +509,25 @@ fn start_serve(args: &[&str], envs: &HashMap<String, String>) -> (Served, mpsc::
     )
 }
 
-fn stop_serve(mut served: Served, sig: &str) {
+fn stop_serve(served: Served, sig: &str) {
+    stop_with_stream(served, sig, None);
+}
+
+fn stop_with_stream(mut served: Served, sig: &str, stream: Option<TcpStream>) {
     let pid = served.child.0.id().to_string();
     let st = Command::new("kill")
         .args([sig, &pid])
         .status()
         .expect("kill cmd");
     assert!(st.success(), "kill {sig} failed");
-    let deadline = Instant::now() + WATCHDOG;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    if let Some(mut stream) = stream {
+        // Long-lived responses must end before a stalled connection's deadline.
+        stream
+            .set_read_timeout(Some(Duration::from_secs(1)))
+            .unwrap();
+        std::io::copy(&mut stream, &mut std::io::sink()).unwrap();
+    }
     let status = loop {
         match served.child.0.try_wait().expect("try_wait") {
             Some(s) => break s,
@@ -4056,5 +4067,72 @@ fn removed_commands_and_options_are_unknown() {
             (unknown.code, &unknown.stdout, &unknown.stderr),
             "{command}"
         );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn ac_061_062_shutdown_with_live_streams() {
+    use std::io::{BufRead, BufReader};
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("streams.db");
+    let vars = env(&[("NOVALIT_DB", db.to_str().unwrap())]);
+    assert_eq!(
+        run(&["project", "create", "demo", "--name", "Demo"], &vars).code,
+        0
+    );
+    for signal in ["-INT", "-TERM"] {
+        for mcp in [false, true] {
+            let args: &[&str] = if mcp {
+                &["mcp", "http", "--bind", "127.0.0.1:0"]
+            } else {
+                &["serve", "--bind", "127.0.0.1:0"]
+            };
+            let (server, _) = start_serve(args, &vars);
+            let addr = &server.authority;
+            let get = |path: &str, headers: &str| {
+                let mut socket = TcpStream::connect(addr).unwrap();
+                socket.set_read_timeout(Some(WATCHDOG)).unwrap();
+                write!(
+                    socket,
+                    "GET {path} HTTP/1.1\r\nHost: {addr}\r\n{headers}\r\n"
+                )
+                .unwrap();
+                let mut lines = BufReader::new(&socket).lines().map(Result::unwrap);
+                assert_eq!(lines.next().unwrap(), "HTTP/1.1 200 OK");
+                let headers = lines
+                    .take_while(|l| !l.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                if path != "/" {
+                    assert!(headers.contains("text/event-stream"));
+                }
+                socket
+            };
+            let _page = (!mcp).then(|| get("/", "Accept: text/html\r\n"));
+            let stream = if mcp {
+                let mut session = None;
+                http_post(addr, addr, None, &mut session, INIT, 200);
+                http_post(addr, addr, None, &mut session, INITIALIZED, 202);
+                get(
+                    "/mcp",
+                    &format!(
+                        "Accept: text/event-stream\r\nMcp-Session-Id: {}\r\nMCP-Protocol-Version: 2025-11-25\r\n",
+                        session.unwrap()
+                    ),
+                )
+            } else {
+                get(
+                    "/api/v1/events?project=demo&since=now",
+                    "Accept: text/event-stream\r\n",
+                )
+            };
+            let _stalled = (signal == "-TERM").then(|| {
+                let mut socket = TcpStream::connect(addr).unwrap();
+                write!(socket, "GET / HTTP/1.1\r\nHost: ").unwrap();
+                socket
+            });
+            stop_with_stream(server, signal, Some(stream));
+        }
     }
 }

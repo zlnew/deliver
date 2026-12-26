@@ -739,7 +739,7 @@ fn checks(db: &Connection, id: &str) -> Result<Value, Error> {
     let mut stmt=db.prepare_cached(&format!("SELECT c.ac_key,c.public_kind,c.description,a.att_key,a.status,a.attestor,a.attestor=t.submitted_by,a.evidence_summary,a.evidence_uri,a.created_at,{}
  FROM current_tasks t JOIN task_criteria tc ON tc.task_id=t.id
  JOIN current_criteria c ON c.id=tc.criterion_id AND c.project_id=t.project_id
- LEFT JOIN attestations a ON a.task_id=t.id AND a.project_id=t.project_id AND a.criterion_id=c.id AND a.voided_at IS NULL AND a.artifact_hash=t.artifact_hash AND c.public_kind='PROOF'
+ LEFT JOIN attestations a ON a.task_id=t.id AND a.project_id=t.project_id AND a.criterion_id=c.id AND a.voided_at IS NULL AND a.artifact_hash=t.artifact_hash AND c.public_kind='PROOF' AND NOT t.needs_new_work
  LEFT JOIN delivery_grants g ON g.task_id=t.id AND g.project_id=t.project_id
  WHERE t.id=? ORDER BY length(c.ac_key),c.ac_key",crate::proof::HUMAN_YES))?;
     let mut rows = stmt.query([id])?;

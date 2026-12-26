@@ -258,30 +258,12 @@ fn ac_dlv_005_006_drift() {
     assert_eq!(lab.ok("grant verify --all")["verified"], 1);
 }
 
-#[test]
-fn ac_dlv_014_020_021_crash_reopen() {
+// Expect: 100-continue distinguishes an accepted request from an unstarted client.
+fn pending_attestation(
+    lab: &Lab,
+    url: &str,
+) -> (novalit_store::db::Connection, std::net::TcpStream) {
     use std::net::TcpStream;
-    let lab = Lab::new();
-    lab.setup("AC-001", 1);
-    lab.submit(1);
-    lab.hook("https://127.0.0.1/hook");
-    let n = lab.count("SELECT count(*) FROM events");
-    let check = |copies: i64| {
-        assert_eq!(lab.ok("grant verify --all")["verified"], copies);
-        for table in ["attestations", "delivery_grants", "webhook_outbox"] {
-            assert_eq!(lab.count(&format!("SELECT count(*) FROM {table}")), copies);
-        }
-        for ty in ["attestation.submitted", "grant.issued", "task.delivered"] {
-            assert_eq!(
-                lab.count(&format!("SELECT count(*) FROM events WHERE type='{ty}'")),
-                copies
-            );
-        }
-        assert_eq!(lab.count("SELECT count(*) FROM webhook_outbox o JOIN events e ON e.id=o.event_id WHERE e.type='task.delivered' AND o.status='PENDING'"),copies);
-    };
-    // Hold SQLite's writer lock through SIGKILL. Expect: 100-continue
-    // distinguishes an accepted request from an unstarted client.
-    let (daemon, url) = lab.serve();
     let lock = lab.conn();
     lock.execute_batch("BEGIN IMMEDIATE").unwrap();
     let addr = url.strip_prefix("http://").unwrap();
@@ -301,6 +283,74 @@ fn ac_dlv_014_020_021_crash_reopen() {
     assert!(
         matches!(stream.peek(&mut [0]),Err(e) if matches!(e.kind(),std::io::ErrorKind::WouldBlock|std::io::ErrorKind::TimedOut))
     );
+    (lock, stream)
+}
+
+#[cfg(unix)]
+#[test]
+fn ac_063_shutdown_during_write() {
+    for release in [true, false] {
+        let lab = Lab::new();
+        lab.setup("AC-001", 1);
+        lab.submit(1);
+        let (mut daemon, url) = lab.serve();
+        let (lock, _stream) = pending_attestation(&lab, &url);
+        let start = Instant::now();
+        assert!(
+            Command::new("kill")
+                .arg("-TERM")
+                .arg(daemon.0.id().to_string())
+                .status()
+                .unwrap()
+                .success()
+        );
+        if release {
+            thread::sleep(Duration::from_millis(200));
+            lock.execute_batch("ROLLBACK").unwrap();
+        }
+        wait(|| {
+            assert!(start.elapsed() < Duration::from_secs(3));
+            daemon.0.try_wait().unwrap().is_some()
+        });
+        assert!(daemon.0.wait().unwrap().success());
+        drop(lock);
+        let copies = i64::from(release);
+        assert_eq!(lab.ok("grant verify --all")["verified"], copies);
+        for table in ["attestations", "delivery_grants"] {
+            assert_eq!(lab.count(&format!("SELECT count(*) FROM {table}")), copies);
+        }
+        for ty in ["attestation.submitted", "grant.issued", "task.delivered"] {
+            assert_eq!(
+                lab.count(&format!("SELECT count(*) FROM events WHERE type='{ty}'")),
+                copies
+            );
+        }
+    }
+}
+
+#[test]
+fn ac_dlv_014_020_021_crash_reopen() {
+    let lab = Lab::new();
+    lab.setup("AC-001", 1);
+    lab.submit(1);
+    lab.hook("https://127.0.0.1/hook");
+    let n = lab.count("SELECT count(*) FROM events");
+    let check = |copies: i64| {
+        assert_eq!(lab.ok("grant verify --all")["verified"], copies);
+        for table in ["attestations", "delivery_grants", "webhook_outbox"] {
+            assert_eq!(lab.count(&format!("SELECT count(*) FROM {table}")), copies);
+        }
+        for ty in ["attestation.submitted", "grant.issued", "task.delivered"] {
+            assert_eq!(
+                lab.count(&format!("SELECT count(*) FROM events WHERE type='{ty}'")),
+                copies
+            );
+        }
+        assert_eq!(lab.count("SELECT count(*) FROM webhook_outbox o JOIN events e ON e.id=o.event_id WHERE e.type='task.delivered' AND o.status='PENDING'"),copies);
+    };
+    // Hold SQLite's writer lock through SIGKILL.
+    let (daemon, url) = lab.serve();
+    let (lock, _stream) = pending_attestation(&lab, &url);
     drop(daemon);
     drop(lock);
     check(0);
@@ -966,4 +1016,65 @@ fn ac_108_human_approval_and_rejection_of_duplicate_work() {
         }
         assert_eq!(proven(), 1);
     }
+}
+
+fn awaiting_approval() -> (Lab, String) {
+    let lab = Lab::new();
+    lab.ok("spec create --title Billing --content refunds");
+    lab.ok("req add SPEC-001 --rev 1 --title Refund --body refund");
+    for kind in ["PROOF", "HUMAN"] {
+        lab.ok(&format!("ac add REQ-001 --kind {kind} --description check"));
+    }
+    lab.ok("spec approve SPEC-001 --rev 1 --confirm");
+    lab.ok("task create --spec SPEC-001 --rev 1 --title Work --criteria AC-001,AC-002");
+    lab.submit(1);
+    let attest = format!("attest TASK-001 --criterion AC-001 --artifact-hash {H1} --status PASS");
+    lab.ok(&attest);
+    (lab, attest)
+}
+
+#[test]
+fn ac_065_approval_message() {
+    let (lab, _) = awaiting_approval();
+    let (_server, url) = lab.serve();
+    for mode in [None, Some(url.as_str())] {
+        let message = lab.run(mode, "task accept TASK-001 --comment done --confirm", 6);
+        assert!(
+            message.contains("Only approval is missing. Approve it instead."),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+fn ac_064_sent_back_checks() {
+    let (lab, attest) = awaiting_approval();
+    let (_server, url) = lab.serve();
+    lab.ok("attention resolve ATN-001 --decision REQUEST_REVISION --comment redo --confirm");
+    let mut mcp = Mcp::start(&lab);
+    for resubmit in [false, true] {
+        if resubmit {
+            lab.submit(1);
+        }
+        assert!(
+            lab.run(None, "task show TASK-001", 0)
+                .contains("AC-001 MISSING")
+        );
+        for task in [
+            lab.json(Some(&url), "task show TASK-001", 0)["data"].take(),
+            mcp.tool("task_get", json!({"task_key":"TASK-001"})),
+        ] {
+            assert_eq!(task["checks"][0]["status"], "MISSING");
+            assert_eq!(task["checks"][0]["result"], Value::Null);
+        }
+        assert_eq!(
+            lab.ok("attest list TASK-001 --include-voided")["attestations"][0]["status"],
+            "PASS"
+        );
+    }
+    lab.ok(&attest);
+    assert_eq!(
+        lab.ok("task show TASK-001")["checks"][0]["status"],
+        "PASSED"
+    );
 }
