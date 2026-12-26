@@ -18,9 +18,9 @@ My agents say "done" and I could not trust it, so I built something that asks fo
 ```text
 When an agent says "done", I do not know if that is true. Maybe the tests never ran. Maybe they ran, and the code changed afterwards. To find out, I had to check everything myself.
 
-So I built NovaLit. I write what should be true and what counts as proof. Agents do the work and send the results. A task is complete only when every result is there, passed, and belongs to this exact version. New work needs new proof.
+So I built NovaLit. I write what should be true and what counts as proof. Agents do the work and send the results. A task is complete when every result is there, passed, and belongs to this exact version. New work needs new proof.
 
-It runs on your own computer, is open source, and works with agents through MCP or the command line.
+It runs on your own computer, is open source, and works with agents through MCP or the command line. A web page shows each plan as a star that shines as much as is proven, never more.
 
 What it can not do: it runs no tests, and it believes the result it gets. It shows who sent a result, but anybody can write a name.
 

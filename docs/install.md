@@ -4,7 +4,7 @@ NovaLit runs on Linux and macOS, on x86_64 and arm64. Release files exist only
 for some of these systems; the others build from source. So far only Linux
 x86_64 has been tried. Nobody has checked macOS, Linux arm64 or Windows yet.
 
-Already use Deliver? [Move your data first](upgrade.md#from-deliver-to-novalit).
+Do you use Deliver, the old name of NovaLit? Read [how to move](upgrade.md#from-deliver-to-novalit).
 
 ## With one command
 
@@ -57,7 +57,8 @@ Run it without `--dry-run` to download the release of this checkout, with
 What the script does:
 
 - It puts the binary in `~/.local/bin/novalit` and creates the database if there
-  is none. It can copy the old Deliver database. It leaves an existing NovaLit database alone.
+  is none. If there is only a database of Deliver, it copies that one. It does
+  not touch a NovaLit database that is already there.
 - It copies the skill to `~/.agents/skills/novalit` and links it into each tool that
   has a config folder: Claude Code, Codex, pi, opencode and Antigravity. Use
   `--targets` or `--all` to choose, and `--copy` for copies instead of links.
