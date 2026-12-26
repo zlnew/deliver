@@ -16,14 +16,14 @@ fi
 
 version=0.1.0-beta.1
 tag="v$version"
-archive="dist-release/$version/deliver-$tag-x86_64-unknown-linux-gnu"
+archive="dist-release/$version/novalit-$tag-x86_64-unknown-linux-gnu"
 [[ -x "$archive" ]] || fail "missing host archive $archive"
 (cd "dist-release/$version" && sha256sum -c SHA256SUMS.txt >/dev/null) || fail "SHA256SUMS.txt check failed"
 assert_eq "2" "$(grep -c '^ARGS .* build ' "$build_log")" "build did not run twice"
 assert_contains "$build_log" "ARGS +1.100.1 build"
-grep -qF -- "--remap-path-prefix=$FIXTURE_WORK=/src/deliver" "$build_log" || fail "missing workspace path remap"
+grep -qF -- "--remap-path-prefix=$FIXTURE_WORK=/src/novalit" "$build_log" || fail "missing workspace path remap"
 grep -qF -- "--remap-path-prefix=$HOME=/src/cargo" "$build_log" || fail "missing home path remap"
-grep -q '^CANARY=DELIVER_RELEASE_CANARY$' "$build_log" || fail "missing release canary env"
+grep -q '^CANARY=NOVALIT_RELEASE_CANARY$' "$build_log" || fail "missing release canary env"
 grep -q '^TMPDIR=.*/dist-release/' "$build_log" || fail "build TMPDIR is not inside dist-release"
 assert_eq "2" "$(grep '^TARGET_DIR=' "$build_log" | sort -u | wc -l | tr -d ' ')" "the two builds shared a target dir"
 assert_contains "$out" "reproducible x86_64-unknown-linux-gnu"
@@ -45,7 +45,7 @@ for (const target of official) {
   if (!skipped[target]) throw Error(`state does not record skipped ${target}`);
   if (!skipped[target].trim()) throw Error(`empty skip reason for ${target}`);
 }
-const file = state.files?.find(item => item.name === `deliver-${tag}-x86_64-unknown-linux-gnu`);
+const file = state.files?.find(item => item.name === `novalit-${tag}-x86_64-unknown-linux-gnu`);
 if (!file || !/^[a-f0-9]{64}$/.test(file.sha256)) throw Error('state does not record the archive hash');
 if (file.glibc !== '2.38') throw Error(`archive glibc is ${file.glibc}`);
 NODE
@@ -103,7 +103,7 @@ make_fixture build-hidden-untracked plain
 install_build_stubs "$FIXTURE_BIN"
 git -C "$FIXTURE_WORK" config status.showUntrackedFiles no
 mkdir -p "$FIXTURE_WORK/.cargo" "$FIXTURE_WORK/ui/dist"
-printf 'fn main() {}\n' > "$FIXTURE_WORK/crates/deliver-cli/build.rs"
+printf 'fn main() {}\n' > "$FIXTURE_WORK/crates/novalit-cli/build.rs"
 printf '[build]\nrustflags = []\n' > "$FIXTURE_WORK/.cargo/config.toml"
 printf '<!doctype html>\n' > "$FIXTURE_WORK/ui/dist/evil.html"
 if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" bash release.sh build) >"$FIXTURE_BASE/build-hidden-untracked.out" 2>&1; then

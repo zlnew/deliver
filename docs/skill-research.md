@@ -1,6 +1,6 @@
 # Research for the agent skill
 
-This note records which sources shaped `skills/deliver/`, which rules came out of them, and why the unclear choices went the way they did. It is not part of the installed skill. Sources were read in December 2026.
+This note records which sources shaped `skills/novalit/`, which rules came out of them, and why the unclear choices went the way they did. It is not part of the installed skill. Sources were read in December 2026.
 
 ## Sources
 
@@ -33,7 +33,7 @@ This note records which sources shaped `skills/deliver/`, which rules came out o
 Two points need attention from whoever installs the skill:
 
 - The Claude Code page does not mention `.agents/skills`, so one shared folder does not reach all five tools.
-- Codex picks a skill by its name alone when descriptions are left out. The name `deliver` is a common verb, so a user may have to mention the skill by name.
+- Codex picks a skill by its name alone when descriptions are left out. Mention `novalit` by name to help it choose the skill.
 
 Unconfirmed: a search result said that Codex also reads a `skills` folder inside its own home folder. The page above does not say so.
 
@@ -62,10 +62,10 @@ Unconfirmed: a search result said that Codex also reads a `skills` folder inside
 - **Placeholders for the hash in MCP examples.** MCP arguments cannot compute a value, and a made-up digest in an example invites copying.
 - **The owner's name is recorded for a human decision.** When an agent runs a decision the owner made and told it to run, `--actor` is the owner's name, and the comment or note quotes that explicit, current instruction. The agent never decides for the owner on its own, never approves or overrides its own work, and never treats an old or general instruction as permission. It uses its own name only for what it does itself, such as claim, submit or attest. If the owner's name is unknown, the agent asks; it does not guess or use its own name.
 - **`install.sh` is named, not linked.** Each tool is configured in another way, and the skill must stay the same for all.
-- **Short error text is explained by code.** The messages of Deliver are general on purpose, so the troubleshooting page is sorted by error code and says what to do.
+- **Short error text is explained by code.** The messages of NovaLit are general on purpose, so the troubleshooting page is sorted by error code and says what to do.
 - **Every command example runs in the tests.** The tests use the built binary, a new database per example, and the real MCP tool list. A changed flag, argument, error code or event type breaks them.
 
 ## Not covered
 
-- Whether a model really loads the skill for the requests in `skills/deliver/tests/triggers.json`. The list has near misses on purpose, but judging it needs model runs.
+- Whether a model really loads the skill for the requests in `skills/novalit/tests/triggers.json`. The list has near misses on purpose, but judging it needs model runs.
 - Behaviour that only shows under load, such as a busy database, comes from reading the code.

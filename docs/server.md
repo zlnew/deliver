@@ -5,7 +5,7 @@ computers use the same database. For one agent on one computer the commands and
 `mcp stdio` work without it.
 
 ```sh
-deliver serve
+novalit serve
 ```
 
 It prints `listening on http://127.0.0.1:7420` and runs until you stop it. Open
@@ -20,23 +20,23 @@ The answer has `"data":{"ok":true}`.
 
 On a phone the page looks like this, here with an example project:
 
-<img src="images/phone.webp" width="300" alt="The first page of Deliver on a phone, with an example project: 6 of 12 planets are lit, a star map, and two things that need the owner.">
+<img src="images/phone.webp" width="300" alt="The first page of NovaLit on a phone, with an example project: 6 of 12 planets are lit, a star map, and two things that need the owner.">
 
 To start it as a systemd service, see `--service` in [install](install.md).
 
 ## Use the server from commands
 
 ```sh
-export DELIVER_SERVER=http://127.0.0.1:7420
-deliver project list
+export NOVALIT_SERVER=http://127.0.0.1:7420
+novalit project list
 ```
 
-`serve` itself works on a file, so do not set `DELIVER_SERVER` for it.
+`serve` itself works on a file, so do not set `NOVALIT_SERVER` for it.
 
 ## Tokens
 
 Without a token, every program on this computer can use the server. Set the same
-`DELIVER_TOKEN` for the server and for the commands. Requests without it are then
+`NOVALIT_TOKEN` for the server and for the commands. Requests without it are then
 refused; only the web page itself and the health check stay open. The flag
 `--token` works too, but it is visible in the list of processes.
 
@@ -45,17 +45,17 @@ reach needs a token, or the server does not start.
 
 ## Behind Tailscale serve or another TLS proxy
 
-Keep Deliver on this computer only, and let the proxy keep the `Host` of the
-client. With `DELIVER_TOKEN` set, run these in two terminals:
+Keep NovaLit on this computer only, and let the proxy keep the `Host` of the
+client. With `NOVALIT_TOKEN` set, run these in two terminals:
 
 ```sh
-deliver serve --public-host example-host.tailnet.ts.net
+novalit serve --public-host example-host.tailnet.ts.net
 tailscale serve --bg --https=443 http://127.0.0.1:7420
 ```
 
 Use the exact public host: no port for HTTPS on 443, else with the port, for
 example `example-host.tailnet.ts.net:8443`. For more hosts, repeat the flag or
-separate them with commas in `DELIVER_PUBLIC_HOST`. If you use the flag, Deliver
+separate them with commas in `NOVALIT_PUBLIC_HOST`. If you use the flag, NovaLit
 ignores the variable. Empty or malformed hosts, and hosts that start with `-`, are
 refused. `--public-host` always needs a token. The address in the browser must be
 the public HTTPS address. Forwarded headers never give access.
@@ -63,8 +63,8 @@ the public HTTPS address. Forwarded headers never give access.
 ## MCP over HTTP
 
 ```sh
-deliver mcp http
+novalit mcp http
 ```
 
 This serves `http://127.0.0.1:7421/mcp`, with the same rules for `--bind`, tokens
-and `--public-host`. A tool that starts Deliver itself uses `deliver mcp stdio`.
+and `--public-host`. A tool that starts NovaLit itself uses `novalit mcp stdio`.

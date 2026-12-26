@@ -51,5 +51,5 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.PORT ?? 7501);
   if (port < 7500 || port > 7599) throw new Error('Use a scratch port from 7500 to 7599');
   await serve(port, { dir: process.env.DIR, host: process.env.HOST });
-  console.log(`Deliver on simulated data: http://127.0.0.1:${port}/  (mock controls: Alt+D or ?dev=1)`);
+  console.log(`NovaLit on simulated data: http://127.0.0.1:${port}/  (mock controls: Alt+D or ?dev=1)`);
 }

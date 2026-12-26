@@ -1,0 +1,21 @@
+Bind an artifact to a task
+
+Usage: novalit task submit [OPTIONS] --artifact-uri <URI> --artifact-hash <HEX> <TASK-XXX>
+
+Arguments:
+  <TASK-XXX>  Task key
+
+Options:
+      --artifact-uri <URI>     Artifact URI
+      --db <PATH>              SQLite database file path [env: NOVALIT_DB]
+      --artifact-hash <HEX>    Artifact SHA-256 hex digest
+      --server <URL>           Route commands via daemon REST API [env: NOVALIT_SERVER]
+      --text-file <PATH>       The text is stored with the task and shown to reviewers. Once the task is finished it cannot be deleted. Never include secrets.
+      --token <SECRET>         Bearer token for --server [env: NOVALIT_TOKEN]
+      --note <TEXT>            Submission summary
+      --project <SLUG>         Active project slug [env: NOVALIT_PROJECT]
+      --json                   Emit machine-readable JSON envelope on stdout [env: NOVALIT_JSON]
+      --idempotency-key <KEY>  Idempotency key for mutating commands
+      --actor <NAME>           Recorded actor name [env: NOVALIT_ACTOR; default: $USER/local]
+  -q, --quiet                  Suppress non-essential human output
+  -h, --help                   Print help

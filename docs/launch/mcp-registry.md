@@ -1,6 +1,6 @@
 # The official MCP registry
 
-**When to publish:** when you have used Deliver on a real project for a while and
+**When to publish:** when you have used NovaLit on a real project for a while and
 agree with every sentence. See [the full list](README.md#when-to-post). Nothing has
 been published. This page was written from the registry's own documentation on
 26 December 2026.
@@ -32,14 +32,14 @@ Our release file is the bare program, and that is not one of them.
 
 | Way | What is missing | Good to know |
 |---|---|---|
-| Page with instructions | Only `server.json` | People install Deliver as the README says |
+| Page with instructions | Only `server.json` | People install NovaLit as the README says |
 | MCPB file on a GitHub release | A `.mcpb` file (a zip with the program and a `manifest.json`), its SHA-256, and a step in the release script | No Rust needed, but one program for each system |
-| Cargo | All crates on crates.io (now `publish = false`), and a visible `mcp-name:` line in the package README | The name `deliver-cli` is already taken there. People need Rust |
+| Cargo | All crates on crates.io (now `publish = false`), and a visible `mcp-name:` line in the package README | People need Rust |
 | Docker image | An image with a label that holds the server name | The database must be kept outside the container |
-| Public server | Not for us | Deliver runs on your own computer |
+| Public server | Not for us | NovaLit runs on your own computer |
 
 With a package there is one more gap. A project can be created only with the
-command line, not over MCP. Somebody who gets Deliver only through an MCP tool
+command line, not over MCP. Somebody who gets NovaLit only through an MCP tool
 can not start.
 
 ## The simplest way
@@ -50,19 +50,19 @@ the release. This is the whole file; put in the version that is released:
 ```json
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
-  "name": "io.github.zlnew/deliver",
-  "title": "Deliver",
+  "name": "io.github.zlnew/novalit",
+  "title": "NovaLit",
   "description": "Asks for proof of this exact version when an agent says the work is done.",
   "repository": {
-    "url": "https://github.com/zlnew/deliver",
+    "url": "https://github.com/zlnew/novalit",
     "source": "github"
   },
   "version": "0.2.0-beta.3",
-  "websiteUrl": "https://github.com/zlnew/deliver#connect-an-agent"
+  "websiteUrl": "https://github.com/zlnew/novalit#connect-an-agent"
 }
 ```
 
-Decide first if the name Deliver stays. The name in the list is part of what can
+Decide first if the name NovaLit stays. The name in the list is part of what can
 not be changed later.
 
 Then the owner, and only the owner, installs `mcp-publisher` as the

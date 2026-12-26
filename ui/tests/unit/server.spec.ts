@@ -18,7 +18,7 @@ function setup(answers: Answer[], token: string | null = 'secret', timeout?: num
   const api = createServerApi(
     { token: () => token, onUnauthorized: (used) => ended.push(used) },
     {
-      base: 'http://deliver.test', timeout,
+      base: 'http://novalit.test', timeout,
       send: async (url, init) => {
         const request = new Request(url, init);
         seen.push(request);
@@ -29,7 +29,7 @@ function setup(answers: Answer[], token: string | null = 'secret', timeout?: num
       },
     },
   );
-  return { api, seen, ended, path: (i: number) => seen[i]?.url.replace('http://deliver.test/api/v1', '') };
+  return { api, seen, ended, path: (i: number) => seen[i]?.url.replace('http://novalit.test/api/v1', '') };
 }
 const failure = async (work: Promise<unknown>): Promise<ApiError> => {
   const e = await work.then(() => null, (x: unknown) => x);
@@ -61,7 +61,7 @@ test('a write sends its key, its body and who is acting', async () => {
   const done = await api.cancelTask('billing', 'TASK-001', { reason: 'Late', confirm: true }, KEY);
   const request = seen[0];
   expect(request?.method).toBe('POST');
-  expect(Object.fromEntries(request?.headers ?? [])).toMatchObject({ 'idempotency-key': 'web-1', 'content-type': 'application/json', 'x-deliver-source': 'web', 'x-deliver-actor': 'you' });
+  expect(Object.fromEntries(request?.headers ?? [])).toMatchObject({ 'idempotency-key': 'web-1', 'content-type': 'application/json', 'x-novalit-source': 'web', 'x-novalit-actor': 'you' });
   expect(await request?.json()).toEqual({ reason: 'Late', confirm: true });
   expect(done).toEqual({ task_key: 'TASK-001', state: 'CANCELED' });
 });
@@ -83,7 +83,7 @@ test('a missing thing is named', async () => {
   const { api } = setup([no(404, 'NOT_FOUND')]);
   expect((await failure(api.getTask('billing', 'TASK-999'))).message).toBe('Task number TASK-999 was not found.');
 });
-test('answers that are not from Deliver', async () => {
+test('answers that are not from NovaLit', async () => {
   const page = (status: number): Response => new Response('<html>', { status, headers: { 'content-type': 'text/html' } });
   const read = async (r: Answer) => (await failure(setup([r]).api.listProjects())).code;
   const write = async (r: Answer) => (await failure(setup([r]).api.verifyGrants('billing', KEY))).code;
@@ -147,7 +147,7 @@ test('landing without proof and a new webhook go to their own addresses', async 
 
 const about = { media_type: 'text/plain', size_bytes: 6, submitted_at: 'then', summary: 'Done.', has_copy: true, lines: 3 };
 const task = (hash: string | null, file: object | null = about): Response => ok({ task_key: 'TASK-001', title: 'T', artifact_hash: hash, file });
-const text = (body: string, hash = HASH): Response => new Response(body, { headers: { 'content-type': 'text/plain; charset=utf-8', 'x-deliver-artifact-hash': HASH, 'x-deliver-content-hash': hash } });
+const text = (body: string, hash = HASH): Response => new Response(body, { headers: { 'content-type': 'text/plain; charset=utf-8', 'x-novalit-artifact-hash': HASH, 'x-novalit-content-hash': hash } });
 const file = async (...answers: Answer[]) => {
   const s = setup(answers);
   return { ...s, result: await s.api.getFile('p', 'TASK-001').catch((e: unknown) => e) };

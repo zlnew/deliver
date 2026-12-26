@@ -386,14 +386,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "deliver-cli"
+name = "novalit-cli"
 version = "0.2.0-beta.3"
 dependencies = [
  "axum",
  "clap",
- "deliver-core",
- "deliver-server",
- "deliver-store",
+ "novalit-core",
+ "novalit-server",
+ "novalit-store",
  "libc",
  "serde_json",
  "tempfile",
@@ -402,7 +402,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "deliver-core"
+name = "novalit-core"
 version = "0.2.0-beta.3"
 dependencies = [
  "base64",
@@ -417,13 +417,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "deliver-server"
+name = "novalit-server"
 version = "0.2.0-beta.3"
 dependencies = [
  "aws-lc-rs",
  "axum",
- "deliver-core",
- "deliver-store",
+ "novalit-core",
+ "novalit-store",
  "futures-util",
  "hex",
  "hmac",
@@ -449,10 +449,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "deliver-store"
+name = "novalit-store"
 version = "0.2.0-beta.3"
 dependencies = [
- "deliver-core",
+ "novalit-core",
  "rusqlite",
  "serde_json",
  "tempfile",

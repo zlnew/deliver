@@ -60,10 +60,10 @@ check('malformed CLI input always prints one redacted block', () => {
   assert.doesNotMatch(result.stdout + result.stderr, /private/);
 });
 
-for (const path of ['crates/deliver-server/tests/fixtures/mcp/discovery.rs',
-  'crates/deliver-server/src/mcp/schema.rs','crates/deliver-server/src/mcp/resources.rs',
-  'crates/deliver-server/src/mcp/http.rs','crates/deliver-server/src/wire.rs',
-  'crates/deliver-core/src/types.rs','docs/guides/prompts.md']) {
+for (const path of ['crates/novalit-server/tests/fixtures/mcp/discovery.rs',
+  'crates/novalit-server/src/mcp/schema.rs','crates/novalit-server/src/mcp/resources.rs',
+  'crates/novalit-server/src/mcp/http.rs','crates/novalit-server/src/wire.rs',
+  'crates/novalit-core/src/types.rs','docs/guides/prompts.md']) {
   check('fingerprint changes with ' + path, () => {
     const hash = value => fingerprint([[path, value]]);
     const base = hash('original'), candidate = hash('changed');
@@ -72,7 +72,7 @@ for (const path of ['crates/deliver-server/tests/fixtures/mcp/discovery.rs',
   });
 }
 check('AC-DLV-025 UI-only changes preserve the fingerprint', () => {
-  const a = ['docs/guide.md','x'], b = ['crates/deliver-server/src/mcp/tools.rs','y'];
+  const a = ['docs/guide.md','x'], b = ['crates/novalit-server/src/mcp/tools.rs','y'];
   const base = fingerprint([a,b,['ui/src/App.svelte','a']]);
   assert.equal(base, fingerprint([b,a,['ui/src/App.svelte','b']]));
   assert.equal(decide({...input, base, fingerprint:base}).status, 'pass');

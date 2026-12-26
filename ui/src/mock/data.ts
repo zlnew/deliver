@@ -21,7 +21,7 @@ function expenses(store: Store, ago: (minutes: number) => void): void {
   const p = 'expenses';
   store.add(p, 'Expense tracker');
   ago(180);
-  store.hook(p, { url: 'https://tools.example/deliver', events: ['task.delivered'], secret_ref: 'env:TOOLS_SECRET' });
+  store.hook(p, { url: 'https://tools.example/novalit', events: ['task.delivered'], secret_ref: 'env:TOOLS_SECRET' });
   store.hook(p, { url: 'https://chat.example/hooks/me', events: ['task.delivered', 'attention.opened'], secret_ref: 'env:CHAT_SECRET' });
   const bank = store.draft(p, {
     title: 'Bring in your bank file', by: 'worker-a',

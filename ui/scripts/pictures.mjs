@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
 import { BRAND_BOX, BRAND_CANVAS, BRAND_COLOR, brandPath } from '../src/lib/brand.ts';
-import { sha256, startDeliver } from '../tests/server/deliver.mjs';
+import { sha256, startNovaLit } from '../tests/server/novalit.mjs';
 import { fill } from './example.mjs';
 
 /** Makes the pictures in docs/images from the real product. The server has a folder, a database and a
@@ -13,22 +13,22 @@ const OUT = join(ui, '..', 'docs', 'images');
 const LIMIT = 400_000;
 
 await mkdir(OUT, { recursive: true });
-const deliver = await startDeliver(Number(process.env.PORT ?? 7505));
+const novalit = await startNovaLit(Number(process.env.PORT ?? 7505));
 let browser;
 try {
   const slug = 'expenses';
-  await fill(deliver.call, slug, sha256);
+  await fill(novalit.call, slug, sha256);
   browser = await chromium.launch();
 
   /** With less motion the star map stands still, so a second run gives the same picture. */
   async function open(width, height, scale, page) {
     const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: scale, reducedMotion: 'reduce', locale: 'en-US', timezoneId: 'UTC', ...(width < 900 ? { isMobile: true, hasTouch: true } : {}) });
-    await context.addInitScript((token) => sessionStorage.setItem('deliver.token', token), deliver.token);
+    await context.addInitScript((token) => sessionStorage.setItem('deliver.token', token), novalit.token);
     const tab = await context.newPage();
     const wrong = [];
     tab.on('pageerror', (e) => wrong.push(e.message));
     tab.on('console', (m) => m.type() === 'error' && wrong.push(m.text()));
-    await tab.goto(`${deliver.base}/#/${slug}/${page}`);
+    await tab.goto(`${novalit.base}/#/${slug}/${page}`);
     await tab.locator('main h2').first().waitFor();
     if (page === 'now') await tab.locator('.map ul').waitFor({ state: 'attached' });
     await tab.evaluate(() => document.fonts.ready);
@@ -79,5 +79,5 @@ try {
   await keep('link.png', link);
 } finally {
   await browser?.close();
-  await deliver.remove();
+  await novalit.remove();
 }

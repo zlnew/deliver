@@ -6,7 +6,7 @@ has() { [[ "$OUT" == *"$1"* ]] || fail "expected in the output: $1"; }
 hasnt() { [[ "$OUT" != *"$1"* ]] || fail "not expected in the output: $1"; }
 code() { [[ "$RC" == "$1" ]] || fail "expected exit $1, got $RC"; }
 is_link_to() { [[ -L "$1" && "$(readlink "$1")" == "$2" ]] || fail "$1 is not a link to $2"; }
-is_copy() { [[ -d "$1" && ! -L "$1" ]] && diff -r "$ROOT/skills/deliver" "$1" >/dev/null || fail "$1 is not a real copy of the skill"; }
+is_copy() { [[ -d "$1" && ! -L "$1" ]] && diff -r "$ROOT/skills/novalit" "$1" >/dev/null || fail "$1 is not a real copy of the skill"; }
 missing() { [[ ! -e "$1" && ! -L "$1" ]] || fail "$1 should not exist"; }
 mode() { ls -ld "$1" | cut -c1-10; }
 
@@ -23,13 +23,13 @@ snapshot() {
   done)
 }
 
-# A stand-in for the deliver binary. It writes down how it was called.
-fake_deliver() {
+# A stand-in for the novalit binary. It writes down how it was called.
+fake_novalit() {
   cat >"$1" <<'FAKE'
 #!/usr/bin/env bash
 # build: BUILD
-echo "deliver $* server=${DELIVER_SERVER:-none}" >>"$CALLS"
-[[ "${1:-}" != --version ]] || { echo "deliver 9.9.9"; exit 0; }
+echo "novalit $* server=${NOVALIT_SERVER:-none}" >>"$CALLS"
+[[ "${1:-}" != --version ]] || { echo "novalit 9.9.9"; exit 0; }
 [[ "${1:-}" != --db ]] || { db=$2; shift 2; }
 [[ "${1:-}" != init ]] || { mkdir -p "$(dirname "$db")"; echo database >"$db"; echo "Initialized $db"; }
 FAKE
@@ -46,7 +46,7 @@ new_case() {
   cp "$REPO/install.sh" "$REPO/Cargo.toml" "$ROOT/"
   cp -R "$REPO/skills" "$ROOT/skills"
   VERSION=$(awk -F'"' '/^\[workspace.package\]/{p=1} p && /^version/{print $2; exit}' "$ROOT/Cargo.toml")
-  SKILL=.agents/skills/deliver
+  SKILL=.agents/skills/novalit
   # None of these may ever be called.
   local name
   for name in sudo systemctl tailscale claude codex pi opencode agy; do
@@ -54,7 +54,7 @@ new_case() {
     chmod 755 "$FAKES/$name"
   done
   machine Linux x86_64
-  NAME="deliver-v$VERSION-x86_64-unknown-linux-musl"
+  NAME="novalit-v$VERSION-x86_64-unknown-linux-musl"
   release "$NAME" one
 }
 machine() {
@@ -63,7 +63,7 @@ machine() {
 }
 # release <file name> <build>: a release folder with one file and its checksums.
 release() {
-  fake_deliver "$DIST/$1" "$2"
+  fake_novalit "$DIST/$1" "$2"
   chmod 644 "$DIST/$1"
   printf '%s  %s\n' "$(hash_of "$DIST/$1")" "$1" >"$DIST/SHA256SUMS.txt"
 }

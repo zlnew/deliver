@@ -8,12 +8,12 @@ edition = "2024"
 rust-version = "1.88"
 license = "MIT OR Apache-2.0"
 publish = false
-repository = "https://github.com/zlnew/deliver"
+repository = "https://github.com/zlnew/novalit"
 
 [workspace.dependencies]
-deliver-core = { path = "crates/deliver-core" }
-deliver-store = { path = "crates/deliver-store" }
-deliver-server = { path = "crates/deliver-server" }
+novalit-core = { path = "crates/novalit-core" }
+novalit-store = { path = "crates/novalit-store" }
+novalit-server = { path = "crates/novalit-server" }
 
 axum = "0.8.9"
 base64 = "0.23.1"

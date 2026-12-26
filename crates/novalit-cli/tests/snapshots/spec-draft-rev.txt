@@ -1,0 +1,19 @@
+Draft a new revision from the latest
+
+Usage: novalit spec draft-rev [OPTIONS] <--content-file <PATH>|--content <MD>> <SPEC-XXX>
+
+Arguments:
+  <SPEC-XXX>  Spec key
+
+Options:
+      --content-file <PATH>    File holding Markdown content
+      --db <PATH>              SQLite database file path [env: NOVALIT_DB]
+      --content <MD>           Markdown content
+      --server <URL>           Route commands via daemon REST API [env: NOVALIT_SERVER]
+      --token <SECRET>         Bearer token for --server [env: NOVALIT_TOKEN]
+      --project <SLUG>         Active project slug [env: NOVALIT_PROJECT]
+      --json                   Emit machine-readable JSON envelope on stdout [env: NOVALIT_JSON]
+      --idempotency-key <KEY>  Idempotency key for mutating commands
+      --actor <NAME>           Recorded actor name [env: NOVALIT_ACTOR; default: $USER/local]
+  -q, --quiet                  Suppress non-essential human output
+  -h, --help                   Print help

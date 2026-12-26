@@ -8,8 +8,8 @@ tag="v$version"
 
 configure_github_origin() {
   local work=$1 origin=$2
-  git -C "$work" remote set-url origin "https://github.com/zlnew/deliver.git"
-  git -C "$work" config url."$origin".insteadOf "https://github.com/zlnew/deliver.git"
+  git -C "$work" remote set-url origin "https://github.com/zlnew/novalit.git"
+  git -C "$work" config url."$origin".insteadOf "https://github.com/zlnew/novalit.git"
 }
 
 make_fixture ignored-ui fast
@@ -42,19 +42,19 @@ install_build_stubs "$FIXTURE_BIN"
 cd "$FIXTURE_WORK"
 mkdir -p .cargo
 printf '[build]\nrustflags = ["--cfg", "hidden"]\n' > .cargo/config.toml
-printf 'fn main() {}\n' > crates/deliver-cli/build.rs
-printf '.cargo/\ncrates/deliver-cli/build.rs\n' >> .git/info/exclude
+printf 'fn main() {}\n' > crates/novalit-cli/build.rs
+printf '.cargo/\ncrates/novalit-cli/build.rs\n' >> .git/info/exclude
 assert_eq "" "$(git status --porcelain --untracked-files=all)" "info/exclude files should be hidden from git status"
 if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" bash release.sh build) >"$FIXTURE_BASE/exclude-build.out" 2>&1; then
   fail "build accepted files hidden with .git/info/exclude"
 fi
 assert_contains "$FIXTURE_BASE/exclude-build.out" ".cargo/config.toml"
-assert_contains "$FIXTURE_BASE/exclude-build.out" "crates/deliver-cli/build.rs"
+assert_contains "$FIXTURE_BASE/exclude-build.out" "crates/novalit-cli/build.rs"
 if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" bash release.sh check) >"$FIXTURE_BASE/exclude-check.out" 2>&1; then
   fail "check accepted files hidden with .git/info/exclude"
 fi
 assert_contains "$FIXTURE_BASE/exclude-check.out" ".cargo/config.toml"
-assert_contains "$FIXTURE_BASE/exclude-check.out" "crates/deliver-cli/build.rs"
+assert_contains "$FIXTURE_BASE/exclude-check.out" "crates/novalit-cli/build.rs"
 echo "PASS check and build refuse files hidden by .git/info/exclude"
 
 make_fixture clean-extra fast
@@ -165,13 +165,13 @@ token_host="github.com"
 make_fixture redact-pushurl fast
 install_build_stubs "$FIXTURE_BIN"
 cd "$FIXTURE_WORK"
-token_url="https://${token_user}:${token_pass}${token_at}${token_host}/zlnew/deliver.git"
+token_url="https://${token_user}:${token_pass}${token_at}${token_host}/zlnew/novalit.git"
 git remote set-url origin "$token_url"
 git config remote.origin.pushurl "$FIXTURE_ORIGIN"
 if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" bash release.sh tag "$version" --confirm) >"$FIXTURE_BASE/redact-pushurl.out" 2>&1; then
   fail "tag accepted a different push URL with a token-bearing fetch URL"
 fi
-assert_contains "$FIXTURE_BASE/redact-pushurl.out" "https://github.com/zlnew/deliver.git"
+assert_contains "$FIXTURE_BASE/redact-pushurl.out" "https://github.com/zlnew/novalit.git"
 assert_not_contains "$FIXTURE_BASE/redact-pushurl.out" "secret-token"
 assert_not_contains "$FIXTURE_BASE/redact-pushurl.out" "user:"
 echo "PASS push URL mismatch error redacts credentials"

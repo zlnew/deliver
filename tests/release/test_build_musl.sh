@@ -25,7 +25,7 @@ fi
 
 version=0.1.0-beta.1
 tag="v$version"
-archive="dist-release/$version/deliver-$tag-x86_64-unknown-linux-musl"
+archive="dist-release/$version/novalit-$tag-x86_64-unknown-linux-musl"
 [[ -x "$archive" ]] || fail "missing musl archive $archive"
 (cd "dist-release/$version" && sha256sum -c SHA256SUMS.txt >/dev/null) || fail "musl SHA256SUMS.txt check failed"
 assert_eq "2" "$(grep -c '^ARGS .* build .*--target x86_64-unknown-linux-musl' "$build_log")" "musl build did not run twice"
@@ -39,7 +39,7 @@ const version = '0.1.0-beta.1';
 const state = JSON.parse(readFileSync(`dist-release/${version}/.build.json`, 'utf8'));
 if (!state.built?.includes('x86_64-unknown-linux-musl')) throw Error('state does not list the built musl target');
 if (state.glibc !== null) throw Error('static musl build should not record glibc');
-const file = state.files?.find(item => item.name === `deliver-v${version}-x86_64-unknown-linux-musl`);
+const file = state.files?.find(item => item.name === `novalit-v${version}-x86_64-unknown-linux-musl`);
 if (!file) throw Error('state does not list the musl archive');
 if (file.glibc !== null) throw Error('musl archive should not record glibc');
 if (!state.skipped?.some(item => item.target === 'x86_64-pc-windows-msvc')) {

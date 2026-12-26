@@ -10,8 +10,8 @@ const refusal = async (call: Promise<unknown>): Promise<ApiError> => {
   return e;
 };
 
-test('a wrong token is refused and named; the right one reads', async ({ deliver, client, api, slug }) => {
-  const wrong = createServerApi({ ...client, token: () => 'not-the-token' }, { base: deliver.base });
+test('a wrong token is refused and named; the right one reads', async ({ novalit, client, api, slug }) => {
+  const wrong = createServerApi({ ...client, token: () => 'not-the-token' }, { base: novalit.base });
   expect(await refusal(wrong.listProjects())).toMatchObject({ code: 'UNAUTHORIZED', status: 401 });
   expect(client.refused).toEqual(['not-the-token']);
   expect((await api.listProjects()).items.map((p) => p.slug)).toContain(slug);
@@ -77,14 +77,14 @@ test('approving gives a receipt, and says who did it', async ({ api, slug }) => 
   expect(await api.getAttention(slug, item.attention_key)).toMatchObject({ status: 'RESOLVED', decision: 'APPROVE', resolved_by: 'you', resolved_src: 'web', comment: 'Good' });
   expect(await refusal(api.resolveAttention(slug, item.attention_key, { decision: 'APPROVE', confirm: true }, write()))).toMatchObject({ status: 409 });
 });
-test('asking for a new version sends the task back until new work comes in', async ({ deliver, api, slug }) => {
+test('asking for a new version sends the task back until new work comes in', async ({ novalit, api, slug }) => {
   const [item] = (await api.listAttention(slug, 'OPEN')).items;
   const done = await api.resolveAttention(slug, item!.attention_key, { decision: 'REQUEST_REVISION', comment: 'By date.', confirm: true }, write());
   expect(done).toMatchObject({ task_state: 'OPEN' });
   expect(done.grant_key).toBeUndefined();
   expect(await api.getTask(slug, 'TASK-002')).toMatchObject({ state: 'OPEN', needs_new_work: true });
   expect((await api.listAttention(slug, 'OPEN')).items).toEqual([]);
-  await handIn(deliver.call, slug, 'TASK-002', { text: 'Sorted' });
+  await handIn(novalit.call, slug, 'TASK-002', { text: 'Sorted' });
   expect(await api.getTask(slug, 'TASK-002')).toMatchObject({ state: 'NEEDS_ATTENTION', needs_new_work: false });
 });
 test('approving a version pauses what followed the old one, and the task can be moved over', async ({ api, slug }) => {
@@ -114,7 +114,7 @@ test('a file without a copy still says which file it is', async ({ api, slug }) 
 
 // ---- the event stream
 
-test('stream: from the beginning, then new events as they happen, and nothing after closing', async ({ deliver, api, slug }) => {
+test('stream: from the beginning, then new events as they happen, and nothing after closing', async ({ novalit, api, slug }) => {
   const history = await allPages((o) => api.listEvents(slug, o), none);
   const { seen, close } = follow(api, slug, BEGINNING);
   await expect.poll(() => seen.events).toEqual(history);
@@ -123,7 +123,7 @@ test('stream: from the beginning, then new events as they happen, and nothing af
   await expect.poll(() => seen.events.at(-1)?.type).toBe('task.canceled');
   close();
   const count = seen.events.length;
-  await deliver.call('POST', `/projects/${slug}/tasks/TASK-004/cancel`, { confirm: true, reason: 'Late' });
+  await novalit.call('POST', `/projects/${slug}/tasks/TASK-004/cancel`, { confirm: true, reason: 'Late' });
   await new Promise((done) => setTimeout(done, 300));
   expect(seen).toMatchObject({ closed: null });
   expect(seen.events).toHaveLength(count);
@@ -139,8 +139,8 @@ test('stream: a position that the server does not know is refused as such', asyn
   await expect.poll(() => seen.closed).toMatchObject({ code: 'VALIDATION_ERROR', status: 400 });
   expect(seen.opened).toEqual([]);
 });
-test('stream: a wrong token is refused', async ({ deliver, client, slug }) => {
-  const { seen } = follow(createServerApi({ ...client, token: () => 'not-the-token' }, { base: deliver.base }), slug, BEGINNING);
+test('stream: a wrong token is refused', async ({ novalit, client, slug }) => {
+  const { seen } = follow(createServerApi({ ...client, token: () => 'not-the-token' }, { base: novalit.base }), slug, BEGINNING);
   await expect.poll(() => seen.closed).toMatchObject({ code: 'UNAUTHORIZED' });
   expect(client.refused).toEqual(['not-the-token']);
 });

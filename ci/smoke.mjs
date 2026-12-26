@@ -13,7 +13,7 @@ async function smoke(dir) {
   check(path && expected,'expected executable and version');
   const manifest = inputs ? Buffer.from(JSON.parse(readFileSync(inputs))[0],'base64') :
     readFileSync(new URL('../ui/dist/manifest.json',import.meta.url));
-  const exe = join(dir,process.platform === 'win32' ? 'deliver.exe' : 'deliver');
+  const exe = join(dir,process.platform === 'win32' ? 'novalit.exe' : 'novalit');
   copyFileSync(resolve(path),exe);
   chmodSync(exe,0o700);
   const bytes = readFileSync(exe);
@@ -32,7 +32,7 @@ async function smoke(dir) {
     try { return JSON.parse(execFileSync(exe,[...args,'--json',...command],options)).data; }
     catch { throw Error('CLI failed: '+command.join(' ')); }
   }
-  check(execFileSync(exe,['--version'],options).trim() === 'deliver '+expected.replace(/^v/,''),'version mismatch');
+  check(execFileSync(exe,['--version'],options).trim() === 'novalit '+expected.replace(/^v/,''),'version mismatch');
   const first = cli('init');
   check(first.initialized && cli('init').schema_version === first.schema_version,'init not idempotent');
   check(cli('doctor').grant_chain_ok,'doctor failed');
@@ -51,7 +51,7 @@ async function smoke(dir) {
 
   const token = randomBytes(24).toString('hex');
   const child = spawn(exe,[...args,'serve','--bind','127.0.0.1:0','--no-webhooks'],
-    {...options,env:{...env,DELIVER_TOKEN:token}});
+    {...options,env:{...env,NOVALIT_TOKEN:token}});
   const closed = once(child,'close');
   let committed;
   // First visit without the worker. Growth is limited in the UI gate (ci/ui-policy.mjs).
@@ -113,7 +113,7 @@ async function smoke(dir) {
   process.stdout.write(proof);
 }
 
-const dir = mkdtempSync(join(tmpdir(),'deliver-smoke-'));
+const dir = mkdtempSync(join(tmpdir(),'novalit-smoke-'));
 try { await smoke(dir); }
 catch (error) {
   console.error('Smoke failed:',error.code ?? error.message);

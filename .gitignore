@@ -17,7 +17,7 @@ tokens.json
 *.token
 *-token.json
 *_token.json
-.deliver/
+.novalit/
 *.local
 *.local.*
 local.config.*

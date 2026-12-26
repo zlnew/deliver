@@ -36,7 +36,7 @@ function synthetic(tag = beta) {
   const context = {runId,time:now-100,toolchain:'1.100.1',ui:digest(index)};
   const files = targets.map((target,i) => {
     const report = target.endsWith('musl') ? '' : target.endsWith('darwin') ?
-      'deliver:\n\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0)\n' : 'KERNEL32.dll\n';
+      'novalit:\n\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0)\n' : 'KERNEL32.dll\n';
     const proof = 'shell: gzip=1 br=1\nverified grant and crash recovery\nembedded '+context.ui+'\nbinary '+digest(artifacts[i].bytes)+'\n';
     return {
     target, name:artifacts[i].name, size:artifacts[i].bytes.length, digest:digest(artifacts[i].bytes),
@@ -148,7 +148,7 @@ test('AC-DLV-015 compare all remote draft assets before publish', () => {
   assert.throws(() => verifyAssets(assets.slice(1),manifest));
 });
 test('AC-DLV-015 independent sorted two-space SHA256SUMS and sha256sum -c', () => {
-  const dir = mkdtempSync(join(tmpdir(),'deliver-sums-'));
+  const dir = mkdtempSync(join(tmpdir(),'novalit-sums-'));
   try {
     const {data} = synthetic();
     const rows = data.artifacts.map(({name,bytes}) => {
@@ -179,18 +179,18 @@ test('AC-DLV-015 static ELF rejects PT_INTERP and DT_NEEDED', () => {
   assert.throws(() => elf(b.subarray(0,128),targets[0]));
 });
 test('AC-DLV-027 system linkage and scan', () => {
-  const sample = 'deliver:\n\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1.0.0)\n';
+  const sample = 'novalit:\n\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1.0.0)\n';
   mac(sample);
   for (const path of ['@rpath','/opt','/usr/lib/../local']) assert.throws(() => mac(sample.replace('/usr/lib',path)));
   windows(['KERNEL32.dll','bcrypt.dll']);
   assert.throws(() => windows(['other.dll']));
-  scan(Buffer.from('/src/deliver/crates/cli.rs'));
+  scan(Buffer.from('/src/novalit/crates/cli.rs'));
   for (const marker of ['/'+'home'+'/fake/', '/'+'Users'+'/fake/', 'C:'+'\\Users\\','/'+'__w/','SYNTHETIC'])
     for (const encoding of ['utf8','utf16le']) assert.throws(() => scan(Buffer.from(marker,encoding),['SYNTHETIC']));
 });
 test('AC-DLV-015/025 real binary crash, reopen, embedded PWA and its packed variants', () => {
   const version = readFileSync('Cargo.toml','utf8').match(/^version = "([^"]+)"/m)[1];
-  const args = ['ci/smoke.mjs','target/debug/deliver'];
+  const args = ['ci/smoke.mjs','target/debug/novalit'];
   const result = spawnSync(process.execPath,[...args,version],{encoding:'utf8',timeout:60000});
   assert.equal(result.status,0,result.stderr);
   assert.match(result.stdout,/^shell: gzip=[1-9]\d+ br=[1-9]\d+$/m);
@@ -198,7 +198,7 @@ test('AC-DLV-015/025 real binary crash, reopen, embedded PWA and its packed vari
 });
 
 test('AC-DLV-015 synthetic seal, approved run validation, relay and draft comparison', () => {
-  const dir = mkdtempSync(join(tmpdir(),'deliver-policy-'));
+  const dir = mkdtempSync(join(tmpdir(),'novalit-policy-'));
   try {
     const {data,approval} = synthetic();
     const {manifest,artifacts,expected,sums:checksums,...facts} = data;
@@ -324,12 +324,12 @@ test('AC-DLV-015 trusted native report parsing and smoke proof', () => {
 });
 test('AC-DLV-027 independent host and canary scan, bare and nested paths', () => {
   for (const marker of ['/'+'home'+'/runner','/'+'Users'+'/runner','/'+'root','/'+'root/',
-    'C:'+'\\Users\\runner','/src/deliver/'+'home'+'/runner','DELIVER_RELEASE_CANARY']) {
+    'C:'+'\\Users\\runner','/src/novalit/'+'home'+'/runner','NOVALIT_RELEASE_CANARY']) {
     forged(0,a => a.bytes = Buffer.concat([a.bytes,Buffer.from(marker)]),/host|canary/);
     for (const encoding of ['utf8','utf16le'])
-      assert.throws(() => scan(Buffer.from(marker,encoding),['DELIVER_RELEASE_CANARY']));
+      assert.throws(() => scan(Buffer.from(marker,encoding),['NOVALIT_RELEASE_CANARY']));
   }
-  scan(Buffer.from('/src/cargo/registry/src/lib.rs /src/deliver/crates /rooted'));
+  scan(Buffer.from('/src/cargo/registry/src/lib.rs /src/novalit/crates /rooted'));
 });
 test('AC-DLV-025 approved embedded UI present, not merely a matching field', () => {
   for (const i of [0,2,4]) forged(i,a => a.bytes[a.bytes.length-1] ^= 1,/embedded/);
@@ -368,7 +368,7 @@ test('AC-DLV-027 Windows runner root in either separator and encoding', () => {
   scan(Buffer.from('D:/assets/portable'));
 });
 test('AC-DLV-015 package CLI freezes bytes and report without running candidate', () => {
-  const dir = mkdtempSync(join(tmpdir(),'deliver-native-'));
+  const dir = mkdtempSync(join(tmpdir(),'novalit-native-'));
   try {
     const {data:{manifest,context,artifacts}} = synthetic();
     const {proof,evidence,...record} = manifest.files[2];
@@ -384,7 +384,7 @@ test('AC-DLV-015 package CLI freezes bytes and report without running candidate'
   } finally { rmSync(dir,{recursive:true}); }
 });
 test('AC-DLV-015 smoke digest mismatch stops before execution', () => {
-  const dir = mkdtempSync(join(tmpdir(),'deliver-precheck-'));
+  const dir = mkdtempSync(join(tmpdir(),'novalit-precheck-'));
   try {
     const {data} = synthetic();
     const metadata = data.manifest.files[0];
@@ -491,7 +491,7 @@ function workflowPolicy(source) {
     assert.ok(jobs.package.includes('target: '+target));
     assert.ok(jobs.smoke.includes('target: '+target));
   }
-  assert.match(jobs.build,/cargo build --release --locked -p deliver-cli --target "\$TARGET"/);
+  assert.match(jobs.build,/cargo build --release --locked -p novalit-cli --target "\$TARGET"/);
   assert.match(jobs['release-ready'],/needs: \[preflight, ui, build, package, smoke\]/);
   assert.match(jobs.package,/needs: \[preflight, build\]/);
   assert.match(jobs.smoke,/needs: \[preflight, package\]/);
@@ -499,7 +499,7 @@ function workflowPolicy(source) {
     assert.match(job,/ref: \$\{\{ needs.preflight.outputs.base \}\}\n +fetch-depth: 0\n +path: trusted/);
   assert.match(jobs.smoke,/node trusted\/ci\/smoke.mjs "\$exe" "\$TAG" expected.json --verify-digest "native\/\$TARGET.json"/);
   assert.match(jobs.package,/node trusted\/ci\/package.mjs /);
-  assert.doesNotMatch(jobs.package,/smoke\.mjs|chmod|(?:^|\n)\s*(?:- run: )?(?:["']?\$exe|\.?\/?raw\/deliver|\.?\/?stage\/deliver)/);
+  assert.doesNotMatch(jobs.package,/smoke\.mjs|chmod|(?:^|\n)\s*(?:- run: )?(?:["']?\$exe|\.?\/?raw\/novalit|\.?\/?stage\/novalit)/);
   assert.doesNotMatch(jobs.smoke,/overwrite:|actions: write|package\.mjs|github\.token|native-\$/);
   for (const job of [jobs.build,jobs.package,jobs.smoke])
     assert.doesNotMatch(job,/^    outputs:|actions: read/m);

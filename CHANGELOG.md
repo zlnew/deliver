@@ -4,6 +4,15 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+**Breaking changes. Deliver is now NovaLit.** Run `novalit` and rename
+`DELIVER_*` settings to `NOVALIT_*`. Webhook receivers must read
+`X-NovaLit-*` headers, including `X-NovaLit-Signature` in place of
+`X-Deliver-Signature`. The default database is now
+`$XDG_DATA_HOME/novalit/novalit.db` and the token file is
+`~/.config/novalit/env`. The MCP server is `novalit` and resource addresses
+start with `novalit://`. Stop the old server before you
+[copy your data](docs/upgrade.md#from-deliver-to-novalit).
+
 ## [0.2.0-beta.3]
 
 This version does not change the form of the database again after 0.2.0-beta.2. If you come from an older version, read the warning there first: **back up your database before you upgrade.**

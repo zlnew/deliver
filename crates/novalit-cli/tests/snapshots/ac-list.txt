@@ -1,0 +1,17 @@
+List criteria of a spec revision
+
+Usage: novalit ac list [OPTIONS] --spec <SPEC-XXX>
+
+Options:
+      --db <PATH>              SQLite database file path [env: NOVALIT_DB]
+      --spec <SPEC-XXX>        Spec key
+      --rev <N>                Revision number
+      --server <URL>           Route commands via daemon REST API [env: NOVALIT_SERVER]
+      --req <REQ-XXX>          Only this requirement
+      --token <SECRET>         Bearer token for --server [env: NOVALIT_TOKEN]
+      --project <SLUG>         Active project slug [env: NOVALIT_PROJECT]
+      --json                   Emit machine-readable JSON envelope on stdout [env: NOVALIT_JSON]
+      --idempotency-key <KEY>  Idempotency key for mutating commands
+      --actor <NAME>           Recorded actor name [env: NOVALIT_ACTOR; default: $USER/local]
+  -q, --quiet                  Suppress non-essential human output
+  -h, --help                   Print help

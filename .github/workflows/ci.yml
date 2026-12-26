@@ -154,8 +154,8 @@ jobs:
       - run: npm --prefix ui run build
       - run: git diff --exit-code ui/dist && test -z "$(git status --porcelain ui/dist)"
       - run: rustup toolchain install 1.100.1 --profile minimal -c rustfmt -c clippy
-      - run: cargo build --locked -p deliver-cli
-      - run: node --test ci/*.test.mjs skills/deliver/tests/*.test.mjs
+      - run: cargo build --locked -p novalit-cli
+      - run: node --test ci/*.test.mjs skills/novalit/tests/*.test.mjs
       - run: npx playwright install --with-deps chromium
         working-directory: ui
       - run: npm --prefix ui test

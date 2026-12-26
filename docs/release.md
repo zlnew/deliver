@@ -12,8 +12,8 @@ full checkout.
 
 The five official targets are in `ci/package.mjs`: `x86_64-unknown-linux-musl`,
 `aarch64-unknown-linux-musl`, `aarch64-apple-darwin`, `x86_64-apple-darwin` and
-`x86_64-pc-windows-msvc`. Each binary is published as `deliver-<tag>-<target>`, for
-example `deliver-v0.1.0-beta.1-x86_64-unknown-linux-musl`, next to `SHA256SUMS.txt`.
+`x86_64-pc-windows-msvc`. Each binary is published as `novalit-<tag>-<target>`, for
+example `novalit-v0.1.0-beta.1-x86_64-unknown-linux-musl`, next to `SHA256SUMS.txt`.
 
 ## Release with `release.sh`
 

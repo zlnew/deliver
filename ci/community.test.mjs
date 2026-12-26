@@ -41,7 +41,7 @@ test(trace + ': community files and local guide links', () => {
 
 test(build + ': license texts and notices', () => {
   const license = read('LICENSE');
-  const copyright = 'Copyright (c) 2026 The Deliver contributors';
+  const copyright = 'Copyright (c) 2026 The NovaLit contributors';
   const [mit, apache] = license.split('\nApache-2.0\n\n' + copyright + '\n\n');
   assert.ok(apache && mit.includes(dual));
   assert.match(mit, /Permission is hereby granted/);

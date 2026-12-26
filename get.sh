@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# curl -fsSL https://raw.githubusercontent.com/zlnew/deliver/main/get.sh | bash
-# Pick a tag with DELIVER_VERSION. To replace an install, use bash -s -- --yes.
+# curl -fsSL https://raw.githubusercontent.com/zlnew/novalit/main/get.sh | bash
+# Pick a tag with NOVALIT_VERSION. To replace an install, use bash -s -- --yes.
 main() (
   set -euo pipefail
-  die() { echo "Deliver: $*" >&2; exit 1; }
+  die() { echo "NovaLit: $*" >&2; exit 1; }
   [[ $# == 0 || ( $# == 1 && $1 == --yes ) ]] || die "Usage: bash get.sh [--yes]"
   case $(uname -m) in
     x86_64|amd64) cpu=x86_64 ;;
@@ -18,19 +18,19 @@ main() (
   bin="${HOME:?}/.local/bin"
   [[ "$HOME" == /* && ! -L "$HOME/.local" && ! -L "$bin" ]] || die "Use a local bin folder inside your home."
   mkdir -p "$bin"
-  tmp=$(mktemp -d "$bin/.deliver.XXXXXXXX")
+  tmp=$(mktemp -d "$bin/.novalit.XXXXXXXX")
   trap 'rm -rf "$tmp"' EXIT
 
   fetch() {
     case "$1" in
       file://*) cp "${1#file://}" "$2" ;;
       https://*) curl -qfsSL --proto '=https' -o "$2" "$1" ;;
-      *) die "Use https:// or file:// for DELIVER_RELEASE_BASE." ;;
+      *) die "Use https:// or file:// for NOVALIT_RELEASE_BASE." ;;
     esac
   }
 
   version='v[0-9]+[.][0-9]+[.][0-9]+(-(beta|rc)[.][0-9]+)?'
-  tag=${DELIVER_VERSION:-}
+  tag=${NOVALIT_VERSION:-}
   if [[ -n "$tag" ]]; then
     tag=v${tag#v}
     [[ "$tag" =~ ^$version$ ]] || die "Invalid release version."
@@ -38,13 +38,13 @@ main() (
 
   # The release page lists tags in publication order. Keep the newest
   # compatible preview in case there is no compatible stable release.
-  releases=https://github.com/zlnew/deliver/releases
+  releases=https://github.com/zlnew/novalit/releases
   choose() {
     local target
     fetch "$1/SHA256SUMS.txt" "$tmp/sums" || return 1
     for target in "${targets[@]}"; do
       name=$(awk -v target="-$target" -v tag="$2" -v version="$version" '
-        $2 ~ ("^deliver-" version target "$") && (!tag || $2 == "deliver-" tag target) {
+        $2 ~ ("^novalit-" version target "$") && (!tag || $2 == "novalit-" tag target) {
           print $2; exit
         }' "$tmp/sums")
       if [[ -n "$name" ]]; then
@@ -56,14 +56,14 @@ main() (
   }
 
   find_release() {
-    if [[ -n ${DELIVER_RELEASE_BASE:-} || -n "$tag" ]]; then
-      choose "${DELIVER_RELEASE_BASE:-$releases/download/$tag}" "$tag"
+    if [[ -n ${NOVALIT_RELEASE_BASE:-} || -n "$tag" ]]; then
+      choose "${NOVALIT_RELEASE_BASE:-$releases/download/$tag}" "$tag"
       return
     fi
     local page=1 preview=""
     while true; do
       fetch "$releases?page=$page" "$tmp/page" || die "Cannot download the GitHub release page."
-      grep -Eo "/zlnew/deliver/releases/tag/$version\"" "$tmp/page" | awk '!seen[$0]++' > "$tmp/tags" || true
+      grep -Eo "/zlnew/novalit/releases/tag/$version\"" "$tmp/page" | awk '!seen[$0]++' > "$tmp/tags" || true
       while read -r link; do
         tag=${link##*/}
         tag=${tag%\"}
@@ -82,30 +82,30 @@ main() (
   want=$(awk -v name="$name" '$NF == name {print}' "$tmp/sums")
   [[ ${want:0:64} =~ ^[0-9a-f]{64}$ && "$want" == "${want:0:64}  $name" ]] ||
     die "Invalid checksum for $name."
-  fetch "$base/$name" "$tmp/deliver" || die "Could not download $name."
+  fetch "$base/$name" "$tmp/novalit" || die "Could not download $name."
   if command -v sha256sum >/dev/null; then
-    sum=$(sha256sum < "$tmp/deliver")
+    sum=$(sha256sum < "$tmp/novalit")
   else
-    sum=$(shasum -a 256 < "$tmp/deliver")
+    sum=$(shasum -a 256 < "$tmp/novalit")
   fi
   [[ ${sum%% *} == "${want:0:64}" ]] || die "Wrong checksum for $name. Nothing installed."
-  chmod 755 "$tmp/deliver"
+  chmod 755 "$tmp/novalit"
 
-  [[ ! -L "$bin/deliver" && ! -L "$bin/deliver.bak" ]] || die "Cannot replace a symbolic link."
-  if [[ -e "$bin/deliver" ]]; then
-    echo 'Stop the server and back up the database before replacing Deliver.' >&2
+  [[ ! -L "$bin/novalit" && ! -L "$bin/novalit.bak" ]] || die "Cannot replace a symbolic link."
+  if [[ -e "$bin/novalit" ]]; then
+    echo 'Stop the server and back up the database before replacing NovaLit.' >&2
     if [[ ${1:-} != --yes ]]; then
-      [[ -t 2 ]] || die 'Run again with --yes to replace Deliver.'
-      read -r -p 'Replace Deliver? [y/N] ' answer </dev/tty || die 'Run again with --yes to replace Deliver.'
+      [[ -t 2 ]] || die 'Run again with --yes to replace NovaLit.'
+      read -r -p 'Replace NovaLit? [y/N] ' answer </dev/tty || die 'Run again with --yes to replace NovaLit.'
       [[ "$answer" == y || "$answer" == yes ]] || die 'Nothing installed.'
     fi
-    [[ -f "$bin/deliver" && ! -d "$bin/deliver.bak" ]] || die "Cannot back up Deliver."
-    cp -p "$bin/deliver" "$tmp/backup"
-    mv -f "$tmp/backup" "$bin/deliver.bak"
+    [[ -f "$bin/novalit" && ! -d "$bin/novalit.bak" ]] || die "Cannot back up NovaLit."
+    cp -p "$bin/novalit" "$tmp/backup"
+    mv -f "$tmp/backup" "$bin/novalit.bak"
   fi
-  mv -f "$tmp/deliver" "$bin/deliver"
-  echo "Installed $name in $bin/deliver."
+  mv -f "$tmp/novalit" "$bin/novalit"
+  echo "Installed $name in $bin/novalit."
   echo 'Run: export PATH="$HOME/.local/bin:$PATH"'
-  echo 'Then try https://github.com/zlnew/deliver/blob/main/docs/first-try.md'
+  echo 'Then try https://github.com/zlnew/novalit/blob/main/docs/first-try.md'
 )
 main "$@"

@@ -3,10 +3,10 @@ import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 
 function fixture() {
-  const members = ['deliver-core', 'deliver-store', 'deliver-server', 'deliver-cli'];
+  const members = ['novalit-core', 'novalit-store', 'novalit-server', 'novalit-cli'];
   const packages = [...members, 'serde', 'tokio'].map((name, index) => ({
     id: String(index), name, rust_version: '1.88',
-    targets: index === 3 ? [{ name: 'deliver', kind: ['bin'] }] : [],
+    targets: index === 3 ? [{ name: 'novalit', kind: ['bin'] }] : [],
   }));
   const nodes = packages.map(({ id }) => ({ id, deps: [] }));
   function edge(from, to, kind = null, target = null) {
@@ -60,21 +60,21 @@ test('AC-DLV-027: counts only bin targets alongside examples and tests', () => {
 });
 
 for (const [name, mutate, reason] of [
-  ['unapproved direct crate', ({ edge, addPackage }) => edge(0, addPackage('unknown')), /deliver-core.*unknown/],
-  ['direct rustls', ({ edge, addPackage }) => edge(0, addPackage('rustls')), /deliver-core.*rustls/],
-  ['core build dependency', ({ edge, addPackage }) => edge(0, addPackage('hex'), 'build'), /deliver-core.*build.*hex/],
-  ['transitive ring', ({ edge, addPackage }) => edge(4, addPackage('ring')), /deliver-core.*ring/],
-  ['transitive build I/O', ({ edge }) => edge(4, 5, 'build'), /deliver-core.*tokio/],
+  ['unapproved direct crate', ({ edge, addPackage }) => edge(0, addPackage('unknown')), /novalit-core.*unknown/],
+  ['direct rustls', ({ edge, addPackage }) => edge(0, addPackage('rustls')), /novalit-core.*rustls/],
+  ['core build dependency', ({ edge, addPackage }) => edge(0, addPackage('hex'), 'build'), /novalit-core.*build.*hex/],
+  ['transitive ring', ({ edge, addPackage }) => edge(4, addPackage('ring')), /novalit-core.*ring/],
+  ['transitive build I/O', ({ edge }) => edge(4, 5, 'build'), /novalit-core.*tokio/],
   ['extra member depending on server', ({ metadata, edge, addPackage }) => {
-    const extra = addPackage('deliver-extra');
+    const extra = addPackage('novalit-extra');
     metadata.workspace_members.push(extra);
     edge(extra, 2);
-  }, /deliver-extra/],
-  ['missing member', ({ metadata }) => metadata.workspace_members.splice(1, 1), /missing.*deliver-store/],
-  ['reverse build edge', ({ edge }) => edge(1, 2, 'build'), /deliver-store.*deliver-server.*build/],
-  ['direct I/O', ({ edge }) => edge(0, 5), /deliver-core.*tokio/],
-  ['transitive I/O', ({ edge }) => edge(4, 5), /deliver-core.*tokio/],
-  ['reverse edge', ({ edge }) => edge(1, 2), /deliver-store.*deliver-server/],
+  }, /novalit-extra/],
+  ['missing member', ({ metadata }) => metadata.workspace_members.splice(1, 1), /missing.*novalit-store/],
+  ['reverse build edge', ({ edge }) => edge(1, 2, 'build'), /novalit-store.*novalit-server.*build/],
+  ['direct I/O', ({ edge }) => edge(0, 5), /novalit-core.*tokio/],
+  ['transitive I/O', ({ edge }) => edge(4, 5), /novalit-core.*tokio/],
+  ['reverse edge', ({ edge }) => edge(1, 2), /novalit-store.*novalit-server/],
   ['extra binary', ({ packages }) => packages[1].targets.push({ name: 'other', kind: ['bin'] }), /binary.*other/],
   ['wrong floor', ({ packages }) => packages[2].rust_version = '1.89', /rust-version.*1\.88/],
 ]) {

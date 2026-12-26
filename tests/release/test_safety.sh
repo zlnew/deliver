@@ -20,7 +20,7 @@ make_fixture safety fast
 assert_fixture_gh
 echo "PASS fixture exports its own GH stub"
 
-decoy_gh="$HOME/.cache/deliver-release-test/decoy-gh-$$"
+decoy_gh="$HOME/.cache/novalit-release-test/decoy-gh-$$"
 decoy_marker="$FIXTURE_BASE/decoy-gh-marker"
 cleanup_safety() {
   rm -f "$decoy_gh"

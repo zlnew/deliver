@@ -144,17 +144,17 @@ jobs:
           rustup toolchain install 1.100.1 --profile minimal --target "$TARGET"
           test "$(rustc +1.100.1 -V | cut -d' ' -f2)" = 1.100.1
           home=$(node -p "require('os').homedir()")
-          export RUSTFLAGS="--remap-path-prefix=$GITHUB_WORKSPACE=/src/deliver --remap-path-prefix=$home=/src/cargo"
+          export RUSTFLAGS="--remap-path-prefix=$GITHUB_WORKSPACE=/src/novalit --remap-path-prefix=$home=/src/cargo"
           if [[ "$TARGET" == *musl ]]; then export RUSTFLAGS="$RUSTFLAGS -C linker=musl-gcc"; fi
           if [[ "$TARGET" == *msvc ]]; then export RUSTFLAGS="$RUSTFLAGS -C target-feature=+crt-static"; fi
-          export DELIVER_RELEASE_CANARY=DELIVER_RELEASE_CANARY
-          rustup run 1.100.1 cargo build --release --locked -p deliver-cli --target "$TARGET"
+          export NOVALIT_RELEASE_CANARY=NOVALIT_RELEASE_CANARY
+          rustup run 1.100.1 cargo build --release --locked -p novalit-cli --target "$TARGET"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: raw-${{ matrix.target }}
           path: |
-            target/${{ matrix.target }}/release/deliver
-            target/${{ matrix.target }}/release/deliver.exe
+            target/${{ matrix.target }}/release/novalit
+            target/${{ matrix.target }}/release/novalit.exe
           if-no-files-found: error
           retention-days: 1
 
@@ -201,12 +201,12 @@ jobs:
         run: |
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
           $dump = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Sort-Object FullName -Descending | Select-Object -First 1
-          $lines = & $dump.FullName /dependents "raw\deliver.exe"
+          $lines = & $dump.FullName /dependents "raw\novalit.exe"
           if ($LASTEXITCODE -ne 0) { throw 'dumpbin failed' }
           $lines | Where-Object { $_ -match '\.dll\s*$' } | ForEach-Object { $_.Trim() } | Set-Content linkage.txt -Encoding utf8NoBOM
       - shell: bash
         run: |
-          exe="raw/deliver"
+          exe="raw/novalit"
           if [[ "$TARGET" == *msvc ]]; then exe="$exe.exe"; fi
           if [[ "$TARGET" == *darwin ]]; then otool -L "$exe" > linkage.txt; fi
           node trusted/ci/package.mjs "$exe" linkage.txt expected.json
@@ -259,7 +259,7 @@ jobs:
           path: native
       - shell: bash
         run: |
-          exe="native/deliver-$TAG-$TARGET"
+          exe="native/novalit-$TAG-$TARGET"
           node trusted/ci/smoke.mjs "$exe" "$TAG" expected.json --verify-digest "native/$TARGET.json" > smoke.log
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -372,7 +372,7 @@ jobs:
         with:
           name: approved-${{ needs.preflight.outputs.run }}
           path: |
-            bundle/deliver-*
+            bundle/novalit-*
             bundle/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 1

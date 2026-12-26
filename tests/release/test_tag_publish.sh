@@ -5,8 +5,8 @@ source "$here/lib.sh"
 
 configure_github_origin() {
   local work=$1 origin=$2
-  git -C "$work" remote set-url origin "https://github.com/zlnew/deliver.git"
-  git -C "$work" config url."$origin".insteadOf "https://github.com/zlnew/deliver.git"
+  git -C "$work" remote set-url origin "https://github.com/zlnew/novalit.git"
+  git -C "$work" config url."$origin".insteadOf "https://github.com/zlnew/novalit.git"
 }
 
 make_fixture tag-publish fast
@@ -15,7 +15,7 @@ cd "$FIXTURE_WORK"
 configure_github_origin "$FIXTURE_WORK" "$FIXTURE_ORIGIN"
 version=0.1.0-beta.1
 tag="v$version"
-archive="dist-release/$version/deliver-$tag-x86_64-unknown-linux-gnu"
+archive="dist-release/$version/novalit-$tag-x86_64-unknown-linux-gnu"
 gh_log="$FIXTURE_BASE/gh.log"
 build_log="$FIXTURE_BASE/build.log"
 git_log="$FIXTURE_BASE/git.log"
@@ -91,9 +91,9 @@ assert_contains "$gh_log_notes" "GH_ARG:--prerelease"
 assert_not_contains "$gh_log_notes" "GH_ARG:--latest"
 assert_contains "$gh_log_notes" "GH_ARG:--verify-tag"
 assert_contains "$gh_log_notes" "GH_ARG:--repo"
-assert_contains "$gh_log_notes" "GH_ARG:github.com/zlnew/deliver"
+assert_contains "$gh_log_notes" "GH_ARG:github.com/zlnew/novalit"
 assert_not_contains "$gh_log_notes" "GH_ARG:evil/repo"
-assert_contains "$gh_log_notes" "dist-release/$version/deliver-$tag-x86_64-unknown-linux-gnu"
+assert_contains "$gh_log_notes" "dist-release/$version/novalit-$tag-x86_64-unknown-linux-gnu"
 assert_contains "$gh_log_notes" "dist-release/$version/SHA256SUMS.txt"
 assert_not_contains "$gh_log_notes" ".build.json"
 assert_contains "$gh_log_notes" "The date will be set at release."
@@ -102,8 +102,8 @@ assert_contains "$gh_log_notes" "Beta warning"
 assert_contains "$gh_log_notes" "Back up your data before testing."
 assert_contains "$gh_log_notes" "sha256sum -c SHA256SUMS.txt"
 assert_contains "$gh_log_notes" "shasum -a 256 -c SHA256SUMS.txt"
-assert_contains "$gh_log_notes" "chmod +x deliver"
-assert_contains "$gh_log_notes" "deliver --version"
+assert_contains "$gh_log_notes" "chmod +x novalit"
+assert_contains "$gh_log_notes" "novalit --version"
 assert_contains "$gh_log_notes" "a local build for Linux x86_64 with glibc"
 assert_contains "$gh_log_notes" "glibc 2.38"
 assert_contains "$gh_log_notes" "GLIBC_2.38"
@@ -136,7 +136,7 @@ echo "PASS publish refuses a stray file in dist-release"
 cp "$archive" "$FIXTURE_BASE/archive.bak"
 cp "dist-release/$version/SHA256SUMS.txt" "$FIXTURE_BASE/sums.bak"
 printf 'tampered binary\n' > "$archive"
-(cd "dist-release/$version" && sha256sum "deliver-$tag-x86_64-unknown-linux-gnu" > SHA256SUMS.txt)
+(cd "dist-release/$version" && sha256sum "novalit-$tag-x86_64-unknown-linux-gnu" > SHA256SUMS.txt)
 : > "$gh_log"
 if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$gh_log" bash release.sh publish "$version" --confirm) >"$FIXTURE_BASE/publish-swapped.out" 2>&1; then
   fail "publish accepted a swapped binary with regenerated sums"
@@ -222,7 +222,7 @@ if ! PATH="$FIXTURE_BIN:$PATH" bash release.sh build >"$FIXTURE_BASE/tag-env-bui
   cat "$FIXTURE_BASE/tag-env-build.out" >&2
   fail "evil fixture build failed"
 fi
-if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" DELIVER_RELEASE_PREPARE_CHECK=1 bash release.sh tag "$version" --confirm) >"$FIXTURE_BASE/tag-env.out" 2>&1; then
+if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" NOVALIT_RELEASE_PREPARE_CHECK=1 bash release.sh tag "$version" --confirm) >"$FIXTURE_BASE/tag-env.out" 2>&1; then
   fail "prepare env variable let tag bypass the main check"
 fi
 assert_contains "$FIXTURE_BASE/tag-env.out" "not green"

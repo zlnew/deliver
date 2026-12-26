@@ -5,8 +5,8 @@ source "$here/lib.sh"
 
 configure_github_origin() {
   local work=$1 origin=$2
-  git -C "$work" remote set-url origin "https://github.com/zlnew/deliver.git"
-  git -C "$work" config url."$origin".insteadOf "https://github.com/zlnew/deliver.git"
+  git -C "$work" remote set-url origin "https://github.com/zlnew/novalit.git"
+  git -C "$work" config url."$origin".insteadOf "https://github.com/zlnew/novalit.git"
 }
 
 make_fixture publish-off-main fast
@@ -46,7 +46,7 @@ if ! PATH="$FIXTURE_BIN:$PATH" bash release.sh tag "$version" --confirm >"$FIXTU
   cat "$FIXTURE_BASE/swap-tag.out" >&2
   fail "swap fixture tag failed"
 fi
-archive="dist-release/$version/deliver-$tag-x86_64-unknown-linux-gnu"
+archive="dist-release/$version/novalit-$tag-x86_64-unknown-linux-gnu"
 : > "$FIXTURE_BASE/swap-gh.log"
 if (cd "$FIXTURE_WORK" && PATH="$FIXTURE_BIN:$PATH" GH_LOG="$FIXTURE_BASE/swap-gh.log" FIXTURE_SWAP_TARGET="$PWD/$archive" bash release.sh publish "$version" --confirm) >"$FIXTURE_BASE/publish-swap.out" 2>&1; then
   fail "publish uploaded a binary swapped while check was running"
@@ -141,7 +141,7 @@ echo "PASS tag refuses when remote.origin.pushurl differs from the fetch URL"
 make_fixture publish-bad-origin fast
 install_build_stubs "$FIXTURE_BIN"
 cd "$FIXTURE_WORK"
-bad_url="git@git-alias.invalid:zlnew/deliver.git"
+bad_url="git@git-alias.invalid:zlnew/novalit.git"
 git remote set-url origin "$bad_url"
 git config url."$FIXTURE_ORIGIN".insteadOf "$bad_url"
 if ! PATH="$FIXTURE_BIN:$PATH" bash release.sh build >"$FIXTURE_BASE/badorigin-build.out" 2>&1; then
@@ -160,7 +160,7 @@ assert_contains "$FIXTURE_BASE/publish-badorigin.out" "github.com"
 [[ ! -s "$FIXTURE_BASE/badorigin-gh.log" ]] || fail "gh was called for an unknown origin host"
 
 ssh_user=git
-ssh_bad="ssh://${ssh_user}@ssh.github.com:443/zlnew/deliver.git"
+ssh_bad="ssh://${ssh_user}@ssh.github.com:443/zlnew/novalit.git"
 git remote set-url origin "$ssh_bad"
 git config url."$FIXTURE_ORIGIN".insteadOf "$ssh_bad"
 : > "$FIXTURE_BASE/badorigin-gh.log"

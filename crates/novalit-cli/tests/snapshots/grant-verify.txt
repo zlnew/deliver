@@ -1,0 +1,18 @@
+Verify the grant hash chain (defaults to --all)
+
+Usage: novalit grant verify [OPTIONS] [GRT-XXX]
+
+Arguments:
+  [GRT-XXX]  Grant key to verify through
+
+Options:
+      --all                    Verify the whole chain
+      --db <PATH>              SQLite database file path [env: NOVALIT_DB]
+      --server <URL>           Route commands via daemon REST API [env: NOVALIT_SERVER]
+      --token <SECRET>         Bearer token for --server [env: NOVALIT_TOKEN]
+      --project <SLUG>         Active project slug [env: NOVALIT_PROJECT]
+      --json                   Emit machine-readable JSON envelope on stdout [env: NOVALIT_JSON]
+      --idempotency-key <KEY>  Idempotency key for mutating commands
+      --actor <NAME>           Recorded actor name [env: NOVALIT_ACTOR; default: $USER/local]
+  -q, --quiet                  Suppress non-essential human output
+  -h, --help                   Print help

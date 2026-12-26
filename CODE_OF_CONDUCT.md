@@ -1,7 +1,7 @@
 # Code of conduct
 
 This applies to project discussions, issues, reviews and private interactions
-about Deliver. Welcome newcomers, explain disagreements with evidence and
+about NovaLit. Welcome newcomers, explain disagreements with evidence and
 respect requests to stop. Do not harass, threaten, discriminate, retaliate or
 share another person's private information.
 

@@ -1,6 +1,6 @@
 # GitHub page
 
-**When to use it:** when you have used Deliver on a real project for a while and
+**When to use it:** when you have used NovaLit on a real project for a while and
 agree with every sentence. See [the full list](README.md#when-to-post).
 
 ## Description
@@ -8,7 +8,7 @@ agree with every sentence. See [the full list](README.md#when-to-post).
 On the first page of the repository, open the settings next to **About**.
 
 ```text
-Your agent says it is done. Deliver asks for proof of this exact version. Local-first, with a command line, MCP and a web page. Beta.
+Your agent says it is done. NovaLit asks for proof of this exact version. Local-first, with a command line, MCP and a web page. Beta.
 ```
 
 ## Topics

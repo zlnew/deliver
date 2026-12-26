@@ -1,0 +1,17 @@
+Register a webhook
+
+Usage: novalit webhook add [OPTIONS] --url <URL> --events <EVENTS> --secret <REF>
+
+Options:
+      --db <PATH>              SQLite database file path [env: NOVALIT_DB]
+      --url <URL>              HTTPS destination URL
+      --events <EVENTS>        Comma-separated event types or *
+      --server <URL>           Route commands via daemon REST API [env: NOVALIT_SERVER]
+      --secret <REF>           Secret reference, e.g. env:VAR
+      --token <SECRET>         Bearer token for --server [env: NOVALIT_TOKEN]
+      --project <SLUG>         Active project slug [env: NOVALIT_PROJECT]
+      --json                   Emit machine-readable JSON envelope on stdout [env: NOVALIT_JSON]
+      --idempotency-key <KEY>  Idempotency key for mutating commands
+      --actor <NAME>           Recorded actor name [env: NOVALIT_ACTOR; default: $USER/local]
+  -q, --quiet                  Suppress non-essential human output
+  -h, --help                   Print help
