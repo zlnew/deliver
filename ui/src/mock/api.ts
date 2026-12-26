@@ -85,7 +85,7 @@ export function createMockApi(store: Store, controls: Controls, context: ApiCont
   };
 
   return {
-    doctor: (o) => read(() => ({ schema_version: 3, quick_check: 'ok', grant_chain_ok: true, outbox: { PENDING: 0, DELIVERING: 0, SENT: 0, DEAD: 0 } }), o),
+    doctor: (o) => read(() => ({ schema_version: 3, quick_check: 'ok', grant_chain_ok: true }), o),
     listProjects: (o) => read(() => page(store.projects.map((p) => store.view(p)), (p) => p.slug, o), o),
     getProject: (slug, o) => read(() => store.view(store.project(slug)), o),
 
@@ -132,11 +132,6 @@ export function createMockApi(store: Store, controls: Controls, context: ApiCont
     listEvents: (slug, o) => read(() => page(store.events(slug, o), (e) => e.event_id, o), o),
     exportMarkdown: (slug, o) => read(() => `# ${store.project(slug).name}\n`, o),
 
-    listWebhooks: (slug, o) => read(() => page(store.project(slug).hooks, (h) => h.wh_key, o), o),
-    listOutbox: (slug, o) => read(() => page(store.project(slug).outbox.filter((m) => !o?.status || m.status === o.status), (m) => m.id, o), o),
-    addWebhook: (slug, body, o) => write(() => store.hook(slug, body), o),
-    flushWebhooks: (slug, body, o) => write(() => store.flush(slug, body.retry_dead ?? false), o),
-    disableWebhook: (slug, key, _body, o) => write(() => store.silence(slug, key), o),
 
     openEvents(slug: string, since: string | null, stream: EventStream) {
       controls.starts.push(since);

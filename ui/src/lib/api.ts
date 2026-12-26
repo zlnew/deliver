@@ -1,6 +1,6 @@
 import type {
   AttentionDetail, AttentionPage, AttentionStatus, Attestation, Decision, NovaLitEvent, Doctor, Grant,
-  GrantMode, OutboxRow, OutboxStatus, Page, Project, SpecDetail, SpecImpact, SpecRow, SpecStatus, SubmittedFile, TaskBundle, TaskRow, TaskState, Webhook, WholeFile,
+  GrantMode, Page, Project, SpecDetail, SpecImpact, SpecRow, SpecStatus, SubmittedFile, TaskBundle, TaskRow, TaskState, WholeFile,
 } from './types.ts';
 
 export type ErrorCode =
@@ -68,12 +68,6 @@ export interface ResolveResult {
   grant_key?: string | null;
   grant_mode?: GrantMode | null;
 }
-/** The new webhook. The secret itself never goes over the line, only the name of the variable. */
-export interface NewWebhook {
-  url: string;
-  events: string[];
-  secret_ref: string;
-}
 export interface ApprovedSpec {
   spec_key: string;
   rev: number;
@@ -132,11 +126,6 @@ export interface Api {
   listEvents(slug: string, o?: EventOptions): Promise<Page<NovaLitEvent>>;
   exportMarkdown(slug: string, o?: ReadOptions): Promise<string>;
 
-  listWebhooks(slug: string, o?: PageOptions): Promise<Page<Webhook>>;
-  listOutbox(slug: string, o?: PageOptions & { status?: OutboxStatus }): Promise<Page<OutboxRow>>;
-  addWebhook(slug: string, body: NewWebhook, o: WriteOptions): Promise<Webhook>;
-  flushWebhooks(slug: string, body: { retry_dead?: boolean }, o: WriteOptions): Promise<{ queued: number }>;
-  disableWebhook(slug: string, key: string, body: { confirm: true }, o: WriteOptions): Promise<Webhook>;
 
   /** `since: null` starts now. Returns a function that closes the stream. */
   openEvents(slug: string, since: Position | null, stream: EventStream): () => void;

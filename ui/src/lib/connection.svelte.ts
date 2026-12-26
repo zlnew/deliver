@@ -16,10 +16,9 @@ function tagsFor(event: NovaLitEvent): string[] {
   const [area] = event.type.split('.');
   const lists: Record<string, string[]> = {
     task: ['tasks', 'specs', 'attention'], attestation: ['tasks', 'specs', 'attention'], attention: ['attention', 'tasks'],
-    grant: ['grants', 'specs', 'tasks'], spec: ['specs', 'attention', 'tasks'], webhook: ['webhooks'], project: ['project'],
+    grant: ['grants', 'specs', 'tasks'], spec: ['specs', 'attention', 'tasks'], project: ['project'],
   };
-  // Any event can be a message to a webhook.
-  return ['outbox', ...own, ...(lists[area ?? ''] ?? [])];
+  return [...own, ...(lists[area ?? ''] ?? [])];
 }
 
 /**

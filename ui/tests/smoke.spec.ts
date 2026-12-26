@@ -5,7 +5,7 @@ test('the first page is the sky, and each page has its title, its sentence and w
   await signedIn(page, '');
   await live(page);
   await expect(page).toHaveURL(/#\/billing\/now$/);
-  const words = [/It writes a plan, and here a nebula appears/, /A star is a plan.*No stars yet/s, /nobody can change it.*Nothing has crossed it yet/s, /A beacon is a webhook.*Light the first beacon/s];
+  const words = [/It writes a plan, and here a nebula appears/, /A star is a plan.*No stars yet/s, /nobody can change it.*Nothing has crossed it yet/s, /A beacon listens for events/s];
   for (const [i, [view, name, title]] of PAGES.entries()) {
     if (i > 0) await menu(page, name).click();
     await expect(page).toHaveURL(new RegExp(`#/billing/${view}$`));

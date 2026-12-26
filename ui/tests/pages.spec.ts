@@ -169,19 +169,6 @@ test('the horizon: newest first, one record in full, and the export', async ({ p
   await expect(main(page).locator('details')).toHaveCount(4);
 });
 
-test('the beacons: address, events, and what waits, died or arrived', async ({ page }) => {
-  await open(page, 'beacons');
-  const chat = page.locator('.beacons > li').filter({ hasText: 'chat.example' });
-  await expect(chat).toContainText(/2 pulses lost.*Something crosses the horizon, or something waits for your eyes.*https:\/\/chat\.example\/hooks\/me.*CHAT_SECRET.*Lost after 6 tries\. No answer from chat\.example/s);
-  await expect(main(page)).not.toContainText('Arrived');
-  await button(page, 'Look at what arrived too').click();
-  await expect(page.locator('.beacons > li').filter({ hasText: 'tools.example' })).toContainText(/Pulses 4.*Crossed the horizon: Count each month once.*Arrived/s);
-  // A pulse that is on its way is looked at again, because nothing tells the page that it arrived.
-  await page.evaluate(() => { window.mock.store.happen('expenses', 'attention.opened', 'ATN-009', { task_key: 'TASK-004' }); });
-  await expect(chat).toContainText('On its way');
-  await page.evaluate(() => { for (const m of window.mock.store.project('expenses').outbox) if (m.status === 'PENDING') Object.assign(m, { status: 'SENT', sent_at: new Date().toISOString() }); });
-  await expect(chat).not.toContainText('On its way', { timeout: 8000 });
-});
 
 test('a page whose data does not load says so, and Look again works', async ({ page }) => {
   await signedIn(page, 'expenses/plans');

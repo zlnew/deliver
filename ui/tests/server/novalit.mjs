@@ -29,7 +29,7 @@ export async function startNovaLit(port) {
   let running = null;
 
   async function start() {
-    const process_ = spawn(BIN, ['serve', '--bind', `127.0.0.1:${port}`, '--db', db, '--no-webhooks'], { env, stdio: ['ignore', 'ignore', 'pipe'] });
+    const process_ = spawn(BIN, ['serve', '--bind', `127.0.0.1:${port}`, '--db', db], { env, stdio: ['ignore', 'ignore', 'pipe'] });
     let said = '';
     process_.stderr.on('data', (part) => { said = (said + part).slice(-2000); });
     running = process_;

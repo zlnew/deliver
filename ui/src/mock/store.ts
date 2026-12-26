@@ -1,8 +1,8 @@
 import { ApiError } from '../lib/api.ts';
-import type { EventOptions, NewWebhook, ResolveBody, ResolveResult } from '../lib/api.ts';
+import type { EventOptions, ResolveBody, ResolveResult } from '../lib/api.ts';
 import type {
-  Attestation, AttentionRow, Check, Criterion, CriterionKind, Decision, NovaLitEvent, Grant, GrantMode, OutboxRow, PlanToRead, Project, ProofState, Proven, SpecDetail, SpecImpact, SpecRow, SpecStatus,
-  StopReason, TaskBundle, TaskRow, TaskState, Webhook,
+  Attestation, AttentionRow, Check, Criterion, CriterionKind, Decision, NovaLitEvent, Grant, GrantMode, PlanToRead, Project, ProofState, Proven, SpecDetail, SpecImpact, SpecRow, SpecStatus,
+  StopReason, TaskBundle, TaskRow, TaskState,
 } from '../lib/types.ts';
 import type { Scenario } from './controls.svelte.ts';
 import { fill } from './data.ts';
@@ -47,8 +47,6 @@ interface MockProject extends Omit<Project, 'stats'> {
   results: Attestation[];
   attention: AttentionRow[];
   grants: Grant[];
-  hooks: Webhook[];
-  outbox: OutboxRow[];
   count: Record<string, number>;
   /** Tasks by what they check. Made again after a change. */
   touched: Map<string, Task[]> | null;
@@ -76,7 +74,7 @@ export class Store {
     return new Date(this.clock ?? Date.now()).toISOString();
   }
   add(slug: string, name: string): void {
-    this.projects.push({ slug, name, description: null, archived_at: null, created_at: this.now(), events: [], specs: [], tasks: [], results: [], attention: [], grants: [], hooks: [], outbox: [], count: {}, touched: null });
+    this.projects.push({ slug, name, description: null, archived_at: null, created_at: this.now(), events: [], specs: [], tasks: [], results: [], attention: [], grants: [], count: {}, touched: null });
     this.happen(slug, 'project.created', slug);
   }
   project(slug: string): MockProject {
@@ -103,11 +101,6 @@ export class Store {
     p.touched = null;
     const event: NovaLitEvent = { event_id: `EVT-${String(this.#count).padStart(6, '0')}`, project: slug, type, entity_key, actor, source: 'cli', payload, created_at: this.now() };
     p.events.push(event);
-    const task_key = typeof payload['task_key'] === 'string' ? payload['task_key'] : null;
-    for (const h of p.hooks) {
-      if (!h.enabled || !(h.events.includes('*') || h.events.includes(type))) continue;
-      p.outbox.push({ id: `OUT-${String(this.#count).padStart(6, '0')}-${h.wh_key}`, wh_key: h.wh_key, event_id: event.event_id, event_type: type, task_key, task_title: p.tasks.find((t) => t.task_key === task_key)?.title ?? null, status: this.clock ? 'SENT' : 'PENDING', attempts: 1, next_attempt_at: this.now(), last_error: null, sent_at: this.clock ? this.now() : null, created_at: this.now() });
-    }
     this.#listeners.forEach((fn) => fn(event));
     return event;
   }
@@ -389,30 +382,4 @@ export class Store {
     return { task_key: key, state: t.state };
   }
 
-  // --- webhooks ---
-  hook(slug: string, body: NewWebhook): Webhook {
-    const p = this.project(slug);
-    if (!body.url.startsWith('https://') || !body.secret_ref.startsWith('env:')) throw refused('VALIDATION_ERROR', 'The server did not accept this request.');
-    const hook: Webhook = { wh_key: this.#key(p, 'WH'), ...body, enabled: true, created_at: this.now() };
-    p.hooks.push(hook);
-    this.happen(slug, 'webhook.added', hook.wh_key, {}, 'you');
-    return hook;
-  }
-  silence(slug: string, key: string): Webhook {
-    const p = this.project(slug);
-    const hook = p.hooks.find((h) => h.wh_key === key);
-    if (!hook) throw missing(`Webhook number ${key}`);
-    hook.enabled = false;
-    for (const m of p.outbox) if (m.wh_key === key && m.status !== 'SENT') Object.assign(m, { status: 'DEAD', last_error: 'The webhook was turned off.' });
-    this.happen(slug, 'webhook.removed', key, {}, 'you');
-    return hook;
-  }
-  flush(slug: string, dead: boolean): { queued: number } {
-    const p = this.project(slug);
-    const on = new Set(p.hooks.filter((h) => h.enabled).map((h) => h.wh_key));
-    const again = p.outbox.filter((m) => dead && m.status === 'DEAD' && on.has(m.wh_key));
-    for (const m of again) Object.assign(m, { status: 'PENDING', attempts: 0, last_error: null, next_attempt_at: this.now() });
-    this.happen(slug, 'webhook.flushed', slug, {}, 'you');
-    return { queued: again.length };
-  }
 }

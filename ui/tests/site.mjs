@@ -78,7 +78,7 @@ export async function startSite(port) {
       return data({ projects });
     }
     // Nothing is in the projects. These lists are what the pages ask for.
-    const list = /^\/api\/v1\/projects\/[^/]+\/(events|specs|tasks|grants|webhooks|webhooks\/outbox|attention)$/.exec(url.pathname)?.[1].split('/').at(-1);
+    const list = /^\/api\/v1\/projects\/[^/]+\/(events|specs|tasks|grants|attention)$/.exec(url.pathname)?.[1].split('/').at(-1);
     if (list === 'attention') return data({ items: [], plans: [] });
     if (list) return data({ [list]: [] });
     return refuse(404, 'NOT_FOUND');

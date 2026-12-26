@@ -37,7 +37,7 @@ test('the app signs in and shows its four pages, with every answer from the real
 
 test('without the token, no address of the server says anything', async ({ novalit, slug }) => {
   const at = `/projects/${slug}`;
-  for (const path of ['/projects', at, `${at}/events`, `${at}/tasks`, `${at}/attention`, `${at}/webhooks`, `/events?project=${slug}`]) {
+  for (const path of ['/projects', at, `${at}/events`, `${at}/tasks`, `${at}/attention`, `/events?project=${slug}`]) {
     for (const authorization of [undefined, 'Bearer wrong']) {
       const answer = await fetch(`${novalit.base}/api/v1${path}`, authorization ? { headers: { authorization } } : {});
       expect(answer.status, path).toBe(401);

@@ -17,7 +17,6 @@ export const SHOTS = [
   ['sky-full', 'Sky', 'With data', 'expenses/now'],
   ['stars-full', 'Stars', 'With data', 'expenses/plans'],
   ['horizon-full', 'Horizon', 'One record open', 'expenses/records/GRT-001'],
-  ['beacons-full', 'Beacons', 'With lost pulses', 'expenses/beacons'],
   ['plan', 'Plan', 'A rising star', 'expenses/plan/SPEC-002'],
   ['plan-draft', 'Plan', 'A changed draft to approve', 'expenses/plan/SPEC-004'],
   ['task-yes', 'Task', 'Needs your eyes', 'expenses/task/TASK-004'],

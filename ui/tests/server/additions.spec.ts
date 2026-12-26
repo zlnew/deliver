@@ -52,11 +52,6 @@ test('landing without proof is written down with what was missing, and only wher
   await accept('TASK-003');
   expect(await api.verifyGrants(slug, write())).toEqual({ verified: 3 });
 });
-test('a beacon can be added, and says why when its address is refused', async ({ api, slug }) => {
-  await api.addWebhook(slug, { url: 'https://tools.example/novalit', events: ['task.delivered', 'spec.drafted'], secret_ref: 'env:HOOK_SECRET' }, write());
-  expect((await api.listWebhooks(slug)).items.at(-1)).toMatchObject({ url: 'https://tools.example/novalit', events: ['task.delivered', 'spec.drafted'], secret_ref: 'env:HOOK_SECRET', enabled: true });
-  await expect(api.addWebhook(slug, { url: 'http://tools.example/novalit', events: ['*'], secret_ref: 'env:HOOK_SECRET' }, write())).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
-});
 test('the submitted text comes back byte for byte, with what is known about it', async ({ novalit, api, slug }) => {
   await handIn(novalit.call, slug, 'TASK-004', { text: `\ufeff${NEXT}` });
   expect(await api.getFile(slug, 'TASK-004')).toEqual({
@@ -129,11 +124,6 @@ test('the preview names exactly the tasks that approving pauses', async ({ api, 
   const approved = await api.approveSpec(slug, 'SPEC-001', 2, { confirm: true }, write());
   expect(affected_tasks.map((t) => t.task_key)).toEqual(approved.drifted_tasks);
   await expect(api.getSpecImpact(slug, 'SPEC-001', 2)).rejects.toMatchObject({ code: 'INVALID_TRANSITION' });
-});
-test('messages say what they are about', async ({ api, slug }) => {
-  const rows = await allPages((o) => api.listOutbox(slug, o), none);
-  expect(rows.find((r) => r.event_type === 'task.delivered')).toMatchObject({ task_key: 'TASK-001', task_title: 'Write the header' });
-  expect(rows.find((r) => r.event_type === 'spec.approved')).toMatchObject({ task_key: null, task_title: null });
 });
 test('the report uses the words of the app', async ({ api, slug }) => {
   const report = await api.exportMarkdown(slug);

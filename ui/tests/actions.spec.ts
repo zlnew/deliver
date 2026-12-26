@@ -111,35 +111,6 @@ for (const [width, height] of [[390, 844], [1280, 800]] as const) {
       await expect(main(page).locator('summary').filter({ hasText: 'This one was changed' })).toHaveCount(1);
       await expect(main(page)).not.toContainText('No crack');
     });
-    test('beacons: add one, send the lost ones again, turn one off for good', async ({ page }) => {
-      await open(page, 'beacons');
-      await button(page, 'Send them out again').click();
-      await expect(says(page)).toHaveText('2 pulses on the way again.');
-      await expect(button(page, 'Send them out again')).toHaveCount(0);
-      const add = button(page, 'Light this beacon');
-      await add.click();
-      await expect(page.getByLabel('Address')).toBeFocused();
-      await expect(main(page).getByRole('alert').first()).toHaveText('Write the whole address, beginning with https://');
-      await page.getByLabel('Address').fill('http://new.example/hook');
-      await page.getByLabel('Name of the variable').fill('not a name');
-      await add.click();
-      await expect(main(page).getByRole('alert')).toContainText(['has to begin with https://', 'Never the secret itself.']);
-      await page.getByLabel('Address').fill('https://new.example/hook');
-      await page.getByLabel('Name of the variable').fill('NEW_SECRET');
-      await page.getByRole('checkbox', { name: 'A nebula appears' }).check();
-      await add.click();
-      const hook = page.locator('.beacons > li').filter({ hasText: 'new.example' });
-      await expect(hook).toContainText(/Listening.*Something crosses the horizon, or a nebula appears.*NEW_SECRET/s);
-      expect(await page.evaluate(() => window.mock.store.project('expenses').hooks.at(-1)!.secret_ref)).toBe('env:NEW_SECRET');
-      await button(page, 'Silence it, new.example').click();
-      await expect(dialog(page)).toContainText('It never calls again.');
-      await button(page, 'Let it call').click();
-      await expect(button(page, 'Silence it, new.example')).toBeFocused();
-      await page.keyboard.press('Enter');
-      await button(page, 'Silence it forever').click();
-      await expect(hook).toContainText(/Silent.*Silent forever/s);
-      await expect(dialog(page)).toHaveCount(0);
-    });
   });
 }
 async function drift_(page: Page): Promise<void> {
@@ -159,9 +130,6 @@ const ACTIONS: [name: string, at: string, act: (page: Page) => Promise<void>, do
   ['reject', 'task/TASK-004', async (page) => { await button(page, 'Let it burn up').click(); await dialog(page).getByRole('button', { name: 'Let it burn up' }).click(); }, 'attention.resolved'],
   ['land without proof', 'task/TASK-005', async (page) => { await button(page, 'Let it cross in the dark').click(); await page.getByRole('textbox').fill('I saw it.'); await dialog(page).getByRole('button', { name: 'Let it cross in the dark' }).click(); }, 'none'],
   ['call off', 'task/TASK-005', async (page) => { await button(page, 'Let it drift').click(); await page.getByRole('textbox').fill('Late.'); await dialog(page).getByRole('button', { name: 'Let it drift' }).click(); }, 'task.canceled'],
-  ['send again', 'beacons', (page) => button(page, 'Send them out again').click(), 'webhook.flushed'],
-  ['turn off', 'beacons', async (page) => { await button(page, 'Silence it, chat.example').click(); await button(page, 'Silence it forever').click(); }, 'webhook.removed'],
-  ['add a beacon', 'beacons', async (page) => { await page.getByLabel('Address').fill('https://a.example/b'); await page.getByLabel('Name of the variable').fill('S'); await button(page, 'Light this beacon').click(); }, 'webhook.added'],
   ['check all records', 'records', (page) => button(page, 'Look for cracks').click(), 'none'],
 ];
 for (const [name, at, act, done] of ACTIONS) {

@@ -135,12 +135,11 @@ test('what waits for the owner comes with the plans to read, in one request', as
   expect(path(0)).toBe('/projects/billing/attention?status=OPEN&limit=200');
   expect(seen).toHaveLength(1);
 });
-test('landing without proof and a new webhook go to their own addresses', async () => {
-  const { api, path, seen } = setup([ok({ task_key: 'TASK-001' }), ok({ wh_key: 'WH-001' })]);
+test('landing without proof goes to the accept address', async () => {
+  const { api, path, seen } = setup([ok({ task_key: 'TASK-001' })]);
   await api.acceptTask('billing', 'TASK-001', { comment: 'I saw it', confirm: true }, KEY);
-  await api.addWebhook('billing', { url: 'https://a.example/x', events: ['*'], secret_ref: 'env:S' }, KEY);
-  expect([path(0), path(1)]).toEqual(['/projects/billing/tasks/TASK-001/accept', '/projects/billing/webhooks']);
-  expect([await seen[0]!.json(), await seen[1]!.json()]).toEqual([{ comment: 'I saw it', confirm: true }, { url: 'https://a.example/x', events: ['*'], secret_ref: 'env:S' }]);
+  expect(path(0)).toBe('/projects/billing/tasks/TASK-001/accept');
+  expect(await seen[0]!.json()).toEqual({ comment: 'I saw it', confirm: true });
 });
 
 // ---- the submitted file (REST contract §6.3)

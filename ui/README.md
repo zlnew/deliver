@@ -50,11 +50,11 @@ Four pages, `src/views/`, and two that they lead to:
 | Plan | `plan/SPEC-001`, `plan/SPEC-001/2`, `plan/SPEC-001/REQ-001` | One line for each requirement, its checks and results inside, the tasks, the text, and what changed since the revision before. The last address opens that requirement |
 | Task | `task/TASK-001` | What has to come to light (its checks), what came back (the work), why it was sent, its launches. The owner decides here |
 | Horizon | `records`, `records/GRT-001` | Every crossing (record), newest first; the look for cracks (the check of all records); the export |
-| Beacons | `beacons` | Webhooks and their pulses (messages), lost ones first |
+| Beacons | `beacons` | Project listeners
 
 - **Look:** `src/styles/base.css`, dark only. The font is Archivo (`src/styles/archivo.woff2`, with its license beside it). It ships as a file of its own and is not part of the size below.
 - **Logo:** `src/lib/brand.ts` draws it for the header, `favicon.svg` and, through `scripts/icons.mjs`, every app icon. Small sizes have fewer lines.
-- **Words.** A star is a plan, a planet a requirement, a probe a task, a signal a proof, a cycle a revision, a beacon a webhook, and the event horizon the records. The help (`HelpDialog.svelte`) explains them, together with the six laws.
+- **Words.** A star is a plan, a planet a requirement, a probe a task, a signal a proof, a cycle a revision, a beacon a listener, and the event horizon the records. The help (`HelpDialog.svelte`) explains them, together with the six laws.
 - **The line of a planet** (`src/lib/brief.ts`) says how it is and the one thing that explains it. The word is what the server says; the rest never says more light than that. `tests/unit/brief.spec.ts` has every case.
 - **Pictures** are lists of shapes (`src/lib/shapes.ts`), drawn by `Drawing.svelte`. `Sigil.svelte` and `Sign.svelte` are the small signs, `Vista.svelte` the large one at the top of a page. Their light is painted once in `Backdrop.svelte`.
 - **Motion** (`src/lib/motion.ts`) is one thing: something comes or goes by its light, in 160 ms. Nothing slides and nothing repeats. A page arrives whole: the old one stays until the new one has its data, but at most 400 ms. With `prefers-reduced-motion` nothing moves.
