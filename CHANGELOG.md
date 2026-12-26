@@ -4,32 +4,30 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+You can now see the proof: each result carries what was really seen, and a PASS without it is refused. You can ask for changes to a plan or reject it, and agents can ask you a question on a task. Your own tools can listen to what happens, in place of webhooks. **Two things can stop your scripts, so read the next part before you upgrade.**
+
 ### Breaking changes
 
-- Webhooks, the outbox, built-in signatures and `serve --no-webhooks` are gone. Upgrading drops subscriptions and queued deliveries. Old events stay readable. [Switch to a listener](docs/upgrade.md#replace-webhooks) before upgrading.
-- **A new PASS needs light.** Add `--light PATH` or pipe the output to `--light -`. Old results keep their proof. A FAIL, a human approval and acceptance without proof still work without light.
+- **A PASS needs light.** Light is what somebody saw: the output of a test, or a screenshot. Add `--light PATH`, or pipe the output to `--light -`. Over MCP and REST it is the field `light`. A FAIL, your own approval and accepting work without proof still work without light. Old results keep their proof.
+- **Look for secrets before you send light.** The copy stays in the database and its backups, and it can not be taken out later.
+- **Webhooks are gone**, with their signatures and `serve --no-webhooks`. Upgrading deletes the subscriptions and the messages that still wait. Old events stay readable. [Switch to a listener](docs/upgrade.md#replace-webhooks).
+- **The form of the database changes** to schema 7. NovaLit first saves a copy beside it that ends in `.before-schema-7`. Beta 4 can not open the new form: [upgrade and go back](docs/upgrade.md#upgrade) says how.
 
 ### Added
 
-- Run `novalit listen` for one project and send each chosen event to a command. It remembers its place, retries failures and stops at the hourly limit. Use `novalit listener list`, `retry` and `forget` to manage it.
-- Save one text or picture with a result. Read it with `novalit light ATT-001`, REST or MCP. MCP shows only the type and size of a picture.
-- Propose a draft, request changes or reject it. Direct approval still works. Editing a proposal takes it off the waiting list.
-- Ask and answer one question at a time on a task. Work can continue while the question holds completion open.
-- The CLI, REST and MCP show proposals and open questions in the attention list. Decision and answer events include the person's words. Each approved revision gets one `spec.proven` event when all requirements are proven.
-- Decide on the page: one button on a proposed star or on work that waits for you, and then all choices. Approve, send back or reject a star with your words, and answer a question on its task.
-- The Beacons page shows each listener of the project: its events, what it last heard, what waits and what was lost. Let it call again, or put out one that does not run. The page never shows a command.
-- See what somebody saw: from a result on a task or a plan, a window shows the saved text or picture, the words, who saw it, when, and the version. It is loaded only when you open it. Text is never run, and hidden characters are marked.
-- `listener list` and REST also give the hourly limit, the title of the task or plan, and the id of a lost event. An absent listener says since when it is away. A lost pulse that will be tried again counts as backlog.
-- Schema 5 adds two append-only tables. The first open saves a backup before upgrading.
+- **Light.** A result keeps one text up to 256 KB or one PNG, JPEG or WebP picture up to 512 KB, unchanged and with its hash. On the page, a window shows it with who saw it, when, and for which version. It is loaded only when you open it. Text is never run, and hidden characters are marked. In the terminal use `novalit light ATT-001`. REST gives the same bytes. MCP gives the text, and only the type and size of a picture.
+- **Decide on a plan.** An agent proposes a draft with `novalit spec propose`. You approve it, ask for changes with `spec revise` or refuse it with `spec reject`, with your words. You can still approve a draft that was not proposed. Editing a proposal takes it off the waiting list.
+- **Questions.** An agent asks with `novalit task ask`, and you answer with `task answer`. Work can go on, but the task can not finish while a question is open.
+- **Decide on the page.** One button on what waits for you, and then all choices for a plan, a task or a question. The attention list in the CLI, REST and MCP shows proposals and questions too.
+- **Listeners.** `novalit listen` runs a command of yours for each event you choose. It remembers its place, tries again after a failure and stops at an hourly limit. Manage it with `novalit listener list`, `retry` and `forget`, or on the Beacons page. The page shows what a listener last heard, what waits, what was lost and why, but never its command.
+- **New events** for proposals, decisions, questions and answers, with the person's words. `spec.proven` comes once for each approved revision, when everything in it is proven.
 
 ### Fixed
 
-- A lost pulse on the Beacons page says how the last try ended, such as `exit code 7`. It no longer says that nobody answered.
-- Looking up questions uses the task index. Rejection and drift events omit an absent comment.
 - The web server and MCP over HTTP stop within three seconds on Ctrl+C or SIGTERM, even with open streams.
 - After you send work back, its checks show `MISSING` until new work and new results arrive. The old results stay in the history.
 - With `--server`, accepting work that only needs approval now tells you to approve it instead.
-- The upgrade guide skips missing or empty tokens and keeps an existing token file.
+- The steps for moving from Deliver skip a missing or empty token and keep a token file that is already there.
 
 ## [0.2.0-beta.4]
 

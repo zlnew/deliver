@@ -24,6 +24,8 @@ Do: compare the call with the [CLI reference](cli-reference.md) or the [MCP refe
 - No project: set `--project`.
 - A hash that is not 64 lowercase hex characters.
 - A receipt for a `HUMAN` criterion, or for one that is not pinned to the task.
+- A PASS without light, or light that is empty, too large, or not text, PNG, JPEG or WebP.
+- A proposed spec with a requirement that has no check.
 - An unknown event name for a listener.
 - `init`, `serve`, `mcp http` or the flag `--db` while `NOVALIT_SERVER` is set.
 - In MCP, `null` for an optional argument. Leave it out.
@@ -56,7 +58,14 @@ Do: read the state. If somebody else has the task, take another one. If only the
 
 Exit 6, HTTP 409. The task, spec or item is not in a state that allows this.
 
-Do: read the state and use this table.
+Do: read the state. Common causes:
+
+- The task has an open question. It cannot finish and takes no second question until a person answers.
+- The task is NEEDS_ATTENTION. A person must decide first.
+- `needs_new_work` is true, or nothing was submitted. Submit before you send results.
+- The task is finished. More work needs a new task.
+- The revision is approved, rejected or replaced. Make a new draft.
+- A decision on a proposal, but the draft is not proposed.
 
 ### SPEC_NOT_APPROVED
 

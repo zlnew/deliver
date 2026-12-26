@@ -144,7 +144,7 @@ pub fn task_command() -> Command {
                     "Submission summary",
                 )),
         )
-        .subcommand(Command::new("ask").about("Ask a question before the task can finish")
+        .subcommand(Command::new("ask").about("Ask a question that must be answered before the task can finish")
             .arg(pos_arg("task_key","TASK-XXX","Task key"))
             .arg(req_arg("question","question","TEXT","Question to ask")))
         .subcommand(Command::new("answer").about("Answer the open question")
@@ -203,7 +203,7 @@ pub fn attest_command() -> Command {
             "light",
             "light",
             "PATH",
-            "Required for PASS. Use a text or picture file, or - for stdin",
+            "What you saw: a text or picture file, or - for stdin. Required for PASS. Look for secrets first",
         ))
         .arg(opt_arg("attestor", "attestor", "NAME", "Attestor name"))
         .subcommand(

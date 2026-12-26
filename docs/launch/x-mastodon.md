@@ -18,5 +18,5 @@ site does not take WebP, use [the picture for links](../images/link.png). Text f
 people who can not see the first one:
 
 ```text
-The first page of NovaLit with an example project. It says: 6 of 12 planets are lit. The rest is dark: said, not proven. 2 things wait for your eyes. Under it is a map with stars around a black hole, and three lists.
+The first page of NovaLit with an example project. It says: 6 of 12 planets are lit. The rest is dark: said, not proven. 1 thing waits for your eyes. Under it is a map with stars around a black hole, and three lists.
 ```

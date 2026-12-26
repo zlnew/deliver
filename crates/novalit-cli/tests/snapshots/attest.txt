@@ -21,7 +21,7 @@ Options:
       --evidence-uri <URI>     Evidence URI
       --json                   Emit machine-readable JSON envelope on stdout [env: NOVALIT_JSON]
       --idempotency-key <KEY>  Idempotency key for mutating commands
-      --light <PATH>           Required for PASS. Use a text or picture file, or - for stdin
+      --light <PATH>           What you saw: a text or picture file, or - for stdin. Required for PASS. Look for secrets first
       --actor <NAME>           Recorded actor name [env: NOVALIT_ACTOR; default: $USER/local]
       --attestor <NAME>        Attestor name
   -q, --quiet                  Suppress non-essential human output

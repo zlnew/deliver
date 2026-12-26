@@ -9,7 +9,7 @@ novalit task show TASK-001 --actor worker-1 --json
 novalit spec show SPEC-001 --rev 1 --json
 ```
 
-Use the pinned revision. If anything is unclear, ask the owner before working.
+Use the pinned revision. If something is unclear, ask: `novalit task ask TASK-001 --question "Include refunds?" --actor worker-1 --json`. The question waits on the owner's list, and the task cannot finish until they answer. Read the answer in `questions` of `task show`. You can go on with the parts that are clear.
 
 ## 2. Do the work and hash the file
 
@@ -42,7 +42,7 @@ novalit task submit TASK-001 \
 novalit task show TASK-001 --actor worker-1 --json
 ```
 
-Read `checks`. A new submission clears every result. A failed or missing check leaves the task OPEN. When all pass, expect DELIVERED or a request for human approval.
+Read `checks`. A new submission clears every result. A failed or missing check leaves the task OPEN. An open question does too. When all pass, expect DELIVERED or a request for human approval.
 
 ## When a person asks for changes
 

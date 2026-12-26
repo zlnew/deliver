@@ -393,13 +393,13 @@ pub fn build_cli() -> Command {
         .subcommand(crate::work::attest_command())
         .subcommand(
             Command::new("light")
-                .about("Read the text or save the light of a result")
+                .about("Show what was seen for a result, or save it to a file")
                 .arg(pos_arg("att_key", "ATT-XXX", "Result key"))
                 .arg(opt_arg(
                     "out",
                     "out",
                     "FILE",
-                    "Save text or a picture to a new file",
+                    "Save the text or picture to a new file",
                 )),
         )
         .subcommand(crate::ledger::attention_command())

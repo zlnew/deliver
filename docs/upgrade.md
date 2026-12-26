@@ -6,12 +6,6 @@ it after that. So make a backup first.
 Do you come from Deliver? Read the next part. Do you already have NovaLit? Go to
 [Upgrade](#upgrade).
 
-## Replace webhooks
-
-Before upgrading, back up the database, record the subscriptions you need and finish pending deliveries. The upgrade drops the webhook and outbox tables. It keeps old events. Remove `--no-webhooks` from startup scripts.
-
-Run a [listener](../skills/novalit/references/events-and-listeners.md) for each project and destination. Start it before new work arrives. The first start skips history. To keep sending unattended, run that same command under a process supervisor. A listener can catch up after downtime. The server no longer sends or signs anything. For signed requests, use a script that reads the JSON bytes once, signs them with your receiver's key and sends those same bytes and the signature. Keep the key outside the command line.
-
 ## From Deliver to NovaLit
 
 Up to 0.2.0-beta.3 NovaLit was called Deliver. The old names do not work any
@@ -148,7 +142,7 @@ Only for people who build or test NovaLit: the crates `deliver-cli`,
 `deliver-core`, `deliver-server` and `deliver-store` are now `novalit-cli`,
 `novalit-core`, `novalit-server` and `novalit-store`. All other settings changed
 in the same way, from `DELIVER_` to `NOVALIT_`: `BIN`, `RELEASE_CANARY`,
-`RELEASE_PREPARE_CHECK`, `TEST_DRAIN`, `TEST_HOOK_SECRET`, `TEST_ISO027_CHILD`,
+`RELEASE_PREPARE_CHECK`, `TEST_DRAIN`, `TEST_ISO027_CHILD`,
 `TEST_PROXY_CHILD`, `TEST_SECRET` and `TEST_WRITER`.
 
 ### Go back to Deliver
@@ -159,14 +153,10 @@ the new database too.
 
 ## Upgrade
 
-Update scripts and agents before sending new results. Every new PASS needs
-light. Use `--light PATH` or pipe output to `--light -`. MCP accepts text in
-`light`. REST accepts `{"light":{"text":"5"}}` or a picture in
-`light.picture_base64`. Check for secrets first. Each copy stays in the
-database and its backups. Earlier results and their proof stay as they were.
-A FAIL can still come without light.
+Do you come from 0.2.0-beta.4 or older? Then first read the two parts below:
+[send light](#send-light-with-a-pass) and [replace webhooks](#replace-webhooks).
 
-1. Stop the server and every agent that uses the database.
+1. Stop the server, every agent and every listener that uses the database.
 2. Back up the database. This needs the `sqlite3` program. Set `NOVALIT_DB` to
    your database file; the usual place is in [install](install.md#check-it).
 
@@ -193,15 +183,47 @@ A FAIL can still come without light.
 
    `quick_check: ok` and `grant_chain_ok: true` are good. If NovaLit changes the
    form of the database, it also makes a copy beside it and prints the path, for
-   example one that ends in `.before-schema-4`.
+   example one that ends in `.before-schema-7`.
 5. Start the server again.
+
+### Send light with a PASS
+
+Light is what somebody really saw: the output of a test, or a screenshot. A PASS
+without it is refused, so change your scripts and tell your agents:
+
+- **Commands:** add `--light PATH`, or pipe the output to `--light -`.
+- **MCP:** put the text in `light`. If an agent uses the skill, add the
+  [new one](install.md#add-the-agent-skill).
+- **REST:** add `"light":{"text":"5"}`, or a picture in `light.picture_base64`.
+
+Look for secrets before you send it. The copy stays in the database and its
+backups, and it can not be taken out later. A FAIL can still come without light.
+Earlier results and their proof stay as they were.
+
+### Replace webhooks
+
+NovaLit no longer sends or signs messages itself. A
+[listener](../skills/novalit/references/events-and-listeners.md) runs a command
+of yours in place of that. The upgrade deletes the webhooks and the messages that
+still wait. Old events stay.
+
+1. Before the upgrade, write down which events went where, and let the waiting
+   messages finish. Take `--no-webhooks` out of your start scripts.
+2. After the upgrade, start one listener for each project and receiver, before new
+   work arrives. Its first start skips what happened earlier. Later it goes on
+   where it stopped.
+3. To keep it running, start the same command from a service manager such as systemd.
+
+Did your receiver check a signature? Then let the listener run a script that reads
+the JSON once, signs those exact bytes with your key and sends both. Keep the key
+out of the command line.
 
 ## Go back
 
 Work done after the upgrade is not in the backup. Keep the newer database if you
 need it.
 
-1. Stop the server and every agent.
+1. Stop the server, every agent and every listener.
 2. Put the old program back:
 
    ```sh
@@ -210,5 +232,5 @@ need it.
 
 3. Move the database file aside, together with the files next to it that end in
    `-wal` and `-shm`.
-4. Copy the backup to the place of the database file.
+4. Copy your backup, or the copy that NovaLit made, to the place of the database file.
 5. Run `novalit doctor`, then start the server.

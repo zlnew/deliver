@@ -7,7 +7,7 @@ Commands:
   list    List tasks
   show    Show a task
   submit  Bind an artifact to a task
-  ask     Ask a question before the task can finish
+  ask     Ask a question that must be answered before the task can finish
   answer  Answer the open question
   accept  Accept work with missing or failed proof
   cancel  Cancel a task

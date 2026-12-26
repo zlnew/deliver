@@ -13,7 +13,7 @@ Commands:
   ac         Manage acceptance criteria
   task       Manage tasks
   attest     Submit or list task attestations
-  light      Read the text or save the light of a result
+  light      Show what was seen for a result, or save it to a file
   attention  Manage the attention queue
   grant      Manage delivery grants
   listen     Run a command for each chosen project event

@@ -338,7 +338,7 @@ novalit task submit TASK-001 --artifact-uri report.md --artifact-hash "$(sha256s
 
 `novalit task ask <TASK> --question TEXT`
 
-Ask one question on an open task or one needing attention. Work and results can still arrive. The task cannot finish until the person answers. Questions and answers each need nonblank text of up to 2000 characters.
+Ask one question on an open task or one needing attention. A second one must wait for the answer. Work and results can still arrive. The task cannot finish until the person answers. Questions and answers each need nonblank text of up to 2000 characters.
 
 Errors: `INVALID_TRANSITION`
 
@@ -389,7 +389,7 @@ novalit task cancel TASK-001 --actor owner-1 \
 
 `novalit attest <TASK> --criterion AC --artifact-hash HEX --status STATUS [--light PATH] [--summary TEXT] [--evidence-uri URI] [--attestor NAME]`
 
-A PASS needs light. A FAIL can omit it. Send UTF-8 text without NUL up to 256 KB or a PNG, JPEG or WebP picture up to 512 KB. Use `--light -` for a pipe. Check for secrets first. The copy stays with the result. The evidence URI only says where it came from.
+Light is what you really saw. A PASS needs it, a FAIL can omit it. Send UTF-8 text without NUL up to 256 KB or a PNG, JPEG or WebP picture up to 512 KB. Use `--light -` for a pipe. Look for secrets first: the copy stays with the result and cannot be taken out. The evidence URI only says where it came from.
 
 Errors: `ARTIFACT_HASH_MISMATCH` the task has another hash; `INVALID_TRANSITION` nothing is submitted, a person must decide, or the task is already finished.
 
@@ -402,7 +402,7 @@ novalit attest TASK-001 --criterion AC-001 --artifact-hash "$(sha256sum report.m
 
 `novalit light <ATT> [--out FILE]`
 
-Print the text or save the exact bytes to a new file. A picture needs `--out`. The terminal shows control characters safely. A pipe gets the original bytes.
+Print the text or save the exact bytes to a new file. A picture needs `--out`. The terminal shows control characters safely. A pipe gets the original bytes, also with `--json`. `NOT_FOUND` can mean that the result came without light.
 
 ```sh
 novalit light ATT-001
@@ -420,11 +420,9 @@ novalit attest list TASK-001 --include-voided --json
 
 ### novalit attention list
 
-The first open or unfiltered page includes proposed revisions in `plans` and unanswered questions on active tasks in `questions`. Later pages and resolved lists return both arrays empty. The cursor pages through task attention items.
-
 `novalit attention list [--status STATUS] [--limit N] [--cursor C]`
 
-Status: `OPEN` or `RESOLVED`.
+Status: `OPEN` or `RESOLVED`. The first open or unfiltered page includes proposed revisions in `plans` and unanswered questions on active tasks in `questions`. Later pages and resolved lists return both arrays empty. The cursor pages through task attention items.
 
 ```sh
 novalit attention list --status OPEN --json
@@ -491,7 +489,7 @@ novalit grant verify --all --json
 
 `novalit listen --name NAME --on TYPE,TYPE [--limit N] -- COMMAND ARGS...`
 
-Give a project. Runs until stopped. Reads only new events on first start. The default limit is 30 events in one hour. See [events and listeners](events-and-listeners.md).
+Give a project. Runs until stopped. Runs the command once for each event, with the event as JSON on standard input. The first start skips history. After the limit, 30 events in one hour by default, it waits for `listener retry`. See [events and listeners](events-and-listeners.md).
 
 ```sh
 novalit listen --project example --name phone --on spec.proposed,task.asked -- cat
@@ -511,9 +509,9 @@ novalit listener list --json
 
 `novalit listener retry <NAME>`
 
-Ask the listener to resume and send lost pulses. It can do this on its next start.
+Ask the listener to resume and send lost pulses. If it is not running, it does this on its next start.
 
-Errors: NOT_FOUND if the name is unknown.
+Errors: `NOT_FOUND` the name is unknown.
 
 ```sh
 novalit listener retry phone --json
@@ -523,9 +521,9 @@ novalit listener retry phone --json
 
 `novalit listener forget <NAME>`
 
-Deletes an absent listener, its place and lost pulses. A running listener refuses this.
+Deletes an absent listener, its place and lost pulses. A running one returns a conflict.
 
-Errors: NOT_FOUND if the name is unknown.
+Errors: `NOT_FOUND` the name is unknown.
 
 ```sh
 novalit listener forget phone --json

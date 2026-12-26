@@ -89,7 +89,7 @@ sqlite3 "$NOVALIT_DB" ".backup 'novalit-backup.db'"
 novalit --db novalit-backup.db doctor --json
 ```
 
-This does not change the database. A backup is not encrypted and holds all submitted text, so keep it as private as the original.
+This does not change the database. A backup is not encrypted and holds all submitted text and light, so keep it as private as the original.
 
 To restore, the person stops every NovaLit process, moves the old file and its `-wal` and `-shm` files aside, and puts the backup in place. Run `doctor` afterwards.
 

@@ -6,10 +6,11 @@ Your agent says the work is done. You do not know if that is true. Maybe the
 tests never ran. Maybe they ran, and the agent changed the code afterwards. To
 find out, you have to check everything yourself.
 
-With NovaLit you write down what should be true and what counts as proof. Then it
-shows what is proven for this exact version of the work, and what is only said.
+With NovaLit you write down what should be true and what counts as proof. NovaLit
+shows what is proven, lets you decide, and calls out so your own tools can act.
+Proof counts for one exact version of the work. The rest is only said.
 
-![The first page of NovaLit with an example project, an expense tracker. It says: 6 of 12 planets are lit. The rest is dark: said, not proven. 2 things wait for your eyes. Under it is a map with stars around a black hole, and three lists: what waits for you, the tasks that are not done, and how much of each plan is proven.](docs/images/sky.webp)
+![The first page of NovaLit with an example project, an expense tracker. It says: 6 of 12 planets are lit. The rest is dark: said, not proven. 1 thing waits for your eyes. Under it is a map with stars around a black hole, and three lists: what waits for you, the tasks that are not done, and how much of each plan is proven.](docs/images/sky.webp)
 
 *An example project. A planet is something you asked for. It is lit when it is proven.*
 
@@ -48,23 +49,28 @@ state: OPEN
 AC-001 MISSING 2 + 3 shows 5
 ```
 
-Now somebody checks the sum and sends the output for this exact file.
-Every new PASS needs light. Send what you saw, as text up to 256 KB or one
-PNG, JPEG or WebP picture up to 512 KB. Check for secrets first. The copy
-cannot be removed later. Use `--light PATH` for a file or `--light -` for a pipe.
-Read it again with `novalit light ATT-001`. A FAIL can come without light.
+Now somebody checks the sum and sends the result for this exact file, with its
+**light**. Light is what they really saw: the output of a test, or a screenshot.
+A PASS without light is refused, because a word proves nothing. Look for secrets
+before you send it: NovaLit keeps the copy, and nobody can take it out later.
 
 ```bash
 printf '%s\n' "$((2 + 3))" | novalit attest TASK-001 --criterion AC-001 --artifact-hash "$hash" --status PASS --light - --attestor tester
 novalit task show TASK-001
 novalit spec show SPEC-001
+novalit light ATT-001
 ```
 
 ```text
 task_state: DELIVERED
 AC-001 PASSED 2 + 3 shows 5 (sent by tester)
 REQ-001 proven Total
+5
 ```
+
+The last line is the light. Everybody can look at it again and judge for themselves.
+It can be text up to 256 KB, or a PNG, JPEG or WebP picture up to 512 KB. Use
+`--light PATH` for a file and `--light -` for a pipe. A FAIL can come without it.
 
 These are the important lines of the real output. To try it, [install](#install)
 first, and close the window to leave it. No `sha256sum`? Use `shasum -a 256`.
@@ -73,8 +79,16 @@ first, and close the window to leave it. No `sha256sum`? Use `shasum -a 256`.
 
 Agents or scripts do the work and send the results. A task is complete when every
 result is there, passed, and belongs to this exact version. New work needs new
-proof. Some checks can be only yours: then NovaLit waits for your yes. You can
-also accept work without proof, but it is never shown as proven.
+proof.
+
+You decide. When an agent proposes a plan, you approve it, ask for changes or
+reject it. When it has a question, the task can not finish until you answer. Some
+checks can be only yours: then NovaLit waits for your yes. You can also accept
+work without proof, but it is never shown as proven.
+
+NovaLit calls out. `novalit listen` runs a command of yours when something happens,
+such as a question or a finished task. That command can send you a message or start
+the next step: [how to listen](skills/novalit/references/events-and-listeners.md).
 
 Everything is in one SQLite file on your own computer. There is also a web page,
 in a browser or on a phone: [start it](docs/server.md) with `novalit serve`.
@@ -91,7 +105,7 @@ means that no proof is there yet:
 | Probe | A task for an agent | `task` |
 | Signal | A result that was sent as proof | `attest` |
 | Horizon | The records of complete tasks. NovaLit can see if one was changed | `grant` |
-| Beacon | A listener for project events | `listen` |
+| Beacon | A command of yours that runs when something happens | `listen` |
 
 ## Who it is for
 
@@ -102,12 +116,11 @@ means that no proof is there yet:
 
 ## What it can not do
 
-- **It believes the result it gets.** Anybody can send "passed", and anybody can
-  write a name. NovaLit shows the name that sent a result, and says so when the
-  same name did the work.
+- **It believes the result it gets.** Anybody can send "passed" with a false output,
+  and anybody can write a name. NovaLit shows you the light and the name that sent
+  it, and says so when the same name did the work. You judge.
 - **It runs no test.** You, an agent or a script runs it and sends the result.
-- **It ends at "complete".** Merging and releasing are yours. A
-  [listener](skills/novalit/references/events-and-listeners.md) can tell your tools.
+- **It ends at "complete".** Merging and releasing are yours, or your tools'.
 - **It is a beta.** Commands and data can still change, so back up your database.
   One person has used it so far. Nobody has measured yet how often it catches a
   "done" that was not true.

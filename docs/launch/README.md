@@ -16,8 +16,8 @@ Post only when all of this is true:
 
 - You have used NovaLit on a real project for a while.
 - You agree with every sentence. Change or delete what is not true for you.
-- A release with everything in the README is out. `0.2.0-beta.4` is the first
-  one with the name NovaLit and the new screen.
+- A release with everything in the README is out. `0.2.0-beta.4` is not enough:
+  light, questions and listeners came after it.
 - You tried the install command from the README on a clean computer.
 - You have time that day to answer.
 

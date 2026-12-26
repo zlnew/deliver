@@ -1,6 +1,6 @@
 # Events and listeners
 
-Project events stay in order. Remembering a listener's place adds no event.
+An event says that something happened in a project. A listener runs a command for each event you choose.
 
 ## Contents
 
@@ -30,7 +30,7 @@ This prints one JSON object per line and does not end. Without `--since` it firs
 
 ## Event types
 
-When a person gives words with a decision or answer, the payload includes them in `comment`. Choose who receives these events with care.
+When a person gives words with a decision or answer, the payload includes them in `comment`. Choose who receives these events with care. An event never contains light: for `attestation.submitted`, `entity_key` is the result, and `novalit light` reads it.
 
 | Type | When |
 |---|---|
@@ -90,6 +90,6 @@ novalit listen --project example --name phone --on spec.drafted -- curl -fsS -H 
 
 A failed command or a timeout after 60 seconds holds later events back. The listener tries again after 5 seconds, 30 seconds, 2 minutes and 10 minutes. Then it records the loss and moves on.
 
-Use `novalit listener list`. LISTENING waits for events, TRYING retries one, AWAY means the lease expired. STOPPED means the hourly limit was reached. The default is 30 events. Set a different positive number with `--limit`. Restarting keeps the count.
+Use `novalit listener list`. LISTENING waits for events, TRYING retries one, AWAY is not running. STOPPED reached the hourly limit and waits for `listener retry`; a restart does not change that. The default limit is 30 events. Set a different positive number with `--limit`.
 
 Check for a loop before running `novalit listener retry phone`. It clears the count and asks the running listener or its next start to retry losses with its own command. Use `novalit listener forget phone` only when it is away and you want to discard its place and losses.
